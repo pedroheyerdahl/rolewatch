@@ -944,10 +944,9 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
 
     A left-out posting is a closure candidate, and the third file in a row to leave it out closes it, until a newer
     file lists it again, with usable content or, unless retention trimmed its saved text, without. A posting our own
-    reads closed stays closed, and one they saw
-    after the snapshot is no candidate. A file that would leave out most of
-    the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file the
-    site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
+    reads closed stays closed, and one they saw after the snapshot is no candidate. A file that would leave out most
+    of the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file
+    the site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
     candidates, closed and reopened postings, or None for a site the file did not read."""
     present = conn.execute("""
         SELECT p.posting_key,p.last_seen,p.feed_missing_since,v.posting->>'url' AS url
