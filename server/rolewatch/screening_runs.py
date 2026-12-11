@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from . import store
 from .config import (DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject,
                      model_configured)
-from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .paid_usage import ACCOUNT_SCREENING, MONTHLY_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN,
                      QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
@@ -19,7 +19,7 @@ from .criteria import search_setup_error
 from .store import (SCREENING_DAY, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, matches_paused, profile_data, save_profile, saved_criteria, screening_profile,
                     version_posting, workspace_blocked)
-from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
@@ -637,11 +637,11 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
         categories.add("model_refusal")
     budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
     deferred = budget_deferred or isinstance(exc, WorkspaceBlocked)
-    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
+    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == MONTHLY_RESERVATION_PENDING
     retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
     previous = None
     # After the last attempt, an opening that passed every check is shown with what the fit step finished.
-    if not deferred and not retry and (draft_result or refusal or reason == LIFETIME_BUDGET_ERROR):
+    if not deferred and not retry and (draft_result or refusal):
         previous = draft_result or task.get("result") or {}
     question = previous.get("profile_question") if previous else None
     # Match the successful completion lock order before publishing the question.
@@ -663,11 +663,7 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
     detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
     fallback = None
     if previous is not None:
-        if reason == LIFETIME_BUDGET_ERROR:
-            categories.add(LIFETIME_BUDGET_ERROR)
-        notice = {LIFETIME_BUDGET_ERROR: "Full screening could not finish within the lifetime provider allowance."}.get(reason)
-        if notice is None:
-            notice = detail if refusal else "A mandatory screening check could not finish."
+        notice = detail if refusal else "A mandatory screening check could not finish."
         fallback = {**previous, "outcome": "needs_review", "requirements_fit": "unknown", "reason": notice,
                     "screening_stage": "fit",
                     "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),
@@ -688,8 +684,9 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
         if not retry and not fallback:
             event("assessment_failed", level="warn", reason=reason)
     if task["run_id"]:
-        if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):
-            _record_screening_issue(conn, task["run_id"], LIFETIME_BUDGET_ERROR)
+        if changed.rowcount and not retry and pending_reservation:
+            # Holds that never cleared mean the account's monthly allowance is all but spent.
+            _record_screening_issue(conn, task["run_id"], MONTHLY_BUDGET_ERROR)
         settle_run(conn, task["run_id"])
     if not retry and changed.rowcount:
         mark_inbox_changed(conn)

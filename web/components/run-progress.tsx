@@ -29,6 +29,7 @@ const billingLabels = {
 
 const budgetLabels = {
   account_screening: 'Daily screening limit reached',
+  account_monthly: 'Monthly allowance used up. Screening resumes on the 1st',
   account_openai: 'Your OpenAI allowance is used up',
   shared_openai: 'Shared OpenAI limit reached',
   run_rechecks: 'Daily recheck limit reached for this run',
@@ -112,8 +113,8 @@ export function RunProgress({
   let hasAssessmentBilling = false;
   let hasBoardLimit = false;
   for (const { category, stage } of run.source_failures) {
-    if (category === 'account_lifetime') {
-      notices.add('Lifetime provider budget reached');
+    if (category === 'account_monthly') {
+      notices.add(budgetLabels.account_monthly);
       continue;
     }
     if (category === 'exa_billing' || category === 'openai_billing') {

@@ -3,7 +3,7 @@ import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
-from datetime import datetime, timedelta, UTC
+from datetime import date, datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
 from time import monotonic, sleep
@@ -411,7 +411,7 @@ def remote_option(quote, hiring_area):
     ("research", ["description_location", "description_facts", "eligibility_research", "research_facts",
                   "screening_fit"], "plausible", "complete"),
     ("daily_limit", ["description_location", "description_facts", "screening_fit"], None, "queued"),
-    ("lifetime_limit", ["description_location", "description_facts", "screening_fit"], "needs_review", "complete"),
+    ("monthly_limit", ["description_location", "description_facts", "screening_fit"], None, "queued"),
     ("description_error", ["description_location", "description_facts"], None, "queued"),
     ("fit_interrupted", ["description_location", "description_facts", "screening_fit"], None, "queued"),
 ])
@@ -465,8 +465,9 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
             assert step == "screening_fit"
             if path == "daily_limit" and seen.count(step) == 1:
                 raise limit
-            if path == "lifetime_limit":
-                raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
+            if path == "monthly_limit" and seen.count(step) == 1:
+                raise PaidUsageLimit("Monthly allowance used", date.today(), reason="account_monthly",
+                                     resumes=datetime(2050, 2, 1, tzinfo=UTC))
             if path == "fit_interrupted" and seen.count(step) == 1:
                 raise CancelledError
             other = path == "other_work"
@@ -496,9 +497,10 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     assert (saved["state"], saved["claim_id"]) == (state, None), saved["error"]
     if outcome is None:
         assert saved["result"] is None
-        if path == "daily_limit":
-            # A shared daily allowance defers the opening without spending an attempt.
-            assert saved["attempts"] == 0 and saved["retry_at"] == limit.retry_at
+        if path in ("daily_limit", "monthly_limit"):
+            # A spending limit defers the opening until it resets, without spending an attempt.
+            assert saved["attempts"] == 0 and saved["retry_at"] == (
+                limit.retry_at if path == "daily_limit" else datetime(2050, 2, 1, tzinfo=UTC))
         else:
             assert saved["attempts"] == 1
         with store.db() as conn:
@@ -513,7 +515,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         outcome = "plausible"
     result = saved["result"]
     assert result["outcome"] == outcome
-    finished_fit = result["screening_stage"] == "fit" and path != "lifetime_limit"
+    finished_fit = result["screening_stage"] == "fit"
     assert result.get("screening_model") == (OPENAI_MODEL if finished_fit else None)
     expected = {
         "board_pay": ("salary_minimum", "board_facts"),
@@ -527,9 +529,6 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     if path == "research":
         assert result["location_scope"] == "eligible"
         assert result["work_location"]["evidence"]["source_url"] == "https://fixture.com/careers"
-    if path == "lifetime_limit":
-        assert result["screening_issues"] == ["account_lifetime"]
-        assert result["reason"] == "Full screening could not finish within the lifetime provider allowance."
 
 
 @contextmanager
@@ -748,7 +747,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
 
 
 @pytest.mark.parametrize(("kind", "category"), [
-    ("search", "exa_billing"), ("search", "account_lifetime"), ("rescreen", "exa_billing"),
+    ("search", "exa_billing"), ("search", "account_monthly"), ("rescreen", "exa_billing"),
 ])
 def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(saves_queue_no_search, 
     workspace_database, monkeypatch, exa_transport, kind, category,
@@ -766,13 +765,13 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(save
             }).status_code == 200
             assert process_next(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
-        if category == "account_lifetime":
-            reserve = Mock(side_effect=PaidUsageLimit("Lifetime budget reached", None, reason=category))
+        if category == "account_monthly":
+            reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", None, reason=category))
             monkeypatch.setattr(exa_client, "reserve_call", reserve)
         else:
             exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
         assert process_next(pool)
-        if category == "account_lifetime":
+        if category == "account_monthly":
             reserve.assert_called_once()
             assert not exa_transport.requests
 
@@ -819,7 +818,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert process_next(pool)
-        temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_lifetime_pending")
+        temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_monthly_pending")
         with monkeypatch.context() as pending:
             pending.setattr(graph, "assess_fit", Mock(side_effect=temporary_limit))
             assert process_next(pool)

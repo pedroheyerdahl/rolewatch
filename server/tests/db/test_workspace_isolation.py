@@ -828,7 +828,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
         alice, bob = (new_workspace(f'user_{name}') for name in ('alice', 'bob'))
         steps = [
             {'id': 'board', 'name': 'Board', 'state': 'partial', 'seen': 3,
-             'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_lifetime',
+             'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_monthly',
              'title_triage_sample': {'decisions': {'Engineer': False}}},
             {'id': 'hn:jobs', 'name': 'Hacker News Jobs', 'state': 'ok', 'items': [42]},
             {'id': 'jobgether:jobs', 'name': 'Jobgether', 'state': 'ok', 'offers': [{'title': 'Engineer'}]},
@@ -883,7 +883,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     with TestClient(api.app) as client:
         result, = client.get('/api/runs', headers=token()).json()
         assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 11)
-        assert {issue['category'] for issue in result['source_failures']} == {'temporarily_unavailable', 'account_lifetime'}
+        assert {issue['category'] for issue in result['source_failures']} == {'temporarily_unavailable', 'account_monthly'}
         assert client.get('/api/runs/latest', headers=token()).json()['latest']['source_failure_count'] == 2
         other, = client.get('/api/runs', headers=token('user_bob', 'bob@example.test')).json()
         assert other['id'] == result['id'] and other['source_checks'] == 0 and not other['source_failures']

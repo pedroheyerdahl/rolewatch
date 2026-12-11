@@ -149,16 +149,24 @@ Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
 automatically after midnight UTC, and new searches can continue while a run is waiting.
 
-Each workspace has a **$4.00 lifetime provider budget** across OpenAI, Exa, and Jev.
+Each workspace has a **$2.00 monthly provider budget** across OpenAI, Exa, and Jev,
+counted per calendar month in UTC.
 The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
-workspace are exempt. Rolewatch counts historical recorded estimates and uses
-conservative standard pricing to estimate older OpenAI costs from token totals
-where a cost is missing. It reserves budget before each request using the
+workspace are exempt. Rolewatch reserves budget before each request using the
 selected model's rates and settles against reported usage. Finished requests
 without a usage report count at their reserved cost. Screening retries a limited
-number of times when in-flight requests tie up the remaining budget. Requests
-that would exceed the budget stop before the provider call. Saved jobs and
+number of times when in-flight requests tie up the remaining budget. A request
+that would exceed the budget stops before the provider call, logs
+`paid_limit_reached` with reason `account_monthly` (a stop in the daily digest),
+and the account's screening waits until the 1st of the next month. Saved jobs and
 account data remain available.
+
+Posting reads that screening saves for every account (the description, the
+application form and employer research pages) are billed to the index workspace
+under its own daily budget, `SHARED_READS_DAILY_USD` on the worker (default $5),
+not to the account that happened to screen the posting first. When that budget
+is spent, screening that needs a new read waits until the next UTC day and the
+stop alert is sent at once.
 
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered
@@ -191,8 +199,15 @@ for a posting version are saved for every workspace and the job index, so each
 description is read once and a settings change re-screens with no new read. The pages of the
 headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
 
-A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
-stage that cannot be read after the worker's last attempt, publishes the opening
+Each workspace saves the replies of the steps that read its profile (the fit step
+and its conflict confirmations) by step digest and exact input. A re-screen after
+a policy, board-fact or location change, or a profile edit those steps do not
+read, reuses the saved reply and runs only the code checks. A reply no re-screen
+used for 30 days is deleted.
+
+A daily limit holds the assessment until the next UTC day, and the monthly limit
+until the 1st of the next month. A
+stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
 confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
 after restoring credit.
@@ -359,7 +374,7 @@ WHERE reserved_dollars > 0;
 ```
 
 After confirming every returned reservation is abandoned, move those amounts
-to unreported cost in one transaction. This keeps the lifetime budget
+to unreported cost in one transaction. This keeps the monthly budget
 conservative and releases the holds. Daily call counts stay recorded.
 
 ```sql

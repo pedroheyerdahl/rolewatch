@@ -466,6 +466,8 @@ def retire_assessment_inputs(conn):
 def maintain_workspace():
     with db() as conn:
         assessment_inputs_retired = retire_assessment_inputs(conn)
+        # A reply no re-screen used for a month belongs to a profile or posting that has moved on.
+        conn.execute("DELETE FROM screening_replies WHERE used_at < now() - interval '30 days'")
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,

@@ -20,7 +20,7 @@ from .description_facts import GROUPS, HeadquartersReading, WorkOptionReading, h
 from .paid_usage import invoke_openai, provider_observer, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, matching_posting_quote
 from .store import digest
-from .telemetry import EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, event, failure_reason
+from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, event, failure_reason
 
 RESEARCH_RESULT_LIMIT = 8
 RESEARCH_TEXT_CHARS = 4500
@@ -126,7 +126,7 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
         except exa_client.ExaError as error:
             reason = failure_reason(error)
             event("employer_research_unavailable", level="warn", provider="exa", reason=reason)
-            if reason in (EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR):
+            if reason in (EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR):
                 issue = reason
                 break
             issue = "employer_research_unavailable"
