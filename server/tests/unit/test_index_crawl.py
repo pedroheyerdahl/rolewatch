@@ -102,3 +102,29 @@ def test_crawl_scopes_can_be_narrowed_to_pause_one_and_reject_unknown_names(monk
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "boards,wrokday")
     with pytest.raises(RuntimeError):
         index_store.crawl_scopes()
+
+
+def test_garbage_collection_is_tuned_and_a_long_pause_is_logged(monkeypatch):
+    import gc
+
+    from unittest.mock import Mock
+
+    from rolewatch import worker
+
+    monkeypatch.setattr(gc, "callbacks", [])
+    monkeypatch.setattr(worker, "event", Mock())
+    thresholds = gc.get_threshold()
+    try:
+        worker.tune_garbage_collection()
+        assert gc.get_threshold()[2] >= 100_000
+        log_pause = gc.callbacks[0]
+        clock = iter((10.0, 10.5, 20.0, 23.0))
+        monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
+        log_pause("start", {})
+        log_pause("stop", {"generation": 2})
+        worker.event.assert_not_called()
+        log_pause("start", {})
+        log_pause("stop", {"generation": 2})
+        worker.event.assert_called_once_with("gc_pause", level="warn", generation=2, seconds=3.0)
+    finally:
+        gc.set_threshold(*thresholds)
