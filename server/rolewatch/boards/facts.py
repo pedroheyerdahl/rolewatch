@@ -23,9 +23,8 @@ EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contrac
 _MODE_TERMS = {
     **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in posting_facts.MODE_WORDS.items() for word in words},
     "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
-    "hybridwork": "hybrid", "hybridworking": "hybrid",
     # Oracle tenants' own names for its on-site and remote codes (ORA_ON_SITE, ORA_REMOTE).
-    "workfromoffice": "onsite", "onsitewithflexibility": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
+    "workfromoffice": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
     "remoteworkrw": "remote",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
@@ -89,7 +88,13 @@ class Unattributed(ValueError):
 
 
 def mode_term(value):
-    return _MODE_TERMS.get(re.sub(r"[\W\d_]", "", value.casefold()))
+    """A mode field's value: a term boards use for one mode, else the one mode its words name (`Hybrid Position`).
+    A value naming several modes (`Hybrid/Remote`) or none names no mode."""
+    letters = re.sub(r"[\W\d_]", "", value.casefold())
+    if letters in _MODE_TERMS:
+        return _MODE_TERMS[letters]
+    modes = {_MODE_TERMS[re.sub(r"[\W\d_]", "", word.casefold())] for word in _MODE_ANYWHERE.findall(value)}
+    return modes.pop() if len(modes) == 1 else None
 
 
 def claim(value, cites):
