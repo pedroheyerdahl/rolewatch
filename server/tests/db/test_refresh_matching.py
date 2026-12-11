@@ -121,13 +121,16 @@ def test_a_refresh_resumes_screening_waiting_on_billing_and_a_failed_preference_
     paused = store.enqueue_run(conn, "search")
     store.version_posting(conn, POSTING, profile, paused)
     conn.execute("UPDATE runs SET state='paused',error=%s WHERE id=%s", (OPENAI_QUOTA_ERROR, paused))
+    held = store.enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (held,))
     failed = store.enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET state='error' WHERE id=%s", (failed,))
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
     assert worker.queue_refresh_match(datetime.now(UTC))
     states = {row["id"]: row["state"] for row in conn.execute("SELECT id,state FROM runs")}
-    assert (states[paused], states[failed]) == ("screening", "queued")
+    # A run paused by hand stays paused.
+    assert (states[paused], states[held], states[failed]) == ("screening", "paused", "queued")
 
 
 def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys, monkeypatch):

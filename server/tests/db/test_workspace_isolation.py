@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import expire_claims, process_next, refresh_index
 
 from rolewatch import screening_runs
-from rolewatch import api, pilot, store, worker
+from rolewatch import api, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
@@ -566,6 +566,7 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
     with monkeypatch.context() as failure:
         failure.setattr(worker, "process_run", collect)
         failure.setattr(worker, "queue_refresh_match", fail_match)
+        failure.setattr(index_crawl, "crawl_tick", lambda *_: None)
         with pytest.raises(RuntimeError, match="Matching database read failed"):
             worker.main()
     assert settled == set(workspaces)
@@ -628,6 +629,8 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
 
     monkeypatch.setattr(worker, "process_run", collect)
     monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    # An empty index's crawl would finish at once and be a second refresh.
+    monkeypatch.setattr(index_crawl, "crawl_tick", lambda *_: None)
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:

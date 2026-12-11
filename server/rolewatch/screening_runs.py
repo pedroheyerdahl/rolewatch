@@ -453,8 +453,10 @@ def requeue_claimed_run(conn, run):
 
 def resume_waiting_screening(conn):
     """Resume screening that waits for someone to act: runs paused for provider billing, and the latest preference
-    update if it failed. A refresh calls this, since the inbox has no controls for either."""
-    for run in conn.execute("SELECT id FROM runs WHERE state='paused' ORDER BY created_at").fetchall():
+    update if it failed. A refresh calls this, since the inbox has no controls for either. A run the person paused
+    stays paused."""
+    for run in conn.execute("SELECT id FROM runs WHERE state='paused' AND error IS NOT NULL ORDER BY created_at"
+                            ).fetchall():
         set_screening_paused(conn, run["id"], False)
     latest = conn.execute("SELECT id,state FROM runs WHERE kind='rescreen' ORDER BY created_at DESC LIMIT 1").fetchone()
     if latest and latest["state"] == "error":

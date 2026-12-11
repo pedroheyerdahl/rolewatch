@@ -179,9 +179,9 @@ def due_slot(now):
 
 def next_slot(now):
     """Return the first crawl slot after now."""
-    return min(datetime.combine(now.date() + timedelta(days=days), time.fromisoformat(slot), UTC)
-               for days in (0, 1) for slot in CRAWL_SLOTS
-               if datetime.combine(now.date() + timedelta(days=days), time.fromisoformat(slot), UTC) > now)
+    slots = (datetime.combine(now.date() + timedelta(days=days), time.fromisoformat(slot), UTC)
+             for days in (0, 1) for slot in CRAWL_SLOTS)
+    return min(slot for slot in slots if slot > now)
 
 
 def queue_crawl(conn, slot, scope):
