@@ -67,8 +67,8 @@ def markdown_details(report, _amount, _whole):
 def build(per_band, seed=0):
     """Sample candidate pairs from the index, the same number from each band, for the owner to label.
 
-    Pairs drop their boards. A pair one board lists at once then stands in for a repost, which the index sees only
-    across crawls."""
+    Pairs are the ones production compares, so a board never lists both at once. A pair one board has listed, the
+    older posting now closed, is a repost across crawls."""
     pairs = {band: [] for band in BANDS.values()}
     groups = set()
     with store.db(control=True, read_snapshot=True) as conn:
@@ -81,8 +81,11 @@ def build(per_band, seed=0):
         for batch in batched(openings, index_dedup.DEDUP_BATCH):
             found = index_store.dedup_pairs(conn, batch, timedelta(days=index_dedup.DEDUP_CLOSED_DAYS))
             ids = sorted({opening_id for pair in found for opening_id in pair})
+            boards = {row["opening_id"]: set(row["boards"]) for row in conn.execute(
+                """SELECT opening_id,array_agg(DISTINCT source_id) AS boards FROM rolewatch_index.posting_presence
+                   WHERE opening_id=ANY(%s) GROUP BY opening_id""", (ids,))}
             postings = {row["id"]: {**index_dedup.comparable(row["posting"], index_dedup.board_facts(row)),
-                                    "opening_id": row["id"], "boards": set(row["sources"])}
+                                    "opening_id": row["id"], "boards": boards.get(row["id"], set())}
                         for row in index_store.dedup_postings(conn, ids)} if ids else {}
             olders = {}
             for new, old in found:

@@ -1280,8 +1280,9 @@ def match_postings(conn, refs, *, lock=False):
     return conn.execute(f"""
         SELECT o.id,v.version,v.posting || jsonb_build_object(
                    -- Workspaces show the employer by its registry name, whichever board's spelling the posting has,
-                   -- and find it by its key.
-                   'company',COALESCE(e.name,v.posting->>'company'),'employer_key',o.employer_key,
+                   -- and find it by its key, once dedup has signed this version; until then by its own company.
+                   'company',COALESCE(e.name,v.posting->>'company'),
+                   'employer_key',CASE WHEN o.signed_version=o.current_version THEN o.employer_key END,
                    '{index_version.INDEX_BOARD_VERSION}',CASE WHEN board.facts IS NOT NULL THEN v.version END,
                    'board_facts',board.facts) AS posting,ARRAY(
             SELECT key FROM unnest(o.identity_keys) AS key
@@ -1293,7 +1294,7 @@ def match_postings(conn, refs, *, lock=False):
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) WITH ORDINALITY wanted(id,version,position)
         JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
-        LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key
+        LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key AND o.signed_version=o.current_version
         CROSS JOIN LATERAL (SELECT {index_version.CURRENT_BOARD_FACTS} AS facts) board
         WHERE o.state='open' ORDER BY wanted.position
     """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions),

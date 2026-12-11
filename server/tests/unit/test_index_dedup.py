@@ -117,9 +117,17 @@ def test_the_model_sees_the_named_number_of_description_characters(monkeypatch):
     ("Berlin, Germany", "Germany", True),
     ("Berlin, Germany", "Not disclosed", True),
     ("London, UK | Manchester, UK", "Manchester, United Kingdom", True),
-], ids=["remote and onsite", "other country", "city within country", "one place undisclosed", "one of several cities"])
+    ("Portland, OR, USA", "Portland, ME", False),
+    ("Portland, OR, USA", "Portland, Oregon, United States", True),
+], ids=["remote and onsite", "other country", "city within country", "one place undisclosed", "one of several cities",
+        "same city name in two states", "one state spelled two ways"])
 def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can_repeat):
     assert index_dedup.candidate(posting(location=first), posting(location=second, sources=(2,))) is can_repeat
+
+
+def test_work_modes_two_titles_state_can_conflict():
+    assert not index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer - Onsite", sources=(2,)))
+    assert index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer", sources=(2,)))
 
 
 @pytest.mark.parametrize("title, role, cities, countries", [

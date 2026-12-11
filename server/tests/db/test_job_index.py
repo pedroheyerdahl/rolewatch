@@ -1332,6 +1332,12 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
         posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
             "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
     assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("ACME Health", "acmehealth")
+    # A version dedup has not signed yet keeps its own company, not the identity signed for an earlier version.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL")
+        posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
+            "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
+    assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("acmehealth", None)
 
 
 def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys):

@@ -18,7 +18,7 @@ from rapidfuzz.distance import LCSseq
 
 from . import employers, index_store, index_version
 from .boards.facts import _TITLE_PART, label_part, located, location_like, title_place
-from .countries import country_code
+from .countries import COUNTRIES, country_code, folded
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import bind_workspace, db
@@ -77,21 +77,32 @@ _ABBREVIATIONS = {"sr": "senior", "snr": "senior", "jr": "junior"}
 
 
 def title_role(title):
-    """The role a title names, comparable across boards, and the cities and countries its place parts name.
+    """The role a title names, comparable across boards, and the cities and countries its place parts name."""
+    return _title_parts(title)[:3]
+
+
+def title_modes(title):
+    """The work modes a title's place and mode parts state, such as remote in `Engineer - Remote`."""
+    return _title_parts(title)[3]
+
+
+def _title_parts(title):
+    """A title's role, the cities and countries its place parts name, and the modes they state.
 
     The role is the title's words without case or form, the place and mode parts a board appends, gender tags or
-    requisition numbers. Seniority words stay, spelled one way. A place part still tells openings apart, so it is
-    returned to be compared with the board's places."""
+    requisition numbers. Seniority words stay, spelled one way. Place and mode parts still tell openings apart, so
+    they are returned to be compared with the board's."""
     title = unicodedata.normalize("NFKC", title or "")
     title = _REQUISITION.sub(" ", _GENDER.sub(" ", title))
     pieces = [piece for index, piece in enumerate(_TITLE_PART.split(title)) if not index % 2 and piece.strip()]
-    role, cities, countries = [], set(), set()
+    role, cities, countries, modes = [], set(), set(), set()
     for index, piece in enumerate(pieces):
-        _, where = label_part(piece)
+        piece_modes, where = label_part(piece)
         areas, site, _, _ = located(where, None) if where else ([], None, [], False)
         # Codes count as places only alone, as title_place reads them: `AI/ML` is a field, not Anguilla and Mali.
         field = bool(areas) and not site and not title_place(where)
         if index and location_like(piece) and not field:
+            modes.update(piece_modes)
             if code := country_code(where):
                 countries.add(code)
             elif where:
@@ -100,7 +111,7 @@ def title_role(title):
             role.append(piece)
     # `+` and `#` after a word name a language: C++ and C# are two roles.
     words = re.findall(r"\w+[+#]*", " ".join(role).casefold())
-    return " ".join(_ABBREVIATIONS.get(word, word) for word in words), cities, countries
+    return " ".join(_ABBREVIATIONS.get(word, word) for word in words), cities, countries, modes
 
 
 def role_key(title):
@@ -112,16 +123,31 @@ def _work_options(facts):
             if isinstance(claim.get("value"), dict)]
 
 
+# US states and Canadian provinces by code and by name, so `Portland, OR` and `Portland, Oregon` name one place.
+_SUBDIVISIONS = {key: code for subdivisions in COUNTRIES["subdivisions"].values()
+                 for code, name in subdivisions.items() for key in (code, folded(name))}
+
+
+def _site_keys(site):
+    """A worksite's city key, and the city with its state or province when the site names one, as `portland/or`."""
+    city, *rest = [part.strip() for part in site.split(",")]
+    key = text_key(city)
+    subdivision = next((code for part in rest if (code := _SUBDIVISIONS.get(part) or _SUBDIVISIONS.get(folded(part)))),
+                       None)
+    return {key, f"{key}/{subdivision.casefold()}"} if key and subdivision else {key}
+
+
 def place_keys(facts, title=""):
-    """The cities and the countries a posting's title and board facts resolve, as keys. An uncertain work option names
-    no place."""
+    """The cities and the countries a posting's title and board facts resolve, as keys. A city also keys with its
+    state or province when the site names one. An uncertain work option names no place."""
     _, cities, countries = title_role(title)
     named = set()
     for option in _work_options(facts):
         if option.get("uncertain"):
             continue
         area = option.get("hiring_area")
-        named.update(text_key(site.split(",")[0]) for site in option.get("worksites") or [])
+        for site in option.get("worksites") or []:
+            named |= _site_keys(site)
         countries.update([*(option.get("worksite_countries") or []), *(area if isinstance(area, list) else [])])
     return sorted((cities | named) - {""}), sorted(countries)
 
@@ -131,12 +157,17 @@ def stated_modes(facts):
 
 
 def places_agree(first, second):
-    """Places agree when either side names none, the two share a city, or one names only countries and they share
-    one. Two named cities that differ are two openings, also in one country."""
+    """Places agree when either side names none, the two share a city whose states both sides name do not differ, or
+    one names only countries and they share one. Two named cities that differ are two openings, also in one country,
+    and so are Portland, OR and Portland, ME."""
     if not (first["cities"] or first["countries"]) or not (second["cities"] or second["countries"]):
         return True
     if first["cities"] and second["cities"]:
-        return bool(set(first["cities"]) & set(second["cities"]))
+        def states(cities, city):
+            return {key for key in cities if key.startswith(city + "/")}
+        return any(not (states(first["cities"], city) and states(second["cities"], city))
+                   or states(first["cities"], city) & states(second["cities"], city)
+                   for city in set(first["cities"]) & set(second["cities"]) if "/" not in city)
     return bool(set(first["countries"]) & set(second["countries"]))
 
 
@@ -230,7 +261,8 @@ def comparable(posting, facts, sources=()):
     cities, countries = place_keys(facts, posting.get("title"))
     return {"title": posting.get("title") or "", "company": posting.get("company") or "",
             "location": posting.get("location") or "", "description": posting.get("description") or "",
-            "role": role_key(posting.get("title")), "modes": stated_modes(facts), "cities": cities,
+            "role": role_key(posting.get("title")), "modes": stated_modes(facts) | title_modes(posting.get("title")),
+            "cities": cities,
             "countries": countries, "sources": list(sources)}
 
 
