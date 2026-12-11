@@ -15,7 +15,8 @@ INDEX_BOARD_VERSION = "index_board_version"
 # Publisher fields that define an index version, beside the raw fields the board-facts mapping reads.
 POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "description")
 # The board-facts reader and everything it reads. Any edit to these files, comments included, changes the revision,
-# and the worker then re-derives the board facts of every open opening (free, but it takes hours).
+# and the worker then re-saves the board facts of every open opening (free, but it takes hours). Reads never wait for
+# it: board_facts_of reads a version the refresh has not reached with the running reader.
 _FACT_READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                       "city_countries.json")
 BOARD_FACTS_REVISION = sha256(b"".join(sha256((Path(__file__).parent / path).read_bytes()).digest()
