@@ -194,7 +194,7 @@ def renew_leases(conn, worker_id):
             WITH active AS (
                 SELECT workspace_id,claim_id FROM {table}
                 WHERE state='running' AND worker_id=%s AND lease_expires_at>clock_timestamp()
-                FOR UPDATE SKIP LOCKED
+                FOR NO KEY UPDATE SKIP LOCKED
             )
             UPDATE {table} q SET lease_expires_at=clock_timestamp()+%s FROM active
             WHERE (q.workspace_id,q.claim_id)=(active.workspace_id,active.claim_id)
