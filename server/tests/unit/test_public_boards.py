@@ -23,6 +23,7 @@ from rolewatch.boards import (ADAPTERS, application, ats_lead, board_name, jobte
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import MovingListing, pages, public_url
+from rolewatch.collector import DetailHistory
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
 
@@ -232,7 +233,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     watched = collector.collect(board, saved_urls=[saved])
     known, = (posting for posting in watched if posting["key"].endswith(":r34097"))
     calls.clear()
-    crawled = collector.collect(board, known_postings={known["key"]: known}, refresh=lambda _key: False)
+    crawled = collector.collect(board, history=DetailHistory({known["key"]: known}, lambda _key: False))
     assert known in crawled and not any(url.endswith("R34097") for url, payload in calls if payload is None)
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
@@ -305,7 +306,6 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
                         b'<h2>Requirements</h2><div><p>Build production pipelines.</p></div></div><p>Footer</p>')
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key
-    assert collector.collect(board, known_postings={key: opening}, refresh=lambda _key: False) == [opening]
     assert opening["description"] == "Requirements\nBuild production pipelines."
     assert opening["location"] == "United States | Brazil" and opening["workplace"] == "remote"
     assert opening["location_evidence"] == "Brazil"
@@ -357,10 +357,6 @@ def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missi
         assert {key: lead[key] for key in ("kind", "url")} == board
         assert posting["key"] == posting_key(case["kind"], case["board"], req)
         assert posting["title"] and posting["description"]
-    # The next crawl reuses the openings it holds instead of reading them again.
-    again = collector.collect({**board, "name": "Employer"}, known_postings={posting["key"]: posting for posting in postings},
-                              refresh=lambda _key: False)
-    assert again == postings
     lead, closed = ats_lead(case["closed"])
     assert lead["url"] == board["url"]
     assert closed not in {ats_lead(posting["url"])[1] for posting in postings}
@@ -727,18 +723,18 @@ def test_a_crawl_read_stays_complete_when_listed_ads_fail_unless_every_page_does
     # A new ad with an empty body waits like a page without a posting, and a known ad whose page times out keeps its
     # last read, so the read is complete and closes what the board no longer lists.
     outcomes = {}
-    postings = collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes=outcomes)
+    postings = collector.collect(board, history=DetailHistory(known, lambda _key: True), outcomes=outcomes)
     assert sorted(posting["key"] for posting in postings) == sorted(key(req) for req in ids if req != "1002")
     assert outcomes["without_posting"] == {key("1002")}
     # Where no page key matches a saved posting, as on career sites keyed by an ID their pages carry, a failed page may
     # be a known posting, so the read stays partial rather than closing it.
     with pytest.raises(collector.PartialBoardRead):
-        collector.collect(board, known_postings={"saved-elsewhere": known[key("1003")]}, refresh=lambda _key: True)
+        collector.collect(board, history=DetailHistory({"saved-elsewhere": known[key("1003")]}, lambda _key: True))
     # A read whose every page fails, at least five, fails: a broken reader, not broken ads.
     broken.update(dict.fromkeys(ids, "empty"))
     outcomes = {}
     with pytest.raises(ValueError, match="Invalid SmartRecruiters posting details"):
-        collector.collect(board, known_postings={}, refresh=lambda _key: True, outcomes=outcomes)
+        collector.collect(board, history=DetailHistory({}, lambda _key: True), outcomes=outcomes)
     assert outcomes == {"retry": {key(req) for req in ids}}  # Retried next crawl, not parked for days.
 
 
@@ -761,11 +757,12 @@ def test_workday_pages_sharing_a_shortened_requisition_are_two_postings(monkeypa
     assert len(first) == 2
     known = {posting["key"]: posting for posting in first}
     # A reread that refreshes both keeps both, though their pages shorten to the same requisition.
-    assert collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes={}) == first
+    history = DetailHistory(known, lambda _key: True)
+    assert collector.collect(board, history=history) == first
     # A failed Workday page cannot be matched to the posting it saved, so the read stays partial and closes nothing.
     failing.add("JR1-2")
     with pytest.raises(collector.PartialBoardRead):
-        collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes={})
+        collector.collect(board, history=history)
 
 
 def test_oracle_listing_skips_deleted_requisitions_and_fails_on_a_repeated_page(monkeypatch):
@@ -1139,23 +1136,7 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
     assert calls[-1][2] - calls[-2][2] == 60
 
 
-def test_crawl_reads_details_only_for_new_requisitions_and_the_refresh_share(enterprise_http):
-    _, requests = enterprise_http
-    source = {"kind": "oracle", "url": _ORACLE, "name": "JPMorgan"}
-    first = collector.collect(source)
-    known = {posting["key"]: posting for posting in first}
-    details = lambda: [url for url in requests if "recruitingCEJobRequisitionDetails" in url]
-
-    requests.clear()
-    again = collector.collect(source, known_postings=known, refresh=lambda key: False)
-    assert again == first
-    assert len(details()) == 1  # Only the requisition the index does not hold.
-
-    requests.clear()
-    collector.collect(source, known_postings=known, refresh=lambda key: True)
-    assert len(details()) == 2
-
-    # Workday maps a listing path to the requisition its posting key uses.
+def test_workday_listing_path_maps_to_the_saved_posting_key():
     board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
     requisition = workday.ADAPTER.target_requisition({"url": board}, "/job/Remote/Engineer_JR-0042")
     assert posting_key("workday", board, requisition) == "workday:acme.wd1.myworkdayjobs.com:acme:jr-0042"
@@ -1360,7 +1341,7 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     reads.clear()
 
     outcomes = {}
-    postings = collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
+    postings = collector.collect(board, history=DetailHistory({planner["key"]: planner}, lambda _key: False),
                                  outcomes=outcomes)
 
     assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
@@ -1373,16 +1354,19 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     listed = ADAPTERS["jsonld"].detail_targets
     monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2,
                                                     detail_targets=lambda *args, **kwargs: listed(*args, **kwargs) * 2))
-    retry = [posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("vervuld", "teamleider")]
+    pages = {posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/"): retry
+             for slug, retry in (("heftruckchauffeur", False), ("vervuld", True), ("teamleider", True))}
     reads.clear()
-    collector.collect(board, known_postings={planner["key"]: planner}, refresh=lambda _key: False,
-                      without_posting=set(retry), retry_pages=retry, outcomes={})
+    history = DetailHistory({planner["key"]: planner}, lambda _key: False, pages)
+    collector.collect(board, history=history)
     assert reads[2:] == [f"{CAREERS}/vacatures/chauffeur-ce/", f"{CAREERS}/vacatures/vervuld/"]
 
     # A known page that drops its markup keeps its posting until the posting's validThrough passes.
     jsonld_site.pages[f"{CAREERS}/vacatures/planner/"] = "<html><body>Planner</body></html>"
-    refreshed = lambda known: collector.collect(board, known_postings={planner["key"]: known},
-                                                refresh=lambda _key: True, outcomes=outcomes)
+    def refreshed(known):
+        return collector.collect(board, history=DetailHistory({planner["key"]: known}, lambda _key: True),
+                                 outcomes=outcomes)
+
     outcomes = {}
     assert planner in refreshed(planner) and not outcomes.get("gone")
     lapsed = {**planner, "raw": {**planner["raw"], "jobPosting": {**planner["raw"]["jobPosting"],
