@@ -1,6 +1,5 @@
 """Shared predicates for jobs and assessment queues."""
 
-COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 
 # JOBS exposes j for the job, a for the saved result, and current_assessment for the active review.
@@ -49,8 +48,8 @@ PROFILE_DIGEST = "encode(sha256(convert_to(({})::text,'UTF8')),'hex')"
 SCREENING_INPUT = """(a.input - 'profile_digest' || jsonb_build_object('profile', (
     SELECT p.profile FROM screening_profiles p WHERE p.workspace_id=a.workspace_id AND p.digest=a.input->>'profile_digest')))"""
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
-NOT_BLOCKED = f"""NOT EXISTS (
-    SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}
+NOT_BLOCKED = """NOT EXISTS (
+    SELECT FROM employer_exclusions e WHERE e.key=j.employer_key
 )"""
 QUESTION_FACT_ID = "a.result#>>'{profile_question,fact_id}'"
 CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'

@@ -35,7 +35,7 @@ def title_triage_enabled():
 def workspace_settings():
     with store.db() as conn:
         profile = store.profile_data(conn)
-        blocked = [row["name"] for row in conn.execute("SELECT name FROM employer_exclusions")]
+        blocked = [row["label"] for row in conn.execute("SELECT label FROM employer_exclusions")]
     return profile, graph.settings({"profile": {**profile, "blocked_employers": blocked}})
 
 

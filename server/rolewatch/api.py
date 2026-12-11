@@ -22,6 +22,7 @@ from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stag
 from . import application_stats, resume, screening_runs, stops
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
+from .employers import employer_key
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
@@ -29,7 +30,7 @@ from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
-from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
+from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
@@ -37,7 +38,7 @@ from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data,
+                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, employer_blocked, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria, search_rule,
                     SCHEMA_LOCK, _normalize_invite_email, _pilot_at_capacity)
@@ -1288,12 +1289,12 @@ def runs(active_only: bool = False):
 def companies():
     with db() as conn:
         watched = conn.execute("SELECT id,name,kind,url FROM sources WHERE watched ORDER BY lower(name), url").fetchall()
-        blocked = conn.execute("SELECT name FROM employer_exclusions ORDER BY name").fetchall()
-    return {"watched": watched, "blocked": [row["name"] for row in blocked]}
+        blocked = conn.execute("SELECT label FROM employer_exclusions ORDER BY lower(label)").fetchall()
+    return {"watched": watched, "blocked": [row["label"] for row in blocked]}
 
 
 def require_company_allowed_for_watch(conn, name: str):
-    if lead_suppression(conn, "", name):
+    if employer_blocked(conn, name):
         raise HTTPException(409, "Remove this company from Companies to avoid in Search preferences before watching it.")
 
 
@@ -1356,11 +1357,11 @@ def block_company(company: BlockCompanyRequest):
     if not name:
         raise HTTPException(422, "Enter the company name.")
     with db() as conn:
-        name = conn.execute(f"SELECT {COMPANY_NAME_KEY_SQL.format('%s')} AS name", (name,)).fetchone()["name"]
         if company.blocked:
-            conn.execute("INSERT INTO employer_exclusions(name) VALUES (%s) ON CONFLICT DO NOTHING", (name,))
+            conn.execute("INSERT INTO employer_exclusions(key,label) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                         (employer_key(name), name))
         else:
-            conn.execute("DELETE FROM employer_exclusions WHERE name=%s", (name,))
+            conn.execute("DELETE FROM employer_exclusions WHERE key=%s", (employer_key(name),))
     return {"name": name, "blocked": company.blocked}
 
 

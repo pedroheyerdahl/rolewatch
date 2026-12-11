@@ -1143,15 +1143,13 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
     assert (row["finished_at"] is not None) == (expected in ("complete", "partial"))
 
 
-def test_exact_employer_or_domain_exclusions_suppress_without_blocking_tracked_refresh(conn):
-    from rolewatch.store import employer_suppression, lead_suppression, posting_id
+def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn):
+    from rolewatch.store import employer_suppression, posting_id
 
-    posting = {"key": "feed:role", "company": "Acme", "url": "https://jobs.example.org/role"}
+    posting = {"key": "feed:role", "company": "Acme Inc.", "url": "https://jobs.example.org/role"}
     job_id = posting_id(posting)
-    conn.execute("INSERT INTO employer_exclusions(name) VALUES ('acme'), ('domain:example.org')")
-    assert employer_suppression(conn, {**posting, "url": "https://somewhere.test"}) == "excluded"
-    assert lead_suppression(conn, "https://careers.example.org/role") == "excluded"
-    assert lead_suppression(conn, "https://notexample.org/role") is None
+    conn.execute("INSERT INTO employer_exclusions(key,label) VALUES ('acme','Acme')")
+    assert employer_suppression(conn, posting) == "excluded"
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
                     VALUES (%s,'Engineer','Acme',%s,'v1','{}','Submitted')""", (job_id, posting["url"]))
     assert employer_suppression(conn, posting) == "tracked"

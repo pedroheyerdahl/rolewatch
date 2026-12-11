@@ -475,6 +475,27 @@ label, so an application the index closed shows no label there. An application
 whose cleared sighting was on a web page stays closed even when a later search
 finds the job again.
 
+### Employer registry and dedup recheck
+
+Migration 47 adds the employer registry, drops `openings.employer`, keys
+`jobs` and blocked companies by employer key, and adds the dedup decision log.
+It backfills `jobs.employer_key` row by row in Python, so run it outside crawl
+windows. Openings start unsigned: the next crawl's dedup step signs every open
+opening (employer key, role, places) in batches before comparing, which is a
+one-time pass over the whole index. A rollback release that knows only
+migration 46 refuses to start on the migrated database.
+
+After the deploy, report which past merges today's rules would not make:
+
+```sh
+python -m rolewatch.pilot recheck-merges
+```
+
+It prints how many merges stay and how many would be reversed, with examples,
+and changes nothing. With the owner's approval, run it again with `--apply`
+outside crawl windows. Each reversal is saved as a `different` dedup decision.
+Rolling the release back does not merge the openings again.
+
 ### Versioned index board facts
 
 Run migration 35 outside crawl windows with index writers stopped. Complete it

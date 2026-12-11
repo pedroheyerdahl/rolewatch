@@ -12,16 +12,16 @@ from urllib.parse import urlsplit
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
 
-from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_name, is_jobgether_repost_board,
+from .boards import (FEEDS, ats_identity_key, ats_lead, board_name, is_jobgether_repost_board,
                      validate_source)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import description_facts, index_version
+from . import description_facts, employers, index_version
+from .employers import employer_key
 from .posting_facts import PostingFacts
-from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, SKIPPED
+from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SKIPPED
 from .screening_runs import LEASE_DURATION
 from .store import MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
-from .text import text_key
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -33,6 +33,8 @@ EXTRACTOR_SAMPLE_URLS = 5
 EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
 DEADLOCK_ATTEMPTS = 3
+# Older openings of one employer and role that dedup compares a new opening with, the closest places first.
+DEDUP_PAIRS_PER_OPENING = 20
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_REFRESH_LOCK = 111943
 CRAWL_SLOTS = ("05:00", "17:00")
@@ -289,8 +291,8 @@ def queue_extractors(conn, misses):
           ON x.source_id=s.id AND x.needs_generation AND s.state='active'
     """).fetchall()
     hosts = {host_of(row["url"]) for row in known}
-    employers = {text_key(row["employer"]) for row in known}
-    pending = {(host_of(row["url"]), text_key(row["employer"])): row
+    known_employers = {employer_key(row["employer"]) for row in known}
+    pending = {(host_of(row["url"]), employer_key(row["employer"])): row
                for row in known if row["sample_urls"] is not None}
     evidence = {}
     for candidate in [*misses, *records]:
@@ -300,16 +302,16 @@ def queue_extractors(conn, misses):
         parts = urlsplit(detail)
         if parts.path == "/":
             continue
-        host, employer_key = group = host_of(detail), text_key(employer)
-        if group not in pending and (host not in rejected or host in hosts or employer_key in employers):
+        host, key = group = host_of(detail), employer_key(employer)
+        if group not in pending and (host not in rejected or host in hosts or key in known_employers):
             continue
         root_url = parts._replace(path="/", query="").geturl()
         _, _, urls = evidence.setdefault(group, (root_url, employer, {}))
         urls[detail] = None
 
     queued = 0
-    for (host, employer_key), (root_url, employer, urls) in evidence.items():
-        if source := pending.get((host, employer_key)):
+    for (host, key), (root_url, employer, urls) in evidence.items():
+        if source := pending.get((host, key)):
             if not source["generation_due"]:
                 continue
             saved = source["sample_urls"]
@@ -324,7 +326,7 @@ def queue_extractors(conn, misses):
                     WHERE source_id=%s AND needs_generation AND generate_after<=now()
                 """, (samples, source["id"]))
             continue
-        if queued == EXTRACTOR_QUEUE_BATCH or host in hosts or employer_key in employers:
+        if queued == EXTRACTOR_QUEUE_BATCH or host in hosts or key in known_employers:
             continue
         row = conn.execute("""
             INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
@@ -334,7 +336,7 @@ def queue_extractors(conn, misses):
             conn.execute("INSERT INTO rolewatch_index.extractors (source_id,sample_urls) VALUES (%s,%s)",
                          (row["id"], list(urls)[:EXTRACTOR_SAMPLE_URLS]))
             hosts.add(host)
-            employers.add(employer_key)
+            known_employers.add(key)
             queued += 1
     return queued
 
@@ -558,9 +560,9 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     new_opening = opening is None
     if new_opening:
         opening = conn.execute("""
-            INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version,published_at)
-            VALUES (%s,%s,%s,%s,%s) RETURNING id,identity_keys
-        """, (keys, posting["title"], posting["company"], version, published)).fetchone()
+            INSERT INTO rolewatch_index.openings (identity_keys,title,current_version,published_at)
+            VALUES (%s,%s,%s,%s) RETURNING id,identity_keys
+        """, (keys, posting["title"], version, published)).fetchone()
     conn.execute("""INSERT INTO rolewatch_index.posting_presence AS p
                         (source_id,posting_key,opening_id,version,last_seen,feed_first_seen,read_first_seen,feed_owned)
                     VALUES (%(source)s,%(key)s,%(opening)s,%(version)s,COALESCE(%(seen)s::timestamptz,now()),
@@ -1265,6 +1267,8 @@ def match_postings(conn, refs, *, lock=False):
     ids, versions = zip(*refs)
     return conn.execute(f"""
         SELECT o.id,v.version,v.posting || jsonb_build_object(
+                   -- Workspaces show the employer by its registry name, whichever board's spelling the posting has.
+                   'company',COALESCE(e.name,v.posting->>'company'),
                    '{index_version.INDEX_BOARD_VERSION}',CASE WHEN board.facts IS NOT NULL THEN v.version END,
                    'board_facts',board.facts) AS posting,ARRAY(
             SELECT key FROM unnest(o.identity_keys) AS key
@@ -1276,6 +1280,7 @@ def match_postings(conn, refs, *, lock=False):
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) WITH ORDINALITY wanted(id,version,position)
         JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
+        LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key
         CROSS JOIN LATERAL (SELECT {index_version.CURRENT_BOARD_FACTS} AS facts) board
         WHERE o.state='open' ORDER BY wanted.position
     """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions),
@@ -1504,15 +1509,17 @@ def unread_preferred_employers(conn):
     """Employers a workspace prefers that no active source names, read across workspaces in a control transaction.
 
     A paused board does not count: the crawl no longer reads it, so discovery may find its replacement."""
-    key = COMPANY_NAME_KEY_SQL.format("{}")
-    return [row["employer"] for row in conn.execute(f"""
-        SELECT DISTINCT ON (preferred.key) preferred.employer FROM (
-            SELECT name.value AS employer, {key.format("name.value")} AS key
+    named = {employer_key(row["employer"]) for row in conn.execute(
+        "SELECT DISTINCT employer FROM rolewatch_index.sources WHERE state='active'")}
+    preferred = {}
+    for row in conn.execute("""
+            SELECT name.value AS employer
             FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id AND w.blocked_at IS NULL
-            CROSS JOIN jsonb_array_elements_text(COALESCE(p.data#>'{{criteria,preferred_employers}}','[]')) AS name(value)
-        ) preferred
-        WHERE preferred.key NOT IN (SELECT {key.format("employer")} FROM rolewatch_index.sources WHERE state='active')
-        ORDER BY preferred.key, preferred.employer""")]
+            CROSS JOIN jsonb_array_elements_text(COALESCE(p.data#>'{criteria,preferred_employers}','[]')) AS name(value)
+            ORDER BY 1"""):
+        if (key := employer_key(row["employer"])) and key not in named:
+            preferred.setdefault(key, row["employer"])
+    return [preferred[key] for key in sorted(preferred)]
 
 
 def employers_waiting(conn):
@@ -1615,7 +1622,9 @@ def _refresh_openings(conn, opening_ids):
         UPDATE rolewatch_index.openings o SET
             current_version=COALESCE(latest.version,o.current_version),
             title=COALESCE(latest.posting->>'title',o.title),
-            employer=COALESCE(latest.posting->>'company',o.employer),
+            -- A new current version is signed again by the next dedup step.
+            role_key=CASE WHEN latest.version IS DISTINCT FROM o.current_version AND latest.version IS NOT NULL
+                          THEN NULL ELSE o.role_key END,
             state=CASE WHEN latest.present THEN 'open' ELSE 'closed' END,
             closed_at=CASE WHEN latest.present IS NOT TRUE THEN COALESCE(o.closed_at,now()) END
         FROM rolewatch_index.openings old LEFT JOIN latest ON latest.opening_id=old.id AND (
@@ -1667,39 +1676,112 @@ def unmerge_opening(conn, opening_id):
     return True
 
 
-def dedup_pending_employers(conn):
-    """Employer keys with openings the dedup step has not compared yet, the longest waiting first, so a run cut short
-    by a spending limit leaves the newest for the next crawl instead of the same employers every time.
-
-    Feed ads that do not name their employer share no employer, so they are marked compared without comparing."""
-    conn.execute("""UPDATE rolewatch_index.openings SET dedup_checked_at=now()
-                    WHERE dedup_checked_at IS NULL AND state<>'merged' AND employer=%s""", (UNDISCLOSED_EMPLOYER,))
-    return [row["employer"] for row in conn.execute(f"""
-        SELECT {COMPANY_NAME_KEY_SQL.format('employer')} AS employer FROM rolewatch_index.openings
-        WHERE dedup_checked_at IS NULL AND state<>'merged' GROUP BY 1 ORDER BY min(id)""")]
-
-
-def employer_openings(conn, employer, closed_within):
-    """One employer's openings a new opening could repeat: open, recently closed, or not yet compared."""
+def dedup_merges(conn):
+    """Each merge dedup made that still stands, newest first, with the merged posting's latest version and the
+    survivor's own current posting, in the fields dedup compares. A survivor merged on since has no posting here."""
+    fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',v.board_facts->'work_options'),
+                'posting',jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
+                                             'location',v.posting->'location','description',v.posting->'description'))"""
     return conn.execute(f"""
-        SELECT o.id,o.title,o.dedup_checked_at IS NULL AS pending,
+        SELECT m.opening_id,m.into_id,m.method,
+               (SELECT {fields} FROM rolewatch_index.posting_versions v
+                WHERE v.opening_id=m.into_id AND v.posting->>'key'=ANY(m.posting_keys)
+                ORDER BY v.seen_at DESC LIMIT 1) AS merged,
+               (SELECT {fields} FROM rolewatch_index.posting_versions v
+                WHERE v.opening_id=m.into_id AND NOT v.posting->>'key'=ANY(m.posting_keys)
+                ORDER BY v.seen_at DESC LIMIT 1) AS survivor
+        FROM rolewatch_index.opening_merges m JOIN rolewatch_index.openings i ON i.id=m.into_id AND i.state<>'merged'
+        WHERE m.reversed_at IS NULL AND m.method<>'identity_key' ORDER BY m.id DESC""").fetchall()
+
+
+def unsigned_openings(conn, after, limit):
+    """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
+    company and any employer name the payload states, the account its source is listed under, and the work options."""
+    return conn.execute("""
+        SELECT o.id,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+               jsonb_build_object('title',v.posting->'title','company',v.posting->'company','raw',jsonb_strip_nulls(
+                   jsonb_build_object('company_name',v.posting#>'{raw,company_name}','company',v.posting#>'{raw,company}')
+               )) AS posting
+        FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        JOIN rolewatch_index.sources s ON s.id=v.source_id
+        WHERE o.role_key IS NULL AND o.state<>'merged' AND o.id>%s ORDER BY o.id LIMIT %s""", (after, limit)).fetchall()
+
+
+def opening_descriptions(conn, opening_ids):
+    """The start of each opening's current description, where a slug's spelling is looked for."""
+    if not opening_ids:
+        return {}
+    return {row["id"]: row["description"] for row in conn.execute("""
+        SELECT o.id,left(v.posting->>'description',%s) AS description FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        WHERE o.id=ANY(%s)""", (employers.SPELLING_TEXT_CHARS, list(opening_ids)))}
+
+
+def sign_openings(conn, signatures):
+    conn.execute("""UPDATE rolewatch_index.openings o
+                    SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries
+                    FROM jsonb_to_recordset(%s) AS r(id bigint,employer_key text,role_key text,cities text[],
+                                                    countries text[])
+                    WHERE o.id=r.id""", (Jsonb(signatures),))
+
+
+def dedup_pending(conn, after, limit):
+    """Signed openings dedup has not compared yet, after an ID, oldest first."""
+    return [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings
+        WHERE dedup_checked_at IS NULL AND state<>'merged' AND role_key IS NOT NULL AND id>%s
+        ORDER BY id LIMIT %s""", (after, limit))]
+
+
+# Places agree when either side names none, both name cities and share one, or else they share a country.
+_PLACES_AGREE = """(cardinality(n.city_keys)+cardinality(n.country_keys)=0
+    OR cardinality(o.city_keys)+cardinality(o.country_keys)=0
+    OR CASE WHEN cardinality(n.city_keys)>0 AND cardinality(o.city_keys)>0 THEN n.city_keys && o.city_keys
+            ELSE n.country_keys && o.country_keys END)"""
+
+
+def dedup_pairs(conn, opening_ids, closed_within):
+    """Each opening's older openings of the same employer and role whose places agree, that are open, recently
+    closed or not compared yet: the closest places first, at most DEDUP_PAIRS_PER_OPENING."""
+    return [(row["new"], row["old"]) for row in conn.execute(f"""
+        SELECT n.id AS new,o.id AS old FROM rolewatch_index.openings n
+        CROSS JOIN LATERAL (
+            SELECT o.id FROM rolewatch_index.openings o
+            WHERE (o.employer_key,o.role_key)=(n.employer_key,n.role_key) AND o.id<n.id AND o.state<>'merged'
+              AND (o.state='open' OR o.closed_at>now()-%s OR o.dedup_checked_at IS NULL) AND {_PLACES_AGREE}
+            ORDER BY (o.city_keys,o.country_keys)=(n.city_keys,n.country_keys) DESC,o.id DESC LIMIT %s
+        ) o
+        WHERE n.id=ANY(%s) AND n.employer_key IS NOT NULL AND n.role_key<>''
+        ORDER BY n.id,o.id""", (closed_within, DEDUP_PAIRS_PER_OPENING, list(opening_ids)))]
+
+
+def dedup_postings(conn, opening_ids):
+    """The fields dedup compares from each opening's current posting, with the sources that list it now."""
+    return conn.execute("""
+        SELECT o.id,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+               jsonb_build_object('title',v.posting->'title','company',COALESCE(to_jsonb(e.name),v.posting->'company'),
+                                  'location',v.posting->'location','description',v.posting->'description') AS posting,
                ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
-        WHERE {COMPANY_NAME_KEY_SQL.format('o.employer')}=%s AND o.state<>'merged'
-          AND (o.state='open' OR o.closed_at>now()-%s OR o.dedup_checked_at IS NULL)
-        ORDER BY o.id""", (employer, closed_within)).fetchall()
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key
+        WHERE o.id=ANY(%s)""", (list(opening_ids),)).fetchall()
 
 
-def current_postings(conn, opening_ids):
-    """The fields dedup compares from each opening's current posting."""
-    return {row["opening_id"]: row["posting"] for row in conn.execute("""
-        SELECT v.opening_id,jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
-            'location',v.posting->'location','description',v.posting->'description',
-            'workplace',v.posting->'workplace') AS posting
-        FROM rolewatch_index.openings o
-        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-        WHERE o.id=ANY(%s)""", (list(opening_ids),))}
+def record_dedup_decisions(conn, opening_id, decisions):
+    """Save the verdict dedup reached on each pair, with its method and evidence."""
+    if decisions:
+        conn.execute("""
+            INSERT INTO rolewatch_index.dedup_decisions (opening_id,other_id,verdict,method,evidence)
+            SELECT %s,other_id,verdict,method,evidence
+            FROM jsonb_to_recordset(%s) AS r(other_id bigint,verdict text,method text,evidence jsonb)
+            ON CONFLICT (opening_id,other_id) DO UPDATE
+            SET verdict=EXCLUDED.verdict,method=EXCLUDED.method,evidence=EXCLUDED.evidence,decided_at=now()""",
+                     (opening_id, Jsonb([{"other_id": other, "verdict": verdict, "method": evidence["method"],
+                                          "evidence": {k: v for k, v in evidence.items() if k != "method"}}
+                                         for other, verdict, evidence in decisions])))
 
 
 def mark_dedup_checked(conn, opening_ids):
