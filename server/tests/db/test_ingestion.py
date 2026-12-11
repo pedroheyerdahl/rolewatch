@@ -19,7 +19,7 @@ from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
     enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
-    record_status, review_fingerprint, version_posting,
+    record_status, review_fingerprint, version_posting, web_source_id,
 )
 
 from tests.search_fixtures import POSTING
@@ -437,7 +437,7 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     run_id = enqueue_run(conn, "live")
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
     assert version_posting(conn, posting, profile, run_id)
-    job_id = digest(posting["key"])[:24]
+    job_id = posting_id(posting)
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
     visible = {**posting, "location": "Remote | Brazil | Brazil", "countries": ["AR", "BR"]}
     assert not version_posting(conn, visible, profile, run_id)
@@ -543,7 +543,7 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
            "url": "https://example.test/work", "description": "Build agent runtimes.",
            "location": "Brazil remote", "location_scope": "eligible"}
     new = {**old, "key": "fixture:incremental-new", "url": "https://example.test/new"}
-    old_id, new_id = (digest(p["key"])[:24] for p in (old, new))
+    old_id, new_id = (posting_id(p) for p in (old, new))
     profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
     first, repeat = (enqueue_run(conn, "live") for _ in range(2))
     assert version_posting(conn, old, profile, first)
@@ -1137,7 +1137,7 @@ def test_old_web_key_cannot_reclaim_opening_after_publisher_redirect(conn, profi
     moved = web_posting("https://fixture-careers.com/jobs/engineer", "https://fixture-careers.com/")
     run = enqueue_run(conn, "search")
     job_id, _, _ = ingest_posting(conn, original, profile, run)
-    source = "web:" + digest(original["url"])[:20]
+    source = web_source_id(original["url"])
     record_presence(conn, source, [job_id])
     assert ingest_posting(conn, moved, profile, run, redirect_sources=[source])[0] == job_id
 
@@ -1392,7 +1392,7 @@ def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack,
                    "url": "https://repostfixture.teamtailor.com/jobs/81232-data-engineer"}
     prior = enqueue_run(conn, "live")
     version_posting(conn, old, profile_data(conn), prior)
-    old_id = digest(old["key"])[:24]
+    old_id = posting_id(old)
     record_presence(conn, board["id"], [old_id])
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
 
