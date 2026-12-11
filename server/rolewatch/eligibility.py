@@ -473,12 +473,12 @@ def search_keys(settings):
 def _decided_keys(facts, passes):
     """Per set of allowed modes: the modes, whether a search without a residence passes, and the residences that pass.
 
-    The rules compare a residence only with the countries the facts name and with stated UTC ranges, so one country
+    The rules compare a residence only with the countries the facts name (offices included) and with stated UTC ranges, so one country
     the facts never name and no range holds decides for every such country."""
     options = facts.work_options.claims
     named = {country for claim in options for country in (
         *(claim.value.hiring_area if isinstance(claim.value.hiring_area, list) else ()),
-        *(claim.value.worksite_countries or ()))}
+        *(claim.value.worksite_countries or ()), *(office_countries(claim.value, options) or ()))}
     named |= {claim.value.country for claim in facts.application_requirements.claims if claim.value.country}
     if ranges := [claim.value.located_utc_range for claim in options if claim.value.located_utc_range]:
         named |= {country for country in COUNTRIES["names"]

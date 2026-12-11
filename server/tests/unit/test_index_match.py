@@ -80,6 +80,7 @@ def option(**value):
     [option(mode="hybrid", hiring_area=["BR"], uncertain=True)],
     [option(mode="remote")],
     [option(mode=None, worksites=["Berlin"])],
+    [option(mode="hybrid", worksites=["Wrocław, Poland"])],
     [option(mode="remote", hiring_area=["US"]), option(mode="hybrid")],
     [],
 ])
@@ -90,7 +91,7 @@ def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
     # Confirmed keys judge the facts as if the form were read: the index never reads forms.
     form_read = facts.model_copy(update={"application_requirements": Fact()})
     for modes in MODE_SETS:
-        for residence in (None, "BR", "US", "DE", "IN", "MX", "PT", "JP", "NZ"):
+        for residence in (None, "BR", "US", "DE", "IN", "MX", "PL", "PT", "JP", "NZ"):
             settings = Settings(work_arrangements=list(modes), residence=residence)
             result = check(facts, settings)
             excluded = result.outcome == "excluded" and result.criterion in LOCATION_RULES
