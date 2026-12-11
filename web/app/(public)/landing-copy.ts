@@ -73,7 +73,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
       label: 'Rolewatch setup and first search recording',
       posterAlt: 'The Rolewatch résumé import screen',
       videoLabel:
-        'PDF résumé autofill, suggested search targets, country of residence, remote work preferences, and matches in customer success and customer support',
+        'Résumé autofill, suggested roles, and remote work preferences. Saving preferences starts matching and brings customer success and support roles into the inbox.',
     },
     management: {
       title: 'Manage matches and applications',
@@ -161,7 +161,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
       label: 'Demonstração da configuração e da primeira busca no Rolewatch',
       posterAlt: 'Tela de importação de currículo no Rolewatch',
       videoLabel:
-        'Preenchimento do perfil a partir de um currículo em PDF, sugestões de cargos, país de residência, preferências de trabalho remoto e vagas de sucesso do cliente e atendimento',
+        'Preenchimento do perfil a partir do currículo, sugestões de cargos e preferências de trabalho remoto. Ao salvar as preferências, o Rolewatch começa a comparar as vagas com seu perfil e mostra no painel exemplos de sucesso do cliente e atendimento.',
     },
     management: {
       title: 'Organize suas vagas e candidaturas',
@@ -257,7 +257,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
       label: 'Demostración de la configuración y la primera búsqueda en Rolewatch',
       posterAlt: 'Pantalla para importar el currículum en Rolewatch',
       videoLabel:
-        'Creación de un perfil a partir de un currículum en PDF, sugerencias de puestos, país de residencia, preferencias de trabajo remoto y vacantes de atención al cliente y customer success',
+        'Creación del perfil a partir del currículum, sugerencias de puestos y preferencias de trabajo remoto. Al guardar las preferencias, Rolewatch empieza a buscar coincidencias y muestra en la bandeja vacantes de éxito y atención al cliente.',
     },
     management: {
       title: 'Organiza tus vacantes y postulaciones',
