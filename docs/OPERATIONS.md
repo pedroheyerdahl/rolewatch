@@ -268,6 +268,18 @@ a pre-upgrade backup, preserve writes made since that backup and confirm the
 release supports the restored schema before reopening traffic.
 [Backups and recovery](#backups-and-recovery)
 
+The database accepts 97 app connections (`max_connections` 100, 3 reserved). A deploy replaces the old worker, which drains
+for up to 90 seconds, while the new one starts, so a worker holds the worker slot (an advisory lock on a session of its
+own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (65 connections, plus 1 for the lease heartbeat)
+exists, and the API's two overlapping pools (8 each) and the sessions outside any pool fit beside it; a test checks
+the sum. A process that finds no free connection while starting (the pre-deploy migration, the API's schema check)
+retries for 60 seconds before it fails, so a burst of deploys queues instead of failing the release. A worker's wait
+for the slot logs nothing and ends when its deploy is replaced. Each Railway service has watch paths set on the
+service itself (not in this repository): `api` and `worker` use `/server/**` and `web` uses `/web/**`, so a commit
+that touches only workflows, docs or other folders deploys nothing, while a dependency update under `/server` or
+`/web` (such as `server/uv.lock`) still deploys the services that read it. To check or restore them, set and read back
+`watchPatterns` on each service instance through the Railway API.
+
 Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
 is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
 left idle in its transaction. The second ends one left streaming rows to the dead container (`state='active'`,
@@ -369,6 +381,14 @@ ends, and the next check retries any open postings still missing embeddings.
 
 Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
+The worker also merges repeated openings on its own schedule, apart from the
+crawls: hourly, and again at once while a pass compared some. A pass stops after
+10 minutes or 400 model calls and leaves the rest for the next pass, the longest
+waiting first. The worker's `INDEX_DEDUP_DAILY_USD` defaults to `1.00` and resets
+at midnight UTC; set it to `0` to stop the model calls (comparisons stop at the
+first pair that needs one, so the backlog waits). Check the worker log for
+`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`.
+
 Ranking reads an HNSW index on the embeddings and an index from an embedded
 text to its posting versions. Before each embedding pass the worker builds
 either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
@@ -437,11 +457,11 @@ each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan rebuilds keys for up
 to 50,000 openings.
 The worker refreshes older verified facts in background batches from saved
-posting payloads, starting with the current versions of open postings. Stale
-facts stay unread until the batch refreshes them. The eligibility check can
-keep a posting during that window if the only evidence of a conflicting
-restriction is in its stale board facts. The refresh uses no source requests
-or paid reads.
+posting payloads, starting with the current versions of open postings. Until the
+batch reaches a version, matching and screening read its board facts from the
+saved payload with the running reader, so a reader change never leaves a posting
+without its board location. The refresh only saves that work. It uses no source
+requests or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
 
@@ -723,7 +743,8 @@ A file never closes a posting. A present posting its site's rows leave out becom
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
 any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
-card shows "may be closed". The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
+card shows "may be closed". A board we fail to read flags nothing: until a read says otherwise, its jobs count as
+open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
 it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
@@ -749,7 +770,7 @@ uv run --directory server python -m rolewatch.evals workday_feed --dataset data/
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own
 run beside any scheduled crawl, saves into the index like one, skips the
-deduplication and coverage steps a full crawl ends with, and prints read and
+extractor coverage step a full crawl starts with, and prints read and
 save time by kind:
 
 ```sh
