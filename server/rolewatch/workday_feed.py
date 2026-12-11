@@ -149,14 +149,9 @@ def _employer(row):
     return (row.get("company") or "").partition(" (")[0].strip() or urlsplit(row["url"]).hostname.split(".")[0]
 
 
-def _site(url):
-    """A site's identity: Workday ignores the case of a site's name, so a file may spell one site several ways."""
-    return board_identity("workday", url)
-
-
 def _known(conn, sites):
-    """The index source of each site the index knows, by its identity."""
-    return {_site(row["url"]): dict(row) for row in conn.execute("""
+    """The index source of each site the index knows, by board_identity: a file may spell one site several ways."""
+    return {board_identity("workday", row["url"]): dict(row) for row in conn.execute("""
         SELECT id,kind,url,employer AS name FROM rolewatch_index.sources
         WHERE kind='workday' AND state<>'retired' AND lower(url)=ANY(%s)""", (list(sites),))}
 
@@ -181,7 +176,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             if (site := row_site(row)) is None:
                 continue
             board, requisition, seen = site
-            key = _site(board["url"])
+            key = board_identity("workday", board["url"])
             listed[key].update((posting_key("workday", board["url"], requisition.lower()), url_identity_key(row["url"])))
             snapshot[key] = min(snapshot.get(key, seen), seen)
             boards.setdefault(key, (board["url"], _employer(row)))
@@ -217,7 +212,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     totals["unusable_rows"] += site is not None
                     continue
                 board, requisition, seen = site
-                source = sources[_site(board["url"])]
+                source = sources[board_identity("workday", board["url"])]
                 saved = posting(source, row, requisition)
                 tenant = by_tenant[saved["key"].rpartition(":")[0]]
                 tenant.setdefault(source["id"], (source, []))[1].append((saved, seen))

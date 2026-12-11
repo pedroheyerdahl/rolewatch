@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
 
-from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_name, is_jobgether_repost_board,
+from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_identity, board_name,
+                     is_jobgether_repost_board,
                      validate_source)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
@@ -140,8 +141,8 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered board URLs, and the ones this crawl or a recent one rejected."""
-    known = {row["url"] for row in conn.execute("SELECT url FROM rolewatch_index.sources")}
+    """Registered boards by board_identity, and the URLs this crawl or a recent one rejected."""
+    known = {board_identity(row["kind"], row["url"]) for row in conn.execute("SELECT kind,url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
            WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
@@ -1573,9 +1574,10 @@ def record_employer_lookups(conn, employers, backoff_days):
 
 
 def employer_source_urls(conn):
-    """Registered sources that publish employers' own postings. An aggregator's postings are only leads."""
-    return {row["url"] for row in conn.execute("""
-        SELECT url FROM rolewatch_index.sources WHERE NOT aggregator
+    """Registered sources that publish employers' own postings, by board_identity. An aggregator's postings are only
+    leads."""
+    return {board_identity(row["kind"], row["url"]) for row in conn.execute("""
+        SELECT kind,url FROM rolewatch_index.sources WHERE NOT aggregator
         AND (kind<>'extracted' OR last_complete_read IS NOT NULL)
     """)}
 

@@ -69,7 +69,8 @@ def validate_source(kind: str, url: str) -> str:
 
 def board_identity(kind: str, url: str) -> str:
     """What makes two validated board URLs one board: the URL, in lower case where the provider ignores case."""
-    return url.lower() if ADAPTERS[kind].case_insensitive else url
+    adapter = ADAPTERS.get(kind)
+    return url.lower() if adapter and adapter.case_insensitive else url
 
 
 def board_name(kind: str, board_url: str, link: str | None = None) -> str:
