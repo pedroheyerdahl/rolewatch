@@ -127,6 +127,16 @@ DIGESTED_AS = {
     "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",
     "index_version.EMBEDDING_INPUT_BYTES": "index_match.EMBEDDING_INPUT_BYTES",
 }
+# The refs that shape only how code grounds a step's reply, not the reply. A step that saves the model's reading digests
+# it without them, so a change to them grounds the saved readings again instead of buying new ones.
+GROUNDING_REFS = frozenset({
+    "posting_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
+    "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+    "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
+    "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
+    "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
+    "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
+})
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
 # The skill panel freezes batches, and the matching panel always compares every engine.
 FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
@@ -145,11 +155,17 @@ def _value(ref):
     return value
 
 
+def _digest(refs):
+    return sha256(json.dumps({DIGESTED_AS.get(ref, ref): _value(ref) for ref in refs}, ensure_ascii=False).encode()).hexdigest()
+
+
 def digests(steps=None):
-    return {
-        step: sha256(json.dumps({DIGESTED_AS.get(ref, ref): _value(ref) for ref in STEPS[step]}, ensure_ascii=False).encode()).hexdigest()
-        for step in (STEPS if steps is None else steps)
-    }
+    return {step: _digest(STEPS[step]) for step in (STEPS if steps is None else steps)}
+
+
+def reading_digests(steps):
+    """Each step's digest without its grounding refs: the same while the model would reply the same way."""
+    return {step: _digest(ref for ref in STEPS[step] if ref not in GROUNDING_REFS) for step in steps}
 
 
 def main():

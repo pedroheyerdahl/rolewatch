@@ -982,7 +982,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     assert web["raw"]["publisher"]["homepage"] == home
     assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
-    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
     assessment = graph.build_graph()
     while tasks := claim_test_assessments(conn):
         for task in tasks:

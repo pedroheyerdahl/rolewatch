@@ -19,7 +19,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store, screening_runs,
+from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store, read_reuse, screening_runs,
                source_discovery, stops, workday_feed)
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
@@ -394,8 +394,8 @@ def assess(task, graph):
         partial(screening_runs.reserve_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=FactStore(saved_posting_facts, save_posting_facts,
-                                                                     claim_posting_facts),
+                               saved_facts=FactStore(saved_posting_facts, save_posting_facts, claim_posting_facts,
+                                                     read_reuse.carry_posting),
                                research=partial(employer.research, pages=EMPLOYER_PAGES))
     try:
         with db() as conn:
