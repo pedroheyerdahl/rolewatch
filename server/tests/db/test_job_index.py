@@ -2903,6 +2903,9 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         {"state": "complete", "outcome": "strong"},
     ]
     run()
+    with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}','"gone"')
+                        WHERE input->'posting' ? 'index_board_version'""")
     profile["criteria"]["target_levels"] = ["senior"]
     run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
