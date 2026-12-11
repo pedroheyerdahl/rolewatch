@@ -34,6 +34,7 @@ from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption, merge
 from rolewatch.queues import ON_BOARD
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
+LOCATION_SILENT = description_facts.location_silent
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
 SLOT = datetime(2026, 12, 7, 5, tzinfo=UTC)
 ACME_JOB = "https://job-boards.greenhouse.io/acme/jobs/"
@@ -1930,6 +1931,8 @@ def location_batch(monkeypatch):
 
     batch = Batch()
     monkeypatch.setattr(index_crawl, "OpenAI", lambda **_: batch)
+    # The fake batch stands in for the model on any text, so no description is silent here.
+    monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     return batch
 
 
@@ -2002,7 +2005,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     with store.db(control=True) as conn:
         for number, (kind, url, raw, would_exclude) in enumerate(examples, 1):
             index_store.register_source(conn, kind, url, "Acme", "workspace")
-            posting = index_posting(number, title=f"Engineer {number}", raw=raw, description=description)
+            posting = index_posting(number, title=f"Engineer {number}", raw=raw, description=f"{description} ({number})")
             list_posting(conn, url, posting)
             facts = boards[posting["title"]] = board_facts(kind, raw, posting)
             if would_exclude:
@@ -2161,9 +2164,39 @@ def test_index_facts_poll_reads_one_window_at_a_time(facts_boards, location_batc
     assert index_rows("SELECT count(*) AS saved FROM rolewatch_index.saved_facts") == [{"saved": 1}]
 
 
+def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(facts_boards, location_batch, monkeypatch):
+    monkeypatch.setattr(description_facts, "location_silent", LOCATION_SILENT)
+    shared = "Remote role building data pipelines."
+    restricted = "Build data pipelines. Candidates must be authorized to work in the United States."
+    facts_boards.rows[BOARD] = [listing(1), listing(2, title="Data Engineer", content=shared),
+                                listing(3, title="Pipeline Engineer", content=shared),
+                                listing(4, title="Platform Engineer", content=restricted)]
+    detail, details = digests([description_facts.STEP])[description_facts.STEP], []
+
+    def extract(posting, step):
+        assert step == description_facts.STEP
+        details.append(posting["title"])
+        return PostingFacts(), {}
+
+    monkeypatch.setattr(description_facts, "extract", extract)
+    crawl_with_facts()
+    # The two postings that share a description take one request. The silent ones take none, and the board-remote one
+    # that says who may apply takes the detail read that screening reuses.
+    request, = (json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests)
+    assert request["description"] == shared
+    assert details == ["Platform Engineer"]
+    assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail)) == 1
+    location_batch.terminal = True
+    summary = index_crawl.run_index_facts(Decimal(1))
+    assert summary["unread_share"] == 0
+    claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
+        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s ORDER BY facts::text", detail)]
+    assert sorted(map(len, claims)) == [0, 0, 1, 1]
+
+
 def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
-    facts_boards.rows[BOARD] = [listing(number) for number in range(1, 65)]
+    facts_boards.rows[BOARD] = [listing(number, content=f"Build data pipelines {number}.") for number in range(1, 65)]
     user = uuid4()
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (user,))
@@ -2248,7 +2281,7 @@ def test_crawl_reserves_batch_cost_after_coverage_and_settles_it_after_a_restart
 
 
 def test_a_submit_cut_short_by_a_deploy_reuses_its_saved_input_counts(facts_boards, location_batch, monkeypatch):
-    facts_boards.rows[BOARD] = [listing(1), listing(2)]
+    facts_boards.rows[BOARD] = [listing(number, content=f"Build data pipelines {number}.") for number in (1, 2)]
     crawl()
     upload = location_batch.upload
 

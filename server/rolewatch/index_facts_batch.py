@@ -74,11 +74,13 @@ def submit(client, step_digest, backlogs, claim_id):
         conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest<>%s", (step_digest,))
     # Check the shared request once before isolating 4xx rejections from individual postings.
     paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
-    items, content, maximum = {}, bytearray(), Decimal(0)
+    items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
+    # One request reads a description for every posting in the batch that has it, as reposts under other titles do.
+    readers = {}
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
     minimum = minimum_cost()
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
-        while len(items) < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
+        while requests < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
             store.check_worker_stopping()
             keys = [key for key, _ in page]
             with store.db(control=True) as conn:
@@ -88,7 +90,12 @@ def submit(client, step_digest, backlogs, claim_id):
                 read = index_store.saved_reads(conn, step_digest, keys)
                 counted = index_store.counted_input_tokens(conn, step_digest, keys)
             ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
-            uncounted = [(key, posting) for key, _, posting in ready if key not in counted]
+            # Only the first posting of a description not yet in the batch is counted. The others follow its read.
+            firsts = {}
+            for key, _, posting in ready:
+                if posting["description"] not in readers:
+                    firsts.setdefault(posting["description"], (key, posting))
+            uncounted = [(key, posting) for key, posting in firsts.values() if key not in counted]
             if uncounted:
                 counts = dict(zip((key for key, _ in uncounted),
                                   counters.map(lambda item: count(client, *item), uncounted), strict=True))
@@ -98,7 +105,10 @@ def submit(client, step_digest, backlogs, claim_id):
                 counted |= counts
             full = False
             for key, ref, posting in ready:
-                if counted[key] is None:
+                if (reader := readers.get(posting["description"])) is not None:
+                    items[key] = [*ref, "0", reader]
+                    continue
+                if counted.get(key) is None:
                     continue
                 line, cost = request(key, posting, counted[key])
                 if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
@@ -108,7 +118,9 @@ def submit(client, step_digest, backlogs, claim_id):
                 content.extend(line)
                 maximum += cost
                 items[key] = [*ref, str(cost)]
-                if len(items) == MAX_REQUESTS:
+                readers[posting["description"]] = key
+                requests += 1
+                if requests == MAX_REQUESTS:
                     full = True
                     break
             if full:
@@ -118,7 +130,7 @@ def submit(client, step_digest, backlogs, claim_id):
     file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch", expires_after=EXPIRY).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        hold = paid_usage.reserve_call("openai", maximum, count=len(items), conn=conn)
+        hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
         job = conn.execute("""INSERT INTO rolewatch_index.description_batches
                      (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint)
                      VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
@@ -126,7 +138,7 @@ def submit(client, step_digest, backlogs, claim_id):
                             ai_steps.reading_digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP],
                             Jsonb(items), description_facts.LOCATION_ENDPOINT)).fetchone()
     dispatch(client, job, claim_id)
-    event("index_location_batch_submitted", reads=len(items), hold_usd=float(maximum))
+    event("index_location_batch_submitted", reads=len(items), requests=requests, hold_usd=float(maximum))
     return len(items)
 
 
@@ -207,6 +219,34 @@ def holding_lease(lines, claim_id):
         yield line
 
 
+def reply_reading(body, *, chat):
+    """The location reading in one batch reply, or None when it has none that validates."""
+    if chat:
+        choices = body.get("choices") or []
+        text = choices[0]["message"].get("content") if choices and choices[0]["finish_reason"] == "stop" else None
+    else:
+        text = paid_usage.response_text(body)
+    try:
+        return description_facts.LocationReading.model_validate_json(text) if text else None
+    except ValidationError:
+        return None
+
+
+def batch_cost(items, usage, status):
+    """The batch's cost and how many of its requests were priced at their hold. Validation failure runs zero requests.
+    Else the hold stands for missing or unpriced usage. A posting that followed another's request costs nothing."""
+    total, assumed = Decimal(0), 0
+    for key, ref in items.items():
+        if len(ref) > 3:
+            continue
+        priced = usage[key].cost if key in usage else Decimal(0) if status == "failed" else None
+        if priced is None:
+            assumed += 1
+            priced = Decimal(ref[2])
+        total += priced
+    return total, assumed
+
+
 def collect(client, job, claim_id):
     if job["batch_id"] is None:
         dispatch(client, job, claim_id)
@@ -217,6 +257,10 @@ def collect(client, job, claim_id):
 
     facts, usage = {}, {}
     items = job["items"]
+    # A posting that follows another's read of its description is grounded from that reply.
+    followers = {}
+    for key, ref in items.items():
+        followers.setdefault(ref[3] if len(ref) > 3 else key, []).append(key)
     chat = job["endpoint"] == CHAT_ENDPOINT
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
@@ -237,30 +281,14 @@ def collect(client, job, claim_id):
             body = (row.get("response") or {}).get("body") or {}
             if result := result_usage(row, chat=chat):
                 usage[key] = result
-            posting = postings.get(tuple(items[key][:2]))
-            if posting is None or description_facts.read_key(posting) != key:
+            if (reading := reply_reading(body, chat=chat)) is None:
                 continue
-            if chat:
-                choices = body.get("choices") or []
-                text = choices[0]["message"].get("content") if choices and choices[0]["finish_reason"] == "stop" else None
-            else:
-                text = paid_usage.response_text(body)
-            if text:
-                try:
-                    reading = description_facts.LocationReading.model_validate_json(text)
-                except ValidationError:
-                    continue
-                facts[key] = (description_facts.ground(reading, posting["description"])[0],
-                              description_facts.kept_reading(reading, posting["description"]))
-    # Validation failure runs zero requests. Else assume the hold for missing or unpriced usage.
-    total = Decimal(0)
-    assumed_reads = 0
-    for key, ref in items.items():
-        priced = usage[key].cost if key in usage else Decimal(0) if batch.status == "failed" else None
-        if priced is None:
-            assumed_reads += 1
-            priced = Decimal(ref[2])
-        total += priced
+            for reader in followers.get(key, ()):
+                posting = postings.get(tuple(items[reader][:2]))
+                if posting is not None and description_facts.read_key(posting) == reader:
+                    facts[reader] = (description_facts.ground(reading, posting["description"])[0],
+                                     description_facts.kept_reading(reading, posting["description"]))
+    total, assumed_reads = batch_cost(items, usage, batch.status)
     finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
            sum(item.output_tokens for item in usage.values()))
     event("index_location_batch_finished", status=batch.status, endpoint=job["endpoint"], seen=len(facts),

@@ -26,6 +26,7 @@ from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
 from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
+from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -311,6 +312,79 @@ def carry_reads(step, backlogs, *, save=True):
     return carried
 
 
+DETAIL_CONCURRENCY = 8
+# Detail reads one selection makes. Steady state needs a few hundred a day; the rest wait for the next selection.
+DETAIL_READS_PER_SELECTION = 200
+
+
+def settle_silent(backlogs, *, save=True):
+    """Settle the backlogs' versions whose description names no work mode, a page at a time, with no model read, and
+    drop them from the backlogs. A board-remote one whose description states who may apply from where takes the detail
+    read first, which screening then reuses, and stays unread when that read fails or the budget is spent. Returns how
+    many settled."""
+    step = description_facts.LOCATION_STEP
+    location = ai_steps.digests([step])[step]
+    settled, details = 0, {}
+    for backlog in backlogs:
+        keys = list(backlog)
+        for start in range(0, len(keys), CARRY_PAGE):
+            store.check_worker_stopping()
+            page = {key: backlog[key] for key in keys[start:start + CARRY_PAGE]}
+            with db(control=True) as conn:
+                postings = index_store.postings_for_facts(conn, page.values(), active=True, board=True)
+            silent = []
+            for key, ref in page.items():
+                if (posting := postings.get(ref)) is None or not description_facts.location_silent(posting):
+                    continue
+                del backlog[key]
+                board = PostingFacts.model_validate(posting["board_facts"]) if posting["board_facts"] else None
+                if index_store.needs_detail_read(board, posting["description"]):
+                    if len(details) < DETAIL_READS_PER_SELECTION:
+                        details[key] = posting
+                else:
+                    silent.append(key)
+            if save and silent:
+                with db(control=True) as conn:
+                    for key in silent:
+                        store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
+            settled += len(silent)
+    if save and details:
+        settled += read_details(details)
+    if settled or details:
+        event("index_location_reads_settled", reads=settled, detail_due=len(details), saved=save)
+    return settled
+
+
+def read_details(postings):
+    """Read the detail facts of these silent board-remote postings at once, under the index budget, and settle their
+    location read beside each. Returns how many settled."""
+    location, detail = ai_steps.digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
+    reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
+
+    def read(key, posting):
+        with store.bind_workspace(INDEX_WORKSPACE_ID):
+            if store.saved_posting_facts(detail, key) is None:
+                facts, reading = description_facts.extract(posting, description_facts.STEP)
+                store.save_posting_facts(detail, key, facts, (reading_digest, reading))
+            store.save_posting_facts(location, key, description_facts.silent_location_facts())
+
+    settled = 0
+    with ThreadPoolExecutor(max_workers=DETAIL_CONCURRENCY) as pool:
+        futures = [pool.submit(copy_context().run, read, key, posting) for key, posting in postings.items()]
+        for future in futures:
+            try:
+                future.result()
+                settled += 1
+            except paid_usage.PaidUsageLimit:
+                for pending in futures:
+                    pending.cancel()
+            except CancelledError:
+                pass
+            except Exception as exc:  # The read waits for the next selection.
+                event("index_detail_read_failed", level="warn", reason=failure_reason(exc))
+    return settled
+
+
 def coverage_counts(conn, step_digest):
     """Count the open index's description coverage by source kind. A saved read that no longer parses is silent."""
     counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
@@ -414,7 +488,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
         failed = any(status not in (False, "completed") for status in settled)
         submit = room and (select or not jobs or ("completed" in settled and not failed))
-        backlogs, carried = ({}, {}), 0
+        backlogs, carried, silent = ({}, {}), 0, 0
         if submit or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
@@ -424,6 +498,8 @@ def run_index_facts(budget, *, announce=None, select=False):
             # Earlier reads that still hold cost nothing, so they carry before any read is bought. A zero-budget report
             # only counts them.
             carried = carry_reads(step, backlogs, save=not (announce and budget <= 0))
+            # A description with no mode word needs no model, so it settles before any read is bought.
+            silent = settle_silent(backlogs, save=not (announce and budget <= 0))
         if submit and any(backlogs) and submit_reads(client, step_digest, backlogs, announce) is RETRY:
             return RETRY
         with db(control=True) as conn:
@@ -448,6 +524,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         if announce:
             count = sum(map(len, backlogs))
             announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
+                     f"{silent:,} descriptions with no work mode {'settled' if budget > 0 else 'would settle'}. "
                      f"{count:,} location reads due. Estimated full cost "
                      f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
         return report

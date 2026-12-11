@@ -63,9 +63,15 @@ PR_444_PLACES = _names(
 # Each step's earlier digests whose reads stay valid, oldest first. An entry covers the change from its digest to the
 # next entry's digest, or to the current one after the last entry, so a change appends the digest it replaces, and a
 # change that every read must face again empties its step's entries.
+# The passage reader (2026-12-11) sends the location read only the description's opening and the passages around its mode and
+# place words, which kept every fact on the benchmark, so reads of the whole text stay valid. It also added Swedish
+# mode words, which give the descriptions that name them new passages and new options.
+SWEDISH_MODES = _names(["distans", "på distans", "distansarbete", "fjärrarbete", "arbeta hemifrån", "jobba hemifrån",
+                       "hybridarbete", "hybridmodell", "på plats", "på kontoret", "på arbetsplatsen"])
 KEPT = {
     description_facts.LOCATION_STEP: (
         Kept("21d945e81a7d3bfb58daf173eb31e5536366733f7a522d85dc6653d36137922b", places=PR_444_PLACES),
+        Kept("93d15d85cdfbf7a3808d4687d8932122566b49196505f8da64585622430069a5", text=SWEDISH_MODES),
     ),
 }
 
