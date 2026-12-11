@@ -840,10 +840,12 @@ def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigr
         {"url": levers[0], "state": "active"}, {"url": levers[1], "state": "active"}]
     assert index_rows("SELECT source_id,posting_key FROM rolewatch_index.posting_presence ORDER BY 2") == [
         {"source_id": ids[twins[1]], "posting_key": key(n)} for n in (1, 2, 3)]
-    # The moved sighting's version moves with it; the twin keeps the rest.
-    assert index_rows("SELECT version,source_id FROM rolewatch_index.posting_versions ORDER BY 1,2") == [
-        {"version": "v", "source_id": ids[twins[0]]}, {"version": "v", "source_id": ids[twins[0]]},
-        {"version": "v2", "source_id": ids[twins[1]]}]
+    # The moved sighting's version moves with it, and so does the one the keeper shows; the twin keeps the rest.
+    assert index_rows("""SELECT opening_id=%s AS split,version,source_id FROM rolewatch_index.posting_versions
+                         ORDER BY 1,2""", split) == [
+        {"split": False, "version": "v", "source_id": ids[twins[1]]},
+        {"split": False, "version": "v2", "source_id": ids[twins[1]]},
+        {"split": True, "version": "v", "source_id": ids[twins[0]]}]
     with store.db(control=True) as conn:
         assert not index_store.register_source(
             conn, "smartrecruiters", "https://api.smartrecruiters.com/v1/companies/SiXt/postings", "Sixt", "workspace")

@@ -143,6 +143,12 @@ def merge_case_twins(conn, _version):
         FROM unnest(%s::bigint[],%s::bigint[],%s::text[],%s::bigint[]) AS m(opening_id,twin,posting_key,keeper)
         WHERE v.opening_id=m.opening_id AND v.source_id=m.twin AND v.posting->>'key'=m.posting_key""",
         [[row[field] for row in moved] for field in ("opening_id", "twin", "posting_key", "keeper")])
+    # A sighting both had can show a version the twin saved first: it becomes the keeper's, so a later merge of its
+    # opening still finds it by source.
+    conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET source_id=t.keeper
+        FROM board_twins t JOIN rolewatch_index.posting_presence k ON k.source_id=t.keeper
+        WHERE v.source_id=t.id AND (v.opening_id,v.version)=(k.opening_id,k.version)""")
     # A live twin sighting that leaves with the twin settles its opening again: the keeper's newer read found it gone,
     # or the keeper's sighting belongs to another opening (an unmerge returns sightings by exact key).
     settled = [row["opening_id"] for row in conn.execute("""
