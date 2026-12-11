@@ -28,26 +28,6 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def test_worker_restores_garbage_collection_after_failed_startup_and_normal_exit(unmigrated_database, monkeypatch):
-    callbacks = gc.callbacks.copy()
-    thresholds = gc.get_threshold()
-    with pytest.raises(RuntimeError, match="Run python -m rolewatch.pilot migrate"):
-        worker.main()
-    assert gc.callbacks == callbacks
-    assert gc.get_threshold() == thresholds
-
-    store.migrate(provision_local=True)
-
-    def finish_pass(*_):
-        assert gc.callbacks[:-1] == callbacks
-        assert gc.get_threshold() == (700, 10, 1_000_000)
-
-    monkeypatch.setattr(worker, "worker_loop", finish_pass)
-    worker.main()
-    assert gc.callbacks == callbacks
-    assert gc.get_threshold() == thresholds
-
-
 def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_database, monkeypatch):
     pending = SimpleNamespace(done=lambda: False)
     executor = SimpleNamespace(submit=Mock(return_value=pending))
@@ -312,8 +292,11 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
     monkeypatch.setattr(store, "_worker_draining", Event())
     monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
     store.drain_worker()
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with ThreadPoolExecutor(max_workers=1) as process:
-        assert process.submit(worker.main).result(timeout=10) is None
+        for _ in range(2):
+            assert process.submit(worker.main).result(timeout=10) is None
+            assert (gc.callbacks, gc.get_threshold()) == gc_state
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
 

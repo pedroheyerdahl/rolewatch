@@ -114,6 +114,7 @@ def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
     clock = iter((10.0, 10.5, 20.0, 23.0))
     monkeypatch.setattr(worker, "monotonic", lambda: next(clock))
     with worker.worker_garbage_collection():
+        assert gc.get_threshold() == (700, 10, 1_000_000)
         for _ in range(2):  # A half-second pause is quiet, a three-second one is logged.
             gc.callbacks[0]("start", {})
             gc.callbacks[0]("stop", {"generation": 2})

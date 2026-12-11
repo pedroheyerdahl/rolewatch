@@ -1,3 +1,4 @@
+import gc
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
 from time import sleep
@@ -490,8 +491,10 @@ def test_worker_requires_migration_before_dispatching(unmigrated_database, monke
     with store.db(control=True) as conn:
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with pytest.raises(RuntimeError, match="Run python -m rolewatch.pilot migrate"):
         worker.main()
+    assert (gc.callbacks, gc.get_threshold()) == gc_state
 
 
 def test_a_refresh_matches_each_workspace_without_waiting_on_a_locked_one(disposable_database):
