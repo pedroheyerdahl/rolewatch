@@ -7,6 +7,7 @@ won.
 """
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 
@@ -728,7 +729,56 @@ def workday_requisition_country(info):
     return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
 
 
-def workday_(raw):
+# A Workday job URL names the primary location in the path before the job's slug, its spaces and commas as hyphens and
+# a spaced dash as three, as in `/job/Madrid-Castellana-85/...` and `/job/MI---Work-from-home/...`.
+_WORKDAY_URL_LOCATION = re.compile(r"/job/(?P<location>[^/]+)/[^/]+/?$")
+
+
+def _named_or_mode(name):
+    """A place or region name, or a mode word such as `Remote` or `Work from home` that work options read beside a
+    place."""
+    return (known(name) or country_data.region(name)
+            or re.sub(r"[\W\d_]", "", name.casefold()) in _MODE_TERMS)
+
+
+def _named(words, start, end, test=_named_or_mode):
+    """The words from start to end as a name the test knows, spaced or, as in `Cluj-Napoca`, hyphenated."""
+    return next((joined for joined in (" ".join(words[start:end]), "-".join(words[start:end])) if test(joined)), None)
+
+
+def _url_places(words):
+    """The places one part of a URL location names: the places it starts with, longest name first, else the last state
+    or country after the city just before it when that is a city, else the part whole."""
+    names, start = [], 0
+    while start < len(words) and (end := next((end for end in range(len(words), start, -1)
+                                               if _named(words, start, end)), None)):
+        names.append(_named(words, start, end))
+        start = end
+    if not names and (state := next(((start, end) for end in range(len(words), 0, -1) for start in range(end)
+                                     if _named(words, start, end, qualifier)), None)):
+        is_city = lambda joined: folded(joined) in CITY_COUNTRIES
+        city = next(filter(None, (_named(words, start, state[0], is_city) for start in range(state[0]))), None)
+        names = [*filter(None, [city]), _named(words, *state, qualifier)]
+    return names or [" ".join(words)]
+
+
+def workday_url_place(url, country=None):
+    """The location a Workday job URL names, its parts between spaced dashes. `Chicago-Accenture-Tower-Corp` is Chicago, as a
+    building after the city drops; a street address, as `...-Madison-AL-35758`, is its city and state; and a part that
+    names neither, such as `Work-from-home`, stays whole. `country` is the raw field with its ref that gives the
+    posting's country."""
+    # The path alone, as a query string can end in a job-shaped suffix too.
+    found = isinstance(url, str) and _WORKDAY_URL_LOCATION.search(urllib.parse.urlsplit(url).path)
+    if not found:
+        return None
+    # A decoded NUL, which Postgres cannot store, is no part of a name.
+    written = urllib.parse.unquote(found["location"]).replace("\x00", "")
+    pieces = [name for part in written.split("---") if (words := [word for word in part.split("-") if word])
+              for name in _url_places(words)]
+    return Place(", ".join(pieces), (("url", written),), *country_of_field(country)) if pieces else None
+
+
+def workday_(raw, url=None):
     if "jobPostingInfo" not in raw and "place_labels" in raw:
         # Workspace jobs saved before the adapter kept Workday's payload hold only its labels and workplace (1,238 in
         # December 2026; every index version keeps the payload). Drop this branch when no such job is screened.
@@ -741,10 +791,9 @@ def workday_(raw):
         remote_type = mode("jobPostingInfo.remoteType", details.get("remoteType"))
         ref, alpha2, descriptor = workday_requisition_country(details)
         # With other locations listed, the remote type describes the primary location only.
-        primary = place("jobPostingInfo.location", text(details, "location"),
-                        first((f"jobPostingInfo.{ref}.alpha2Code", alpha2),
-                              (f"jobPostingInfo.{ref}.descriptor", descriptor)),
-                        remote_type if additional else None)
+        country = first((f"jobPostingInfo.{ref}.alpha2Code", alpha2), (f"jobPostingInfo.{ref}.descriptor", descriptor))
+        primary = place("jobPostingInfo.location", text(details, "location"), country,
+                        remote_type if additional else None) or (None if additional else workday_url_place(url, country))
         others = [place(f"jobPostingInfo.{path}", label)
                   for path, label in records(details, "additionalLocations", str)]
         return work_options([primary, *others], [] if additional else [remote_type])
@@ -1147,7 +1196,11 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
     facts = {}
     if employer := plain(posting.get("company")):
         facts["employer"] = {"claims": [claim(employer, [("company", employer)])]}
-    readers = MAPPINGS.get(kind, MAPPINGS["web"])[0](raw if isinstance(raw, dict) else {})
+    read = MAPPINGS.get(kind, MAPPINGS["web"])[0]
+    raw_fields = raw if isinstance(raw, dict) else {}
+    # A Workday job URL names the location its fields can leave out. The URL is a posting field, so reading it there
+    # re-versions no posting, as adding it to Workday's projected fields would.
+    readers = read(raw_fields, posting.get("url")) if kind == "workday" else read(raw_fields)
     for name, read in readers.items():
         try:
             facts[name] = {"claims": read()} if isinstance(raw, dict) else {"unread_cause": "read_failed"}
