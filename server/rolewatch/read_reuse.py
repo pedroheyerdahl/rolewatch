@@ -73,6 +73,11 @@ KEPT = {
         Kept("21d945e81a7d3bfb58daf173eb31e5536366733f7a522d85dc6653d36137922b", places=PR_444_PLACES),
         Kept("93d15d85cdfbf7a3808d4687d8932122566b49196505f8da64585622430069a5", text=SWEDISH_MODES),
     ),
+    # The Swedish onsite words also ground the detail step's onsite attendance requirement. Saved readings ground again;
+    # a read saved without its reading is read again only where the text names one.
+    description_facts.STEP: (
+        Kept("407c99d631bcc8c9ed4db58a1349c84d1dcbcd181ae0e771051b4b35c2144db3", text=SWEDISH_MODES),
+    ),
 }
 
 

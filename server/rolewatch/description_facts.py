@@ -338,7 +338,8 @@ SPAN_CHARS = 24
 
 
 def kept_reading(reading: BaseModel, description: str):
-    """The reading as saved: each long string the description holds as {"$at": [start, end]}."""
+    """The reading as saved: each long string the description holds as {"$at": [start, end]}. None when a string holds
+    a NUL, which Postgres cannot store; grounding drops such a string, so the facts save alone."""
     def keep(value):
         if isinstance(value, dict):
             return {name: keep(item) for name, item in value.items()}
@@ -346,9 +347,14 @@ def kept_reading(reading: BaseModel, description: str):
             return [keep(item) for item in value]
         if isinstance(value, str) and len(value) >= SPAN_CHARS and (start := description.find(value)) >= 0:
             return {SPAN: [start, start + len(value)]}
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError
         return value
 
-    return keep(reading.model_dump(mode="json"))
+    try:
+        return keep(reading.model_dump(mode="json"))
+    except ValueError:
+        return None
 
 
 def saved_reading(step, kept, description) -> BaseModel:

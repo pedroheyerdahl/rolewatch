@@ -32,6 +32,9 @@ def test_a_saved_reading_keeps_passages_the_description_holds_as_spans():
     assert kept["work_options"][0]["quote"] == {"$at": [7, 7 + len(QUOTE)]}
     assert kept["work_options"][0]["hiring_area"] == ["Brazil"]
     assert description_facts.saved_reading(STEP, kept, f"Intro.\n{QUOTE}") == value
+    # Postgres cannot store a NUL, so a reading holding one is not kept and the facts save alone.
+    value.work_options[0].worksites = ["Ber\x00lin"]
+    assert description_facts.kept_reading(value, QUOTE) is None
 
 
 def test_a_read_saved_without_its_reading_carries_unless_a_later_grounding_change_maps_its_places_differently():
