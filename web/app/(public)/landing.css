@@ -247,8 +247,11 @@
     isolation: isolate;
     overflow: hidden;
     width: 100%;
-    min-height: 350px;
-    aspect-ratio: 1000 / 430;
+    --flow-gap: 32px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px var(--flow-gap);
+    padding: clamp(20px, 3vw, 40px);
     border: 1px solid var(--line);
     border-radius: var(--radius-frame);
     background: var(--sidebar);
@@ -263,53 +266,30 @@
       15px 15px;
     mask-image: radial-gradient(ellipse 59% 78% at 50% 47%, black 18%, transparent 100%);
   }
-  .flow-edges {
+  .flow-link {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-    color: var(--flow-line);
-  }
-  .flow-edge,
-  .flow-pulse {
+    left: 100%;
+    top: 50%;
+    width: var(--flow-gap);
+    height: 12px;
+    transform: translateY(-50%);
     fill: none;
-    stroke: currentColor;
+    stroke: var(--flow-line);
     stroke-width: 1.25;
-    vector-effect: non-scaling-stroke;
-  }
-  .flow-edge.secondary {
-    stroke-dasharray: 3 4;
   }
   .flow-pulse {
     visibility: hidden;
-    color: var(--accent);
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-dasharray: 6 19;
-  }
-  .flow-pulse.pulse-match {
-    --flow-delay: -0.31s;
-    --flow-duration: 1.17s;
-  }
-  .flow-pulse.pulse-decision {
-    --flow-delay: -0.52s;
-    --flow-duration: 0.83s;
-  }
-  .flow-pulse.pulse-return {
-    --flow-delay: -0.71s;
-    --flow-duration: 1.43s;
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-dasharray: 4 6;
   }
   .flow-node {
-    position: absolute;
-    top: 19.77%;
-    width: 24%;
-    height: 31.4%;
+    position: relative;
     display: grid;
     align-content: center;
     gap: 5px;
     place-items: center;
-    padding: clamp(12px, 1.6vw, 24px);
+    padding: 16px 12px;
     text-align: center;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -326,13 +306,6 @@
     color: var(--muted);
     font-size: clamp(11px, 1.06vw, 14px);
   }
-  .brief-node {
-    border-color: color-mix(in srgb, var(--ink) 25%, var(--line));
-  }
-  .brief-node small {
-    padding-top: 4px;
-    border-top: 1px solid var(--line);
-  }
   .flow-icon {
     width: clamp(20px, 2.4vw, 30px);
     height: clamp(20px, 2.4vw, 30px);
@@ -343,59 +316,20 @@
     fill: none;
     color: var(--accent);
   }
-  .brief-node {
-    left: 4%;
-  }
-  .inbox-node,
-  .decisions-node {
-    right: 4%;
-  }
-  .decisions-node {
-    top: 63.95%;
-  }
-  .search-node {
-    left: 38%;
+  .match-node {
     background: var(--accent-surface);
     border-color: var(--job-selected-line);
   }
-  .flow-process {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 3px 7px;
-    color: var(--muted);
-    font-size: clamp(10px, 1vw, 13px);
-  }
-  .flow-process span + span::before {
-    content: '';
-    display: inline-block;
-    vertical-align: middle;
-    width: 6px;
-    height: 6px;
-    margin-right: 9px;
-    transform: translateY(-1px) rotate(45deg);
-    border-right: 1px solid var(--flow-line);
-    border-top: 1px solid var(--flow-line);
-  }
-  .flow-return-line {
-    display: none;
-  }
-  .flow-return-label {
-    position: absolute;
-    left: 51.25%;
-    right: 28%;
-    top: 67%;
+  .engine-flow figcaption {
+    grid-column: 1 / -1;
     text-align: center;
-    text-wrap: balance;
     color: var(--muted);
-    font-size: clamp(11px, 1.05vw, 14px);
+    font-size: 14px;
   }
   @media (prefers-reduced-motion: no-preference) {
     .engine-flow.in-view .flow-pulse {
       visibility: visible;
-      animation: rolewatch-landing-flow-along var(--flow-duration, 0.96s) linear
-        var(--flow-delay, 0s) infinite;
+      animation: rolewatch-landing-flow-along 0.9s linear infinite;
     }
   }
   @media (max-width: 780px) {
@@ -413,24 +347,14 @@
       margin-top: 14px;
     }
     .engine-flow {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 23px;
-      grid-template-rows: repeat(4, minmax(96px, 1fr)) auto;
-      row-gap: 23px;
-      padding: 19px 14px 18px 16px;
-      aspect-ratio: auto;
+      --flow-gap: 24px;
+      grid-template-columns: 1fr;
+      row-gap: var(--flow-gap);
     }
-    .flow-edges {
-      display: none;
-    }
-    .flow-node {
-      position: relative;
-      grid-column: 1;
-      inset: auto;
-      width: auto;
-      height: auto;
-      min-height: 96px;
-      padding: 12px 14px;
+    .flow-link {
+      left: 50%;
+      top: calc(100% + var(--flow-gap) / 2);
+      transform: translate(-50%, -50%) rotate(90deg);
     }
     .flow-node strong {
       font-size: 16px;
@@ -438,89 +362,11 @@
     .flow-node small {
       font-size: 12px;
     }
-    .brief-node {
-      grid-row: 1;
-    }
-    .search-node {
-      grid-row: 2;
-    }
-    .inbox-node {
-      grid-row: 3;
-    }
-    .decisions-node {
-      grid-row: 4;
-    }
-    .flow-node:not(.decisions-node)::before {
-      content: '';
-      position: absolute;
-      width: 1px;
-      height: 16px;
-      background: var(--flow-line);
-      left: 50%;
-      bottom: -17px;
-    }
-    .flow-node:not(.decisions-node)::after {
-      content: '';
-      position: absolute;
-      left: calc(50% - 3px);
-      bottom: -18px;
-      width: 7px;
-      height: 7px;
-      transform: rotate(45deg);
-      border-bottom: 1px solid var(--flow-line);
-      border-right: 1px solid var(--flow-line);
-    }
-    .flow-return-line {
-      display: block;
-      position: relative;
-      grid-column: 2;
-      grid-row: 2 / 5;
-      margin-block: 48px;
-    }
-    .flow-return-line svg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      overflow: visible;
-      color: var(--flow-line);
-    }
-    .flow-return-label {
-      position: static;
-      grid-column: 1 / -1;
-      grid-row: 5;
-      margin-top: -7px;
-    }
-  }
-  @media (max-width: 780px) and (prefers-reduced-motion: no-preference) {
-    .engine-flow.in-view .flow-node:not(.decisions-node)::before {
-      width: 2px;
-      background: repeating-linear-gradient(
-        to bottom,
-        var(--accent) 0 4px,
-        var(--flow-line) 4px 10px
-      );
-      animation: rolewatch-landing-flow-down var(--flow-duration, 0.76s) linear
-        var(--flow-delay, 0s) infinite;
-    }
-    .search-node {
-      --flow-delay: -0.24s;
-      --flow-duration: 0.91s;
-    }
-    .inbox-node {
-      --flow-delay: -0.45s;
-      --flow-duration: 1.08s;
-    }
   }
 }
 
 @keyframes rolewatch-landing-flow-along {
   to {
-    stroke-dashoffset: -25;
-  }
-}
-@keyframes rolewatch-landing-flow-down {
-  to {
-    background-position-y: 10px;
+    stroke-dashoffset: -10;
   }
 }

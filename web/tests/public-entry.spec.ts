@@ -161,10 +161,14 @@ test('the root shows the landing page and opens the workspace at /inbox', async 
     page.getByRole('heading', { name: 'Spend less time looking for jobs.' }),
   ).toBeVisible();
   const diagram = page.getByRole('figure', {
-    name: /Recent applications and skip reasons help guide future searches/,
+    name: 'How openings reach your inbox',
   });
   await diagram.scrollIntoViewIfNeeded();
-  await expect(diagram.getByText('Recent decisions help guide future searches')).toBeVisible();
+  await expect(
+    diagram.getByText(
+      'When matches refresh, your applications and skipped roles stay where you put them.',
+    ),
+  ).toBeVisible();
   const decisions = diagram.locator('.decisions-node');
   const matchIcon = (await diagram.locator('.inbox-node .flow-icon').boundingBox())!;
   const decisionIcon = (await decisions.locator('.flow-icon').boundingBox())!;

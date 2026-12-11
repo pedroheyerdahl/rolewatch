@@ -28,13 +28,11 @@ type LandingCopy = {
   search: {
     title: string;
     paragraphs: string[];
-    diagramLabel: string;
-    brief: [string, string];
-    adaptive: string;
-    process: string[];
+    index: [string, string];
+    match: [string, string];
     inbox: [string, string];
     decisions: [string, string];
-    feedback: string;
+    caption: string;
   };
   closing: string;
 };
@@ -44,7 +42,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     socialLocale: 'en_US',
     title: 'Rolewatch | AI job search and matching',
     description:
-      'Rolewatch’s AI searches beyond job boards and screens openings for fit. Review your best matches and track applications in one inbox.',
+      'Rolewatch checks employer postings and uses AI to assess how they fit your profile. Review your best matches and track applications in one inbox.',
     previewAlt: 'The Rolewatch job inbox and a selected role’s fit assessment',
     requestInvite: 'Request an invite',
     findMatches: 'Start my search',
@@ -55,7 +53,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     inviteNote: 'Invite-only during the pilot.',
     hero: 'Spend less time looking for jobs.',
     intro:
-      'Rolewatch’s AI searches the web for you, well beyond job boards. It filters listings based on your profile and brings them into one inbox, so you can decide which ones are worth applying to.',
+      'Rolewatch finds openings on employer boards and careers sites, then checks them against your experience and preferences. See why a job fits and decide whether to apply, all in one inbox.',
     orbit: { pause: 'Pause background animation', resume: 'Resume background animation' },
     playback: {
       blocked: 'Play walkthrough',
@@ -70,7 +68,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
           'Set your preferences',
           'Choose your target roles, where you live, and how you want to work.',
         ],
-        ['Run your first search', 'See the results in your inbox.'],
+        ['Save your preferences', 'Your first matches appear in your inbox.'],
       ],
       label: 'Rolewatch setup and first search recording',
       posterAlt: 'The Rolewatch résumé import screen',
@@ -113,20 +111,17 @@ export const landingCopy: Record<Locale, LandingCopy> = {
         'Application outcomes and daily application counts, a comparison of Data Analyst and Analytics Engineer postings, and tips for building and documenting dbt and dimensional modeling skills',
     },
     search: {
-      title: 'A deep search built around you',
+      title: 'How openings reach your inbox',
       paragraphs: [
-        'Rolewatch starts with your résumé and search brief, then uses multi-step deep research to find the work you want.',
-        'It checks all known hiring platforms and follows hidden leads to company career pages. It searches by keyword and meaning, so it finds good matches under titles you’d never think to type.',
-        'Rolewatch verifies openings at the source, then uses AI to screen and rank them against your preferences. The best matches rise to the top of your inbox.',
+        'Rolewatch looks for employer boards and careers sites to add to a shared index of openings. It also reads public employment feeds.',
+        'When you save new search preferences, Rolewatch checks the boards you watch and matches indexed openings to the work you want. It checks again for active accounts after each twice-daily board refresh.',
+        'Each match shows evidence from the posting. If a remote role leaves the hiring country unclear or omits pay, you can still review it and see what to ask the employer.',
       ],
-      diagramLabel:
-        'Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can decide which roles to pursue and track your applications. Recent applications and skip reasons help guide future searches.',
-      brief: ['Your résumé and search brief', 'Experience, location, pay'],
-      adaptive: 'Adaptive search',
-      process: ['Expand queries', 'Follow leads', 'Verify'],
-      inbox: ['Verified matches', 'Screened and ranked by AI'],
-      decisions: ['Apply or skip', 'Pick roles and track applications'],
-      feedback: 'Recent decisions help guide future searches',
+      index: ['Shared job index', 'Openings from employers and public feeds'],
+      match: ['Match to your profile', 'Target work, experience, and preferences'],
+      inbox: ['Your inbox', 'Reasons for the match and details to confirm'],
+      decisions: ['Apply or skip', 'Track applications and save skip reasons'],
+      caption: 'When matches refresh, your applications and skipped roles stay where you put them.',
     },
     closing: 'Ready to find your next role?',
   },
@@ -145,7 +140,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     inviteNote: 'Acesso por convite durante o piloto.',
     hero: 'Encontre as vagas certas, aqui ou lá fora.',
     intro:
-      'A IA do Rolewatch busca vagas muito além dos sites de emprego, inclusive remotas em empresas do exterior que contratam quem mora no Brasil, e reúne numa só lista as que combinam com seu perfil.',
+      'O Rolewatch reúne vagas publicadas pelas empresas e compara os requisitos com a sua experiência e preferências. Veja quais combinam com você e o que o anúncio diz sobre trabalhar do Brasil.',
     orbit: { pause: 'Pausar animação de fundo', resume: 'Retomar animação de fundo' },
     playback: {
       blocked: 'Reproduzir demonstração',
@@ -161,7 +156,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
           'Defina suas preferências',
           'Indique quais cargos você procura, onde mora e como quer trabalhar.',
         ],
-        ['Faça sua primeira busca', 'Veja as vagas encontradas no seu painel.'],
+        ['Salve suas preferências', 'As primeiras vagas aparecem no seu painel.'],
       ],
       label: 'Demonstração da configuração e da primeira busca no Rolewatch',
       posterAlt: 'Tela de importação de currículo no Rolewatch',
@@ -209,20 +204,20 @@ export const landingCopy: Record<Locale, LandingCopy> = {
         'Resultados e contagens diárias de candidaturas, comparação entre vagas de análise e engenharia de dados analíticos e sugestões para desenvolver e demonstrar conhecimentos de dbt e modelagem dimensional',
     },
     search: {
-      title: 'Uma busca aprofundada, feita para você',
+      title: 'Como as vagas chegam ao seu painel',
       paragraphs: [
-        'O Rolewatch parte do seu currículo e dos seus critérios para buscar, em várias etapas, o tipo de trabalho que você procura. Por exemplo: engenharia de dados sênior, remoto, em uma empresa de fora.',
-        'Ele consulta plataformas de recrutamento e segue pistas até as páginas de carreira das empresas. A busca considera tanto as palavras-chave quanto o significado delas e encontra vagas com títulos que talvez você nem pensasse em pesquisar.',
-        'O Rolewatch confirma as vagas na fonte e usa IA para avaliar e ordenar os resultados de acordo com suas preferências. As vagas mais compatíveis aparecem no topo da lista. Quando o anúncio não deixa claro se a empresa contrata no Brasil, a vaga continua na lista, marcada para você conferir.',
+        'O Rolewatch procura páginas de carreiras e plataformas onde as empresas anunciam vagas. Essas fontes e os serviços públicos de emprego alimentam uma base de vagas compartilhada.',
+        'Quando você salva novas preferências, o Rolewatch consulta as páginas de vagas que você acompanha e compara as vagas da base com o trabalho que você procura. Para contas ativas, essa comparação se repete após cada uma das duas atualizações diárias das plataformas.',
+        'Cada vaga vem com trechos do anúncio que explicam por que ela combina com você. Se uma vaga remota não especifica de quais países aceita candidaturas ou não informa o salário, você ainda pode avaliá-la e ver o que perguntar à empresa.',
       ],
-      diagramLabel:
-        'Seu currículo e seus critérios orientam a busca adaptativa. As vagas verificadas aparecem no seu painel, onde você decide a quais se candidatar e acompanha suas candidaturas. As candidaturas recentes e os motivos para pular vagas ajudam a orientar as próximas buscas.',
-      brief: ['Seu currículo e seus critérios', 'Experiência, trabalho remoto do Brasil e salário'],
-      adaptive: 'Busca adaptativa',
-      process: ['Ampliar a busca', 'Seguir pistas', 'Verificar'],
-      inbox: ['Vagas verificadas', 'Avaliadas e ordenadas por IA'],
-      decisions: ['Vale se candidatar?', 'Escolha vagas e acompanhe candidaturas'],
-      feedback: 'Suas decisões ajudam a orientar as próximas buscas',
+      index: ['Base de vagas', 'Anúncios de empresas e serviços públicos de emprego'],
+      match: ['Análise de perfil', 'O que você procura, sua experiência e suas preferências'],
+      inbox: ['Seu painel', 'Por que a vaga combina com você e o que confirmar'],
+      decisions: [
+        'Candidate-se ou pule',
+        'Acompanhe candidaturas e registre por que pulou uma vaga',
+      ],
+      caption: 'Suas candidaturas e as vagas que você pulou ficam salvas a cada atualização.',
     },
     closing: 'Encontre sua próxima vaga',
   },
@@ -241,7 +236,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     inviteNote: 'Acceso por invitación durante la fase piloto.',
     hero: 'Dedica menos tiempo a buscar empleo.',
     intro:
-      'La IA de Rolewatch busca por ti en internet, mucho más allá de los portales de empleo. Filtra las vacantes según tu perfil y reúne los resultados en una sola bandeja de entrada, para que decidas a cuáles vale la pena postularte.',
+      'Rolewatch reúne vacantes publicadas por las empresas y compara sus requisitos con tu experiencia y tus preferencias. En tu bandeja puedes ver por qué encaja cada oferta y decidir a cuáles postularte.',
     orbit: { pause: 'Pausar la animación de fondo', resume: 'Reanudar la animación de fondo' },
     playback: {
       blocked: 'Reproducir la demostración',
@@ -257,7 +252,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
           'Define tus preferencias',
           'Indica qué puestos buscas, dónde vives y cómo quieres trabajar.',
         ],
-        ['Haz tu primera búsqueda', 'Consulta las vacantes en tu bandeja de entrada.'],
+        ['Guarda tus preferencias', 'Las primeras vacantes aparecen en tu bandeja de entrada.'],
       ],
       label: 'Demostración de la configuración y la primera búsqueda en Rolewatch',
       posterAlt: 'Pantalla para importar el currículum en Rolewatch',
@@ -308,20 +303,24 @@ export const landingCopy: Record<Locale, LandingCopy> = {
         'Resultados y recuentos diarios de postulaciones, comparación de vacantes de análisis e ingeniería de datos analíticos y sugerencias para desarrollar y demostrar conocimientos de dbt y modelado dimensional',
     },
     search: {
-      title: 'Una búsqueda a fondo, hecha para ti',
+      title: 'Cómo llegan las vacantes a tu bandeja',
       paragraphs: [
-        'Rolewatch parte de tu currículum y de tus criterios para buscar, en varias etapas, el tipo de trabajo que quieres.',
-        'Consulta plataformas de contratación y sigue pistas hasta las páginas de empleo de las empresas. Busca por palabras clave y por significado para encontrar vacantes con títulos que quizá ni pensarías en buscar.',
-        'Rolewatch confirma las vacantes en la fuente y usa IA para evaluar y ordenar los resultados según tus preferencias. Las ofertas que mejor encajan aparecen primero.',
+        'Rolewatch busca páginas de empleo y plataformas donde las empresas publican vacantes. Estas fuentes y los servicios públicos de empleo alimentan un índice compartido de ofertas.',
+        'Cuando guardas nuevas preferencias, Rolewatch revisa las páginas de empleo que sigues y compara las ofertas del índice con el trabajo que buscas. Para las cuentas activas, repite la comparación después de cada una de las dos actualizaciones diarias de las plataformas.',
+        'Cada oferta incluye detalles del anuncio que explican por qué encaja con tu perfil. Si una vacante remota no indica desde qué países se puede trabajar o cuánto paga, puedes revisarla y ver qué conviene preguntar a la empresa.',
       ],
-      diagramLabel:
-        'Tu currículum y tus criterios orientan la búsqueda adaptativa. Las vacantes verificadas aparecen en tu bandeja, donde puedes decidir a cuáles postularte y seguir tus postulaciones. Las postulaciones recientes y los motivos para descartar vacantes ayudan a orientar las próximas búsquedas.',
-      brief: ['Tu currículum y tus criterios', 'Experiencia, ubicación y salario'],
-      adaptive: 'Búsqueda adaptativa',
-      process: ['Ampliar la búsqueda', 'Seguir pistas', 'Verificar'],
-      inbox: ['Vacantes verificadas', 'Evaluadas y ordenadas por IA'],
-      decisions: ['Postúlate o descarta', 'Elige vacantes y sigue tus postulaciones'],
-      feedback: 'Tus decisiones orientan las próximas búsquedas',
+      index: ['Índice de vacantes', 'Ofertas de empresas y servicios públicos de empleo'],
+      match: [
+        'Comparación con tu perfil',
+        'El trabajo que buscas, tu experiencia y tus preferencias',
+      ],
+      inbox: ['Tu bandeja', 'Por qué encaja la oferta y qué falta por confirmar'],
+      decisions: [
+        'Postúlate o descarta',
+        'Sigue tus postulaciones y guarda el motivo de un descarte',
+      ],
+      caption:
+        'Tus postulaciones y las ofertas que descartaste se conservan con cada actualización.',
     },
     closing: '¿Listo para encontrar tu próximo puesto?',
   },
