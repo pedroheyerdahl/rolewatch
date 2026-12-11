@@ -437,6 +437,9 @@ def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source
     paused, = index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert paused["state"] == "paused"
     crawl(24)
+    # A held source waits for review, however long ago it paused.
+    age_source(index_store.PAUSED_RETRY + timedelta(days=1))
+    crawl(36)
     assert boards.reads.count(BOARD) == 2
 
 
@@ -446,6 +449,20 @@ def test_five_failed_reads_pause_a_source(boards):
         crawl(12 * crawl_number)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": index_store.SOURCE_FAILURE_LIMIT, "state": "paused"}
+    reads = boards.reads.count(BOARD)
+    crawl(60)
+    assert boards.reads.count(BOARD) == reads
+    # A week after its last failure it is read again, and a complete read resumes it.
+    boards.rows[BOARD] = [listing(1)]
+    age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
+    crawl(72)
+    source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
+    assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
+
+
+def age_source(age):
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET updated_at=now()-%s WHERE url=%s", (age, BOARD))
 
 
 def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, monkeypatch):

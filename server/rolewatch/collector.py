@@ -13,6 +13,8 @@ from .boards.common import MovingListing, exact_routes, https_parts, plain
 
 # Pages whose last read failed in passing get at most this fraction (1/n) of a read's new-page budget.
 RETRY_SHARE = 5
+# A read whose detail pages all failed, at least this many, failed as a whole.
+FAILED_PAGES_FLOOR = 5
 
 
 class PartialBoardRead(Exception):
@@ -125,7 +127,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             # The pages a moving listing named are read, but the read is partial, so it closes nothing it missed.
             targets, listing_error = moving.targets, moving
         reused, keys = {}, {}
-        if known_postings or adapter.new_detail_limit is not None:
+        if known_postings is not None or adapter.new_detail_limit is not None:
             known_postings = known_postings or {}
             unread, untried = [], 0
             limit = adapter.new_detail_limit
@@ -158,7 +160,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                 unread.append(target)
             targets = unread
         rows, error = [], listing_error
-        missing_schema = {}
+        missing_schema, failed_pages = {}, []
         closed_targets = set()
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
@@ -178,7 +180,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                     except source_http.ReadStopped as exc:
                         error = exc  # The read ends with what it fetched, whatever else failed before the stop.
                     except (OSError, ValueError) as exc:
-                        key = keys.get(target) if adapter.new_detail_limit is not None else None
+                        key = keys.get(target)
                         if isinstance(exc, career.PageWithoutPosting) and key in known_postings:
                             # A known page that drops its markup, or serves a bot check, keeps its posting until
                             # that posting's own validThrough passes.
@@ -188,11 +190,16 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             else:
                                 reused[key] = known_postings[key]
                             continue
-                        if key is not None and key not in known_postings:
-                            # A new page left unread closes nothing, so one broken page cannot fail the site's read.
-                            # One that failed for good waits like a page without a posting, so it does not hold back
-                            # newer pages. One that may answer next time is retried by the next crawl.
-                            if outcomes is not None:
+                        if key is not None and not _throttled(source, exc):
+                            # The listing still names a page whose read failed, so the read stays complete and one
+                            # broken page, such as an ad with an empty body, cannot keep the board from ever closing
+                            # what it no longer lists. A known posting keeps its last read until its page answers. A
+                            # new page that failed for good waits like a page without a posting, so it does not hold
+                            # back newer pages, and one that may answer next time is retried by the next crawl.
+                            failed_pages.append(exc)
+                            if key in known_postings:
+                                reused[key] = known_postings[key]
+                            elif outcomes is not None:
                                 outcomes.setdefault("retry" if source_http.transient(exc) else "without_posting",
                                                     set()).add(key)
                             continue
@@ -216,6 +223,10 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                 error = error or exc
             # A page without structured data and absent from the feed is still unverified.
             error = error or next(iter(unresolved.values()), None)
+        if len(failed_pages) >= FAILED_PAGES_FLOOR and not rows:
+            # Every page failing reads as a broken reader or a blocked board, not as broken ads, so the read is
+            # partial, closes nothing and counts toward the source's pause.
+            error = error or failed_pages[0]
         postings = list({**reused, **{posting["key"]: posting for posting in _normalize_board_rows(source, rows)}}.values())
         if error:
             # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
