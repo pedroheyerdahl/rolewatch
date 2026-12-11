@@ -248,9 +248,6 @@
     overflow: hidden;
     width: 100%;
     --flow-gap: 32px;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px var(--flow-gap);
     padding: clamp(20px, 3vw, 40px);
     border: 1px solid var(--line);
     border-radius: var(--radius-frame);
@@ -266,6 +263,13 @@
       15px 15px;
     mask-image: radial-gradient(ellipse 59% 78% at 50% 47%, black 18%, transparent 100%);
   }
+  .flow-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--flow-gap);
+    padding: 0;
+    list-style: none;
+  }
   .flow-link {
     position: absolute;
     left: 100%;
@@ -276,12 +280,6 @@
     fill: none;
     stroke: var(--flow-line);
     stroke-width: 1.25;
-  }
-  .flow-pulse {
-    visibility: hidden;
-    stroke: var(--accent);
-    stroke-width: 2;
-    stroke-dasharray: 4 6;
   }
   .flow-node {
     position: relative;
@@ -321,16 +319,10 @@
     border-color: var(--job-selected-line);
   }
   .engine-flow figcaption {
-    grid-column: 1 / -1;
+    margin-top: 18px;
     text-align: center;
     color: var(--muted);
     font-size: 14px;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .engine-flow.in-view .flow-pulse {
-      visibility: visible;
-      animation: rolewatch-landing-flow-along 0.9s linear infinite;
-    }
   }
   @media (max-width: 780px) {
     .demo-grid,
@@ -348,8 +340,9 @@
     }
     .engine-flow {
       --flow-gap: 24px;
+    }
+    .flow-steps {
       grid-template-columns: 1fr;
-      row-gap: var(--flow-gap);
     }
     .flow-link {
       left: 50%;
@@ -362,11 +355,5 @@
     .flow-node small {
       font-size: 12px;
     }
-  }
-}
-
-@keyframes rolewatch-landing-flow-along {
-  to {
-    stroke-dashoffset: -10;
   }
 }

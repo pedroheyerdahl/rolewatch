@@ -10,14 +10,13 @@ model step’s contract, its tooling, and the benchmark a change to it must pass
 A run refreshes the workspace's watched boards and then matches the shared job
 index. Both paths feed the same screening workflow.
 
-Each full boards crawl of the index is a refresh. When one finishes, the
-worker queues one search for every active account, so new openings reach
-inboxes twice a day without a schedule. Saving changed search preferences, or
-the first preferences, queues a search at once. An account is active unless it
-has not signed in or saved anything for 14 days; it
-matches again at the first refresh after it returns. A queued search that has
-not started covers any refresh that finishes while it waits. Refresh searches
-are ordered by the refresh time and have priority over other queued runs.
+The shared index schedules two full board crawls per day. When a full crawl
+finishes, the worker queues matching for active accounts with saved search
+preferences. Saving preferences for the first time or changing them queues
+matching immediately. An account becomes inactive after 14 days without a
+sign-in or a save. It matches again at the first refresh after it returns.
+A queued search covers any refresh that finishes before it starts. Refresh
+searches are ordered by refresh time and have priority over other queued runs.
 Collection that already started can resume after interruption.
 
 ### Shared job index
@@ -25,12 +24,12 @@ Collection that already started can resume after interruption.
 Harvests and the [source discovery agent](../server/rolewatch/source_discovery.py)
 register sources for all workspaces. Discovery first looks for careers sites
 for preferred employers without a registered source and for employers missed
-by the coverage audit. It then searches the open web within a daily budget. A source joins the registry after
-Rolewatch verifies that it can read it.
+by the coverage audit. It then searches the open web within a daily budget.
+A source joins the registry after Rolewatch verifies that it can read it.
 
 The [index crawl](../server/rolewatch/index_crawl.py) reads registered sources
-into `rolewatch_index`. Boards run in two daily slots. Slow sites and Workday
-tenants have separate rolling crawls that carry unread sites into the next run.
+into `rolewatch_index`. Slow sites and Workday tenants have separate rolling
+crawls that carry unread sites into the next run.
 The index also reads public employment-service feeds. Aggregator ads point to
 the employer’s posting. The index keeps one opening across sources and a version
 for each content change. [Job index crawls](OPERATIONS.md#job-index-crawls)

@@ -114,7 +114,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
       title: 'How openings reach your inbox',
       paragraphs: [
         'Rolewatch looks for employer boards and careers sites to add to a shared index of openings. It also reads public employment feeds.',
-        'When you save new search preferences, Rolewatch checks the boards you watch and matches indexed openings to the work you want. It checks again for active accounts after each twice-daily board refresh.',
+        'When you save new search preferences, Rolewatch checks the boards you watch and matches indexed openings to the work you want. For active accounts, it checks again after each of the shared index’s two daily board refreshes.',
         'Each match shows evidence from the posting. If a remote role leaves the hiring country unclear or omits pay, you can still review it and see what to ask the employer.',
       ],
       index: ['Shared job index', 'Openings from employers and public feeds'],
@@ -207,7 +207,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
       title: 'Como as vagas chegam ao seu painel',
       paragraphs: [
         'O Rolewatch procura páginas de carreiras e plataformas onde as empresas anunciam vagas. Essas fontes e os serviços públicos de emprego alimentam uma base de vagas compartilhada.',
-        'Quando você salva novas preferências, o Rolewatch consulta as páginas de vagas que você acompanha e compara as vagas da base com o trabalho que você procura. Para contas ativas, essa comparação se repete após cada uma das duas atualizações diárias das plataformas.',
+        'Quando você salva novas preferências, o Rolewatch consulta as páginas de vagas que você acompanha e compara as vagas da base com o trabalho que você procura. Para contas ativas, o Rolewatch compara as vagas novamente após cada uma das duas atualizações diárias das plataformas na base compartilhada.',
         'Cada vaga vem com trechos do anúncio que explicam por que ela combina com você. Se uma vaga remota não especifica de quais países aceita candidaturas ou não informa o salário, você ainda pode avaliá-la e ver o que perguntar à empresa.',
       ],
       index: ['Base de vagas', 'Anúncios de empresas e serviços públicos de emprego'],
@@ -306,7 +306,7 @@ export const landingCopy: Record<Locale, LandingCopy> = {
       title: 'Cómo llegan las vacantes a tu bandeja',
       paragraphs: [
         'Rolewatch busca páginas de empleo y plataformas donde las empresas publican vacantes. Estas fuentes y los servicios públicos de empleo alimentan un índice compartido de ofertas.',
-        'Cuando guardas nuevas preferencias, Rolewatch revisa las páginas de empleo que sigues y compara las ofertas del índice con el trabajo que buscas. Para las cuentas activas, repite la comparación después de cada una de las dos actualizaciones diarias de las plataformas.',
+        'Cuando guardas nuevas preferencias, Rolewatch revisa las páginas de empleo que sigues y compara las ofertas del índice con el trabajo que buscas. Para las cuentas activas, repite la comparación después de cada una de las dos actualizaciones diarias de las plataformas en el índice compartido.',
         'Cada oferta incluye detalles del anuncio que explican por qué encaja con tu perfil. Si una vacante remota no indica desde qué países se puede trabajar o cuánto paga, puedes revisarla y ver qué conviene preguntar a la empresa.',
       ],
       index: ['Índice de vacantes', 'Ofertas de empresas y servicios públicos de empleo'],

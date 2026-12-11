@@ -15,7 +15,7 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 ## How it works
 
 1. **Set your preferences.** Review your profile and choose the work you want, where you can work, and what you want to earn. Saving your first preferences or changing them queues matching right away.
-2. **Review your matches.** Rolewatch checks the boards you watch and looks for relevant work in a shared index of openings. After each twice-daily board refresh, it checks again for active accounts. Each match shows evidence from the posting and flags details such as whether a remote job hires in your country.
+2. **Review your matches.** Rolewatch checks the boards you watch and looks for relevant work in a shared index of openings. After each of the shared index’s two daily board refreshes, it checks again for active accounts. Each match shows evidence from the posting and flags details such as whether a remote job hires in your country.
 3. **Keep track of applications.** Apply on the employer’s site and record your progress, or skip a role and optionally save a reason. Rolewatch keeps those decisions when it checks the opening again.
 
 ## Architecture at a glance

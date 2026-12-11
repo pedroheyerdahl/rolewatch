@@ -13,7 +13,7 @@ import {
 import type { Locale } from '../../lib/locale';
 import { landingCopy } from './landing-copy';
 import LandingDotOrbit from './landing-dot-orbit';
-import { SearchFlowMotion, Walkthrough } from './landing-playback';
+import { Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
 import { canOpenWorkspace, PublicHeader } from './public-header';
 import './landing.css';
@@ -136,35 +136,32 @@ export default async function Landing({
             </div>
           </div>
 
-          <SearchFlowMotion label={copy.search.title}>
-            {(
-              [
-                ['index-node', copy.search.index, 'M3 5h18v4H3zm0 6h18v4H3zm0 6h18v4H3z'],
-                ['match-node', copy.search.match, 'M4 7h16M4 17h16M8 4v6m8 4v6'],
-                ['inbox-node', copy.search.inbox, 'M3 12l2.8-7h12.4l2.8 7v7H3zm0 0h5l2 3h4l2-3h5'],
+          <figure className="engine-flow" aria-labelledby="engine-title">
+            <ol className="flow-steps" role="list">
+              {(
                 [
-                  'decisions-node',
-                  copy.search.decisions,
-                  'm3 7 2 2 4-4m4 2h8M4 15l4 4m0-4-4 4m9-2h8',
-                ],
-              ] as const
-            ).map(([node, [title, detail], icon]) => (
-              <div className={`flow-node ${node}`} key={node}>
-                <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={icon} />
-                </svg>
-                <strong>{title}</strong>
-                <small>{detail}</small>
-                {node !== 'decisions-node' && (
-                  <svg className="flow-link" viewBox="0 0 32 12" aria-hidden="true">
-                    <path d="M0 6h30m-5-4 5 4-5 4" />
-                    <path className="flow-pulse" d="M0 6h27" />
+                  ['index', copy.search.index, 'M3 5h18v4H3zm0 6h18v4H3zm0 6h18v4H3z'],
+                  ['match', copy.search.match, 'M4 7h16M4 17h16M8 4v6m8 4v6'],
+                  ['inbox', copy.search.inbox, 'M3 12l2.8-7h12.4l2.8 7v7H3zm0 0h5l2 3h4l2-3h5'],
+                  ['decisions', copy.search.decisions, 'm3 7 2 2 4-4m4 2h8M4 15l4 4m0-4-4 4m9-2h8'],
+                ] as const
+              ).map(([step, [title, detail], icon]) => (
+                <li className={step === 'match' ? 'flow-node match-node' : 'flow-node'} key={step}>
+                  <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={icon} />
                   </svg>
-                )}
-              </div>
-            ))}
+                  <strong>{title}</strong>
+                  <small>{detail}</small>
+                  {step !== 'decisions' && (
+                    <svg className="flow-link" viewBox="0 0 32 12" aria-hidden="true">
+                      <path d="M0 6h30m-5-4 5 4-5 4" />
+                    </svg>
+                  )}
+                </li>
+              ))}
+            </ol>
             <figcaption>{copy.search.caption}</figcaption>
-          </SearchFlowMotion>
+          </figure>
         </section>
 
         <Demo recording="stats" copy={copy} />
