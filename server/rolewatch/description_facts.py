@@ -440,28 +440,30 @@ def _segments(text):
 
 
 def location_passages(description):
-    """The description as the location read sees it: the opening, then the passages around its mode and place words,
-    each run of adjacent lines kept whole and the runs separated by a blank line."""
-    head, rest = description[:LOCATION_HEAD_CHARS], description[LOCATION_HEAD_CHARS:]
-    segments, kept = _segments(rest), set()
+    """The description as the location read sees it: the opening, through the end of the line or sentence that crosses
+    LOCATION_HEAD_CHARS, then the passages around its mode and place words, each run of adjacent lines kept whole and
+    the runs separated by a blank line. A place line keeps the line after it, which may finish it ("reside in:")."""
+    every = _segments(description)
+    head_end = next((end for start, end in every if end >= LOCATION_HEAD_CHARS), len(description))
+    segments, kept = [(start, end) for start, end in every if start >= head_end], set()
     for index, (start, end) in enumerate(segments):
-        if MODE_TEXT.search(rest[start:end]):
+        if MODE_TEXT.search(description[start:end]):
             kept.update(range(index - LOCATION_CONTEXT, index + LOCATION_CONTEXT + 1))
             kept.update(next(([above] for above in range(index - 1, max(-1, index - 25), -1)
-                              if rest[segments[above][0]:segments[above][1]].strip()
-                              and _HEADING.match(rest[segments[above][0]:segments[above][1]])), []))
-        elif _PLACE_TEXT.search(rest[start:end]):
-            kept.add(index)
+                              if description[segments[above][0]:segments[above][1]].strip()
+                              and _HEADING.match(description[segments[above][0]:segments[above][1]])), []))
+        elif _PLACE_TEXT.search(description[start:end]):
+            kept.update((index, index + 1))
     runs, last = [], None
     for index in sorted(index for index in kept if 0 <= index < len(segments)):
         start, end = segments[index]
-        if rest[start:end].strip():
+        if description[start:end].strip():
             if last is not None and index == last + 1:
                 runs[-1][1] = end
             else:
                 runs.append([start, end])
             last = index
-    return "\n\n".join([head, *(rest[start:end] for start, end in runs)]) if runs else head
+    return "\n\n".join([description[:head_end], *(description[start:end] for start, end in runs)])
 
 
 def location_request(posting):

@@ -781,6 +781,11 @@ def test_the_location_read_sees_the_opening_and_the_passages_around_mode_and_pla
     assert passages.startswith(opening)
     assert passages[len(opening):].split("\n\n")[1:] == [
         "Benefits:\nFree lunch.\nGym.\nA hybrid schedule, 3 days in our Lisbon office.\nDental plan.\nPension.",
-        "Candidates must reside in Portugal."]
+        "Candidates must reside in Portugal.\nEqual opportunity employer."]
     # A short description is read whole.
     assert description_facts.location_passages("Remote within Brazil.") == "Remote within Brazil."
+    # The opening ends with the line it cuts, and a place line keeps the line that finishes it.
+    edge = "x" * (description_facts.LOCATION_HEAD_CHARS - 3)
+    passages = description_facts.location_passages(f"{edge}\nRemote role.\n{chr(10).join(filler)}\nYou must reside in:\n"
+                                                    "Brazil.\nDental plan.")
+    assert passages.split("\n\n") == [f"{edge}\nRemote role.", "You must reside in:\nBrazil."]

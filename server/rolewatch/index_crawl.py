@@ -365,9 +365,10 @@ def read_details(postings):
 
     def read(key, posting):
         with store.bind_workspace(INDEX_WORKSPACE_ID):
-            if store.saved_posting_facts(detail, key) is None:
-                facts, reading = description_facts.extract(posting, description_facts.STEP)
-                store.save_posting_facts(detail, key, facts, (reading_digest, reading))
+            with store.claim_posting_facts(detail, key):  # A screening or another poll reading it meanwhile wins.
+                if store.saved_posting_facts(detail, key) is None:
+                    facts, reading = description_facts.extract(posting, description_facts.STEP)
+                    store.save_posting_facts(detail, key, facts, (reading_digest, reading))
             store.save_posting_facts(location, key, description_facts.silent_location_facts())
 
     settled = 0
