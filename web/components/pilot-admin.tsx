@@ -80,7 +80,7 @@ type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
   invite_only: boolean;
-  occupied_seats: number;
+  occupied_seats?: number;
   workspace_limit: number | null;
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
   invite_requests: { email: string; requested_at: string; source: string | null }[];
@@ -261,7 +261,11 @@ export function PilotAdmin() {
     queryFn: ({ signal }) => api<AdminOverview>(adminQueryKey[0], { signal }),
     retry: false,
   });
-  const atCapacity = data?.workspace_limit != null && data.occupied_seats >= data.workspace_limit;
+  const occupiedSeats = data?.occupied_seats;
+  const workspaceLimit = data?.workspace_limit;
+  const atCapacity =
+    occupiedSeats !== undefined && workspaceLimit != null && occupiedSeats >= workspaceLimit;
+  const canEmail = occupiedSeats !== undefined && !atCapacity;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>();
@@ -395,7 +399,7 @@ export function PilotAdmin() {
         <InviteUser
           initialEmail={inviteEmail}
           onClose={() => setInviteEmail(null)}
-          emailOnApproval={!atCapacity}
+          emailOnApproval={canEmail}
           onSaved={async (result) => {
             trackDelivery(result);
             if (cancelInvite.variables?.email === result.email) cancelInvite.reset();
@@ -424,7 +428,7 @@ export function PilotAdmin() {
             <div>
               <dt>{t('Workspaces')}</dt>
               <dd>
-                {limit(data.occupied_seats, data.workspace_limit)}
+                {occupiedSeats !== undefined && limit(occupiedSeats, data.workspace_limit)}
                 <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
               </dd>
             </div>
@@ -751,7 +755,7 @@ export function PilotAdmin() {
                         {source && <small>{t('Source: {source}', { source: source })}</small>}
                       </div>
                       <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
-                        {!atCapacity && (
+                        {canEmail && (
                           <button
                             type="button"
                             className="quiet"

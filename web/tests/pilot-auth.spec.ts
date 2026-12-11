@@ -1039,6 +1039,38 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(sendEmail).toHaveCount(0);
 });
 
+test('Pilot Admin saves invitations without email when seat count is unavailable', async ({
+  page,
+}) => {
+  await page.route('**/api/admin/workspaces', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    delete overview.occupied_seats;
+    overview.workspace_limit = 2;
+    await route.fulfill({ response, json: overview });
+  });
+  await signIn(page);
+  await page.goto('/admin');
+  await expect(page.getByRole('definition').filter({ hasText: 'Invite-only' })).toHaveText(
+    'Invite-only',
+  );
+
+  const email = `no-seat-count-${Date.now()}@example.test`;
+  await page.getByRole('button', { name: 'Invite user' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Invite user' });
+  await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
+  await dialog.getByRole('button', { name: 'Create invitation' }).click();
+  const pending = page
+    .getByRole('region', { name: 'Pending invitations' })
+    .getByRole('listitem')
+    .filter({ hasText: email });
+  await expect(pending).toContainText('Email not sent');
+  await expect(pending.getByRole('button', { name: `Send email to ${email}` })).toHaveCount(0);
+  await expect(
+    page.getByText('You can send more invitations when a workspace slot opens.'),
+  ).toHaveCount(0);
+});
+
 test('Pilot Admin explains why an invitation was not saved', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const outcomes = [
