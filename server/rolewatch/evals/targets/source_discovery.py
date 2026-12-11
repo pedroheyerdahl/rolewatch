@@ -89,7 +89,7 @@ def _seed(conn, snapshot):
 
 def _crawl(source_ids):
     """One crawl of the discovered sources through the worker's own path, lease renewal included, then the
-    deduplication and embedding a full crawl ends with, so openings and spend are counted as the index saves them."""
+    deduplication and embedding passes the worker runs on its own schedule, so openings and spend are counted as the index saves them."""
     if not source_ids:
         return {}
     run, totals = index_crawl.crawl_subset(source_ids=source_ids)
@@ -109,7 +109,7 @@ def run(case):
                 "SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'")]
         totals = _crawl(added)
         with store.db(control=True) as conn:
-            # Discovery's own budget, and every paid call of the arm, including the crawl's dedup and embeddings.
+            # Discovery's own budget, and every paid call of the arm, including its dedup and embeddings.
             spent = conn.execute("""SELECT
                     (SELECT COALESCE(sum(spent_dollars),0) FROM rolewatch_control.daily_budgets
                      WHERE budget=%s) AS discovery,

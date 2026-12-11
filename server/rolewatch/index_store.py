@@ -1706,8 +1706,8 @@ def unmerge_opening(conn, opening_id):
 
 
 def dedup_pending_employers(conn):
-    """Employer keys with openings the dedup step has not compared yet, the longest waiting first, so a run cut short
-    by a spending limit leaves the newest for the next crawl instead of the same employers every time.
+    """Employer keys with openings the dedup step has not compared yet, the longest waiting first, so a pass cut short
+    by its limits leaves the newest for the next pass instead of the same employers every time.
 
     Feed ads that do not name their employer share no employer, so they are marked compared without comparing."""
     conn.execute("""UPDATE rolewatch_index.openings SET dedup_checked_at=now()

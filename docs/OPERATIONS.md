@@ -771,7 +771,7 @@ uv run --directory server python -m rolewatch.evals workday_feed --dataset data/
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own
 run beside any scheduled crawl, saves into the index like one, skips the
-deduplication and coverage steps a full crawl ends with, and prints read and
+extractor coverage step a full crawl starts with, and prints read and
 save time by kind:
 
 ```sh
