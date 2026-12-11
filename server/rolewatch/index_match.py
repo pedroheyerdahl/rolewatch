@@ -11,7 +11,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import monotonic
 
-import psycopg
 from openai import OpenAIError
 from psycopg import sql
 
