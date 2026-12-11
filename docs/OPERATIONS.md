@@ -14,7 +14,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
-| Worker | `ROLEWATCH_CRAWL_SCOPES`, the comma-separated crawl scopes this worker runs (`boards`, `slow`, `workday`). Unset runs all three. Set it to pause a scope, for example `boards` while its big boards freeze the worker. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -92,7 +92,19 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl; see [Continuous matching](#continuous-matching-schema-version-47).
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
+Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it).
+
+#### Index location backlog
+
+Run from the server environment against the target database to count location
+reads due, estimate their cost, and check how many earlier reads can be reused.
+With a zero budget, the command reports prospective reuse and skips provider
+calls. It still refreshes location keys and crawl coverage in the database, so
+use a restore when inspecting the backlog without changing production.
+
+```sh
+INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog
+```
 
 ### Pilot access and usage
 
@@ -449,12 +461,16 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
-To roll the cutover back, deploy a release built from main before this change
-with migration 46 added: the `ranking_evidence` function in
-`server/rolewatch/migrations/index_match.py` and its `(46, ...)` entry in
-`store.MIGRATIONS`. Migration 46 only adds the `location_keys.confirmed`
-column and the `read_demand` table, which that release ignores, but a release
-that knows only migration 45 refuses to start on the migrated database.
+For a rollback on schema 46, build the pre-cutover release with migration 46
+added. Copy `ranking_evidence` from `server/rolewatch/migrations/index_match.py`
+and its entry in `store.MIGRATIONS`. The migration adds
+`location_keys.confirmed` and `read_demand`, which the old code ignores.
+
+On a later schema, the API and worker refuse to start with that build. Before
+deploying a cutover rollback, verify that the rollback build starts both
+services and completes a search on a restore of the deployed schema. Keep
+`discovery_leads` until the owner releases the rollback requirement. Export the
+table before dropping it if the owner needs its history.
 
 ### Continuous matching (schema version 47)
 
@@ -572,14 +588,31 @@ backlog runs under the existing daily index facts budget.
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
 and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
-revision hashes the files in `index_version._FACT_READER_FILES`, so any edit to them,
-comments included, starts a full refresh. The API and worker activate the reader
-revision at startup. The worker refreshes
-older verified facts in background batches from saved posting payloads, starting
-with the current versions of open postings. Stale facts stay unread until the
-batch refreshes them. This uses no source requests or paid reads.
+revision hashes the raw contents of each file in [`_FACT_READER_FILES`](../server/rolewatch/index_version.py)
+in list order. A rename preserves the digest if the entry keeps its position and
+the file keeps its bytes. The API and worker activate the revision at startup.
+A changed digest also invalidates the location keys used for matching. Until
+each posting's keys are rebuilt, it passes the location prefilter and loses any
+confirmed-location ranking boost. Each location-key scan rebuilds keys for up
+to 50,000 openings.
+The worker refreshes older verified facts in background batches from saved
+posting payloads, starting with the current versions of open postings. Stale
+facts stay unread until the batch refreshes them. The eligibility check can
+keep a posting during that window if the only evidence of a conflicting
+restriction is in its stale board facts. The refresh uses no source requests
+or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
+
+Keep these inputs out of formatting and comment-only sweeps. Treat a move or split
+as a data migration. Keep every file that supplies reader behavior, including the
+location data, covered by the digest. Compare the reader and location-key revisions
+on both trees and replay the same fixtures to check saved board facts and posting
+version keys. For equivalent behavior, preserve the active revisions or provide a
+migration for existing facts and keys. When saved facts need to change, replay
+affected postings through `index_version.read_board_facts` and check that the
+resulting facts lead to the expected eligibility decisions. Run the
+`posting_facts_board` and `eligibility_check` benchmarks and plan for the refresh.
 
 Verify the migration on a restored backup before deploying. A release that expects
 an older schema refuses to start on this database. Roll back with a forward fix
@@ -679,7 +712,11 @@ page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
 the way. A pause for review, such as held closures, clears the failure count, so
-that source stays paused.
+that source stays paused. To suspend an adapter, pause its sources by kind and clear
+their consecutive failure counts so the weekly retry leaves them paused. To roll back
+a registry harvest, retire the affected sources with origin `harvest`.
+To stop new deduplication merges, deploy a worker that skips
+`index_dedup.dedup_new_openings`. Reverse affected merges with `index_store.unmerge_opening`.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends
@@ -719,6 +756,14 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
   GROUP BY 1 ORDER BY 3 DESC"
 ```
+
+The weekly index coverage audit uses SerpApi or Adzuna. Enable each on the worker
+with its credentials (`SERPAPI_API_KEY` or `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`)
+and its daily call limit (`ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT` or
+`ROLEWATCH_ADZUNA_DAILY_CALL_LIMIT`). A full audit needs 152 calls available
+per provider after accounting for calls already used that UTC day. The worker
+can save a partial scorecard if a provider reaches its limit. Removing a provider’s credentials skips
+that provider. With neither configured, the worker skips the audit.
 
 ### Closure audit
 
@@ -817,6 +862,9 @@ list WAL files.
 ```sh
 psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
 ```
+
+Schedule production volume resizes outside crawl windows. Railway restarted PostgreSQL
+when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026.
 
 Compare volume usage, WAL bytes, and the largest table sizes with last week.
 The report groups workspace tables by name and includes indexes, TOAST,

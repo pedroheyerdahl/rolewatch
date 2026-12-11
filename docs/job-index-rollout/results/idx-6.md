@@ -1,10 +1,8 @@
 # idx-6 cutover
 
-The pull request makes the index the only way runs find openings and removes
-per-user discovery. The build-step-1 gates did not hold on 2026-12-09, so it is
-held: it must not merge until they pass. Until then main keeps per-user
-discovery, the matching shadow, and the coverage checks running to collect the
-evidence.
+The cutover was held on December 9 while per-user discovery and shadow matching
+continued to collect evidence. The table includes the December 11 rechecks before
+[the cutover merged](https://github.com/pedroheyerdahl/rolewatch/pull/414).
 
 ## Gates on 2026-12-09
 
@@ -54,8 +52,5 @@ pages again. A read-only approximation on production:
 | Applications with such sightings | about 131 |
 | Applications no source sights, with an exact open index match | 40 (owner's count) |
 
-`python -m rolewatch.pilot hand-over-postings` reports the exact figures per
-workspace and changes nothing; `--apply` makes the change. No migration is
-added: `discovery_leads`, `index_matches`, `run_steps.search_count`, and
-`screening_usage.preferred_attempts` are dropped by the next idx-6 pull request
-once the owner no longer needs the rollback.
+See Operations for the [hand-over procedure](../../OPERATIONS.md#hand-discovery-jobs-over-to-the-index)
+and [cutover rollback](../../OPERATIONS.md#index-matching).

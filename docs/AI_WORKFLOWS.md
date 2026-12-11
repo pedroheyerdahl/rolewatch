@@ -1,6 +1,6 @@
 # Rolewatch AI workflows
 
-This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Runs find openings in one shared job index (sections 5.2, 5.11 and 5.12). The [job index rollout](job-index-rollout/README.md) records how it was built.
+This document holds the standing decisions for every model and paid-provider step in Rolewatch: what each step must deliver, where it sits in the pipeline, which tool runs it, and how a change is measured before it merges. [Architecture](ARCHITECTURE.md) describes how the services run. Runs find openings in one shared job index (sections 5.2, 5.11 and 5.12). The [job index rollout status](job-index-rollout/README.md) tracks the open screening budget and matching review.
 
 ## 1. What the product has to deliver
 
@@ -195,7 +195,7 @@ These conventions make each step separately callable, attributable, and tunable.
 10. **Fact steps are about the posting and are stored with it.** A step that reads facts takes the posting alone and returns claims with quotes. Its result is saved under the posting version and the step digest, so a recheck after a settings change makes no model call, and two users never pay for the same read.
    - A description step also saves the model's reading under its reading digest, the step digest without the refs in `ai_steps.GROUNDING_REFS`. A change to those refs alone, such as a new country name, grounds the saved readings again in code and buys no read.
    - A change to what the model replies appends the digest it replaces to `read_reuse.KEPT`, with a `text` pattern naming the postings it reads differently. Every other posting keeps its earlier read, and only the matches are read again. A change that every posting must face empties its step's entries. Reads saved before readings were kept (before 2026-12-11) carry across a grounding change only where its `places` pattern finds no place it maps differently.
-   - The index carries earlier reads before it submits a batch, and screening carries one before it reads. `INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog` counts what would carry without saving it.
+   - The index carries earlier reads before it submits a batch, and screening carries one before it reads. The [backlog report](OPERATIONS.md#index-location-backlog) counts what would carry without saving it.
 11. **The same input gives the same decision.** Decisions are made by `check` in code. A benchmark runs each case three times, and a case whose decision differs between runs fails.
 
 ## 5. Step contracts
@@ -344,14 +344,11 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
-`python -m rolewatch.evals.targets.index_match --backtest ../data/evals/FILE.json --recorded-queries DIR`, run from `server/`, audits the
-current index against strong labels: applications, restores and explicit saves,
-plus hand labels (`--labels`) and the decision set (`--decisions`) when those
-private files are passed. It ranks only with recorded query
-replies and reports recall at each cut and the positives `check` drops. A
-positive is an open opening the workspace applied to, restored, saved, or
-hand-labeled; dismissed openings form a separate comparison. Each figure is
-reported with how many positives and workspaces it rests on.
+The [offline backtest](OPERATIONS.md#index-matching) measures recall at each
+cut and reports positives dropped by eligibility checks. A positive is an open
+opening the workspace applied to, restored, saved, or hand-labeled. Dismissed
+openings form a separate comparison. Report how many positives and workspaces
+each figure rests on.
 
 ### 5.12 Source discovery
 
