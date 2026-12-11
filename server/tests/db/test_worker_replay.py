@@ -33,7 +33,8 @@ def test_pending_background_jobs_use_one_reserved_slot_each(workspace_database, 
     executor = SimpleNamespace(submit=Mock(return_value=Future()))
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
     monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=[0, 1]))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+    sleep_until_stopped = Mock(side_effect=[None, CancelledError()])
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=sleep_until_stopped, monotonic=monotonic))
 
     with pytest.raises(CancelledError):
         worker.worker_loop(uuid4(), executor, executor, None, True, 0)
@@ -62,7 +63,7 @@ def test_completed_periodic_job_runs_again_and_surfaces_its_failure(workspace_da
 
     executor = SimpleNamespace(submit=submit)
     monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=[0, 1, 2]))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock()))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(), monotonic=monotonic))
 
     with pytest.raises(RuntimeError, match="harvest failed"):
         worker.worker_loop(uuid4(), executor, executor, None, False, 0)
@@ -291,7 +292,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_assessment", assess)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick, monotonic=monotonic))
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:
