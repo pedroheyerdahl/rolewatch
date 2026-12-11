@@ -11,8 +11,8 @@ from . import store
 from .config import (DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject,
                      model_configured)
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID,
-                     SCREENING_INPUT, TO_REVIEW)
+from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN,
+                     QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import search_setup_error
@@ -22,8 +22,6 @@ from .store import (SCREENING_DAY, WorkspaceBlocked, check_run_cancelled, check_
 from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
-# The outcomes that put a job in the inbox.
-INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 12

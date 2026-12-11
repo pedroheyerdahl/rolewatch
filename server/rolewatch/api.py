@@ -1228,7 +1228,7 @@ MATCHING_STATUS = f"""
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at
         FROM assessments WHERE state IN ('queued','running')
     )
-    SELECT COALESCE((SELECT (data->>'matches_paused')::boolean FROM profile),false) AS paused,
+    SELECT COALESCE((SELECT (data->>'{MATCHES_PAUSED}')::boolean FROM profile),false) AS paused,
            EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
            EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
            pending.total AS checking, pending.deferred, pending.resumes_at,
