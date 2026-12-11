@@ -291,6 +291,7 @@ th[aria-sort='descending'] .pilot-admin-sort::after {
     display: block;
   }
   .pilot-admin thead {
+    visibility: hidden;
     position: absolute;
     width: 1px;
     height: 1px;
