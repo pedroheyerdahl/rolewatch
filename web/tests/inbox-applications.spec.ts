@@ -57,7 +57,6 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
   let submissionEvent: number | null = 42;
   const releaseSubmission = Promise.withResolvers<void>();
-  const reload = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', (route) =>
     route.fulfill({
       json: {
@@ -77,10 +76,7 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
     const visible = queue === 'applications' ? application : application ? null : job;
     return route.fulfill({ json: browseResponse(visible ? [visible] : []) });
   });
-  await page.route(`**/api/jobs/${job.id}`, async (route) => {
-    if (application) await reload.promise;
-    return route.fulfill({ json: application ?? job });
-  });
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: application ?? job }));
   await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
   await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
     expect(route.request().postDataJSON()).toEqual({ action: 'open' });
@@ -122,7 +118,8 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   await posting.close();
   await expect(card).toBeVisible();
   await expect(detail.getByText('Opened job post', { exact: true })).toBeVisible();
-  const submittedMessage = detail
+  const submittedMessage = page
+    .getByRole('region', { name: 'Job inbox' })
     .getByRole('status')
     .filter({ hasText: 'Application marked submitted' });
   await expect(question.getByRole('heading', { name: 'Did you apply?' })).toBeFocused();
@@ -136,13 +133,9 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   } finally {
     releaseSubmission.resolve();
   }
-  try {
-    await expect(card).toHaveCount(0);
-    await expect(submittedMessage).toBeFocused();
-    await expect(detail.getByRole('button', { name: 'Mark applied' })).toHaveCount(0);
-  } finally {
-    reload.resolve();
-  }
+  await expect(submittedMessage).toBeFocused();
+  await expect(card).toHaveCount(0);
+  await expect(detail).toHaveCount(0);
   await page.keyboard.press('Tab');
   const undo = submittedMessage.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeFocused();

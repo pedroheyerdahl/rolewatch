@@ -79,12 +79,14 @@ export function useJobActions({
   viewKey,
   browseQueryKey,
   jobs,
+  cardId,
   setSelection,
 }: {
   queue: keyof typeof JOB_VIEWS;
   viewKey: string;
   browseQueryKey: string[];
   jobs: JobRow[] | null;
+  cardId?: string;
   setSelection: Dispatch<SetStateAction<JobSelection>>;
 }) {
   const queryClient = useQueryClient();
@@ -152,6 +154,13 @@ export function useJobActions({
     );
   }
 
+  async function removeFromQueue(id: string, closeDetails = true) {
+    const rowId = queue === 'review' && cardId ? cardId : id;
+    await updateBrowseJobs((rows) => rows.filter((row) => row.id !== rowId));
+    if (!closeDetails) return;
+    setSelection((current) => (current?.viewKey === viewKey && current.id === id ? null : current));
+  }
+
   /** Saves an application change, then patches the cached job and queue to match. */
   async function patchApplication(
     id: string,
@@ -189,9 +198,13 @@ export function useJobActions({
         },
     );
     const changesQueue = queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
-    await updateBrowseJobs((rows) =>
-      rows.flatMap((job) => (job.id !== id ? [job] : changesQueue ? [] : [{ ...job, ...cached }])),
-    );
+    if (changesQueue) {
+      await removeFromQueue(id, queue === 'review');
+    } else {
+      await updateBrowseJobs((rows) =>
+        rows.map((job) => (job.id === id ? { ...job, ...cached } : job)),
+      );
+    }
     return event_id;
   }
 
@@ -317,11 +330,8 @@ export function useJobActions({
             'POST',
             { version: job.version, reason, expected_status: job.status },
           );
-          await updateBrowseJobs((rows) => rows.filter((row) => row.id !== job.id));
+          await removeFromQueue(job.id);
           refreshJobs(['job', job.id], ['screening-feedback']);
-          setSelection((current) =>
-            current?.viewKey === viewKey && current.id === job.id ? null : current,
-          );
           setNotice({
             message: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
             recoverFocus,

@@ -177,15 +177,17 @@ for (const [view, path, eligibility] of [
   });
 }
 
-test('mark applied saves the selected posting from a grouped inbox card', async ({ page }) => {
+test('mark applied saves the alternate and advances past its group', async ({ page }) => {
   const first = { ...pollingJob, posting_url: 'https://example.test/jobs/first' };
   const alternate = {
     ...first,
     id: 'alternate',
     posting_url: 'https://example.test/jobs/alternate',
   };
+  const next = { ...pollingJob, id: 'next', title: 'Analytics Engineer' };
   await mockLatestRun(page, () => runSummary(false));
-  await mockBrowse(page, () => [first]);
+  await mockBrowse(page, () => [first, next]);
+  await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
   await page.route(`**/api/jobs/${first.id}`, (route) =>
     route.fulfill({
       json: {
@@ -208,9 +210,12 @@ test('mark applied saves the selected posting from a grouped inbox card', async 
     'href',
     alternate.posting_url,
   );
+  // Advancing must not depend on a successful inbox refresh.
+  await page.route('**/api/jobs/browse?*', (route) => route.abort());
   const saved = page.waitForRequest((request) => request.method() === 'PATCH');
   await detail.getByRole('button', { name: 'Mark applied' }).click();
   expect(new URL((await saved).url()).pathname).toBe('/api/jobs/alternate/application');
+  await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
 });
 
 test('the phone inbox opens and closes details with screening verdicts @mobile', async ({
