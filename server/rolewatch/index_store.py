@@ -1698,12 +1698,14 @@ def dedup_merges(conn):
 
 def unsigned_openings(conn, after, limit):
     """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
-    company, location and any employer name the payload states, the account its source is listed under, and the work
-    options."""
+    company and any employer name the payload states, the account its source is listed under, and the work
+    options, or the payload the board reader reads them from when the version saved none."""
     return conn.execute("""
         SELECT o.id,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+               CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_build_object(
+                   'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind,
                jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
-                                  'location',v.posting->'location','raw',jsonb_strip_nulls(jsonb_build_object(
+                                  'raw',jsonb_strip_nulls(jsonb_build_object(
                                       'company_name',v.posting#>'{raw,company_name}','company',v.posting#>'{raw,company}'
                                   ))) AS posting
         FROM rolewatch_index.openings o
@@ -1779,12 +1781,15 @@ def dedup_postings(conn, opening_ids):
     """The fields dedup compares from each opening's current posting, with the sources that list it now."""
     return conn.execute("""
         SELECT o.id,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+               CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_build_object(
+                   'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind,
                jsonb_build_object('title',v.posting->'title','company',COALESCE(to_jsonb(e.name),v.posting->'company'),
                                   'location',v.posting->'location','description',v.posting->'description') AS posting,
                ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        JOIN rolewatch_index.sources s ON s.id=v.source_id
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key
         WHERE o.id=ANY(%s)""", (list(opening_ids),)).fetchall()
 
