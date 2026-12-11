@@ -20,8 +20,8 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_harvest, index_match, index_store,
-               read_reuse, screening_runs, source_discovery, stops, workday_feed)
+from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_harvest, index_match,
+               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
@@ -678,7 +678,7 @@ def lease_heartbeat(worker_id):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = workday_file = harvest = closure_audit_run = discovery = final_attempt = draining_since = None
+    maintenance = email_delivery = workday_file = harvest = closure_audit_run = retention = discovery = final_attempt = draining_since = None
     crawls = dict.fromkeys(index_store.crawl_scopes())
     facts = board_facts_refresh = embedding = dedup = None
     retry_reads, embedded, deduped = False, 0, 0
@@ -753,6 +753,10 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if closure_audit_run is not None:
                     closure_audit_run.result()
                 closure_audit_run = runs.submit(copy_context().run, closure_audit.audit_tick)
+            if retention is None or retention.done():
+                if retention is not None:
+                    retention.result()
+                retention = runs.submit(copy_context().run, index_retention.retention_tick)
             if discovery is None or discovery.done():
                 if discovery is not None:
                     discovery.result()

@@ -24,7 +24,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.migrations import workday_feed as workday_feed_migration
 from rolewatch import (api, closure_audit, countries, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
-                       index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
+                       index_match, index_retention, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
                        worker)
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
@@ -154,6 +154,89 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
         ("closed", "3"), ("inbox", "2"), ("open", "2")]
     assert card["scorecard"]["present_by_read"] == {"greenhouse": {"fresh": 2}}
     assert card["scorecard"]["closure_lag"]["greenhouse"]["closed"] == 1
+
+
+ENGINEERS = {f"Engineer {n}" for n in range(1, 6)}
+
+
+def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch):
+    long_text = "Build data pipelines. " * 200
+    # Ten more listings stay open, so closing four isn't held as a mass closure.
+    stay = [listing(n) for n in range(6, 16)]
+    boards.rows[BOARD] = [listing(n, content=long_text) for n in range(1, 6)] + stay
+    crawl()
+    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    crawl(12)
+    boards.rows[BOARD] = [listing(1, content=long_text)] + stay
+    crawl(24)
+    ensure_search_indexes()
+    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
+    with store.db(control=True) as conn:
+        for title, days in (("Engineer 2", 15), ("Engineer 3", 15), ("Engineer 4", 31), ("Engineer 5", 91)):
+            conn.execute("UPDATE rolewatch_index.openings SET closed_at=now()-make_interval(days=>%s) WHERE id=%s",
+                         (days, ids[title]))
+        # Every posting is embedded and read. Engineer 1, still open, shares Engineer 2's first text.
+        conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+                        SELECT DISTINCT embedding_key,'test','[1,0]'::halfvec FROM rolewatch_index.posting_versions""")
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
+                        SELECT DISTINCT 'step',read_digest,'{}'::jsonb FROM rolewatch_index.posting_versions""")
+        shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
+                                     SELECT read_digest FROM rolewatch_index.posting_versions
+                                     WHERE opening_id=%s AND posting->>'description' NOT LIKE '%%Now hiring.')
+                                 WHERE opening_id=%s RETURNING read_digest""",
+                              (ids["Engineer 2"], ids["Engineer 1"])).fetchone()["read_digest"]
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        # An application pins Engineer 3.
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}','Submitted')""", (f"{ACME_JOB}3",))
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('three',%s)", (ids["Engineer 3"],))
+
+    def versions():
+        return {(row["title"], row["trimmed"]): row["n"] for row in index_rows("""
+            SELECT o.title,v.posting->>'trimmed' AS trimmed,count(*) AS n FROM rolewatch_index.posting_versions v
+            JOIN rolewatch_index.openings o ON o.id=v.opening_id GROUP BY 1,2""")}
+
+    before = versions()
+    assert before[("Engineer 2", None)] == 2
+    dry = index_retention.trim(lambda: None, apply=False)
+    assert versions() == before
+    assert {step: total["rows"] for step, total in dry["steps"].items()} == {
+        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
+
+    applied = index_retention.trim(lambda: None, apply=True)
+    assert applied["steps"]["openings"]["rows"] == 1
+    assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
+        ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
+    # Only open postings keep their embeddings, and its text keeps the saved read it shares.
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
+    assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
+    excerpt, = index_rows("""SELECT v.posting,v.board_facts_revision FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
+    assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
+    assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
+    assert excerpt["board_facts_revision"] is None
+
+    # Past dedup's window only a record stays.
+    record, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+                            JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 4'""")
+    assert "description" not in record["posting"]
+
+    # Listed again with the same text, the posting gets its full text back.
+    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    crawl(36)
+    reopened, = index_rows("""SELECT o.state,v.posting FROM rolewatch_index.openings o
+                              JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                              WHERE o.title='Engineer 2'""")
+    assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
+    assert reopened["posting"]["description"].endswith("Now hiring.")
+
+    # The worker's daily run is a dry run until retention is turned on, and saves what it would remove.
+    index_retention.retention_tick()
+    card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
+    assert card["scorecard"]["applied"] is False
 
 
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
