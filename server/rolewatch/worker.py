@@ -20,7 +20,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store,
+from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_harvest, index_match, index_store,
                read_reuse, screening_runs, source_discovery, stops, workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
@@ -33,23 +33,24 @@ from .invitation_email import email_configured, send_first_matches_email, send_i
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
+                    check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
                     save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts,
-                    refresh_due_workspaces, stop_worker_work_on_exit, version_posting, worker_draining)
+                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, version_posting, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
 # Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
-# the embedding pass and the two facts jobs.
-BACKGROUND_TASKS = 9 + len(index_store.CRAWL_SCOPES)
-# Each run and background task holds a connection, plus the lease heartbeat's and one spare. Each assessment holds its fact-read claim's
-# connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
-# known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
-# embedding pass saves at once.
-WORKER_POOL_SIZE = (CONCURRENT_RUNS + BACKGROUND_TASKS + 2 + 2 * index_crawl.INDEX_WRITERS
+# the embedding pass, the dedup pass and the two facts jobs.
+BACKGROUND_TASKS = 10 + len(index_store.CRAWL_SCOPES)
+# Each background task holds a connection, plus one spare. A run saves its matches holding the index's openings and
+# its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
+# so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
+# file's writers and the board facts refresh, and the pages the embedding pass saves at once. The lease heartbeat
+# has a connection of its own.
+WORKER_POOL_SIZE = (2 * CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
                     + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
 # platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
@@ -651,17 +652,19 @@ def deliver_emails(admin):
 
 @contextmanager
 def lease_heartbeat(worker_id):
-    """Renew this worker's leases on a thread of its own, so a busy loop or a heavy read never lets them lapse."""
+    """Renew this worker's leases on a thread and connection of their own, so a busy loop, a heavy read or a pool the
+    work has used up never lets them lapse."""
     stopped = Event()
 
     def beat():
-        while not stopped.wait(SCHEDULE_CHECK_SECONDS):
-            try:
-                with db(control=True) as conn:
-                    screening_runs.renew_leases(conn, worker_id)
-                    index_store.renew_crawl_lease(conn, worker_id)
-            except Exception as exc:  # noqa: BLE001 - one failed renewal must never end the heartbeat
-                event("lease_renewal_failed", level="warn", reason=failure_reason(exc))
+        with connection_pool(max_size=1, conninfo=current_conninfo()) as own, bind_connection_pool(own):
+            while not stopped.wait(SCHEDULE_CHECK_SECONDS):
+                try:
+                    with db(control=True) as conn:
+                        screening_runs.renew_leases(conn, worker_id)
+                        index_store.renew_crawl_lease(conn, worker_id)
+                except Exception as exc:  # noqa: BLE001 - one failed renewal must never end the heartbeat
+                    event("lease_renewal_failed", level="warn", reason=failure_reason(exc))
 
     thread = Thread(target=copy_context().run, args=(beat,), name="lease-heartbeat", daemon=True)
     thread.start()
@@ -677,9 +680,9 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
     active_assessments = set()
     maintenance = email_delivery = workday_file = harvest = closure_audit_run = discovery = final_attempt = draining_since = None
     crawls = dict.fromkeys(index_store.crawl_scopes())
-    facts = board_facts_refresh = embedding = None
-    retry_reads, embedded = False, 0
-    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = None
+    facts = board_facts_refresh = embedding = dedup = None
+    retry_reads, embedded, deduped = False, 0, 0
+    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = last_dedup_hour = None
     while True:
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
@@ -731,6 +734,13 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if embedded or embedding_hour != last_embedding_hour:
                     embedding = runs.submit(copy_context().run, index_crawl.embed_tick)
                     last_embedding_hour = embedding_hour
+            # Dedup compares new openings on its own schedule too, chaining passes while a backlog remains.
+            if dedup is None or dedup.done():
+                if dedup is not None:
+                    deduped = dedup.result()
+                if deduped or embedding_hour != last_dedup_hour:
+                    dedup = runs.submit(copy_context().run, index_dedup.dedup_tick)
+                    last_dedup_hour = embedding_hour
             if workday_file is None or workday_file.done():
                 if workday_file is not None:
                     workday_file.result()
@@ -820,11 +830,13 @@ def main():
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
     with stops.recording():
         try:
-            with (connection_pool(max_size=WORKER_POOL_SIZE) as connections,
+            with (worker_slot() as slot, connection_pool(max_size=WORKER_POOL_SIZE) as connections,
                   bind_connection_pool(connections),
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
                   stop_worker_work_on_exit()):
+                if not slot:
+                    return
                 worker_id = uuid4()
                 with lease_heartbeat(worker_id):
                     worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, facts_budget)

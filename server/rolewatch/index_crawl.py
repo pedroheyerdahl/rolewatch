@@ -21,7 +21,7 @@ from uuid import uuid4
 import psycopg
 from openai import OpenAI
 
-from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
+from . import (ai_steps, description_facts, extracted, index_coverage, index_facts_batch, index_match,
                index_store, index_version, paid_usage, read_reuse, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
@@ -351,8 +351,6 @@ def settle_silent(backlogs, *, save=True):
                 if (posting := postings.get(ref)) is None or not description_facts.location_silent(posting):
                     continue
                 del backlog[key]
-                if posting["board_facts"] is None:  # Settled once its board facts are read, which decide the detail read.
-                    continue
                 if description_facts.needs_detail_read(PostingFacts.model_validate(posting["board_facts"]),
                                                        posting["description"]):
                     if len(details) < DETAIL_READS_PER_SELECTION:
@@ -668,9 +666,6 @@ def run_crawl(run):  # noqa: C901
             _add_step(totals, read_changes(run, source))
     finally:
         source_http.request_slot.reset(slots)
-    if not full or rolling:
-        return dict(totals)  # Deduplication runs as the next full boards crawl ends.
-    totals.update(settle_openings(check_cancelled))
     return dict(totals)
 
 
@@ -713,11 +708,6 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
         for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
             totals.update(result)
     return dict(totals)
-
-
-def settle_openings(check_cancelled):
-    """Merge repeats among new openings, as every full crawl ends."""
-    return index_dedup.dedup_new_openings(check_cancelled)
 
 
 def embed_tick():

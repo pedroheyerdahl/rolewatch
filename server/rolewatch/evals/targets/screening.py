@@ -244,9 +244,10 @@ def rows_with_board_facts(workspace, rows):
         for row in rows:
             if row["version"] not in missing:
                 continue
-            if job := jobs.get(row["version"]):
-                row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], job, conn=conn)}
-            else:
+            try:
+                row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], jobs[row["version"]],
+                                                                             conn=conn)}
+            except LookupError:  # KeyError included: the job is gone, or its index version is
                 row["replayable"] = False
     return rows
 

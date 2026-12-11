@@ -44,10 +44,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       resume:
         'When you import a résumé, Rolewatch extracts its text and sends it to OpenAI to draft your profile. This can include contact details in the file. You can review and edit the draft before saving it. You can also enter your profile yourself.',
       searchText:
-        'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Recent applications and skips can inform later searches. When Rolewatch uses Exa for web search, it sends queries that can reflect preferences such as your target role and location. When an administrator replays title screening with Jev, Rolewatch sends job titles, job descriptions, and search preferences to Jev through Vercel AI Gateway.',
+        'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Rolewatch uses Exa to find sources for the shared job index and check employer information. Queries can include preferred employer names or a job title from a posting. When an administrator replays title screening with Jev, Rolewatch sends job titles, job descriptions, and search preferences to Jev through Vercel AI Gateway.',
       choices: 'Your choices',
-      settings:
-        'Use Settings to update your profile and search preferences or pause automatic searches.',
+      settings: 'Use Settings to update your profile and search preferences.',
       contact: 'Contact Rolewatch',
       contactText:
         'with privacy questions or to ask for a copy, correction, or deletion of your data. When you email Rolewatch, Railway forwards your message to Gmail. Rolewatch uses the information you send to respond to your request.',
@@ -73,10 +72,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       resume:
         'Quando você importa um currículo, o Rolewatch extrai o texto e o envia à OpenAI para criar um rascunho do seu perfil. Isso pode incluir os dados de contato presentes no arquivo. Você pode revisar e editar o rascunho antes de salvá-lo. Também pode preencher seu perfil por conta própria.',
       searchText:
-        'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. Candidaturas e vagas ignoradas recentemente podem orientar buscas futuras. Quando usa a Exa para pesquisar na web, o Rolewatch envia consultas que podem refletir preferências como cargo e localização desejados. Quando um administrador refaz a triagem de títulos com o Jev, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, títulos e descrições de vagas e preferências de busca.',
+        'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. O Rolewatch usa a Exa para encontrar fontes para a base de vagas compartilhada e consultar informações sobre as empresas. As consultas podem incluir nomes de empresas que você indicou como preferidas ou o cargo que consta em um anúncio. Quando um administrador refaz a triagem de títulos com o Jev, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, títulos e descrições de vagas e preferências de busca.',
       choices: 'Suas opções',
-      settings:
-        'Use Configurações para atualizar seu perfil e suas preferências de busca ou pausar buscas automáticas.',
+      settings: 'Use Configurações para atualizar seu perfil e suas preferências de busca.',
       contact: 'Entre em contato com o Rolewatch',
       contactText:
         'para tirar dúvidas sobre privacidade ou solicitar uma cópia, correção ou exclusão dos seus dados. Quando você envia um email ao Rolewatch, a Railway encaminha sua mensagem ao Gmail. O Rolewatch usa as informações enviadas para responder à solicitação.',
@@ -102,10 +100,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       resume:
         'Cuando importas un currículum, Rolewatch extrae su texto y lo envía a OpenAI para crear un borrador de tu perfil. Esto puede incluir los datos de contacto del archivo. Puedes revisar y editar el borrador antes de guardarlo. También puedes completar tu perfil tú mismo.',
       searchText:
-        'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Las postulaciones y los empleos descartados recientemente pueden orientar búsquedas posteriores. Cuando usa Exa para buscar en la web, Rolewatch envía consultas que pueden reflejar preferencias como el puesto y la ubicación deseados. Cuando un administrador repite el filtrado de títulos con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway títulos y descripciones de ofertas y preferencias de búsqueda.',
+        'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Rolewatch usa Exa para encontrar fuentes para el índice compartido de vacantes y consultar información sobre las empresas. Las consultas pueden incluir nombres de empresas que marcaste como preferidas o el título de una vacante publicada. Cuando un administrador repite el filtrado de títulos con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway títulos y descripciones de ofertas y preferencias de búsqueda.',
       choices: 'Tus opciones',
-      settings:
-        'Usa Configuración para actualizar tu perfil y preferencias de búsqueda o pausar las búsquedas automáticas.',
+      settings: 'Usa Configuración para actualizar tu perfil y preferencias de búsqueda.',
       contact: 'Contacta con Rolewatch',
       contactText:
         'para consultar sobre privacidad o pedir una copia, corrección o eliminación de tus datos. Cuando envías un correo a Rolewatch, Railway lo reenvía a Gmail. Rolewatch usa la información que envías para responder a tu solicitud.',

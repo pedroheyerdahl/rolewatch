@@ -54,11 +54,20 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
-              (49, continuous_matching.drop_pause), (50, job_index.merge_case_twins))
+              (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
+              (51, job_index.merge_case_twins))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
+# One worker at a time holds this for its whole life. A deploy starts the new worker while the old one drains, and two
+# pools of WORKER_POOL_SIZE do not fit the database's connection limit, so the new one waits here until the old exits.
+WORKER_SLOT_LOCK = 111944
+WORKER_SLOT_POLL_SECONDS = 2
+API_POOL_SIZE = 8
+# A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
+# processes wait for one this long instead of crashing, which a deploy would count as a failed release.
+CONNECT_RETRY_SECONDS = 60
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
@@ -135,7 +144,35 @@ def current_conninfo() -> str:
     return pool.conninfo if pool is not None else database_url()
 
 
-def connection_pool(*, max_size=8, conninfo=None):
+def connect(conninfo=None, **kwargs):
+    """A session of its own, waiting up to CONNECT_RETRY_SECONDS while the database has no free connection."""
+    deadline = monotonic() + CONNECT_RETRY_SECONDS
+    while True:
+        try:
+            return psycopg.connect(database_url() if conninfo is None else conninfo, **kwargs)
+        except psycopg.OperationalError as exc:
+            # A refused connection carries no SQLSTATE, only the server's message. A role without the superuser
+            # attribute is refused earlier, once only the reserved slots are left.
+            if not any(full in str(exc) for full in ("too many clients", "remaining connection slots are reserved")) \
+                    or monotonic() >= deadline:
+                raise
+            sleep(1)
+
+
+@contextmanager
+def worker_slot():
+    """Hold the worker slot for the process's life, waiting while a worker that a deploy replaces drains. Returns
+    False without it when this process is asked to stop first, as a newer deploy replaces it before it starts."""
+    with connect(autocommit=True) as conn:
+        while not conn.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_SLOT_LOCK,)).fetchone()[0]:
+            if worker_draining():
+                yield False
+                return
+            sleep(WORKER_SLOT_POLL_SECONDS)
+        yield True
+
+
+def connection_pool(*, max_size=API_POOL_SIZE, conninfo=None):
     return ConnectionPool(conninfo if conninfo is not None else database_url(), kwargs={"row_factory": dict_row},
                           min_size=1, max_size=max_size, timeout=5, open=False)
 
@@ -197,7 +234,7 @@ def db(*, control: bool = False, read_snapshot: bool = False):
     if not control and workspace_id is None:
         raise WorkspaceNotFound("A workspace is required for this database transaction.")
     pool = _pool.get()
-    connection = pool.connection() if pool is not None else psycopg.connect(database_url(), row_factory=dict_row)
+    connection = pool.connection() if pool is not None else connect(row_factory=dict_row)
     with connection as conn:
         if read_snapshot:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -955,13 +992,28 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
     """Load an index posting's facts or read the board payload for a workspace posting."""
     if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
-        if (board is None or reread) and (version := posting[index_version.INDEX_BOARD_VERSION]):
-            row = conn.execute(f"""SELECT board_facts FROM rolewatch_index.posting_versions v
-                                   WHERE version=%(version)s AND {index_version.CURRENT_BOARD_REVISION} LIMIT 1""",
-                               {"version": version, "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
-            board = row["board_facts"] if row else None
-        facts = PostingFacts.model_validate(board) if board is not None else index_version.UNREAD_BOARD_FACTS
-        return {**posting, "board_facts": facts.model_dump(mode="json")}
+        if board is None or reread:
+            # The posting's key finds the version's row by primary key, and a version moved to another opening by a
+            # merge is found by its current reader's facts. A snapshot queued without a version, or whose version is
+            # gone, reads the version the key now shows. A key that finds nothing retries until the refresh reaches it.
+            row = conn.execute(f"""
+                SELECT * FROM (
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank FROM rolewatch_index.posting_presence p
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
+                    WHERE p.posting_key=%(key)s
+                    UNION ALL
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.posting_versions v
+                    WHERE v.board_facts_revision=%(board_revision)s AND v.version=%(version)s
+                    UNION ALL
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 2 FROM rolewatch_index.posting_presence p
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                    WHERE p.posting_key=%(key)s) found
+                ORDER BY rank LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
+                                           "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
+            if row is None:
+                raise LookupError(f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
+            board = index_version.board_facts_of(row)
+        return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
     if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
@@ -1049,7 +1101,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
         for index, previous in enumerate(saved_assessments):
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            old_posting = with_board_facts(old_posting, conn=conn)
+            try:
+                old_posting = with_board_facts(old_posting, conn=conn)
+            except LookupError:  # A version the index no longer holds cannot rebuild the old assessment's context.
+                continue
             previous_policy = previous["input"].get("policy")
             same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
             previous_result = previous["result"] or {}
