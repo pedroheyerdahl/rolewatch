@@ -1012,21 +1012,17 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                   step["closed"], error, duration_ms, write_ms))
 
 
-def _completed(conn, source_id, through, seen, *, resume=True):
-    """Record a complete read. One that a source paused for repeated failures completes resumes it; a source paused
-    for review has no failures counted, so it stays paused. A change feed's window (resume False) only moves the
-    cursor of a failure-paused source, which resumes once its whole read finishes (_resume)."""
-    conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=%(through)s,last_yield=%(seen)s,
-                        consecutive_failures=CASE WHEN state='paused' AND NOT %(resume)s THEN consecutive_failures
-                                             ELSE 0 END,
-                        state=CASE WHEN state='paused' AND %(resume)s AND consecutive_failures>=%(limit)s
-                                   THEN 'active' ELSE state END,
-                        updated_at=now() WHERE id=%(id)s""",
-                 {"through": through, "seen": seen, "resume": resume, "limit": SOURCE_FAILURE_LIMIT, "id": source_id})
+def _completed(conn, source_id, through, seen):
+    """Move a source's cursor to a read that finished through a time. A source paused for repeated failures keeps its
+    count until its whole read finishes (_resume), since a change feed completes window by window."""
+    conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=%s,last_yield=%s,
+                        consecutive_failures=CASE WHEN state='paused' THEN consecutive_failures ELSE 0 END,
+                        updated_at=now() WHERE id=%s""", (through, seen, source_id))
 
 
 def _resume(conn, source_id):
-    """Resume a source paused for repeated failures once a change feed's whole read finished without error."""
+    """Resume a source paused for repeated failures once a whole read finished. A source paused for review has no
+    failures counted, so it stays paused."""
     conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,state='active',updated_at=now()
                     WHERE id=%s AND state='paused' AND consecutive_failures>=%s""", (source_id, SOURCE_FAILURE_LIMIT))
 
@@ -1109,6 +1105,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
         _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
         if complete:
             _completed(conn, source["id"], datetime.now(UTC), seen)
+            _resume(conn, source["id"])
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         if stopped:
@@ -1145,7 +1142,7 @@ def record_changes(run, source, postings, removed_keys, through, read):
         if through is not None and not held:
             count = conn.execute("""SELECT count(*) AS n FROM rolewatch_index.posting_presence
                                     WHERE source_id=%s AND present""", (source["id"],)).fetchone()["n"]
-            _completed(conn, source["id"], through, count, resume=False)
+            _completed(conn, source["id"], through, count)
         check_crawl_claim(conn, run, lock=True)
         return {"listed": listed, "saved": saved, "keys": keys, "feed_leads": read.get("feed_leads", set()) | leads,
                 "batch": {"seen": len(present), **counts, "closed": closed, "held_for_review": held}}

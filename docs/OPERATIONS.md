@@ -631,9 +631,11 @@ sighting. A detail board fetches details for new requisitions, and rereads a kno
 five days old (`posting_presence.detail_read_at`), however often its site is read. A detail page that fails, such as
 an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
 read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
-detail pages all fail, at least five, fails as a whole. Change feeds read after the boards. A source paused after five
-failed reads (other than an extractor site, which its own generation retries) is read again a week after its last
-failure and resumes when that read completes. A pause for review, such as held closures, clears the failure count, so
+detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
+page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
+A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
+a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
+the way. A pause for review, such as held closures, clears the failure count, so
 that source stays paused.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
