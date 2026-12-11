@@ -407,9 +407,6 @@ def crawl_report(conn, run_id):
     """, (run_id,)).fetchall()
 
 
-KNOWN_POSTINGS_CHUNK = 200
-
-
 def known_postings(conn, source):
     """The latest posting this source saved for each posting it lists, or each lead an aggregator lists, by key."""
     if source.get("aggregator"):
@@ -417,18 +414,12 @@ def known_postings(conn, source):
         rows = conn.execute("""SELECT posting FROM rolewatch_index.leads WHERE source_id=%s AND last_seen>now()-%s""",
                             (source["id"], LISTED_LEAD_WINDOW)).fetchall()
         return {row["posting"]["key"]: row["posting"] for row in rows}
-    # A big board holds tens of thousands of postings. Read them in chunks, so decoding never holds the worker's
-    # interpreter long enough to starve its lease renewals.
-    known = {}
-    with conn.cursor(name="known_postings") as cursor:
-        cursor.execute("""
-            SELECT v.posting FROM rolewatch_index.posting_presence p
-            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-            WHERE p.source_id=%s AND p.present
-        """, (source["id"],))
-        while rows := cursor.fetchmany(KNOWN_POSTINGS_CHUNK):
-            known.update((row["posting"]["key"], row["posting"]) for row in rows)
-    return known
+    rows = conn.execute("""
+        SELECT v.posting FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        WHERE p.source_id=%s AND p.present
+    """, (source["id"],)).fetchall()
+    return {row["posting"]["key"]: row["posting"] for row in rows}
 
 
 def _published_at(raw):
