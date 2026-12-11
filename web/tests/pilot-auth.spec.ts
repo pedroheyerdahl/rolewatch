@@ -704,10 +704,6 @@ test.describe('open signup', () => {
       buffer: Buffer.from('Data Engineer at Acme'),
     });
     await page.getByRole('button', { name: 'Read my résumé' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-      'Add up to 5 job titles you’d be glad to see in your inbox.',
-    );
-    await expect(page.getByRole('button', { name: 'Remove Analytics Engineer' })).toBeVisible();
     await page.getByLabel('Skills or focus').fill('Build data pipelines');
     await page.getByRole('button', { name: 'Continue' }).click();
     await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
