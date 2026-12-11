@@ -105,7 +105,8 @@ def merge_case_twins(conn, _version):
     the keeper; one both have is already the keeper's. The twin keeps its versions and crawl history, retired.
 
     The twins retire first: their row locks hold every save to them until this commits, and the save then finds them
-    retired and drops itself, so no sighting lands on a retired twin after its sightings are cleared."""
+    retired and drops itself, so no sighting lands on a retired twin after its sightings are cleared. A Workday file
+    import the previous release runs meanwhile is not fenced, so deploy this between imports."""
     from ..index_store import _refresh_openings
 
     kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
@@ -121,7 +122,9 @@ def merge_case_twins(conn, _version):
                                       last_complete_read DESC NULLS LAST, id)
         ) ranked WHERE rank>1
     """, {"kinds": kinds})
-    conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',updated_at=now()
+    # A read the previous release saves after this commits is refused too: it only saves a read newer than the
+    # source's read_started_at, and no read is newer than infinity.
+    conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',read_started_at='infinity',updated_at=now()
                     FROM board_twins t WHERE s.id=t.id""")
     # Each statement runs under the deploy's statement timeout, so each stays its own.
     conn.execute("""
