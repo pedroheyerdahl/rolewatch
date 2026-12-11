@@ -374,9 +374,9 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     assert pilot_client.post('/api/jobs/alice-only/review', headers=bob,
                              json={'decision': 'yes', 'version': version}).status_code == 409
     assert pilot_client.get('/api/jobs/alice-only', headers=alice).json()['profile_question']
-    assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
+    assert pilot_client.patch('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
     for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Stage unknown')]:
-        assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
+        assert pilot_client.patch('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
             store.record_presence(conn, 'shared-source', ['same-opening'])
@@ -385,7 +385,7 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
     assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None
-    assert pilot_client.put('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
+    assert pilot_client.patch('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
     counts = '/api/jobs/metadata?scope=queues'
     assert pilot_client.get(counts).status_code == 401
     assert pilot_client.get(counts, headers=alice).json()['totals']['applications'] == 2

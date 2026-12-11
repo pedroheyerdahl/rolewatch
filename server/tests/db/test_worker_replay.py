@@ -1010,7 +1010,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
 
-        assert client.put(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
+        assert client.patch(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
         submitted_at = detail("agent")["status_changed_at"]
         assert submitted_at
         legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States"}
