@@ -3146,44 +3146,30 @@ def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "complete"}]
 
 
-def test_live_title_triage_reuses_index_decisions_until_brief_changes(match_search, monkeypatch):
-    from types import SimpleNamespace
-
+def test_live_index_triage_retries_after_the_limit_and_reuses_saved_decisions(match_search, monkeypatch):
     from rolewatch import graph
 
     run, profile, _ = match_search
-    calls = []
+    reply = Mock(return_value={"raw": None, "parsed": {"excluded": [0, 1, 2]}})
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=reply))
 
-    def triage(messages, **_config):
-        titles = json.loads(messages[-1][1])["titles"]
-        calls.append(list(titles.values()))
-        return {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": list(titles)}}
-
-    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=triage))
-    run()
-    run()
-    assert calls == [["Engineer 1", "Engineer 2", "Engineer 3"]]
-    assert index_rows("SELECT used FROM screening_usage") == [{"used": 1}]
-    assert index_rows("SELECT cache->'titles' AS titles FROM index_match_title_triage") == [
-        {"titles": {title: True for title in calls[0]}},
+    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_screening")
+    with monkeypatch.context() as capped:
+        capped.setattr(screening_runs, "reserve_screening_call", Mock(side_effect=limit))
+        run_id = run()
+    assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
+    assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
+        {"state": "partial", "category": "account_screening"},
     ]
+    reply.assert_not_called()
+
+    run()
+    run()
+    assert reply.call_count == 1
+    assert index_rows("SELECT used FROM screening_usage") == [{"used": 1}]
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 0}]
 
     profile["criteria"]["skills"] = ["Build streaming pipelines"]
     run()
-    assert calls == [calls[0]] * 2
+    assert reply.call_count == 2
     assert index_rows("SELECT used FROM screening_usage") == [{"used": 2}]
-
-
-def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
-    run, _, _ = match_search
-
-    def limit(*_):
-        raise paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_openai")
-
-    monkeypatch.setattr(title_triage, "read_batch", limit)
-    run_id = run()
-    assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
-    assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial", "category": "account_openai"},
-    ]

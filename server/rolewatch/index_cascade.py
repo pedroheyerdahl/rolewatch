@@ -42,7 +42,7 @@ def workspace_settings():
 
 def _triage(titles, brief):
     if not titles or not title_triage_enabled() or not any(brief.values()):
-        return title_triage.TriageResult()
+        return None
     with store.db() as conn:
         saved = conn.execute("SELECT cache FROM index_match_title_triage").fetchone()
     result = title_triage.Triage(title_triage.ordered_brief(brief), saved["cache"] if saved else None).select(titles)
@@ -76,7 +76,7 @@ def live_run(run):
         """, (list(versions.values()),))}
     due = [row for row in candidates if versions[row["id"]] not in reusable]
     triage = _triage([row["posting"]["title"] for row in due], triage_brief)
-    skipped = triage.skipped
+    skipped = triage.skipped if triage else set()
     refs = [(row["id"], row["version"]) for row in candidates]
     saved = 0
     # Each batch holds only its own openings, so crawls and other accounts' searches wait seconds, not the whole save.
@@ -139,7 +139,7 @@ def live_run(run):
                 if seen:
                     screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 
-    issue = triage.issue
+    issue = triage.issue if triage else None
     if not issue and saved != len(candidates):
         issue = "posting_changed"
     with store.db() as conn:

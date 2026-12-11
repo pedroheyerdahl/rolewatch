@@ -103,8 +103,8 @@ def skip_board_titles(triage, titles, *, complete=True):
 
 
 def save_board_step(conn, run_id, triage, step):
-    if triage and triage.result.usage:
-        step["payload"] = {"title_triage_usage": triage.result.usage}
+    if triage and triage.usage:
+        step["payload"] = {"title_triage_usage": triage.usage}
     screening_runs.save_run_step(conn, run_id, **step)
 
 
@@ -169,7 +169,7 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
                        if triage and source["kind"] != "workday" else set())
             if source["kind"] == "greenhouse" and postings:
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
-            if triage and (triage_issue := triage.result.issue):
+            if triage and (triage_issue := triage.issue):
                 if failure is None:
                     step.update(state="partial", category=triage_issue)
                 else:
@@ -202,9 +202,9 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
             with db() as conn:
                 if not lock_board_for_write(conn, run["id"], source["id"]):
                     continue
-                if triage and triage.result.cache != source["title_triage"]:
+                if triage and triage.cache != source["title_triage"]:
                     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
-                                 (Jsonb(triage.result.cache), source["id"]))
+                                 (Jsonb(triage.cache), source["id"]))
                 closed = 0
                 if complete:
                     closed = record_absences(conn, source["id"], seen_ids)

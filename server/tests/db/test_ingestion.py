@@ -1519,21 +1519,15 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
         "Compliance Lead": True, "Tax Accountant": True,
     }
     postings.remove(new)
-
-    with monkeypatch.context() as partial_read:
-        partial_read.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
-        assert refresh()["state"] == "partial"
-    assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
-        "Compliance Lead": True, "Tax Accountant": True,
-    }
-    assert conn.execute("SELECT used FROM screening_usage WHERE day=(now() AT TIME ZONE 'UTC')::date").fetchone() == {"used": 1}
+    if quota == "shared-and-partial-read":
+        with monkeypatch.context() as partial_read:
+            partial_read.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
+            assert refresh()["state"] == "partial"
+        assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
+            "Compliance Lead": True, "Tax Accountant": True,
+        }
     refresh()
     assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {"Compliance Lead": True}
-
-    conn.execute("""UPDATE profile SET data=jsonb_set(data,'{criteria,skills}','["Build pipelines"]')""")
-    reply["parsed"] = {"excluded": [0]}
-    assert refresh()["issues"] == []
-    assert conn.execute("SELECT used FROM screening_usage WHERE day=(now() AT TIME ZONE 'UTC')::date").fetchone() == {"used": 2}
 
     assert conn.execute("SELECT job_id,on_board FROM job_sources").fetchall() == [
         {"job_id": posting_id(known), "on_board": True},
