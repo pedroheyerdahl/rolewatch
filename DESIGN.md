@@ -104,8 +104,7 @@ representative content on the affected page. Preview each direction on a
 predominantly white light canvas and a predominantly black dark canvas. Give
 primary and secondary accents consistent roles across modes. Record the agreed
 direction here and set its values in CSS.
-See [INBOX_REDESIGN.md](docs/INBOX_REDESIGN.md) for the inbox comparison
-and follow-on work.
+See the [inbox backlog](PRODUCT.md#inbox-backlog) for open proposals.
 
 Review the changed flow at desktop and phone widths with representative fixture
 data. Check its primary action and the loading, empty, or error states affected

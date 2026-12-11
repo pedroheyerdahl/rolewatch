@@ -87,3 +87,19 @@ Let users update each application as it moves through the hiring process and
 see where their active applications stand. Across the job search, show which
 roles they skipped or applied to, which applications reached interviews or
 offers, and at what stage rejections occurred.
+
+## Inbox backlog
+
+- **Loading and retry.** Review the inbox and job details on a slow connection.
+  Check that useful content stays visible during refresh and that users can find
+  the retry action after a failure. Consider a skeleton if loading causes a
+  noticeable layout jump.
+- **Application follow-up.** Help users find active applications that need
+  attention and inspect an individual job's decision and status history.
+  Stats & Trends already summarizes application stages and outcomes.
+- **Daily new-match digest.** Revisit after the product stabilizes. The existing
+  first-match email goes out once when a finished search leaves matches in the
+  inbox. Let users opt in to a daily email in their workspace's time zone with
+  newly verified matches and an inbox link. Honor opt-out, keep each workspace's
+  matches private, skip days with no new matches, and prevent duplicate sends
+  on retry.
