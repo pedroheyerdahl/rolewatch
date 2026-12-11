@@ -2,6 +2,8 @@
 import heapq
 import os
 from collections import defaultdict
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from functools import cache
 from hashlib import sha256
 from itertools import batched, islice
@@ -27,6 +29,8 @@ from .telemetry import event, failure_reason
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 512
 EMBEDDING_BATCH = 128
+# Pages embedded at once. One request at a time embedded about 1,000 openings a minute.
+EMBEDDING_CONCURRENCY = 8
 # UTF-8 byte limits bound tokens for a single input and a provider request.
 EMBEDDING_REQUEST_BYTES = 280_000
 BRIEF_TEXT = "{title}\n{skills}"
@@ -208,42 +212,67 @@ def embed_openings(check_cancelled):
     if not dollars:
         return 0
 
-    after, total = 0, 0
+    after, total, error = 0, 0, None
     model = embedding_model()
-    with bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET, dollars):
-        while True:
+    pending = set()
+    with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET, dollars),
+          ThreadPoolExecutor(max_workers=EMBEDDING_CONCURRENCY) as pool):
+        while error is None:
             check_cancelled()
             with db(control=True) as conn:
                 page, last = _versions_to_embed(conn, after, model)
             if last is None:
-                return total
-            rows = {row["embedding_key"]: row["posting"] for row in page}
-            keys = list(rows)
-            texts = [opening_text(posting, index_version.EMBEDDING_TEXT_CHARS) for posting in rows.values()]
-            offset = 0
-            for batch in _embedding_batches(texts):
-                check_cancelled()
-                try:
-                    vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS,
-                                                  step=EMBEDDING_STEP)
-                except PaidUsageLimit as exc:
-                    event("index_embedding_deferred", reason=exc.reason, embedded=total)
-                    return total
-                except OpenAIError as exc:
-                    event("index_embedding_failed", level="warn", reason=failure_reason(exc), embedded=total)
-                    return total
-                check_cancelled()
-                end = offset + len(batch)
-                with db(control=True) as conn, conn.cursor() as cur:
-                    cur.executemany("""
-                        INSERT INTO rolewatch_index.embeddings (text_digest, model, embedding)
-                        VALUES (%s, %s, %s::halfvec)
-                        ON CONFLICT DO NOTHING
-                    """, [(key, model, vector_text(vector))
-                          for key, vector in zip(keys[offset:end], vectors, strict=True)])
-                total += len(batch)
-                offset = end
+                break
             after = last
+            if page:
+                pending.add(pool.submit(copy_context().run, _embed_page, page, model, check_cancelled))
+            if len(pending) >= EMBEDDING_CONCURRENCY:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                total, error = _settle_pages(done, total, error)
+        # Pages are independent and saved as they finish, so the ones in flight complete even after a stop.
+        total, error = _settle_pages(wait(pending)[0], total, error)
+    if isinstance(error, PaidUsageLimit):
+        event("index_embedding_deferred", reason=error.reason, embedded=total)
+    elif error:
+        event("index_embedding_failed", level="warn", reason=failure_reason(error), embedded=total)
+    return total
+
+
+def _embed_page(page, model, check_cancelled):
+    """Embed one page's missing versions, saving each request as it returns.
+
+    Returns how many it saved and the budget or provider error that cut it short, if any."""
+    rows = {row["embedding_key"]: row["posting"] for row in page}
+    keys = list(rows)
+    texts = [opening_text(posting, index_version.EMBEDDING_TEXT_CHARS) for posting in rows.values()]
+    offset = 0
+    for batch in _embedding_batches(texts):
+        check_cancelled()
+        try:
+            vectors, _ = invoke_embedding(EMBEDDING_MODEL, batch, dimensions=EMBEDDING_DIMENSIONS, step=EMBEDDING_STEP)
+        except (PaidUsageLimit, OpenAIError) as exc:
+            return offset, exc
+        check_cancelled()
+        end = offset + len(batch)
+        with db(control=True) as conn, conn.cursor() as cur:
+            cur.executemany("""
+                INSERT INTO rolewatch_index.embeddings (text_digest, model, embedding)
+                VALUES (%s, %s, %s::halfvec)
+                ON CONFLICT DO NOTHING
+            """, [(key, model, vector_text(vector))
+                  # Pages that share a text insert the same keys, so insert in key order to never deadlock.
+                  for key, vector in sorted(zip(keys[offset:end], vectors, strict=True), key=lambda pair: pair[0])])
+        offset = end
+    return offset, None
+
+
+def _settle_pages(done, total, error):
+    """Add the pages that finished. The first budget or provider error stops the pass, as it always has."""
+    for future in done:
+        saved, stopped_by = future.result()
+        total += saved
+        error = error or stopped_by
+    return total, error
 
 
 def rank_legs(engine, limit, dense, lexical):

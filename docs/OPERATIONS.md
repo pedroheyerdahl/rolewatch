@@ -38,10 +38,17 @@ For guides, use a viewed page under `/guides/` followed by `guide-signup-clicked
 and `signup-completed`. Both events include the guide edition's path as the
 `guide` event property. Filter on `utm_source=google_ads_br` to measure the Brazil
 paid Search campaign.
+
+To report verified signups from that campaign to Google Ads, keep Google Ads
+auto-tagging enabled and set `GOOGLE_ADS_SIGNUP_DESTINATION` to the signup event's
+`send_to` value (`AW-…/…`) on the Railway web service. The tag runs on paid guide
+arrivals with a Google click ID and on a separate confirmation page after a new
+workspace is created. Verify the event in Tag Assistant before selecting it as
+the campaign's bidding goal.
+
 To keep your own and your agents' production visits out of the stats, open
 `https://rolewatch.app/?analytics=off` once in each browser profile (`?analytics=on`
-undoes it). It sets Umami's `umami.disabled` flag, which the tracker and the custom
-guide and signup events both honor.
+undoes it). Umami and Google Ads conversion measurement both honor that choice.
 
 The web container admits up to 16 concurrent résumé previews, with at most four
 per client and a 20-second upload idle timeout. Railway's public HTTP edge

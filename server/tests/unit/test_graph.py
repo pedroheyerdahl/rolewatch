@@ -85,6 +85,30 @@ def test_a_board_conflict_on_a_fact_no_other_source_reads_excludes_with_no_model
     assert result["location_scope"] == "unknown"
 
 
+PORTUGUESE = ("Estamos em busca de uma pessoa engenheira de dados para construir pipelines de ingestão e "
+              "disponibilização de dados em larga escala, com foco em confiabilidade e governança.")
+ENGLISH = ("We are looking for a data engineer to build ingestion pipelines and deliver data at scale, with a focus "
+           "on reliability and governance across the whole platform.")
+
+
+@pytest.mark.parametrize(("label", "text", "excluded"), [
+    # The text decides when code can tell its language, even against the board's label.
+    ("en", PORTUGUESE, True),
+    # A text too short to tell leaves the board's label in force.
+    ("pt", "Engenheiro de dados.", True),
+    # A bilingual posting has no language of its text, so the board's label stands.
+    ("en", PORTUGUESE * 8 + "\n" + ENGLISH * 8, False),
+    # A few sections of another language, such as an English closing statement, do not change it.
+    ("en", PORTUGUESE * 8 + "\n" + ENGLISH * 2, True),
+])
+def test_the_text_decides_the_posting_language_only_when_its_sections_agree(model, reads, label, text, excluded):
+    posting = {"key": "smartrecruiters:example:1", "title": "Engenheiro de Dados", "company": "Northstar AI",
+               "url": "https://example.test/jobs/1", "description": text}
+    posting["board_facts"] = posting_board_facts("smartrecruiters", {"language": {"code": label}}, posting)
+    result = screen(posting, {**REMOTE, "criteria": {**REMOTE["criteria"], "excluded_posting_languages": ["pt"]}})["result"]
+    assert (result.get("screening_criterion") == "excluded_posting_languages") is excluded
+
+
 @pytest.mark.parametrize(("brazil_range", "outcome"), [(False, "excluded"), (True, "strong")])
 def test_a_board_pay_conflict_stands_only_when_the_description_sets_no_range_for_the_candidate(model, reads,
                                                                                               brazil_range, outcome):

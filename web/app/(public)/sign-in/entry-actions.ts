@@ -77,8 +77,8 @@ async function finishSignup(
   mode: SignupMode,
   session: Parameters<typeof completeSignIn>[0],
 ): Promise<never> {
-  const { problem } = await completeSignIn(session, 'confirmed-password');
-  redirect(problem ? `${signupPath(mode)}&problem=${problem}` : '/inbox');
+  const { problem, destination } = await completeSignIn(session, 'confirmed-password');
+  redirect(problem ? `${signupPath(mode)}&problem=${problem}` : (destination ?? '/inbox'));
 }
 
 export async function startEmailSignup(

@@ -23,8 +23,9 @@ from . import posting_facts
 from .config import OPENAI_MODEL
 from .countries import state_countries, subdivision_country
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
-from .posting_facts import (PASSAGE_MARK, ApplicationRequirement, Claim, EmploymentType, Fact, PayRange, PostingFacts,
-                           Statement, WorkArrangement, WorkOption, matching_posting_quote)
+from .posting_facts import (ATTENDANCE_CADENCE, PASSAGE_MARK, ApplicationRequirement, AttendanceCadence, Claim,
+                            EmploymentType, Fact, PayRange, PostingFacts, Statement, WorkArrangement, WorkOption,
+                            matching_posting_quote)
 from .store import digest
 from .telemetry import event
 
@@ -168,6 +169,7 @@ class RequirementReading(BaseModel):
     kind: RequirementKind
     # The country or region as the quote writes it, or null.
     country: str | None
+    cadence: AttendanceCadence | None
     quote: Quote
 
 
@@ -262,8 +264,10 @@ when the applicant must already live in a country; relocation when the applicant
 when this role, though otherwise worked remotely, requires in-person work at a worksite on a regular schedule,
 even one day a week. A role offered only on-site is a work option instead. A company-wide description of office
 culture, occasional travel, team gatherings, and quarterly visits are not onsite_attendance. Your quote must state the
-requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that
-applies only to hires in some places, and a benefit are not requirements.""", list[RequirementReading],
+requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from
+your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that applies only
+to hires in some places, and a benefit are not requirements. """ + ATTENDANCE_CADENCE,
+                                      list[RequirementReading],
                                       ("application_requirements",)),
     "employment": Group("""employment_types: each employment type this role offers: full-time, part-time,
 contract, temporary, internship, volunteer, or other. Hours and the employment relationship are separate:
@@ -424,9 +428,9 @@ MARKET_NAME = re.compile(
 # Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
 PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|residents?|employees?|workers?|"
                     r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
-# Words that name part of a place: "some countries in South America". A hiring area reads the part as the whole
+# Words that name part of a place: "some countries in South America", "anywhere in the US", "within Germany". A hiring area reads the part as the whole
 # region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
-PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|countries|country|nations)\b"
+PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|anywhere|within|countries|country|nations)\b"
 # A quote that limits its place to a part, such as "some countries in South America", names no whole pay market, even
 # when the market copied from it is the region alone.
 PARTIAL_PLACE = re.compile(r"\b(?:some|certain|select|several|most)\s+(?:of\s+)?(?:the\s+)?"
@@ -443,7 +447,7 @@ def place_countries(places, parts=False):
     """Map named places to countries, a US state or Canadian province to its country. One place code cannot map
     leaves the whole area unknown, as does a code that may be a state or a country, such as `GA` alone."""
     found = []
-    places = [place if country(place) or country_data.REGIONS.get(place.casefold()) or subdivision_country(place)
+    places = [place if country(place) or country_data.region(place) or subdivision_country(place)
               else plain_place(place, parts) for place in map(bare, places)]
     for place, state in zip(places, state_countries(places)):
         if state:
@@ -452,7 +456,7 @@ def place_countries(places, parts=False):
             return None
         elif code := country(place):
             found.append(code)
-        elif region := country_data.REGIONS.get(place.strip().casefold()):
+        elif region := country_data.region(place):
             found.extend(region)
         else:
             return None
@@ -627,13 +631,15 @@ def area_passage(reading: WorkOptionReading | EvidenceFirst, description):
     """The separate passage a remote option's hiring area may come from, as the description writes it, and its text
     outside statements that name pay, when that text says who can apply from where. A pay tier such as "For
     candidates based in the United States, the salary is USD 100,000" or "For candidates in the United States,
-    compensation depends on experience" states a pay market, not a hiring area."""
+    compensation depends on experience" states a pay market, not a hiring area, and "candidates in the US are
+    preferred" states a preference."""
     if reading.mode != "remote" or not (passage := matching_posting_quote(getattr(reading, "area_quote", None),
                                                                            description)):
         return None
     base = description.find(passage)
     kept, _ = without_pay(passage, description, base, pay_words=True)
-    return (passage, kept) if states(AREA_WORDS, kept) and not under_pay_heading(passage, description, base) else None
+    return (passage, kept) if states(AREA_WORDS, kept) and not re.search(PREFERRED_WORDS, kept, re.I) \
+        and not under_pay_heading(passage, description, base) else None
 
 
 def hiring_area(reading, kept, description):
@@ -678,9 +684,11 @@ def requirement(reading: RequirementReading, quote):
     """The requirement when its quote holds its kind's words and, except a declined sponsorship or an attendance
     requirement, a place that maps.
 
-    A declined sponsorship also needs a word that says no.
+    A declined sponsorship also needs a word that says no, and attendance a regular schedule.
     """
     if not states(REQUIREMENT_WORDS[reading.kind], quote):
+        return None
+    if reading.kind == "onsite_attendance" and reading.cadence != "regular":
         return None
     declined = reading.kind == "sponsorship_declined"
     if declined and not re.search(DECLINED, quote, re.I):
@@ -965,15 +973,37 @@ def language_detector():
     return factory
 
 
-def posting_language(description):
-    """The language a description is written in, when code can tell it for certain."""
-    sample = description[:4000].strip()
-    if len(sample.split()) < 20:
+LANGUAGE_SECTION_WORDS = 150
+# The share of the words in sections it can tell that one language must hold to be the posting's language. On 1,000
+# saved postings, 11 held two languages: three quarters sits between the closest English and Portuguese split (73%)
+# and a Portuguese posting with an English closing statement (78%).
+LANGUAGE_DOMINANT_SHARE = 0.75
+
+
+def section_language(section):
+    """The language one section is written in, when code can tell it for certain."""
+    if len(section.split()) < 20:
         return None
     detector = language_detector().create()
-    detector.append(sample)
+    detector.append(section)
     try:
         best = next(iter(detector.get_probabilities()), None)
     except LangDetectException:
         return None
     return best.lang.casefold() if best and best.prob >= 0.90 else None
+
+
+def posting_language(description):
+    """The language a description is written in, when code can tell it for certain: one language holds most of the
+    words in the sections it can tell. A close split, as in a bilingual posting, has none, while a few lines of
+    another language, such as an English closing statement, do not change it."""
+    words = description.split()
+    totals = Counter()
+    for start in range(0, len(words), LANGUAGE_SECTION_WORDS):
+        section = words[start:start + LANGUAGE_SECTION_WORDS]
+        if language := section_language(" ".join(section)):
+            totals[language] += len(section)
+    if not totals:
+        return None
+    language, count = totals.most_common(1)[0]
+    return language if count >= LANGUAGE_DOMINANT_SHARE * totals.total() else None

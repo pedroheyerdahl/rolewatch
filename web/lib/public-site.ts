@@ -5,6 +5,7 @@ export const signupEntryParam = 'signup_entry';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 export const inviteRequestPath = '/sign-in?request=invite';
 export const signupCompletedCookie = 'rolewatch-signup-completed';
+export const analyticsOptOutKey = 'umami.disabled';
 
 export function parseGuideSignupEntry(entry: unknown) {
   if (typeof entry !== 'string') return;

@@ -639,6 +639,47 @@ async function captureUmami(
 test.describe('open signup', () => {
   test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
 
+  test('a Google Ads guide visit reports one verified signup outside the workspace', async ({
+    page,
+    context,
+  }) => {
+    const tagPages: string[] = [];
+    const conversions: unknown[] = [];
+    await context.exposeBinding('captureGoogleSignup', (_source, event) => conversions.push(event));
+    await context.route('https://www.googletagmanager.com/gtag/js?**', async (route) => {
+      tagPages.push(new URL(route.request().frame().url()).pathname);
+      await route.fulfill({
+        contentType: 'text/javascript',
+        body: `for (const [command, name, options] of window.dataLayer) {
+          if (command === 'event' && name === 'conversion') {
+            window.captureGoogleSignup({ path: location.pathname, destination: options.send_to });
+            options.event_callback?.();
+          }
+        }`,
+      });
+    });
+    await captureUmami(context, () => {});
+
+    await page.goto('/');
+    await page.goto(`${guidePaths['pt-BR']}?utm_source=google_ads_br&gclid=fixture-click`);
+    await expect.poll(() => tagPages).toEqual([guidePaths['pt-BR']]);
+    await page.getByRole('link', { name: 'Buscar vagas com o Rolewatch' }).first().click();
+    await fillSignupDetails(page, `google-signup-${Date.now()}@example.test`);
+    expect(await page.evaluate(() => 'dataLayer' in window)).toBe(false);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    expect(conversions).toHaveLength(0);
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    await page.reload();
+    await expect(page).toHaveURL('/inbox');
+    expect(await page.evaluate(() => 'dataLayer' in window)).toBe(false);
+    expect(conversions).toEqual([
+      { path: '/auth/signup-conversion', destination: 'AW-123456789/fixture-signup' },
+    ]);
+    expect(tagPages).toEqual([guidePaths['pt-BR'], '/auth/signup-conversion']);
+  });
+
   test('switches to Portuguese and records the verified signup once', async ({ page, context }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
@@ -735,7 +776,7 @@ test.describe('open signup', () => {
     ).toBeVisible();
   });
 
-  test('an opted-out browser sends no guide events and saves no receipt', async ({
+  test('an opted-out browser sends no analytics for a paid guide visit', async ({
     page,
     context,
   }) => {
@@ -743,9 +784,13 @@ test.describe('open signup', () => {
     await captureUmami(context, ({ name = 'view', url }) => {
       tracked.push(`${name} ${url}`);
     });
+    await context.route('https://www.googletagmanager.com/gtag/js?**', (route) => {
+      tracked.push('Google tag loaded');
+      return route.abort();
+    });
     await page.addInitScript(() => localStorage.setItem('umami.disabled', '1'));
 
-    await page.goto(guidePaths['pt-BR']);
+    await page.goto(`${guidePaths['pt-BR']}?utm_source=google_ads_br&gclid=fixture-click`);
     await page.waitForLoadState('networkidle');
     expect(tracked).toEqual([]);
     expect(
@@ -753,6 +798,9 @@ test.describe('open signup', () => {
         Object.keys(localStorage).filter((key) => key.startsWith('rolewatch-guide:')),
       ),
     ).toEqual([]);
+    expect((await context.cookies()).some(({ name }) => name === 'rolewatch-google-ad-click')).toBe(
+      false,
+    );
   });
 
   test('records one paid guide funnel across tabs and concurrent visits', async ({

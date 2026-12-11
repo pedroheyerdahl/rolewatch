@@ -23,8 +23,19 @@ jobs:
           version: '0.10.9'
       - name: Audit Python lockfile
         run: |
+          # orjson 3.13.0 (latest release, no fix published) has four memory-safety advisories.
+          # We never import orjson: it arrives through langsmith/langgraph-sdk, and LangSmith
+          # tracing is off in prod (docs/OBSERVABILITY.md). Time-boxed ignore: drop it as soon as
+          # a fixed orjson ships, and the audit fails again after the expiry date below.
+          if [ "$(date -u +%F)" \> "2027-01-31" ]; then
+            echo "orjson advisory ignore expired: update orjson or renew the exception" >&2
+            exit 1
+          fi
           uv export --locked --directory server --no-emit-project --quiet --output-file "$RUNNER_TEMP/python-requirements.txt"
-          uvx --python 3.12 pip-audit@2.10.1 --require-hashes --disable-pip --strict --progress-spinner off -r "$RUNNER_TEMP/python-requirements.txt"
+          uvx --python 3.12 pip-audit@2.10.1 --require-hashes --disable-pip --strict --progress-spinner off \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 \
+            -r "$RUNNER_TEMP/python-requirements.txt"
 
   npm:
     runs-on: ubuntu-latest

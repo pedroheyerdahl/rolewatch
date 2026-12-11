@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
 import { openSignupEnabled, signupEntryPath } from '../../lib/auth-mode';
+import { googleAdsSignupSettings } from '../../lib/google-ads';
 import {
   campaignPath,
   campaignQuery,
@@ -76,9 +77,13 @@ export default async function Landing({
       ? campaignPath(inviteRequestPath, campaign)
       : registrationPath;
   const matchesLabel = requestingInvite ? copy.requestInvite : copy.findMatches;
+  const websiteId = process.env.UMAMI_WEBSITE_ID;
   return (
     <div className="landing">
-      <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} messages={copy.analyticsChoice} />
+      <LandingAnalytics
+        websiteId={websiteId}
+        messages={websiteId || googleAdsSignupSettings() ? copy.analyticsChoice : undefined}
+      />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{

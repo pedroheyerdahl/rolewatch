@@ -201,6 +201,13 @@ def described_options(facts):
                   and not any(claim.source == office.source and (claim.quote in office.quote or office.quote in claim.quote)
                               for office in offices)]
     options = [claim for claim in facts.work_options.claims if not (attendance and claim.value.mode == "remote")]
+    # A location whose mode no source states is a worksite of the posting's one stated office mode, as the board's
+    # `Campinas` is beside the description's "Presencial • Campinas/SP". Beside a remote option it may say where that
+    # option hires, which `locations` decides. An uncertain option may be no option at all, so it gives no mode.
+    stated = {claim.value.mode for claim in options if claim.value.mode and not claim.value.uncertain}
+    if len(stated) == 1 and "remote" not in stated:
+        options = [claim if claim.value.mode else claim.model_copy(
+            update={"value": claim.value.model_copy(update={"mode": next(iter(stated))})}) for claim in options]
     return options, attendance
 
 
@@ -310,9 +317,10 @@ def locations(facts, settings) -> list[Location]:
         placed = any(claim.value.hiring_area for claim in group)
         # An option at a worksite no country places, as `Remote - Greater London` is, keeps its own place.
         # So does one that states the time zones it hires in, as "timezone restrictions (UK, Europe, or ET) but no
-        # location restrictions" does. An uncertain option, read beside pay, may be no option at all, so it takes no
-        # board places either.
-        sited = any(claim.value.worksites or claim.value.located_utc_range or claim.value.uncertain for claim in group)
+        # location restrictions" does. An uncertain option read beside pay may be no option at all, so it takes no
+        # board places either. One the board's own title states, as `Analyst (Remote)`, does.
+        sited = any(claim.value.worksites or claim.value.located_utc_range
+                    or claim.value.uncertain and claim.source != "board_field" for claim in group)
         group = unique([*group, *(disputing if placed else [] if sited else board_places)])
         areas = [(claim, area) for claim in group
                  if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency

@@ -187,6 +187,12 @@ def test_an_empty_payload_states_nothing_and_a_missing_one_leaves_the_board_fact
                                                           **dict.fromkeys(FULL[kind][1], "read_failed")}
 
 
+def test_a_smartrecruiters_hybrid_flag_wins_over_an_employer_home_field():
+    raw = {"location": {"city": "São Paulo", "country": "br", "remote": False, "hybrid": True, "fullLocation": "São Paulo, Brazil"},
+           "customField": [{"fieldLabel": "Role Type", "valueLabel": "Home"}]}
+    assert [mode for mode, *_ in summary(board_facts("smartrecruiters", raw, POSTING))["work_options"]] == ["hybrid"]
+
+
 def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
     raw = {"locations": [{"name": "Remote", "is_remote": True},
                          {"name": "Toronto", "country": {"name": "Canada", "id": "CA"}, "is_remote": True}]}
@@ -203,6 +209,11 @@ def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country()
     ("ashby", {"workplaceType": "Remote", "location": "LATAM, Trinidad and Tobago"}, "TT"),
     ("ashby", {"workplaceType": "Remote", "location": "US, Canada, & Latin America"}, "US"),
     ("ashby", {"workplaceType": "Remote", "location": "United States, Canada, & Brazil"}, "US"),
+    # `or`, `+` and `within` list places too, and a region may be named by its adjective.
+    ("ashby", {"workplaceType": "Remote", "location": "Remote - US or Brazil"}, "US"),
+    ("ashby", {"workplaceType": "Remote", "location": "US + Brazil"}, "US"),
+    ("ashby", {"workplaceType": "Remote", "location": "Remote (within Latin America)"}, "AR"),
+    ("ashby", {"workplaceType": "Remote", "location": "Latin American"}, "AR"),
     # Lever's one country field, inside the region its label names, agrees with it.
     ("lever", {"workplaceType": "remote", "country": "AR", "categories": {"location": "Latam"}}, "AR"),
 ])
@@ -231,12 +242,14 @@ def test_a_region_beside_a_country_keeps_the_region_in_the_hiring_area(kind, raw
     # A title part needs a mode and only countries or regions: `AI/ML` and a mode-like word are no hiring area.
     ("Senior Software Engineer (Backend) - AI/ML", None),
     ("Remote Sensing Engineer - Brazil", None),
+    # A mode with no place is an option with no area of its own.
+    ("Data Analyst (Remoto)", "unplaced"),
 ])
 def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(title, area):
     raw = {"workplaceType": "remote", "country": "CL", "categories": {"location": "Valparaíso, Chile"}}
     [board, *titled] = board_facts("lever", raw, {"title": title}).work_options.claims
     assert board.value.hiring_area == ["CL"]
-    assert [(item.ref, item.value.mode, area in item.value.hiring_area) for item in titled] == (
+    assert [(item.ref, item.value.mode, area in (item.value.hiring_area or ["unplaced"])) for item in titled] == (
         [("title", "remote", True)] if area else [])
     assert area != "AR" or titled[0].value.hiring_area == ["AR"]
 
@@ -272,6 +285,9 @@ def test_a_title_offering_several_options_keeps_each_mode_with_its_place(title, 
      "Data Engineer - Remote, US", "excluded"),
     # A title option never hides a job on its own.
     ({"workplaceType": "remote", "categories": {"location": "Remote"}}, "Data Engineer - Remote, US", "continue"),
+    # One with no place takes the board's places, as an unplaced remote option does.
+    ({"country": "BR", "categories": {"location": "São Paulo"}}, "Data Analyst (Remoto)", "continue"),
+    ({"country": "US", "categories": {"location": "Austin, TX"}}, "Data Analyst (Remote)", "excluded"),
 ])
 def test_a_title_option_can_keep_a_job_but_never_hides_one(raw, title, outcome):
     result = check(board_facts("lever", raw, {"title": title}), Settings(residence="BR", work_arrangements=["remote"]))
@@ -319,6 +335,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Warsaw - Poland | G&A", [(None, ["PL"], ["Warsaw - Poland"])]),
     ("Remote - DE&FR", [("remote", ["DE", "FR"], [])]),
     ("Remote - CA", [("remote", None, ["CA"])]),
+    # `OR` is Oregon, not a joining `or`.
+    ("Hybrid - Portland, OR", [("hybrid", ["US"], ["Portland, OR"])]),
     ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.

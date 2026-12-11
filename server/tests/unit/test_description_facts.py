@@ -52,8 +52,9 @@ def option(mode, quote, hiring_area=None, **fields):
             "attendance": None, "zone_words": None, "quote": quote} | fields
 
 
-def requirement(kind, country, quote):
-    return {"kind": kind, "country": country, "quote": quote}
+def requirement(kind, country, quote, cadence=None):
+    cadence = cadence or ("regular" if kind == "onsite_attendance" else None)
+    return {"kind": kind, "country": country, "cadence": cadence, "quote": quote}
 
 
 def pay(quote, *, minimum, maximum, currency, market=None):
@@ -179,6 +180,13 @@ def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
     # A code or name that is also a country's says which only beside a sure state.
     (["GA"], None),
     (["US", "CA"], None),
+    # A place inside a country, or a region named by its adjective, reads as that country or region.
+    (["anywhere in the US"], ["US"]),
+    (["within Germany"], ["DE"]),
+    (["Poland", "another Eastern European country"],
+     list(dict.fromkeys(["PL", *description_facts.country_data.REGIONS["eastern europe"]]))),
+    # A place no reader maps still leaves the whole area unknown.
+    (["Poland", "any other country"], None),
 ])
 def test_a_hiring_area_of_states_or_provinces_is_their_country(places, area):
     assert description_facts.countries(places, parts=True) == area
@@ -304,10 +312,10 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["Brazil"]), ("remote", None)),
     (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["anywhere"]), ("remote", None)),
     (option("remote", "Fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    # A time zone beside a number is no pay, and a place that holds an anywhere word is not anywhere.
+    # A time zone beside a number is no pay, and a place that holds an anywhere word is the place it names.
     (option("remote", "Remote with core hours 9-5 EST."), ("remote", None)),
     (option("remote", "Remote anywhere in the United States.", hiring_area=["anywhere in the United States"]),
-     ("remote", None)),
+     ("remote", ["US"])),
     (option("remote", "Trabalho em home office."), ("remote", None)),
     # A sentence that states the mode beside a pay amount may be either, so its option is uncertain rather than read
     # or dropped as a pay label.
@@ -354,6 +362,8 @@ AUTHORIZED = "Candidates must already be authorized to work in the United States
     (requirement("work_authorization", None, AUTHORIZED), None),
     # Attendance needs its wording, not a place.
     (requirement("onsite_attendance", None, "You must work from our office every Wednesday."), ("onsite_attendance", None)),
+    # Only attendance on a regular schedule is a requirement of the role.
+    (requirement("onsite_attendance", None, "You must work from our office every Wednesday.", "occasional"), None),
 ])
 def test_an_application_requirement_needs_its_wording_and_place_in_the_quote(claim, expected):
     facts, _ = description_facts.ground(empty_reading(application_requirements=[claim]), POSTING["description"])
@@ -703,6 +713,8 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     ("remote", "For candidates based in the United States, the salary is USD 100,000 per year.", "United States"),
     ("remote", "For candidates in the United States, compensation depends on experience.", "United States"),
     ("hybrid", "This role is open to candidates based in Brazil.", "Brazil"),
+    # A preference says who is favored, not who can apply.
+    ("remote", "Candidates in the United States are preferred.", "United States"),
 ])
 def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_apply(mode, area_quote, place):
     description = f"Type: {mode.title()}\n{area_quote}"
@@ -728,3 +740,15 @@ def test_code_detects_the_language_of_a_long_enough_description():
                   "em qualidade, confiabilidade e documentação das informações usadas por todos os times.")
     assert description_facts.posting_language(portuguese) == "pt"
     assert description_facts.posting_language("Remote data role.") is None
+
+
+@pytest.mark.parametrize(("portuguese", "english", "language"), [(3, 1, "pt"), (2, 1, None), (0, 2, "en")])
+def test_a_posting_language_is_the_one_holding_three_quarters_of_the_words(portuguese, english, language):
+    def section(text):
+        return " ".join((text * 6).split()[:description_facts.LANGUAGE_SECTION_WORDS])
+
+    pt = section("Estamos em busca de uma pessoa engenheira de dados para construir pipelines de ingestão e "
+                 "disponibilização de dados em larga escala, com foco em confiabilidade e governança.")
+    en = section("We are looking for a data engineer to build ingestion pipelines and deliver data at scale, "
+                 "with a focus on reliability and governance across the whole platform.")
+    assert description_facts.posting_language(" ".join([pt] * portuguese + [en] * english)) == language

@@ -180,6 +180,9 @@ def test_decision_set_follows_decisions(tmp_path, monkeypatch):
     # A new skip with the same reason is labeled afresh.
     answers[decision_set.REASONS][1] = {"id": "unclear", "decision": 5, "reason": "country-restriction"}
     assert {case["id"]: case["label"] for case in decision_set.refresh(tmp_path, workspace)["cases"]}["unclear"] == "skip"
+    # A skip because the job closed says nothing about fit, so the job leaves the set.
+    answers[decision_set.REASONS][1] = {"id": "unclear", "decision": 5, "reason": "job-closed"}
+    assert "unclear" not in {case["id"] for case in decision_set.refresh(tmp_path, workspace)["cases"]}
     # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
     answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
     answers[decision_set.JOBS][0]["status"] = "Decided not to apply"

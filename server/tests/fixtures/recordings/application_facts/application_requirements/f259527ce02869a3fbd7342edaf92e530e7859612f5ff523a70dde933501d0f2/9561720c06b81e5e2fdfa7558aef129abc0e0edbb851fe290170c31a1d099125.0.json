@@ -1,0 +1,1 @@
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[{"kind":"citizenship","countries":["US"],"elsewhere":false,"visas":[],"alternatives":[],"stated":true,"cadence":null}]}]},"input_tokens":1090,"output_tokens":101,"dollars":6.6845e-05,"latency_ms":1764.4850540000334,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}
