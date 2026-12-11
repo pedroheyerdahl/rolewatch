@@ -6,7 +6,8 @@ board's last full read is, and postings closed in the last few days. It only mea
 import argparse
 import json
 from collections import defaultdict
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
@@ -14,7 +15,7 @@ from . import index_store, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
-from .queues import AWAITING_DECISION, CANONICAL_JOB, INBOX_ASSESSMENT, JOBS
+from .queues import AWAITING_DECISION, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -51,6 +52,9 @@ def sample(conn):
                 JOIN index_job_openings x ON (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
                 JOIN rolewatch_index.openings o ON o.id=x.opening_id AND o.state='open'
                 WHERE {CANONICAL_JOB} AND {AWAITING_DECISION} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)
+                  AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)
+                  AND NOT EXISTS (SELECT FROM employer_exclusions e WHERE e.workspace_id=j.workspace_id
+                                  AND e.name={COMPANY_NAME_KEY_SQL.format('j.company')})
             ) inbox ORDER BY random() LIMIT %s
         )
         SELECT DISTINCT ON (p.opening_id) 'inbox' AS sample, {READ_BUCKET} AS bucket, true AS held_open, {POSTING}
@@ -93,7 +97,7 @@ def check(rows, check_cancelled):
     for row in rows:
         row["live"], row["moved"] = None, False
         by_source[row["source_id"]].append(row)
-    checks, outcomes, asked = [], {}, {}
+    checks, outcomes, asked, pages = [], {}, {}, []
     for rows_of in by_source.values():
         first = rows_of[0]
         adapter = ADAPTERS.get(first["kind"])
@@ -102,9 +106,13 @@ def check(rows, check_cancelled):
         source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"],
                   "aggregator": first["aggregator"]}
         options = {"outcomes": outcomes.setdefault(source["id"], {})}
+        if adapter.fetch_detail and not (adapter.lead or adapter.opening):
+            # A JSON-LD site's pages name no requisition its board can route, so each sampled page is read alone.
+            pages.extend((source, adapter, row) for row in rows_of if row["url"])
+            continue
         if adapter.fetch_detail:
-            # A detail board reads only the sampled pages. Pages whose link no longer routes to this board, and every
-            # page of a board whose links never route (JSON-LD sites), stay unknown rather than read as gone.
+            # A detail board reads only the sampled pages. Pages whose link no longer routes to this board stay
+            # unknown rather than read as gone.
             board = {**source, "url": validate_source(source["kind"], source["url"])}
             routed = [row for row in rows_of if row["url"] and any(exact_routes(board, adapter, (row["url"],),
                                                                                 strict=False))]
@@ -124,6 +132,9 @@ def check(rows, check_cancelled):
             partial = failure is not None or bool(outcomes[source["id"]].get("unread_details"))
             listed[source["id"]] = ({posting["key"] for posting in postings},
                                     {url_identity_key(posting["url"]) for posting in postings} - {None}, partial)
+        with ThreadPoolExecutor(max_workers=READ_CONCURRENCY) as pool:
+            for future in [pool.submit(copy_context().run, _read_page, *page, check_cancelled) for page in pages]:
+                future.result()
     finally:
         source_http.request_slot.reset(slots)
     for source_id, (keys, identities, partial) in listed.items():
@@ -137,6 +148,17 @@ def check(rows, check_cancelled):
             elif not partial:
                 row["live"] = False
     return rows
+
+
+def _read_page(source, adapter, row, check_cancelled):
+    """Set a sampled page's verdict: live when it still publishes its posting, gone when it answers that it is gone
+    or expired, and unknown when it answers without a posting or fails, as a crawl would keep it then."""
+    check_cancelled()
+    try:
+        posting = adapter.fetch_detail(source, row["url"])
+    except (OSError, ValueError):
+        return
+    row["live"] = posting is not None
 
 
 def _cells(rows):
@@ -209,20 +231,20 @@ def audit_tick():
     if monotonic() < _next_check:
         return
     _next_check = monotonic() + CHECK_SECONDS
-    with db(control=True) as conn:
-        last = index_store.last_coverage_scorecard(conn, SAMPLE)
-    if last is not None and last["created_at"] > datetime.now(UTC) - AUDIT_INTERVAL:
-        return
     try:
+        with db(control=True) as conn:
+            last = index_store.last_coverage_scorecard(conn, SAMPLE)
+        if last is not None and last["created_at"] > datetime.now(UTC) - AUDIT_INTERVAL:
+            return
         card = audit(store.check_worker_stopping)
+        with db(control=True) as conn:
+            index_store.save_coverage_scorecard(conn, SAMPLE, card)
     except CancelledError:
         return
     except Exception as exc:
         # A failed audit must not stop the worker. The next hourly check retries it.
         event("closure_audit_failed", level="error", reason=failure_reason(exc))
         return
-    with db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, SAMPLE, card)
     event("closure_audit_saved", inbox=card["cells"].get("inbox/all"), open=card["cells"].get("open/all"),
           closed=card["cells"].get("closed/all"))
 

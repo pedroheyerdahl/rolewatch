@@ -658,7 +658,8 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
 
 Weekly, the worker reads a random sample of postings again through the crawl's own readers and saves a scorecard
 (`coverage_scorecards`, sample `closures`). It reads a listing board whole, and only the sampled pages of a board that
-reads each posting's page (pages whose link does not route to their board, such as JSON-LD sites', stay `unknown`).
+reads each posting's page (a JSON-LD site's sampled pages are read one by one; a page whose link no longer routes to
+its board stays `unknown`). The inbox sample leaves out jobs hidden by an employer exclusion or an excluded location.
 It counts a posting live when the board lists its key or its URL's identity, since a Workday file posting can carry a
 key its page does not. It samples up to 300 postings users see in an inbox, up to 50 open postings per source kind
 and read bucket (`fresh`: the board's last full read is under 36 hours old, `stale`, `never`, or `file`: only the
