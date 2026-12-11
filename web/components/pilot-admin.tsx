@@ -51,6 +51,9 @@ type SortKey =
   | 'openai'
   | 'exa';
 
+// Text starts A to Z; counts and dates start with the largest or newest.
+const firstSort = (key: SortKey) => ({ key, desc: key !== 'account' });
+
 function sortValue(row: Workspace, key: SortKey): string | number | null {
   switch (key) {
     case 'account':
@@ -538,7 +541,7 @@ export function PilotAdmin() {
               <WorkspaceSelect
                 label={t('Sort by')}
                 value={sort?.key ?? ''}
-                onChange={(key) => setSort({ key: key as SortKey, desc: key !== 'account' })}
+                onChange={(key) => setSort(firstSort(key as SortKey))}
                 options={[
                   ...(sort ? [] : [{ value: '', label: t('Default') }]),
                   ...columns.map(([value, label]) => ({ value, label })),
@@ -580,11 +583,7 @@ export function PilotAdmin() {
                           className="pilot-admin-sort"
                           type="button"
                           onClick={() =>
-                            setSort(
-                              sort?.key === key
-                                ? { key, desc: !sort.desc }
-                                : { key, desc: key !== 'account' },
-                            )
+                            setSort(sort?.key === key ? { key, desc: !sort.desc } : firstSort(key))
                           }
                         >
                           {label}
