@@ -1,4 +1,7 @@
 """Create the shared job index and the ledger identity for global work."""
+from psycopg import sql
+
+from ..boards import ADAPTERS
 from ..config import INDEX_SUBJECT, INDEX_WORKSPACE_ID
 
 
@@ -91,3 +94,39 @@ def register_found_boards(conn, _version):
     """Register the boards of per-user finds made before discovery registered them when it verifies a find."""
     from ..index_store import seed_from_workspaces
     seed_from_workspaces(conn)
+
+
+def merge_case_twins(conn, _version):
+    """Merge boards registered twice in different letter case on a provider that ignores case ("SIXT" and "sixt"),
+    which read every such board twice, and keep one source per board from now on.
+
+    The keeper is the twin the Workday file reads, else the one read in full last. A sighting only a twin has moves to
+    the keeper; one both have is already the keeper's. The twin keeps its versions and crawl history, retired."""
+    kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
+    conn.execute("""
+        CREATE TEMP TABLE board_twins ON COMMIT DROP AS
+        SELECT id, keeper FROM (
+            SELECT id, first_value(id) OVER board AS keeper, row_number() OVER board AS rank
+            FROM rolewatch_index.sources WHERE kind=ANY(%(kinds)s) AND state<>'retired'
+            WINDOW board AS (PARTITION BY kind, lower(url)
+                             ORDER BY feed_read_at DESC NULLS LAST, last_complete_read DESC NULLS LAST, id)
+        ) ranked WHERE rank>1
+    """, {"kinds": kinds})
+    # Each statement runs under the deploy's statement timeout, so each stays its own.
+    conn.execute("""
+        UPDATE rolewatch_index.posting_presence p SET source_id=moved.keeper
+        FROM (SELECT DISTINCT ON (t.keeper, lower(p.posting_key)) p.source_id, p.posting_key, t.keeper
+              FROM board_twins t JOIN rolewatch_index.posting_presence p ON p.source_id=t.id
+              LEFT JOIN rolewatch_index.posting_presence k
+                ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key)
+              WHERE k.source_id IS NULL
+              ORDER BY t.keeper, lower(p.posting_key), p.present DESC, p.last_seen DESC) moved
+        WHERE (p.source_id,p.posting_key)=(moved.source_id,moved.posting_key)""")
+    for table in ("posting_presence", "pages_without_posting", "leads"):
+        conn.execute(sql.SQL("DELETE FROM rolewatch_index.{} r USING board_twins t WHERE r.source_id=t.id").format(
+            sql.Identifier(table)))
+    conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',updated_at=now()
+                    FROM board_twins t WHERE s.id=t.id""")
+    conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
+                            WHERE kind IN ({}) AND state<>'retired'""").format(
+        sql.SQL(",").join(map(sql.Literal, kinds))))

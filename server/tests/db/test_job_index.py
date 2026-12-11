@@ -715,6 +715,39 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
     ]
 
 
+def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 49])
+        store.migrate()
+    twins = ["https://api.smartrecruiters.com/v1/companies/SIXT/postings",
+             "https://api.smartrecruiters.com/v1/companies/sixt/postings"]
+    levers = ["https://api.lever.co/v0/postings/Acme", "https://api.lever.co/v0/postings/acme"]
+    key = "smartrecruiters:api.smartrecruiters.com:sixt:{}".format
+    with store.db(control=True) as conn:
+        for kind, url in [("smartrecruiters", url) for url in twins] + [("lever", url) for url in levers]:
+            index_store.register_source(conn, kind, url, "Sixt", "harvest")
+        ids = {row["url"]: row["id"] for row in conn.execute("SELECT id,url FROM rolewatch_index.sources")}
+        conn.execute("UPDATE rolewatch_index.sources SET last_complete_read=now() WHERE id=%s", (ids[twins[1]],))
+        opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                  VALUES ('{}','Engineer','Sixt','v') RETURNING id""").fetchone()["id"]
+        conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,embedding_key,read_digest)
+                        VALUES (%s,'v','{}',%s,'v','v')""", (opening, ids[twins[0]]))
+        # Both read requisition 1; only the older spelling still has requisition 2.
+        conn.cursor().executemany("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
+                                     VALUES (%s,%s,%s,'v')""",
+                                  [(ids[twins[0]], key(1), opening), (ids[twins[1]], key(1), opening),
+                                   (ids[twins[0]], key(2), opening)])
+    store.migrate()
+    assert index_rows("SELECT url,state FROM rolewatch_index.sources ORDER BY id") == [
+        {"url": twins[0], "state": "retired"}, {"url": twins[1], "state": "active"},
+        {"url": levers[0], "state": "active"}, {"url": levers[1], "state": "active"}]
+    assert index_rows("SELECT source_id,posting_key FROM rolewatch_index.posting_presence ORDER BY 2") == [
+        {"source_id": ids[twins[1]], "posting_key": key(1)}, {"source_id": ids[twins[1]], "posting_key": key(2)}]
+    with store.db(control=True) as conn:
+        assert not index_store.register_source(
+            conn, "smartrecruiters", "https://api.smartrecruiters.com/v1/companies/SiXt/postings", "Sixt", "workspace")
+
+
 def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 35])

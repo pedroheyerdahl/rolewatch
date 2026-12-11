@@ -77,12 +77,14 @@ PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
 
 def register_source(conn, kind, url, employer, origin, *, aggregator=False):
-    """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new.
+    """Register a validated board once. A known board keeps its first URL, origin and state, so a board whose provider
+    ignores case is one source however a link spells it. Returns whether it is new.
 
     An aggregator's postings are saved as leads, never as openings."""
     url = validate_source(kind, url)
+    # Sources are unique by URL, and by lower-case URL where the provider ignores case (sources_board_key).
     new = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
-                          ON CONFLICT (url) DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
+                          ON CONFLICT DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
     if new and aggregator:  # Earlier migrations register sources before the aggregator column exists.
         conn.execute("UPDATE rolewatch_index.sources SET aggregator=true WHERE url=%s", (url,))
     return new

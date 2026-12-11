@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 import psycopg
 
 from . import index_store, source_http, store
-from .boards import ats_lead, posting_key, url_identity_key, workday
+from .boards import ats_lead, board_identity, posting_key, url_identity_key, workday
 from .boards.common import opening_path, url_parts
 from .collector import _normalize
 from .config import workday_feed_enabled
@@ -149,13 +149,20 @@ def _employer(row):
     return (row.get("company") or "").partition(" (")[0].strip() or urlsplit(row["url"]).hostname.split(".")[0]
 
 
+def _known(conn, urls):
+    """The index source of each site URL the index knows, however the URL spells the site."""
+    sources = {board_identity("workday", row["url"]): dict(row) for row in conn.execute("""
+        SELECT id,kind,url,employer AS name FROM rolewatch_index.sources
+        WHERE kind='workday' AND state<>'retired' AND lower(url)=ANY(%s)""",
+        ([board_identity("workday", url) for url in urls],))}
+    return {url: sources[board_identity("workday", url)] for url in urls if board_identity("workday", url) in sources}
+
+
 def _sources(conn, boards):
     """The index source of each site board, registering the sites the index lacks."""
     for url, name in boards.items():
         index_store.register_source(conn, "workday", url, name, "workday_feed")
-    return {row["url"]: dict(row) for row in conn.execute("""
-        SELECT id,kind,url,employer AS name FROM rolewatch_index.sources WHERE kind='workday' AND url=ANY(%s)""",
-        (list(boards),))}
+    return _known(conn, boards)
 
 
 def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
@@ -175,9 +182,8 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             snapshot[board["url"]] = min(snapshot.get(board["url"], seen), seen)
             employers.setdefault(board["url"], _employer(row))
     with db(control=True) as conn:
-        known = {row["url"] for row in conn.execute(
-            "SELECT url FROM rolewatch_index.sources WHERE kind='workday' AND url=ANY(%s)", (list(listed),))}
-    summary = {"sites": len(listed), "new_sites": len(set(listed) - known),
+        known = _known(conn, listed)
+    summary = {"sites": len(listed), "new_sites": len(set(listed) - known.keys()),
                "rows": sum(len(keys) for keys in listed.values()) // 2}
     if dry_run:
         return summary

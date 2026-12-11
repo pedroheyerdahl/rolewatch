@@ -619,6 +619,10 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
+A board is one source however its links spell it: Greenhouse, Ashby, SmartRecruiters and Workday ignore the letter
+case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`, migration 49, which merged the
+1,392 boards registered twice by case and retired the second spelling). Lever's IDs are case-sensitive.
+
 The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
 migrations 33 and 40): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
 often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
