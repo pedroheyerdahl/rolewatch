@@ -813,7 +813,7 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     versions = {posting["key"]: index_version.posting_version(kind, posting) for posting in postings
                 if fetched is None or posting["key"] in fetched}
     seen_again = _seen_versions(conn, source, {posting["key"]: posting for posting in postings}, versions)
-    _seen_again(conn, source["id"], seen_again, seen_at)
+    _seen_again(conn, source["id"], seen_again, seen_at, fetched)
     saved = set()
     for posting in postings:
         # Every ad registers its board, also an unchanged one whose link a newer adapter now reads.
@@ -845,19 +845,21 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     return present, present - (set(seen_again.values()) - saved - shown_elsewhere), leads, counts
 
 
-def _seen_again(conn, source_id, seen_keys, seen_at=None):
+def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None):
     """Refresh the sightings of a source's postings already saved at their version.
     seen_at maps a key to when a daily dataset saw it; a key it lacks was seen by our own read now. A sighting settles
-    a closure candidate."""
+    a closure candidate. Our read takes a dataset's posting over only when it read the details itself, as fetched
+    names them like in _save_postings: one that reused the saved posting leaves its content to the dataset."""
     keys = sorted(seen_keys)
     times = [seen_at.get(key) if seen_at else None for key in keys]
+    read = [at is None and (fetched is None or key in fetched) for key, at in zip(keys, times, strict=True)]
     conn.execute("""UPDATE rolewatch_index.posting_presence p
                     SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,s.at),
                         read_first_seen=COALESCE(p.read_first_seen,CASE WHEN s.at IS NULL THEN now() END),
-                        feed_owned=p.feed_owned AND s.at IS NOT NULL
-                    FROM unnest(%s::text[],%s::timestamptz[]) AS s(key,at)
-                    WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, source_id))
+                        feed_owned=p.feed_owned AND NOT s.read
+                    FROM unnest(%s::text[],%s::timestamptz[],%s::boolean[]) AS s(key,at,read)
+                    WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, read, source_id))
 
 
 def save_feed_rows(source, postings, seen_at):

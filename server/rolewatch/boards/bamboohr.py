@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlsplit
 
 from .. import source_http
-from .common import Adapter, TENANT, plain
+from .common import Adapter, ListedRow, TENANT, plain
 from .facts import BAMBOOHR_WORKPLACES, bamboohr_location
 
 _HOST = re.compile(rf"({TENANT})\.bamboohr\.com")
@@ -14,11 +14,11 @@ def _targets(source, exact, *, exact_only):
     rows = payload.get("result") if isinstance(payload, dict) else None
     if not isinstance(rows, list) or not all(isinstance(row, dict) and str(row.get("id", "")).isdecimal() for row in rows):
         raise ValueError("Invalid BambooHR listing response")
-    return [row for row in rows if not exact_only or str(row["id"]) in exact]
+    return [ListedRow(str(row["id"]), row) for row in rows if not exact_only or str(row["id"]) in exact]
 
 
-def _detail(source, row):
-    req = str(row["id"])
+def _detail(source, target):
+    req, row = target.requisition, target.row
     host = urlsplit(source["url"]).hostname
     # The listing just named this opening, so a missing detail is a failed read. Only a reported status closes it.
     payload = source_http.fetch_json(f"https://{host}/careers/{req}/detail")

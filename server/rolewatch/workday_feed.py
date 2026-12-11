@@ -175,11 +175,9 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             snapshot[board["url"]] = min(snapshot.get(board["url"], seen), seen)
             employers.setdefault(board["url"], _employer(row))
     with db(control=True) as conn:
-        known = {row["url"]: row for row in conn.execute("""
-            SELECT s.url,count(p.*) FILTER (WHERE p.present) AS present
-            FROM rolewatch_index.sources s LEFT JOIN rolewatch_index.posting_presence p ON p.source_id=s.id
-            WHERE s.kind='workday' AND s.url=ANY(%s) GROUP BY s.url""", (list(listed),))}
-    summary = {"sites": len(listed), "new_sites": len(set(listed) - set(known)),
+        known = {row["url"] for row in conn.execute(
+            "SELECT url FROM rolewatch_index.sources WHERE kind='workday' AND url=ANY(%s)", (list(listed),))}
+    summary = {"sites": len(listed), "new_sites": len(set(listed) - known),
                "rows": sum(len(keys) for keys in listed.values()) // 2}
     if dry_run:
         return summary
