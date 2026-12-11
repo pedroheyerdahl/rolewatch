@@ -549,11 +549,13 @@ in list order. A rename preserves the digest if the entry keeps its position and
 the file keeps its bytes. The API and worker activate the revision at startup.
 A changed digest also invalidates the location keys used for matching. Until
 each posting's keys are rebuilt, it passes the location prefilter and loses any
-confirmed-location ranking boost. Matching still checks eligibility after ranking.
-Each location-key scan rebuilds keys for up to 50,000 openings.
+confirmed-location ranking boost. Each location-key scan rebuilds keys for up
+to 50,000 openings.
 The worker refreshes older verified facts in background batches from saved
 posting payloads, starting with the current versions of open postings. Stale
-facts stay unread until the batch refreshes them. This uses no source requests
+facts stay unread until the batch refreshes them. The eligibility check can
+keep a posting during that window if the only evidence of a conflicting
+restriction is in its stale board facts. The refresh uses no source requests
 or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
