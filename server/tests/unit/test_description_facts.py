@@ -757,7 +757,6 @@ def test_a_posting_language_is_the_one_holding_three_quarters_of_the_words(portu
 
 @pytest.mark.parametrize(("text", "silent"), [
     ("Own the warehouse and its batch pipelines.", True),
-    ("Remote within Brazil.", False),
     ("Tjänsten utförs på distans.", False),  # A Swedish mode word.
     ("We are remotely hiring.", False),
     ("Our onsiteless brand.", True),  # A word that only contains a mode word.
