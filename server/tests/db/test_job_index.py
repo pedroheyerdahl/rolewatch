@@ -1381,22 +1381,15 @@ def test_a_posting_confirmed_gone_closes_even_when_the_read_is_held_or_partial(b
     assert states() == ["closed", "closed", "open"]
 
 
-def test_known_postings_reads_a_board_in_chunks(boards, monkeypatch):
-    monkeypatch.setattr(index_store, "KNOWN_POSTINGS_CHUNK", 1)
-    source = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}[BOARD]
-    index_store.record_source_read(claim(SLOT), {"id": source, "kind": "greenhouse"},
-                                   [index_posting(1), index_posting(2)], complete=True)
-    with store.db(control=True) as conn:
-        assert sorted(index_store.known_postings(conn, {"id": source, "kind": "greenhouse"})) == ["custom:1", "custom:2"]
-
-
-def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
+def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards, monkeypatch):
     sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     source = sources[BOARD]
     run = claim(SLOT)
     index_store.record_source_read(run, {"id": source, "kind": "greenhouse"}, [index_posting(1), index_posting(2)], complete=True)
     index_store.record_source_read(run, {"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(3)], complete=True)
+    monkeypatch.setattr(index_store, "KNOWN_POSTINGS_CHUNK", 1)  # Known postings read across several chunks.
     with store.db(control=True) as conn:
+        assert sorted(index_store.known_postings(conn, {"id": source, "kind": "greenhouse"})) == ["custom:1", "custom:2"]
         ids = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings ORDER BY id")]
         assert index_store.merge_openings(conn, ids[1], ids[0], "model", {})
         index_store.finish_crawl(conn, run, "complete")
