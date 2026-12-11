@@ -7,7 +7,7 @@ won.
 """
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 
 from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, folded, subdivision_country
@@ -360,10 +360,13 @@ def known(name):
 
 
 def unjoined(piece):
-    """A piece no name reads, split where it joins names without commas: at hyphens, as `United States-Missouri-Kansas
-    City` and `TX-Houston`, then before trailing qualifiers, as `Dallas TX USA` and `Toronto Canada`."""
+    """A piece no name reads, split where it joins names without commas: before a qualifier in brackets, as
+    `Stavanger (Norway)`, at hyphens, as `United States-Missouri-Kansas City` and `TX-Houston`, then before trailing
+    qualifiers, as `Dallas TX USA` and `Toronto Canada`."""
     if known(piece):
         return [piece]
+    if (inside := re.fullmatch(r"(?P<head>[^()]+?)\s*\((?P<qualifier>[^()]+)\)", piece)) and qualifier(inside["qualifier"]):
+        return [*unjoined(inside["head"]), inside["qualifier"].strip()]
     parts = [part.strip() for part in piece.split("-")]
     # A hyphenated name, such as `Vitoria-Gasteiz`, `Palau-solità` or `AI-Native`, stays whole: the parts must each be
     # capitalized, begin or end with a qualifier, and name a city or be only qualifiers.
@@ -1018,9 +1021,13 @@ def jobtech_(raw):
     """JobStream states one workplace address. Its employment labels are Swedish, so the description step reads them."""
     def location():
         address = child(raw, "workplace_address")
-        return composed(*(source(address, key, "workplace_address")
-                          for key in ("city" if address.get("city") else "municipality", "region", "country")),
-                        country=source(address, "country", "workplace_address"))
+        found = composed(*(source(address, key, "workplace_address")
+                           for key in ("city" if address.get("city") else "municipality", "region", "country")),
+                         country=source(address, "country", "workplace_address"))
+        # JobStream names countries in Swedish. Its own, which nearly every ad names, is Sweden; another stays unplaced.
+        if found and address.get("country") == "Sverige":
+            found = replace(found, country="SE", country_field=("workplace_address.country", "Sverige"))
+        return found
 
     return {"work_options": lambda: work_options([location()])}
 

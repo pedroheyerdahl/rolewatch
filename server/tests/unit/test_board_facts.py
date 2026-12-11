@@ -106,7 +106,7 @@ FULL = {
     # The employment services' labels are Swedish and French, so only their places are board facts.
     "jobtech": ({"workplace_address": {"municipality": "Järfälla", "region": "Stockholms län", "country": "Sverige"},
                  "working_hours_type": {"label": "Heltid"}},
-                {"work_options": [(None, None, ["Järfälla, Stockholms län, Sverige"])]}),
+                {"work_options": [(None, ["SE"], ["Järfälla, Stockholms län, Sverige, SE"])]}),
     "forem": ({"lieuxtravaillocalite": ["Namur", "NAMUR"], "lieuxtravailregion": ["Province de Namur"],
                "lieuxtravailregionnuts": ["BE", "BE35"], "typecontrat": "CDI"},
               {"work_options": [(None, ["BE"], ["Namur, BE"])]}),
@@ -392,6 +392,7 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("BRA - Bela Cintra - Sao Paulo", [(None, ["BR"], ["BRA - Bela Cintra - Sao Paulo"])]),
     ("United States-Missouri-Kansas City", [(None, ["US"], ["United States-Missouri-Kansas City"])]),
     ("Dallas TX USA", [(None, ["US"], ["Dallas TX USA"])]),
+    ("Stavanger (Norway)", [(None, ["NO"], ["Stavanger (Norway)"])]),
     # A hyphenated city stays whole.
     ("Vitoria-Gasteiz, Spain", [(None, ["ES"], ["Vitoria-Gasteiz, Spain"])]),
     # It narrows a place and never lists one: a region before a country is that country.
