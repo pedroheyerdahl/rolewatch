@@ -3014,7 +3014,6 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
     bridge = index_posting(4, url=ACME_JOB + "1", application_url=ACME_JOB + "2")
     with store.db(control=True) as conn:
         assert list_posting(conn, BOARD, bridge) == older
-        assert index_store.opening_aliases(conn, [newer])[newer] == older
         if newer_representative:
             conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
                 SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s

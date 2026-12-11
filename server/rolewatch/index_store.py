@@ -1255,22 +1255,6 @@ def matching_labels(conn):
     return labels
 
 
-def opening_aliases(conn, opening_ids):
-    """Resolve current identities without losing the original IDs held by archived rankings."""
-    return {row["id"]: row["canonical_id"] for row in conn.execute("""
-        WITH RECURSIVE ancestors AS (
-            SELECT id,merged_into FROM rolewatch_index.openings WHERE id=ANY(%s)
-            UNION
-            SELECT o.id,o.merged_into FROM ancestors a JOIN rolewatch_index.openings o ON o.id=a.merged_into
-        ), aliases(id,canonical_id) AS (
-            SELECT id,id FROM ancestors WHERE merged_into IS NULL
-            UNION ALL
-            SELECT o.id,a.canonical_id FROM aliases a JOIN rolewatch_index.openings o ON o.merged_into=a.id
-        )
-        SELECT id,canonical_id FROM aliases
-    """, (list(opening_ids),))}
-
-
 def repair_split_links(conn, openings, job_ids):
     """Keep a workspace job with the exact posting that was returned to it by an index split."""
     rows = conn.execute("""
