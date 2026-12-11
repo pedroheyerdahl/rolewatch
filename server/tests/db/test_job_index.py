@@ -1298,12 +1298,13 @@ def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved
     assert feed_source()["last_complete_read"] is not None
 
 
-def test_crawl_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_reverses(boards):
+def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_reverses(boards):
     repost = {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."}
     boards.rows[BOARD] = [listing(1), listing(2), listing(3, **repost)]
     crawl()
     boards.rows[BOARD] = [listing(1), listing(2), listing(4, **repost)]
     crawl(12)
+    index_dedup.dedup_tick()
     rows = {row["key"]: row for row in index_rows("""
         SELECT o.id,o.state,o.merged_into,v.posting->>'key' AS key FROM rolewatch_index.posting_versions v
         JOIN rolewatch_index.openings o ON o.id=v.opening_id""")}
@@ -1318,10 +1319,11 @@ def test_crawl_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_r
     states = {row["id"]: row["state"] for row in index_rows("SELECT id,state FROM rolewatch_index.openings")}
     assert (states[original["id"]], states[merged["id"]]) == ("closed", "open")
     crawl(24)
+    index_dedup.dedup_tick()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'")[0]["n"] == 0
 
 
-def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_the_rest(boards, monkeypatch):
+def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
@@ -1342,6 +1344,7 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_
 
     monkeypatch.setattr(index_dedup, "_repeated_opening", fail_data_engineer)
     crawl(12)
+    index_dedup.dedup_tick()
     rows = index_rows("""SELECT title,state,dedup_checked_at IS NOT NULL AS checked FROM rolewatch_index.openings
                          WHERE id>2 ORDER BY id""")
     assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
@@ -1369,6 +1372,8 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
         listing(number, absolute_url=f"https://job-boards.greenhouse.io/acmejobs/jobs/{number}", **copy)
         for number in (7, 8)]
     crawl(12)
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 0}]
+    index_dedup.dedup_tick()
     rows = index_rows("""SELECT state,merged_into IS NOT NULL AS merged,dedup_checked_at IS NOT NULL AS checked
                          FROM rolewatch_index.openings ORDER BY id""")
     assert rows == [{"state": "open", "merged": False, "checked": True},

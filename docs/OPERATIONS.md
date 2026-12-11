@@ -381,6 +381,14 @@ ends, and the next check retries any open postings still missing embeddings.
 
 Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
+The worker also merges repeated openings on its own schedule, apart from the
+crawls: hourly, and again at once while a pass compared some. A pass stops after
+10 minutes or 400 model calls and leaves the rest for the next pass, the longest
+waiting first. The worker's `INDEX_DEDUP_DAILY_USD` defaults to `1.00` and resets
+at midnight UTC; set it to `0` to stop the model calls (comparisons stop at the
+first pair that needs one, so the backlog waits). Check the worker log for
+`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`.
+
 Ranking reads an HNSW index on the embeddings and an index from an embedded
 text to its posting versions. Before each embedding pass the worker builds
 either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
@@ -737,7 +745,7 @@ uv run --directory server python -m rolewatch.evals workday_feed --dataset data/
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own
 run beside any scheduled crawl, saves into the index like one, skips the
-deduplication and coverage steps a full crawl ends with, and prints read and
+extractor coverage step a full crawl starts with, and prints read and
 save time by kind:
 
 ```sh
