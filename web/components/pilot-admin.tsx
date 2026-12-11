@@ -39,6 +39,43 @@ type Workspace = {
   exa_estimated_dollars: number | null;
 };
 
+type SortKey =
+  | 'account'
+  | 'joined'
+  | 'active'
+  | 'searches'
+  | 'matches'
+  | 'opened'
+  | 'applied'
+  | 'skipped'
+  | 'openai'
+  | 'exa';
+
+function sortValue(row: Workspace, key: SortKey): string | number | null {
+  switch (key) {
+    case 'account':
+      return (row.email ?? row.auth_subject).toLowerCase();
+    case 'joined':
+      return row.joined_at;
+    case 'active':
+      return row.last_activity_at;
+    case 'searches':
+      return row.searches;
+    case 'matches':
+      return row.matches;
+    case 'opened':
+      return row.opened_posts;
+    case 'applied':
+      return row.applications;
+    case 'skipped':
+      return row.skipped;
+    case 'openai':
+      return row.openai_calls;
+    case 'exa':
+      return row.exa_calls;
+  }
+}
+
 type Usage = { calls: number; limit: number | null };
 type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
@@ -236,6 +273,7 @@ export function PilotAdmin() {
   });
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>();
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
   const [failedEmails, setFailedEmails] = useState<string[]>([]);
@@ -322,13 +360,34 @@ export function PilotAdmin() {
   const query = search.trim().toLowerCase();
   const requests = data?.invite_requests ?? [];
   const invitations = data?.invitations ?? [];
-  const rows =
+  const filtered =
     data?.workspaces.filter(
       (row) =>
         (filter === 'all' || (filter === 'blocked') === Boolean(row.blocked_at)) &&
         (row.email?.toLowerCase().includes(query) ||
           row.auth_subject.toLowerCase().includes(query)),
     ) ?? [];
+  const rows = sort
+    ? filtered.toSorted((a, b) => {
+        const [x, y] = [sortValue(a, sort.key), sortValue(b, sort.key)];
+        if (x === y) return 0;
+        // Missing values sort last in either direction.
+        if (x === null || y === null) return x === null ? 1 : -1;
+        return (x < y ? -1 : 1) * (sort.desc ? -1 : 1);
+      })
+    : filtered;
+  const columns: [SortKey, string][] = [
+    ['account', t('Account')],
+    ['joined', t('Joined')],
+    ['active', t('Last active')],
+    ['searches', t('Searches')],
+    ['matches', t('Matches')],
+    ['opened', t('Post opened')],
+    ['applied', t('Applied')],
+    ['skipped', t('Skipped')],
+    ['openai', 'OpenAI'],
+    ['exa', 'Exa'],
+  ];
 
   return (
     <section className="pilot-admin" aria-labelledby="pilot-admin-title">
@@ -485,46 +544,33 @@ export function PilotAdmin() {
             <p className="panel">{t('No workspaces match.')}</p>
           ) : (
             <div className="pilot-admin-table">
-              <table
-                aria-label={t('Workspace activity and provider usage')}
-                aria-describedby="pilot-admin-usage-period"
-                role="table"
-              >
-                <caption id="pilot-admin-usage-period">
-                  {t('Call counts are lifetime. OpenAI spend covers usage since tracking began.')}
-                </caption>
+              <table aria-label={t('Workspace activity and provider usage')} role="table">
                 <thead role="rowgroup">
                   <tr role="row">
-                    <th scope="col" role="columnheader">
-                      {t('Account')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Joined')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Last active')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Searches')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Matches')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Post opened')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Applied')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      {t('Skipped')}
-                    </th>
-                    <th scope="col" role="columnheader">
-                      OpenAI
-                    </th>
-                    <th scope="col" role="columnheader">
-                      Exa
-                    </th>
+                    {columns.map(([key, label]) => (
+                      <th
+                        key={key}
+                        scope="col"
+                        role="columnheader"
+                        aria-sort={
+                          sort?.key !== key ? undefined : sort.desc ? 'descending' : 'ascending'
+                        }
+                      >
+                        <button
+                          className="pilot-admin-sort"
+                          type="button"
+                          onClick={() =>
+                            setSort(
+                              sort?.key === key
+                                ? { key, desc: !sort.desc }
+                                : { key, desc: key !== 'account' },
+                            )
+                          }
+                        >
+                          {label}
+                        </button>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody role="rowgroup">

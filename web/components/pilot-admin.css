@@ -244,6 +244,24 @@
 .pilot-admin-account:hover {
   text-decoration: underline;
 }
+.pilot-admin-sort {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+}
+.pilot-admin-sort:hover {
+  text-decoration: underline;
+}
+th[aria-sort='ascending'] .pilot-admin-sort::after {
+  content: ' ▲';
+}
+th[aria-sort='descending'] .pilot-admin-sort::after {
+  content: ' ▼';
+}
 .pilot-admin-blocked-row .pilot-admin-account {
   color: inherit;
 }

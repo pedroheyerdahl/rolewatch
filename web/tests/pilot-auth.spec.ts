@@ -1093,14 +1093,21 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     });
     expect(overflow).toBeLessThanOrEqual(0);
   });
-  const period = usage.getByText(
-    'Call counts are lifetime. OpenAI spend covers usage since tracking began.',
-  );
-  await expect(period).toBeVisible();
   await expect(page.getByText('Open openings', { exact: true })).toBeVisible();
-  expect(
-    await period.evaluate((caption) => caption.clientWidth / caption.parentElement!.clientWidth),
-  ).toBeGreaterThan(0.9);
+  const accountOrder = async () =>
+    usage.locator('tbody tr button.pilot-admin-account').allInnerTexts();
+  const initial = await accountOrder();
+  await usage.getByRole('button', { name: 'Account' }).click();
+  await expect(usage.getByRole('columnheader', { name: 'Account' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+  expect(await accountOrder()).toEqual([...initial].sort((a, b) => a.localeCompare(b)));
+  await usage.getByRole('button', { name: 'Account' }).click();
+  await expect(usage.getByRole('columnheader', { name: 'Account' })).toHaveAttribute(
+    'aria-sort',
+    'descending',
+  );
   await expect(
     usage.getByRole('cell', { name: '127 calls $0.70 estimated', exact: true }),
   ).toBeVisible();
