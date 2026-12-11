@@ -1901,6 +1901,18 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
                       ) == [{"n": 0}]
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert not api.job_detail(conn, "nurse")["may_be_closed"]
+        # An application shows when its posting closed.
+        conn.execute("UPDATE jobs SET status='Submitted' WHERE id='nurse'")
+        assert api.job_detail(conn, "nurse")["posting_closed_at"] is not None
+    # Merged while open into an opening that later closed: the date follows the merge.
+    with store.db(control=True) as conn:
+        closed = conn.execute("""UPDATE rolewatch_index.openings SET state='merged',closed_at=NULL,
+                                 merged_into=(SELECT id FROM rolewatch_index.openings WHERE title='Therapist')
+                                 WHERE id=%s RETURNING merged_into""", (nurse,)).fetchone()["merged_into"]
+        conn.execute("""UPDATE rolewatch_index.openings SET state='closed',closed_at='2026-12-01' WHERE id=%s""",
+                     (closed,))
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert api.job_detail(conn, "nurse")["posting_closed_at"].date().isoformat() == "2026-12-01"
 
 
 CAREERS = "https://werkenbij.vanderzee.nl"

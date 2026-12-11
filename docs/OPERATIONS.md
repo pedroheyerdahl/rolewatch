@@ -707,7 +707,8 @@ A file never closes a posting. A present posting its site's rows leave out becom
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
 any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
-card shows "may be closed". The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
+card shows "may be closed". A board we fail to read flags nothing: until a read says otherwise, its jobs count as
+open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
 it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
