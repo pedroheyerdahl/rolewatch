@@ -113,18 +113,16 @@ NEAREST = """
     )
     SELECT p.id, n.text_digest, n.distance FROM nearest n JOIN ({eligible}) p ON p.embedding_key = n.text_digest
 """
-# One query vector's nearest texts among the confirmed openings, by exact distance: the openings a search's keys
-# confirm are few beside the whole index, so the key index finds them faster than a filtered graph scan.
-CONFIRMED_NEAREST = """
-    WITH pool AS MATERIALIZED ({eligible}),
-    nearest AS MATERIALIZED (
-        SELECT e.text_digest, e.embedding <=> %(vector)s::halfvec({dims}) AS distance
-        FROM rolewatch_index.embeddings e
-        WHERE e.model = {model} AND e.text_digest IN (SELECT embedding_key FROM pool)
-        ORDER BY distance
-        LIMIT %(depth)s
-    )
-    SELECT p.id, n.text_digest, n.distance FROM nearest n JOIN pool p ON p.embedding_key = n.text_digest
+# The confirmed openings, best first by 1 minus the least distance to any query vector, ties by ID: the order
+# `ranked` yields. A search's confirmed openings are few beside the whole index, so one exact pass scores them all
+# faster than a graph scan per vector filtered to them.
+CONFIRMED_SCORES = """
+    SELECT p.id, 1 - min(e.embedding <=> q.vector) AS score
+    FROM ({confirmed}) p
+    JOIN rolewatch_index.embeddings e ON e.text_digest = p.embedding_key AND e.model = {model}
+    CROSS JOIN unnest(%(vectors)s::halfvec({dims})[]) q(vector)
+    GROUP BY p.id
+    ORDER BY score DESC, p.id
 """
 # How far ahead a confirmed opening ranks: as if it were this much closer, in cosine similarity, to the brief. Facts
 # that leave the location open mostly belong to on-site jobs elsewhere, so they rank behind equally close confirmed
@@ -300,16 +298,16 @@ def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
-def nearest(conn, vector, params, depth, *, confirmed=False):
-    """(opening ID, text digest, cosine distance) for the eligible openings, or only the confirmed ones, whose texts
-    are among the `depth` texts nearest the query vector, nearest first."""
-    query = sql.SQL(CONFIRMED_NEAREST if confirmed else NEAREST).format(
-        dims=sql.Literal(len(vector)), model=sql.Literal(embedding_model()), eligible=CONFIRMED if confirmed else ELIGIBLE)
+def nearest(conn, vector, params, depth):
+    """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
+    nearest the query vector, nearest first."""
+    query = sql.SQL(NEAREST).format(dims=sql.Literal(len(vector)), model=sql.Literal(embedding_model()),
+                                    eligible=ELIGIBLE)
     rows = conn.execute(query, params | {"vector": vector_text(vector), "depth": depth})
     return sorted(((row["id"], row["text_digest"], row["distance"]) for row in rows), key=lambda row: (row[2], row[0]))
 
 
-def ranked(conn, vectors, params, depth, *, confirmed=False):
+def ranked(conn, vectors, params, depth):
     """Yield (opening ID, score) best first, where the score is 1 minus the opening's least distance to any query
     vector, ties by ID: the order of sorting the whole pool.
 
@@ -322,7 +320,7 @@ def ranked(conn, vectors, params, depth, *, confirmed=False):
     while True:
         best, exhausted = {}, True
         for vector in vectors:
-            rows = nearest(conn, vector, params, depth, confirmed=confirmed)
+            rows = nearest(conn, vector, params, depth)
             exhausted &= len({digest for _, digest, _ in rows}) < depth
             for opening, _, distance in rows:
                 best[opening] = min(best.get(opening, distance), distance)
@@ -337,10 +335,14 @@ def ranked(conn, vectors, params, depth, *, confirmed=False):
 
 
 def boosted(conn, vectors, params, depth):
-    """Yield (opening ID, score) best first, where a confirmed opening's score gains CONFIRMED_BOOST. Both streams are
+    """Yield (opening ID, score) best first, where a confirmed opening's score gains CONFIRMED_BOOST. Both orders are
     best first, so merging them settles each place as soon as both have passed it."""
-    confirmed = ((-(score + CONFIRMED_BOOST), opening) for opening, score in
-                 ranked(conn, vectors, params, depth, confirmed=True))
+    if not vectors:
+        return
+    query = sql.SQL(CONFIRMED_SCORES).format(confirmed=CONFIRMED, model=sql.Literal(embedding_model()),
+                                             dims=sql.Literal(len(vectors[0])))
+    rows = conn.execute(query, params | {"vectors": [vector_text(vector) for vector in vectors]})
+    confirmed = ((-(row["score"] + CONFIRMED_BOOST), row["id"]) for row in rows)
     everyone = ((-score, opening) for opening, score in ranked(conn, vectors, params, depth))
     yielded = set()
     for score, opening in heapq.merge(confirmed, everyone):
