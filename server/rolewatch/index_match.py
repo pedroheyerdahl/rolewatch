@@ -142,9 +142,10 @@ CONFIRMED_BOOST = .07
 FIRST_DEPTH = 2
 DEEPEN = 2
 # Iterative scans keep reading the graph past ef_search until the filtered pool fills the depth. The tuple cap does
-# not bind; pgvector's memory budget can still end a scan early, so `ranked` checks a short pass before trusting it.
+# not bind. The memory budget (work_mem times scan_mem_multiplier, 256 MB per scan) holds about 0.4M visited
+# tuples per 64 MB on prod embeddings; a scan it still ends early comes back short, which `ranked` redoes exactly.
 ANN_SEARCH = {"hnsw.ef_search": "400", "hnsw.iterative_scan": "strict_order", "hnsw.max_scan_tuples": "2000000000",
-              "work_mem": "64MB"}
+              "hnsw.scan_mem_multiplier": "4", "work_mem": "64MB"}
 
 def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
