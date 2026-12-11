@@ -128,6 +128,8 @@ def check(rows, check_cancelled):
     try:
         for source, _duration, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled,
                                                                    concurrency=READ_CONCURRENCY):
+            if isinstance(failure, CancelledError):
+                raise failure  # A stopping worker's audit saves nothing, so the next worker runs it again.
             # A detail board with a page budget may leave sampled pages unread, which is no answer either.
             partial = failure is not None or bool(outcomes[source["id"]].get("unread_details"))
             listed[source["id"]] = ({posting["key"] for posting in postings},
