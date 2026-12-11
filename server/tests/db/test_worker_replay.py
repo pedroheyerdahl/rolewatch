@@ -135,6 +135,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
 
     code = """
 import os
+from contextlib import nullcontext
 from time import sleep
 from rolewatch import description_facts, store, worker
 from rolewatch.posting_facts import PostingFacts
@@ -151,6 +152,8 @@ def send(_admin, email):
     sleep(0.3)
     return True
 
+# The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
+worker.worker_slot = lambda: nullcontext(True)
 worker.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True

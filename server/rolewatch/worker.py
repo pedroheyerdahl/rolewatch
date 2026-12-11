@@ -38,7 +38,7 @@ from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, Workspac
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
                     save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts,
-                    refresh_due_workspaces, stop_worker_work_on_exit, version_posting, worker_draining)
+                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, version_posting, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -820,11 +820,13 @@ def main():
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
     with stops.recording():
         try:
-            with (connection_pool(max_size=WORKER_POOL_SIZE) as connections,
+            with (worker_slot() as slot, connection_pool(max_size=WORKER_POOL_SIZE) as connections,
                   bind_connection_pool(connections),
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
                   stop_worker_work_on_exit()):
+                if not slot:
+                    return
                 worker_id = uuid4()
                 with lease_heartbeat(worker_id):
                     worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, facts_budget)
