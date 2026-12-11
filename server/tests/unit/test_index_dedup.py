@@ -145,9 +145,10 @@ def test_every_spelling_of_an_employer_shares_one_key(name, key):
     assert employers.employer_key(name) == key
 
 
-def test_the_registry_spelling_of_a_slug_is_no_new_screening_content():
-    assert store.screening_content({"company": "cvshealth"}) == store.screening_content({"company": "CVS Health"})
-    assert store.screening_content({"company": "acmeinc"}) == store.screening_content({"company": "Acme, Inc."})
+def test_a_registry_name_for_the_same_employer_is_no_new_screening_content():
+    saved = store.screening_content({"company": "artefactlinkedin"})
+    assert saved == store.screening_content({"company": "LinkedIn Job Wrapping"}, "artefactlinkedin")
+    assert saved != store.screening_content({"company": "LinkedIn"}, "linkedin")
 
 
 @pytest.mark.parametrize("fields, board, claim", [

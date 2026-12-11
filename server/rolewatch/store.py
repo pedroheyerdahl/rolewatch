@@ -21,7 +21,7 @@ from psycopg_pool import ConnectionPool
 from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
 from .boards.facts import board_facts
-from .boards.common import employer_brand, public_url, registrable_domain, url_parts
+from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
@@ -852,12 +852,14 @@ def check_run_cancelled(conn, run_id, *, lock=False):
 ASSESSMENT_POSTING_METADATA = {index_version.INDEX_BOARD_VERSION}
 
 
-def screening_content(posting: dict) -> dict:
+def screening_content(posting: dict, employer: str | None = None) -> dict:
+    """The posting content a saved assessment answered. The employer counts by its registry key, which an assessment
+    saves beside its input: the registry's better name for an employer, as `LinkedIn Job Wrapping` for
+    `artefactlinkedin`, is no new content. Inputs saved before the key fall back to their company's key."""
     content = {key: value for key, value in posting.items()
                if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
     if "company" in content:
-        # A better spelling of the same name, as the registry's `CVS Health` for the slug `cvshealth`, is no new content.
-        content["company"] = employer_brand(content["company"] or "")
+        content["company"] = employer or employer_key(content["company"])
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})
@@ -1016,6 +1018,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
     version = assessment_version(material, profile, POLICY)
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
+    envelope["employer_key"] = posting_employer_key(posting)
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         updates = {key: value for key, value in links.items() if current[key] != value}
@@ -1072,7 +1075,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
-            if reuse and same_context and reusable and screening_content(old_posting) == screening_content(material):
+            if (reuse and same_context and reusable
+                    and screening_content(old_posting, previous["input"].get("employer_key"))
+                    == screening_content(material, envelope["employer_key"])):
                 conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
                                 WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
                              (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
