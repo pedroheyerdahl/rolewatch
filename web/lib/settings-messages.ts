@@ -442,6 +442,10 @@ export const settingsMessages = {
     'O Rolewatch tenta de novo depois de {time}.',
     'Rolewatch vuelve a intentarlo después de {time}.',
   ],
+  'Checking stopped for a moment on our side. We’re on it, and no jobs are lost.': [
+    'A verificação parou por um momento do nosso lado. Já estamos resolvendo, e nenhuma vaga se perde.',
+    'La revisión se detuvo un momento por nuestra parte. Ya lo estamos resolviendo y no se pierde ninguna vacante.',
+  ],
   'Rolewatch tries again at the next check.': [
     'O Rolewatch tenta de novo na próxima verificação.',
     'Rolewatch vuelve a intentarlo en la próxima revisión.',

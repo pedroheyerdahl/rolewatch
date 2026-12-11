@@ -89,6 +89,11 @@ export function FirstSearch({
                   })
                 : t('Rolewatch tries again at the next check.')}
             </p>
+            {hold === 'billing' && (
+              <p>
+                {t('Checking stopped for a moment on our side. We’re on it, and no jobs are lost.')}
+              </p>
+            )}
           </>
         ) : (
           <>

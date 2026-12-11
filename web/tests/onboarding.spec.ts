@@ -209,6 +209,7 @@ test('a first search that ran out of time says when it tries again', async ({ pa
   };
   await page.reload();
   await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
+  await expect(checklist.getByText(/Checking stopped for a moment on our side/)).toBeVisible();
   // A spent monthly allowance waits until the 1st, so the guide names the day.
   const monthStart = '2027-01-01T00:00:00Z';
   status = { ...status, checking: { count: 3, delay: 'monthly', resumes_at: monthStart } };
