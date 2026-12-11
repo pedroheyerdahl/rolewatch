@@ -6,7 +6,12 @@ import { useMemo, useRef, useState } from 'react';
 import { TagList, toggleValue } from '../../../components/input-controls';
 import { useLocale, useT } from '../../../components/locale-provider';
 import { PayPreferences } from '../../../components/pay-preferences';
-import { ResumeDropzone, type ResumeFile } from '../../../components/resume-dropzone';
+import {
+  ResumeDropzone,
+  resumeDropzoneMessages,
+  type ResumeFile,
+  type ResumeFileError,
+} from '../../../components/resume-dropzone';
 import { WorkspaceSelect } from '../../../components/workspace-select';
 import type { GuestMatch } from '../../../lib/guest-preview';
 import { previewMessages } from '../../../lib/preview-messages';
@@ -15,7 +20,8 @@ import './preview.css';
 
 type Step = 'start' | 'resume' | 'titles' | 'where' | 'pay' | 'checking' | 'results' | 'full';
 type Arrangement = 'remote' | 'hybrid' | 'onsite';
-type Message = keyof typeof previewMessages;
+const messages = { ...previewMessages, ...resumeDropzoneMessages };
+type Message = keyof typeof previewMessages | ResumeFileError;
 type Answers = {
   titles: string[];
   skills: string;
@@ -51,7 +57,7 @@ export function GuestPreview({
   countries: Record<string, string>;
   signupHref: string;
 }) {
-  const t = useT(previewMessages);
+  const t = useT(messages);
   const locale = useLocale();
   const [step, setStep] = useState<Step>('start');
   const [answers, setAnswers] = useState<Answers>({
@@ -64,7 +70,7 @@ export function GuestPreview({
     pay_period: 'annual',
   });
   const [resume, setResume] = useState<ResumeFile | null>(null);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Message>();
   const [pending, setPending] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
   const token = useRef<string | null>(null);
@@ -122,19 +128,17 @@ export function GuestPreview({
       const status = response?.status;
       if ((await response?.json().catch(() => null))?.full) return go('full');
       return setError(
-        t(
-          status === 413
-            ? 'Choose a résumé that’s 5 MB or smaller.'
-            : status === 415 || status === 422
-              ? 'We couldn’t read that résumé. Try another file or enter job titles yourself.'
-              : failure(status),
-        ),
+        status === 413
+          ? 'Choose a résumé that’s 5 MB or smaller.'
+          : status === 415 || status === 422
+            ? 'We couldn’t read that résumé. Try another file or enter job titles yourself.'
+            : failure(status),
       );
     }
     setAnswers((current) => ({ ...current, titles: result.titles }));
     go('titles');
     if (!result.titles.length)
-      setError(t('We found no job titles in your résumé. Enter the ones you want.'));
+      setError('We found no job titles in your résumé. Enter the ones you want.');
   }
 
   async function findMatches(next = answers) {
@@ -152,7 +156,7 @@ export function GuestPreview({
     }
     if ((await response?.json().catch(() => null))?.full) return go('full');
     setStep('pay');
-    setError(t(failure(response?.status)));
+    setError(failure(response?.status));
   }
 
   function location(match: GuestMatch) {
@@ -466,7 +470,7 @@ export function GuestPreview({
 
       {error && (
         <p className="error" role="alert">
-          {error}
+          {t(error)}
         </p>
       )}
       <div ref={widgetBox} className="guest-turnstile" />

@@ -5,7 +5,12 @@ import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
-import { ResumeDropzone, type ResumeFile } from './resume-dropzone';
+import {
+  ResumeDropzone,
+  resumeDropzoneMessages,
+  type ResumeFile,
+  type ResumeFileError,
+} from './resume-dropzone';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
 import { ErrorAlert, SavedNotice } from './workflow-feedback';
@@ -13,6 +18,7 @@ import { ErrorAlert, SavedNotice } from './workflow-feedback';
 /** Every profile write shares this key, so each one can see that another is running. */
 export const profileWriteKey = ['profile-write'] as const;
 
+const messages = { ...settingsMessages, ...resumeDropzoneMessages };
 const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'] as const;
 
 export function ResumeImport({
@@ -34,9 +40,9 @@ export function ResumeImport({
   continueSetup: ReactNode;
   onImported: (saved: Profile) => Promise<void>;
 }) {
-  const t = useT(settingsMessages);
+  const t = useT(messages);
   const [selectedResume, setSelectedResume] = useState<ResumeFile | null>(null);
-  const [clientError, setClientError] = useState<string>();
+  const [clientError, setClientError] = useState<keyof typeof settingsMessages | ResumeFileError>();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
   const autofill = useMutation({
     mutationKey: profileWriteKey,
@@ -46,7 +52,7 @@ export function ResumeImport({
   const busy = useIsMutating({ mutationKey: profileWriteKey }) > 0;
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
-  const resumeError = clientError ?? (autofill.error ?? saveResume.error)?.message;
+  const resumeError = clientError ? t(clientError) : (autofill.error ?? saveResume.error)?.message;
   const resumeUploadDescription = resumeError
     ? 'resume-upload-help resume-preview-error'
     : 'resume-upload-help';
@@ -70,7 +76,7 @@ export function ResumeImport({
     ].some((values) => values?.length);
     if (!found) {
       setClientError(
-        t('No profile details were found. Try a different file or add your experience manually.'),
+        'No profile details were found. Try a different file or add your experience manually.',
       );
       return;
     }

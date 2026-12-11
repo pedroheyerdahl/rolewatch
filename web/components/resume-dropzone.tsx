@@ -12,7 +12,7 @@ const resumeTypes = new Map([
 ]);
 const accept = Array.from(resumeTypes, ([extension, mime]) => `.${extension},${mime}`).join(',');
 
-const messages = {
+export const resumeDropzoneMessages = {
   'Choose another résumé': ['Escolher outro currículo', 'Elegir otro currículum'],
   'Choose résumé': ['Escolher currículo', 'Elegir currículum'],
   'or drop it here': ['ou solte aqui', 'o suéltalo aquí'],
@@ -27,8 +27,10 @@ const messages = {
 } as const satisfies Messages;
 
 export type ResumeFile = { file: File; contentType: string };
+/** The dropzone's own refusal. Callers keep this English key and translate it when they render, so it follows a language change. */
+export type ResumeFileError = 'Choose one PDF, DOCX, or TXT file.';
 
-/** Picks one résumé file by click or drop. `onError` gets a translated message for a file it refuses. */
+/** Picks one résumé file by click or drop. `onError` gets the untranslated message for a file it refuses. */
 export function ResumeDropzone({
   disabled,
   selected,
@@ -40,9 +42,9 @@ export function ResumeDropzone({
   selected: boolean;
   describedBy: string;
   onSelect: (selection: ResumeFile) => void;
-  onError: (message: string) => void;
+  onError: (message: ResumeFileError) => void;
 }) {
-  const t = useT(messages);
+  const t = useT(resumeDropzoneMessages);
   const fileTypesId = useId();
   const [dragging, setDragging] = useState(false);
   const label = selected ? t('Choose another résumé') : t('Choose résumé');
@@ -53,7 +55,7 @@ export function ResumeDropzone({
     const dot = file.name.lastIndexOf('.');
     const contentType =
       dot >= 0 ? resumeTypes.get(file.name.slice(dot + 1).toLowerCase()) : undefined;
-    if (files.length > 1 || !contentType) return onError(t('Choose one PDF, DOCX, or TXT file.'));
+    if (files.length > 1 || !contentType) return onError('Choose one PDF, DOCX, or TXT file.');
     onSelect({ file, contentType });
   }
 
