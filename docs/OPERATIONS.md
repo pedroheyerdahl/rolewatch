@@ -481,9 +481,25 @@ grants enabled. Account for writes made after the backup.
 Before starting the API and worker, compare the restored schema with the
 release you plan to start. Run [the upgrade](#schema-upgrades-and-backfills) if
 the archive is older. For a per-workspace archive, follow the
-[shared storage procedure](#release-specific-migration-procedures). Verify an
-application transaction can switch to `rolewatch_workspace` and read and
-write in a workspace. Compare posting links and application history with
+[shared storage procedure](#release-specific-migration-procedures).
+
+When restoring onto a new cluster and crossing migration 8, have the same
+database administrator give the application login temporary authority to grant
+`rolewatch_workspace`. Migration 8 grants that role to the login running it.
+
+```sql
+GRANT rolewatch_workspace TO rolewatch_app WITH ADMIN TRUE;
+```
+
+After the migration commits, remove the temporary authority and the grant made
+by the migration. The original membership still lets the application switch roles.
+
+```sql
+REVOKE ADMIN OPTION FOR rolewatch_workspace FROM rolewatch_app CASCADE;
+```
+
+Verify an application transaction can switch to `rolewatch_workspace` and read
+and write in a workspace. Compare posting links and application history with
 the backup, and check that another workspace's rows stay inaccessible.
 
 ## Production read-only SQL
