@@ -174,6 +174,9 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (original,))
         assert process_next(None)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "error"
+    # A narrower rescreen that finished later, as for an answered question, does not stand in for the failed update.
+    answered = enqueue_run(conn, "rescreen")
+    conn.execute("UPDATE runs SET state='complete',created_at=now()+interval '1 second' WHERE id=%s", (answered,))
 
     screening_runs.resume_waiting_screening(conn)
     assert process_next(None)

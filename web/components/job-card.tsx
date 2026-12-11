@@ -17,16 +17,20 @@ export function JobDate({
   job,
   compact = false,
   hideLabel = false,
+  posting = false,
 }: {
   job: JobRow;
   compact?: boolean;
   hideLabel?: boolean;
+  /** Only when the opening was posted or found, for the Posted column; never a status change such as a skip. */
+  posting?: boolean;
 }) {
   const t = useT(jobMessages);
   const dateLocale = useFormatLocale();
-  const date = job.status_changed_at || job.posted_at || job.found_at;
+  const changed = posting ? null : job.status_changed_at;
+  const date = changed || job.posted_at || job.found_at;
   if (!date) return null;
-  const label = job.status_changed_at
+  const label = changed
     ? job.posting_status === 'Closed'
       ? 'Submitted'
       : 'Status updated'
@@ -154,7 +158,7 @@ export function JobCard({
           <span className="job-row-location">{jobLocationLabel(job, text)}</span>
           <span className="job-row-pay">{job.salary ?? t('Pay not disclosed')}</span>
           <span className="job-row-date">
-            <JobDate job={job} compact hideLabel />
+            <JobDate job={job} compact hideLabel posting />
           </span>
         </>
       )}

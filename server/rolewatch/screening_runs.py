@@ -447,8 +447,11 @@ def resume_waiting_screening(conn):
     update if it failed. A refresh calls this, since nobody else can."""
     for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
         settle_run(conn, run["id"])
+    # A rescreen run always sweeps every job when it runs again, so the latest failed one stands in for the failed
+    # update even when a narrower rescreen (an answered question) came after it. One already waiting covers it.
     conn.execute("""UPDATE runs SET state='queued',error=NULL,finished_at=NULL WHERE id=(
-                        SELECT id FROM runs WHERE kind='rescreen' ORDER BY created_at DESC LIMIT 1) AND state='error'""")
+                        SELECT id FROM runs WHERE kind='rescreen' AND state='error' ORDER BY created_at DESC LIMIT 1)
+                    AND NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')""")
 
 
 def _rescreen_question_jobs(conn, profile, fact_id):

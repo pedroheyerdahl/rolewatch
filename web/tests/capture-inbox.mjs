@@ -1,7 +1,13 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, devices, expect } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, matchingStatus } from './responses.mjs';
+import {
+  browseResponse,
+  emptyMetadata,
+  pollingJob,
+  matchingStatus,
+  mockMatching,
+} from './responses.mjs';
 
 const inboxUrl = new URL('/inbox', process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3039')
   .href;
