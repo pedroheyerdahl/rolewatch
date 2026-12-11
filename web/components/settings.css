@@ -9,15 +9,13 @@
   margin-block-start: 28px;
 }
 .preferences-group > p,
-.schedule p,
 .resume-import p,
 .manual-facts p {
   color: var(--muted);
   font-size: var(--text-control);
   margin: 6px 0 12px;
 }
-.preferences-group label,
-.schedule label {
+.preferences-group label {
   display: grid;
   gap: 5px;
   font-weight: 600;
@@ -246,8 +244,7 @@
   color: var(--muted);
   font-size: var(--text-control);
 }
-.preferences-group label.check-option,
-.schedule .schedule-days label {
+.preferences-group label.check-option {
   align-items: center;
   min-height: 32px;
   padding: 4px 8px;
@@ -430,78 +427,8 @@
   color: var(--accent);
   font-weight: 600;
 }
-.schedule label {
-  max-width: 350px;
-  margin-top: 10px;
-}
-.schedule-zone {
-  display: grid;
-  gap: 5px;
-  max-width: 350px;
-  margin-top: 10px;
-  font-size: var(--text-control);
-  font-weight: 600;
-}
-.schedule-zone .location-picker {
-  position: relative;
-  margin: 0;
-  border-color: var(--control-line);
-}
-.schedule-zone .location-picker > summary {
-  padding: 8px 10px;
-}
-.schedule-zone summary[aria-disabled='true'] {
-  cursor: default;
-}
-.schedule-zone .popup-panel {
-  inset: calc(100% + 6px) -1px auto;
-  display: grid;
-  gap: 6px;
-}
-.schedule-zone .location-picker-list {
-  display: grid;
-  gap: 2px;
-  max-height: min(220px, 35dvh);
-  overscroll-behavior: contain;
-}
-.schedule-zone .location-picker-list button {
-  justify-content: flex-start;
-  min-height: 36px;
-  padding: 6px 8px;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-weight: 500;
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-.schedule-zone .location-picker-list button:is(:hover, :focus-visible, [aria-current]) {
-  background: var(--hover-surface);
-}
-.schedule-zone .location-picker-list button:focus-visible {
-  outline-offset: -2px;
-}
 .preferences-group label:has(> textarea) + button {
   margin-block-start: 8px;
-}
-.schedule {
-  max-width: 700px;
-  padding: clamp(16px, 2vw, 26px);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-.schedule-time > button,
-.schedule .form-controls > .quiet {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 500;
-}
-.schedule-time > button:hover:enabled,
-.schedule .form-controls > .quiet:hover:enabled {
-  background: var(--hover-surface);
-  color: var(--ink);
 }
 .guided-setup-back {
   display: inline-flex;
@@ -616,37 +543,6 @@ details.profile-record[open] {
 .older-screening-notes > div + div {
   margin-block-start: 12px;
 }
-.schedule-days {
-  border: 0;
-  padding: 0;
-  margin: 12px 0;
-}
-.schedule-days legend {
-  font-weight: 650;
-  margin-bottom: 6px;
-}
-.schedule .schedule-days label {
-  display: inline-flex;
-  gap: 5px;
-  margin: 2px 12px 2px 0;
-}
-.schedule-time,
-.schedule-actions {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-.schedule-actions {
-  align-items: center;
-}
-.schedule-actions .save-feedback {
-  margin: 0;
-}
-.schedule .form-controls > .quiet {
-  margin-top: 8px;
-}
 .company-settings {
   display: grid;
   gap: 20px;
@@ -686,7 +582,6 @@ details.profile-record[open] {
 
 @media (max-width: 760px) {
   .preferences-group label.check-option,
-  .schedule .schedule-days label,
   .location-picker > summary {
     min-height: 44px;
   }
@@ -694,8 +589,7 @@ details.profile-record[open] {
   .preferences-countries {
     grid-template-columns: 1fr;
   }
-  .profile-page input,
-  .schedule input {
+  .profile-page input {
     max-width: 100%;
   }
 }

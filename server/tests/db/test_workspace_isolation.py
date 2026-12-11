@@ -9,13 +9,12 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation, LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, process_next
+from tests.search_fixtures import expire_claims, process_next, refresh_index
 
 from rolewatch import screening_runs
 from rolewatch import api, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.queues import SCREENING_INPUT
-from rolewatch.schedule import CATCH_UP
 from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
 from datetime import UTC
 
@@ -422,24 +421,17 @@ def test_posting_click_isolation(pilot_client, pilot_accounts):
     assert bob_job['application_prompt_dismissed'] is False
 
 
-def test_schedule_crud(pilot_client, pilot_accounts):
+def test_matching_pause_and_inbox_visits_stay_in_their_workspace(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
-    assert pilot_client.put('/api/schedule', headers=alice, json={'mode': 'daily', 'times': ['09:00']}).status_code == 200
-    assert pilot_client.get('/api/schedule', headers=alice).json() == {'mode': 'daily', 'times': ['09:00'], 'timezone': 'UTC'}
-    weekly = {'mode': 'weekly', 'timezone': 'Europe/Lisbon', 'weekdays': [0, 2], 'times': ['14:45']}
-    assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
-    assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
-    assert pilot_client.get('/api/schedule', headers=alice).json() == weekly
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'mode': 'daily', 'times': [], 'timezone': None}
-    with workspace_scope('user_alice'), store.db() as conn:
-        anchor = store.search_rule(conn)['anchor']
-    assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
-    with workspace_scope('user_alice'), store.db() as conn:
-        assert store.search_rule(conn)['anchor'] == anchor
-    assert pilot_client.put('/api/schedule', headers=alice, json={'mode': 'daily', 'times': []}).json() == {'mode': 'daily', 'times': [], 'timezone': 'Europe/Lisbon'}
-    with workspace_scope('user_alice'), store.db() as conn:
-        rule = store.search_rule(conn)
-        assert rule['mode'] == 'daily' and rule['times'] == []
+    assert pilot_client.put('/api/matching', headers=alice, json={'paused': True}).json() == {'paused': True}
+    assert pilot_client.post('/api/matching/visit', headers=alice).json() == {'visited': True}
+    assert pilot_client.get('/api/matching', headers=alice).json()['paused']
+    assert not pilot_client.get('/api/matching', headers=bob).json()['paused']
+    with store.db(control=True) as conn:
+        visits = conn.execute("""SELECT auth_subject, inbox_visited_at IS NOT NULL AS visited
+            FROM rolewatch_control.workspaces WHERE auth_subject IN ('user_alice','user_bob')
+            ORDER BY auth_subject""").fetchall()
+    assert visits == [{'auth_subject': 'user_alice', 'visited': True}, {'auth_subject': 'user_bob', 'visited': False}]
 
 
 def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_database):
@@ -512,27 +504,21 @@ def test_worker_requires_migration_before_dispatching(unmigrated_database, monke
         worker.main()
 
 
-def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    for subject, zone in [('user_alice', 'Invalid/Zone'), ('user_bob', 'America/Sao_Paulo')]:
+def test_a_refresh_matches_each_workspace_without_waiting_on_a_locked_one(disposable_database):
+    for subject in ('user_alice', 'user_bob'):
         with store.bind_workspace(new_workspace(subject)), store.db() as conn:
-            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
-                         (Jsonb({'mode': 'daily', 'timezone': zone, 'times': ['08:30']}),))
             store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
                 "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
             }})
-    from unittest.mock import Mock
-    slot = datetime(2026, 12, 1, 8, 30, tzinfo=ZoneInfo('America/Sao_Paulo'))
-    monkeypatch.setattr(worker, "datetime", Mock(now=Mock(return_value=slot)))
-    worker.maintenance_tick()
+    refreshed = refresh_index()
+    with workspace_scope("user_alice"), store.db() as editor:
+        store.profile_data(editor, lock=True)
+        worker.maintenance_tick()
     with workspace_scope("user_bob"), store.db() as conn:
-        assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
+        assert conn.execute("SELECT kind,scheduled_for FROM runs").fetchall() == [
+            {"kind": "search", "scheduled_for": refreshed}]
     with workspace_scope("user_alice"), store.db() as conn:
         assert not conn.execute("SELECT 1 FROM runs").fetchone()
-        conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
-                     (Jsonb({"mode": "daily", "timezone": "America/Sao_Paulo", "times": ["08:30"]}),))
     worker.maintenance_tick()
     with workspace_scope("user_alice"), store.db() as conn:
         assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
@@ -540,9 +526,7 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
 
 def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(
         disposable_database, token, hosted_worker_email, monkeypatch):
-    from datetime import datetime, timedelta
     from threading import Event
-    from types import SimpleNamespace
 
     workspaces = (new_workspace("user_active"), new_workspace("user_also_active"))
     expected = set()
@@ -550,20 +534,18 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
     scheduler = new_workspace("user_scheduler")
-    # Long enough ago that the real clock, when maintenance runs again, no longer catches this slot up.
-    slot = datetime.now(UTC).replace(second=0, microsecond=0) - CATCH_UP - timedelta(minutes=2)
-    rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
-            "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]}, "search_schedule": rule,
+            "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]},
         }),))
+    refreshed = refresh_index()
     started = {workspace_id: Event() for workspace_id in workspaces}
     settled = set()
 
-    def fail_schedule(due, *, now):
-        assert due == now == slot
+    def fail_match(refreshed_at):
+        assert refreshed_at == refreshed
         assert all(ready.wait(5) for ready in started.values())
-        raise RuntimeError("Schedule database read failed")
+        raise RuntimeError("Matching database read failed")
 
     def collect(run):
         workspace_id = store.current_workspace_id()
@@ -583,45 +565,42 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
 
     with monkeypatch.context() as failure:
         failure.setattr(worker, "process_run", collect)
-        failure.setattr(worker, "datetime", SimpleNamespace(now=lambda _: slot))
-        failure.setattr(worker, "queue_scheduled_run", fail_schedule)
-        with pytest.raises(RuntimeError, match="Schedule database read failed"):
+        failure.setattr(worker, "queue_refresh_match", fail_match)
+        with pytest.raises(RuntimeError, match="Matching database read failed"):
             worker.main()
     assert settled == set(workspaces)
     with store.db(control=True) as conn:
         usage = conn.execute("SELECT calls,reserved_dollars,estimated_dollars FROM rolewatch_control.provider_usage").fetchall()
         assert usage == [{"calls": 1, "reserved_dollars": 0, "estimated_dollars": Decimal("0.03")}] * 2
         conn.execute("UPDATE runs SET lease_expires_at=now()")
+    # Paused, the scheduler gets no search of its own, so only the interrupted runs are claimed.
+    with store.bind_workspace(scheduler), store.db() as conn:
+        conn.execute("UPDATE profile SET data=data || '{\"matches_paused\": true}'")
     worker.maintenance_tick()
     with store.db(control=True) as conn:
         assert {screening_runs.claim_run(conn, uuid4())["id"] for _ in workspaces} == expected
 
 
-def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database, token, hosted_worker_email, monkeypatch,
+def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(disposable_database, token, hosted_worker_email, monkeypatch,
                                                              capsys):
     import json
     from datetime import datetime, timedelta
     from threading import Event, Lock
     from types import SimpleNamespace
-    from unittest.mock import Mock
 
     workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
-    slot = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=2)
-    rule = {"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}
     with store.db(control=True) as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
-            "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]}, "search_schedule": rule,
+            "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]},
         }),))
-
-    clock = Mock(return_value=slot)
-    monkeypatch.setattr(worker, "datetime", SimpleNamespace(now=clock))
+    refresh_index(datetime.now(UTC) - timedelta(minutes=2))
     with ThreadPoolExecutor(max_workers=2) as workers:
         for task in [workers.submit(worker.maintenance_tick) for _ in range(2)]:
             task.result(timeout=8)
-    clock.return_value = slot + timedelta(minutes=2)
     worker.maintenance_tick()
     with store.db(control=True) as conn:
         assert conn.execute("SELECT DISTINCT state FROM runs").fetchall() == [{"state": "queued"}]
+        assert conn.execute("SELECT count(*) AS n FROM runs").fetchone()["n"] == len(workspaces)
 
     full, release, stop = Event(), Event(), Event()
     active = set()
@@ -663,7 +642,7 @@ def test_fifty_scheduled_workspaces_wait_for_worker_capacity(disposable_database
                         break
                 sleep(0.05)
             else:
-                pytest.fail(f"Only {len(completed)} of {len(workspaces)} scheduled workspaces collected")
+                pytest.fail(f"Only {len(completed)} of {len(workspaces)} workspaces collected")
         finally:
             release.set()
             stop.set()

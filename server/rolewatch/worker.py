@@ -1,4 +1,4 @@
-"""Dispatch scheduled searches, collection, and assessment across workspaces."""
+"""Dispatch index-refresh searches, collection, and assessment across workspaces."""
 import gc
 import logging
 import os
@@ -14,7 +14,6 @@ from threading import Event, Thread
 from heapq import nsmallest
 from itertools import batched
 from uuid import uuid4
-from zoneinfo import ZoneInfoNotFoundError
 
 from openai import APIError
 from psycopg import Error as DatabaseError
@@ -28,19 +27,18 @@ from .collector import PartialBoardRead, collect, collect_boards, enrich_greenho
 from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
-from .criteria import criteria_from, search_setup_error, stage_brief
+from .criteria import criteria_from, stage_brief
 from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
-from .schedule import latest_slot, schedule_zone
 from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
-                    save_employer_pages, save_posting_facts, saved_criteria, saved_employer_pages, saved_posting_facts,
-                    search_rule, scheduled_searches, stop_worker_work_on_exit, version_posting, worker_draining, workspace_blocked)
+                    save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts,
+                    refresh_due_workspaces, stop_worker_work_on_exit, version_posting, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -486,35 +484,18 @@ def schedule_check_period() -> int:
     return int(datetime.now(UTC).timestamp()) // SCHEDULE_CHECK_SECONDS
 
 
-def queue_scheduled_run(slot, *, now=None) -> bool:
+def queue_refresh_match(refreshed_at) -> bool:
+    """Queue this account's search for the index refresh at `refreshed_at`, and pick its screening up again."""
     with db() as conn:
-        # One locked workspace must not delay schedule checks for the others.
+        # One locked workspace must not delay the other accounts' searches.
         conn.execute("SET LOCAL lock_timeout = '100ms'")
-        # Re-read a due rule under the same lock used by saves.
-        rule = search_rule(conn, lock=True)
-        if rule is None or workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
+        run_id = screening_runs.queue_match(conn, refreshed_at=refreshed_at)
+        if run_id is None:
             return False
-        queued_at = now if now is not None else datetime.now(UTC)
-        if latest_slot(queued_at, rule) != slot:
-            return False
-        midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
-        searched_today = conn.execute("""
-            SELECT EXISTS (SELECT FROM runs WHERE kind='search'
-                AND (state<>'cancelled' OR cancelled_after_collection)
-                AND COALESCE(scheduled_for,collection_started_at,created_at) >= %s) AS searched_today
-        """, (midnight,)).fetchone()["searched_today"]
-        # The day's first run is a full search. Later slots match again and refresh the watched boards.
-        kind = "live" if searched_today else "search"
-        queued = conn.execute("""
-            INSERT INTO runs (id,kind,created_at,scheduled_for) VALUES (gen_random_uuid(),%s,%s,%s)
-            ON CONFLICT (workspace_id,scheduled_for) WHERE scheduled_for IS NOT NULL DO NOTHING RETURNING id
-        """, (kind, queued_at, slot)).fetchone()
-        if queued is None:
-            return False
-        run_id = queued["id"]
-        event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
-              queue_age_ms=round((queued_at - slot).total_seconds() * 1000))
-        return True
+        screening_runs.resume_waiting_screening(conn)
+    event("run_queued", run_id=str(run_id), kind="search", outcome="index_refresh",
+          queue_age_ms=round((datetime.now(UTC) - refreshed_at).total_seconds() * 1000))
+    return True
 
 
 def maintenance_tick():
@@ -524,23 +505,19 @@ def maintenance_tick():
             SELECT DISTINCT workspace_id FROM assessments
             WHERE state='running' AND lease_expires_at<=statement_timestamp()
         """).fetchall()
-        schedules = scheduled_searches(conn)
+        # Every index refresh matches each active account once, as soon as the refresh ends.
+        refresh = index_store.latest_crawl(conn)
+        due = refresh_due_workspaces(conn, refresh["finished_at"]) if refresh else []
 
     for run in recovered:
         event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
 
-    now = datetime.now(UTC)
-    for schedule in schedules:
-        workspace_id = schedule["workspace_id"]
+    for workspace_id in due:
         try:
-            slot = latest_slot(now, schedule["rule"])
-            if slot is not None and slot not in schedule["queued_slots"]:
-                with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-                    queue_scheduled_run(slot, now=now)
+            with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
+                queue_refresh_match(refresh["finished_at"])
         except LockNotAvailable:
             continue
-        except ZoneInfoNotFoundError:
-            event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="schedule_check_failed")
 
     for row in interrupted:
         workspace_id = row["workspace_id"]
