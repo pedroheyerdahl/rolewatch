@@ -22,6 +22,8 @@ def migrate(conn, _version):
             ADD COLUMN city_keys text[] NOT NULL DEFAULT '{}',
             ADD COLUMN country_keys text[] NOT NULL DEFAULT '{}';
         CREATE INDEX openings_role ON rolewatch_index.openings (employer_key, role_key, id) WHERE state<>'merged';
+        CREATE INDEX openings_role_places ON rolewatch_index.openings (employer_key, role_key, city_keys, country_keys, id)
+            WHERE state<>'merged';
         CREATE INDEX openings_unsigned ON rolewatch_index.openings (id) WHERE role_key IS NULL AND state<>'merged';
 
         CREATE TABLE rolewatch_index.dedup_decisions (

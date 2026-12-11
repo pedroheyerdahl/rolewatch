@@ -35,6 +35,7 @@ SOURCE_FAILURE_LIMIT = 5
 DEADLOCK_ATTEMPTS = 3
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
 DEDUP_PAIRS_PER_OPENING = 20
+DEDUP_RECENT_OPENINGS = 200
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_REFRESH_LOCK = 111943
 CRAWL_SLOTS = ("05:00", "17:00")
@@ -1746,17 +1747,32 @@ _PLACES_AGREE = """(cardinality(n.city_keys)+cardinality(n.country_keys)=0
 
 def dedup_pairs(conn, opening_ids, closed_within):
     """Each opening's older openings of the same employer and role whose places agree, that are open, recently
-    closed or not compared yet: the closest places first, at most DEDUP_PAIRS_PER_OPENING."""
+    closed or not compared yet, at most DEDUP_PAIRS_PER_OPENING: same places first, then openings with no place,
+    then the role's DEDUP_RECENT_OPENINGS newest openings. Only index lookups, so a role with thousands of
+    openings in other cities costs no more than a small one."""
+    live = "o.state<>'merged' AND o.id<n.id AND (o.state='open' OR o.closed_at>now()-%(closed)s OR o.dedup_checked_at IS NULL)"
     return [(row["new"], row["old"]) for row in conn.execute(f"""
         SELECT n.id AS new,o.id AS old FROM rolewatch_index.openings n
         CROSS JOIN LATERAL (
-            SELECT o.id FROM rolewatch_index.openings o
-            WHERE (o.employer_key,o.role_key)=(n.employer_key,n.role_key) AND o.id<n.id AND o.state<>'merged'
-              AND (o.state='open' OR o.closed_at>now()-%s OR o.dedup_checked_at IS NULL) AND {_PLACES_AGREE}
-            ORDER BY (o.city_keys,o.country_keys)=(n.city_keys,n.country_keys) DESC,o.id DESC LIMIT %s
+            SELECT c.id FROM (
+                (SELECT o.id,0 AS rank FROM rolewatch_index.openings o
+                 WHERE (o.employer_key,o.role_key,o.city_keys,o.country_keys)=(n.employer_key,n.role_key,n.city_keys,n.country_keys)
+                   AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
+                UNION ALL
+                (SELECT o.id,1 FROM rolewatch_index.openings o
+                 WHERE (o.employer_key,o.role_key,o.city_keys,o.country_keys)=(n.employer_key,n.role_key,'{{}}','{{}}')
+                   AND cardinality(n.city_keys)+cardinality(n.country_keys)>0 AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
+                UNION ALL
+                (SELECT o.id,2 FROM (
+                    SELECT o.id,o.city_keys,o.country_keys FROM rolewatch_index.openings o
+                    WHERE (o.employer_key,o.role_key)=(n.employer_key,n.role_key) AND {live}
+                    ORDER BY o.id DESC LIMIT %(recent)s) o
+                 WHERE {_PLACES_AGREE})
+            ) c GROUP BY c.id ORDER BY min(c.rank),c.id DESC LIMIT %(pairs)s
         ) o
-        WHERE n.id=ANY(%s) AND n.employer_key IS NOT NULL AND n.role_key<>''
-        ORDER BY n.id,o.id""", (closed_within, DEDUP_PAIRS_PER_OPENING, list(opening_ids)))]
+        WHERE n.id=ANY(%(ids)s) AND n.employer_key IS NOT NULL AND n.role_key<>''
+        ORDER BY n.id,o.id""", {"closed": closed_within, "pairs": DEDUP_PAIRS_PER_OPENING,
+                                "recent": DEDUP_RECENT_OPENINGS, "ids": list(opening_ids)})]
 
 
 def dedup_postings(conn, opening_ids):

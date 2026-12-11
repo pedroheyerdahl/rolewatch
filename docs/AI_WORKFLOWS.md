@@ -298,7 +298,7 @@ These are product contracts over the screening result, checked through the worke
 
 **Benchmark.** Target `index_dedup`, on a synthetic panel of cross-board copies, feed snippets, reposts, and same-template openings that differ in seniority, team, shift, or place, plus a private set of pairs from the index labeled by the owner. The scorecard reports both errors and how many pairs each band decided. The crawl event reports openings checked, merged, and model calls.
 
-**Parameters to tune first.** `DEDUP_DIFFERENT`, `index_store.DEDUP_PAIRS_PER_OPENING`, and the description characters shown to the model.
+**Parameters to tune first.** `DEDUP_DIFFERENT`, `index_store.DEDUP_PAIRS_PER_OPENING`, `index_store.DEDUP_RECENT_OPENINGS` (how far back an opening in another or unknown place is looked for), and the description characters shown to the model.
 
 ### 5.11 Index matching
 
