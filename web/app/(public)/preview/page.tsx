@@ -1,0 +1,41 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import { apiOrigin } from '../../../lib/api-upstream';
+import { signupEntryPath } from '../../../lib/auth-mode';
+import { guestPreviewEnabled } from '../../../lib/guest-preview';
+import { translator } from '../../../lib/locale';
+import { previewMessages } from '../../../lib/preview-messages';
+import { campaignQuery } from '../../../lib/public-site';
+import { getLocale } from '../../../lib/server-locale';
+import { PublicInfo } from '../public-info';
+import { GuestPreview } from './guest-preview';
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = translator(await getLocale(), previewMessages);
+  return {
+    title: `${t('Preview your matches')} | Rolewatch`,
+    description: t(
+      'Answer three quick questions. We check every open job in our index against them and show you the best fits in under a minute.',
+    ),
+  };
+}
+
+export default async function Preview({ searchParams }: PageProps<'/preview'>) {
+  if (!guestPreviewEnabled()) notFound();
+  const campaign = campaignQuery(await searchParams);
+  const catalog = await fetch(`${apiOrigin()}/api/countries`, {
+    signal: AbortSignal.timeout(5_000),
+  })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+  const signupHref = signupEntryPath(campaign, 'preview');
+  return (
+    <PublicInfo campaign={campaign} signupHref={signupHref}>
+      <GuestPreview
+        siteKey={process.env.TURNSTILE_SITE_KEY}
+        countries={catalog?.countries ?? {}}
+        signupHref={signupHref}
+      />
+    </PublicInfo>
+  );
+}

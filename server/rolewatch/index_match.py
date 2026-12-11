@@ -535,13 +535,14 @@ def check_labels(openings, settings):
 
 
 def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
-    """Fill the cut from the ranked index. An audit includes jobs with saved decisions."""
+    """Fill the cut from the ranked index. An audit includes jobs with saved decisions. A guest has no workspace, so
+    nothing is left out for a decision."""
     limit = MATCH_CANDIDATES if limit is None else limit
     if limit <= 0:
         return []
     audit = watched is not None
     excluded = []
-    if not audit:
+    if not audit and workspace is not None:
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief, RANKING_ENGINE)

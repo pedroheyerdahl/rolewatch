@@ -7,13 +7,15 @@ import { WorkspaceSelect } from './workspace-select';
 const currencies = Intl.supportedValuesOf('currency');
 const wholePay = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/;
 
-export function PayPreferences({
+type PayFields = Pick<SearchPreferencesData, 'salary_minimum' | 'pay_currency' | 'pay_period'>;
+
+export function PayPreferences<Criteria extends PayFields>({
   criteria,
   onChange,
   saving,
 }: {
-  criteria: SearchPreferencesData;
-  onChange: (value: SearchPreferencesData) => void;
+  criteria: Criteria;
+  onChange: (value: Criteria) => void;
   saving: boolean;
 }) {
   const t = useT(settingsMessages);
@@ -47,7 +49,7 @@ export function PayPreferences({
     else if (next !== criteria) onChange(next);
   }
 
-  function changePayUnit(next: SearchPreferencesData) {
+  function changePayUnit(next: Criteria) {
     if (minimumDraft?.invalid && next.pay_currency !== currency) {
       changeMinimum(minimumDraft.text, next);
       return;
@@ -67,7 +69,7 @@ export function PayPreferences({
           onChange={(value) => changePayUnit({ ...criteria, pay_currency: value || null })}
           options={currencyOptions}
         />
-        <WorkspaceSelect<SearchPreferencesData['pay_period']>
+        <WorkspaceSelect<PayFields['pay_period']>
           label={t('Pay period')}
           value={criteria.pay_period}
           disabled={saving}

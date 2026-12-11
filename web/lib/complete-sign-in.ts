@@ -2,6 +2,7 @@ import { saveSession } from '@workos-inc/authkit-nextjs';
 import { cookies } from 'next/headers';
 import { apiOrigin } from './api-upstream';
 import { pilotCallback } from './auth-mode';
+import { claimGuestPreview } from './guest-preview';
 import {
   googleAdsClickCookie,
   googleAdsSignupCookie,
@@ -39,6 +40,7 @@ export async function completeSignIn(
       { accessToken, refreshToken, user, impersonator, authenticationMethod },
       callback.href,
     );
+    if (!existingOnly) await claimGuestPreview(accessToken);
     const umami = process.env.UMAMI_WEBSITE_ID;
     const googleAds = googleAdsSignupSettings();
     if (!existingOnly && (umami || googleAds)) {

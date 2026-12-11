@@ -23,8 +23,8 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch.migrations import workday_feed as workday_feed_migration
-from rolewatch import (api, closure_audit, countries, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
-                       index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
+from rolewatch import (api, closure_audit, countries, description_facts, guest_preview, index_cascade, index_crawl,
+                       index_dedup, index_facts_batch, index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
                        worker)
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
@@ -2654,6 +2654,49 @@ def test_pending_extractor_keeps_fresh_alternatives_to_its_expired_sample(dispos
         assert index_store.extractor_state(conn, source_id)["sample_urls"] == expired[limit:]
         assert index_store.queue_extractors(conn, misses) == 0
         assert index_store.extractor_state(conn, source_id)["sample_urls"] == [fresh, *expired[:limit - 1]]
+
+
+def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answers_into_a_new_account(
+        boards, monkeypatch):
+    text = "This is a remote role. Applicants must live in the United States."
+    us_only, unread, brazil = (index_posting(number, title=f"Engineer {number}", description=f"{text} {number}")
+                               for number in (1, 2, 3))
+    location = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    with store.db(control=True) as conn:
+        for posting in (us_only, unread, brazil):
+            list_posting(conn, BOARD, posting)
+        for posting, area in ((us_only, ["US"]), (brazil, ["BR"])):
+            claim_ = Claim(value=WorkOption(mode="remote", hiring_area=area), source="description",
+                           ref="description", quote=posting["description"])
+            store.save_posting_facts(location, description_facts.read_key(posting),
+                                     PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    monkeypatch.setattr(description_facts, "extract", lambda posting, step: (PostingFacts(), None))
+    answers = guest_preview.Answers(titles=["Data Engineer"], residence="BR", work_arrangements=["remote"])
+    preview_id, matches = guest_preview.preview(answers, None)
+    # The US-only opening never reaches screening. The unread one stays, flagged, and the Brazil one is not.
+    assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
+        ("Engineer 2", None, True), ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False)]
+    # A spent guest budget keeps the answers under the same preview.
+    def spent(*_):
+        raise paid_usage.PaidUsageLimit("Guest previews reached today's limit.", None)
+
+    monkeypatch.setattr(index_match, "query_vectors", spent)
+    assert guest_preview.preview(answers, preview_id) == (preview_id, None)
+    # With the work they want described, signing up starts the account's first search.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_control.guest_previews
+                        SET criteria = jsonb_set(criteria, '{skills}', '["Build data pipelines"]') WHERE id=%s""",
+                     (preview_id,))
+    monkeypatch.setattr(screening_runs, "model_configured", lambda: True)
+    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
+    with store.bind_workspace(workspace):
+        assert guest_preview.claim(preview_id)
+        assert not guest_preview.claim(preview_id)
+        with store.db() as conn:
+            saved = store.profile_data(conn)
+            assert conn.execute("SELECT count(*) AS total FROM runs WHERE kind='search'").fetchone()["total"] == 1
+    assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):

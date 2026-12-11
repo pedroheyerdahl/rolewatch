@@ -5,6 +5,7 @@ import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
+import { ResumeDropzone, type ResumeFile } from './resume-dropzone';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
 import { ErrorAlert, SavedNotice } from './workflow-feedback';
@@ -12,14 +13,6 @@ import { ErrorAlert, SavedNotice } from './workflow-feedback';
 /** Every profile write shares this key, so each one can see that another is running. */
 export const profileWriteKey = ['profile-write'] as const;
 
-const resumeTypes = new Map([
-  ['pdf', 'application/pdf'],
-  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  ['txt', 'text/plain'],
-]);
-const resumeAccept = Array.from(resumeTypes, ([extension, mime]) => `.${extension},${mime}`).join(
-  ',',
-);
 const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'] as const;
 
 export function ResumeImport({
@@ -42,11 +35,8 @@ export function ResumeImport({
   onImported: (saved: Profile) => Promise<void>;
 }) {
   const t = useT(settingsMessages);
-  const [selectedResume, setSelectedResume] = useState<{ file: File; contentType: string } | null>(
-    null,
-  );
-  const [draggingResume, setDraggingResume] = useState(false);
-  const [clientError, setClientError] = useState<keyof typeof settingsMessages>();
+  const [selectedResume, setSelectedResume] = useState<ResumeFile | null>(null);
+  const [clientError, setClientError] = useState<string>();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
   const autofill = useMutation({
     mutationKey: profileWriteKey,
@@ -56,8 +46,7 @@ export function ResumeImport({
   const busy = useIsMutating({ mutationKey: profileWriteKey }) > 0;
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
-  const chooseResumeLabel = selectedResume ? t('Choose another résumé') : t('Choose résumé');
-  const resumeError = clientError ? t(clientError) : (autofill.error ?? saveResume.error)?.message;
+  const resumeError = clientError ?? (autofill.error ?? saveResume.error)?.message;
   const resumeUploadDescription = resumeError
     ? 'resume-upload-help resume-preview-error'
     : 'resume-upload-help';
@@ -66,21 +55,7 @@ export function ResumeImport({
     autofill.reset();
     saveResume.reset();
   }
-  function chooseResume(files: FileList) {
-    const file = files[0];
-    if (resumeDisabled || !file) return;
-    resetAction();
-    setClientError(undefined);
-    const dot = file.name.lastIndexOf('.');
-    const contentType =
-      dot >= 0 ? resumeTypes.get(file.name.slice(dot + 1).toLowerCase()) : undefined;
-    if (files.length > 1 || !contentType) {
-      setClientError('Choose one PDF, DOCX, or TXT file.');
-      return;
-    }
-    setSelectedResume({ file, contentType });
-  }
-  async function previewFile({ file, contentType }: NonNullable<typeof selectedResume>) {
+  async function previewFile({ file, contentType }: ResumeFile) {
     const result = await api<ParsedResume>('profile/resume/preview', {
       method: 'POST',
       headers: { 'Content-Type': contentType, 'X-Resume-Name': encodeURIComponent(file.name) },
@@ -95,7 +70,7 @@ export function ResumeImport({
     ].some((values) => values?.length);
     if (!found) {
       setClientError(
-        'No profile details were found. Try a different file or add your experience manually.',
+        t('No profile details were found. Try a different file or add your experience manually.'),
       );
       return;
     }
@@ -181,43 +156,20 @@ export function ResumeImport({
             </Link>
             .
           </p>
-          <label
-            className="resume-dropzone"
-            data-dragging={draggingResume && !resumeDisabled}
-            onDragOver={(event) => {
-              event.preventDefault();
-              event.dataTransfer.dropEffect = resumeDisabled ? 'none' : 'copy';
-              if (!resumeDisabled) setDraggingResume(true);
+          <ResumeDropzone
+            disabled={resumeDisabled}
+            selected={!!selectedResume}
+            describedBy={resumeUploadDescription}
+            onSelect={(selection) => {
+              resetAction();
+              setClientError(undefined);
+              setSelectedResume(selection);
             }}
-            onDragLeave={() => setDraggingResume(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDraggingResume(false);
-              chooseResume(event.dataTransfer.files);
+            onError={(message) => {
+              resetAction();
+              setClientError(message);
             }}
-          >
-            <input
-              className="sr-only"
-              type="file"
-              aria-label={chooseResumeLabel}
-              accept={resumeAccept}
-              disabled={resumeDisabled}
-              aria-describedby={`resume-file-types ${resumeUploadDescription}`}
-              onChange={(event) => {
-                if (event.currentTarget.files) chooseResume(event.currentTarget.files);
-                event.currentTarget.value = '';
-              }}
-            />
-            <span className="resume-upload-mark" aria-hidden="true">
-              ↑
-            </span>
-            <strong>
-              {chooseResumeLabel} <span>{t('or drop it here')}</span>
-            </strong>
-            <span id="resume-file-types">
-              {t('PDF with selectable text, DOCX, or TXT · 5 MB max')}
-            </span>
-          </label>
+          />
           {selectedResume && (
             <div className="resume-selection">
               <div className="resume-filename">

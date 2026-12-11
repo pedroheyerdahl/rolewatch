@@ -1,0 +1,132 @@
+.guest-preview {
+  display: grid;
+  gap: 18px;
+}
+.guest-preview h1:focus {
+  outline: none;
+}
+.guest-back {
+  justify-self: start;
+}
+.guest-choices {
+  display: grid;
+  gap: 12px;
+  margin-top: 22px;
+}
+.guest-choice {
+  display: grid;
+  gap: 4px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-tile);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.guest-choice:first-child {
+  border-color: var(--accent);
+}
+.guest-choice:hover {
+  background: var(--hover-surface);
+}
+.guest-choice strong {
+  font-size: 17px;
+}
+.guest-choice span,
+.guest-file,
+.guest-progress span,
+.guest-match-company {
+  color: var(--muted);
+}
+.guest-field {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 0;
+  border: 0;
+}
+.guest-field input:not([type='checkbox']) {
+  font: inherit;
+}
+.guest-modes {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+.guest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.guest-progress {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.guest-progress li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  column-gap: 10px;
+}
+.guest-progress li::before {
+  content: '○';
+  color: var(--muted);
+}
+.guest-progress li[data-done]::before {
+  content: '✓';
+  color: var(--accent);
+}
+.guest-progress span {
+  grid-column: 2;
+  font-size: var(--text-meta);
+}
+.guest-matches {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 0;
+  list-style: none;
+}
+.guest-matches li {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-tile);
+  background: var(--surface);
+}
+.public-info .guest-matches h2 {
+  margin: 0 0 2px;
+  font: 600 16px/1.3 var(--font-ui);
+  letter-spacing: 0;
+}
+.guest-match-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.guest-match-title:hover {
+  text-decoration: underline;
+}
+.public-info .guest-matches p {
+  margin: 0;
+}
+.public-info .guest-matches .guest-match-flag {
+  margin-top: 8px;
+  font-size: var(--text-meta);
+}
+.guest-signup {
+  padding: 20px;
+  border-radius: var(--radius-tile);
+  background: var(--accent-surface);
+}
+.guest-signup h2:focus {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}

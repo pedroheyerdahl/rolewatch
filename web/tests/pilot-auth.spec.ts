@@ -680,6 +680,72 @@ test.describe('open signup', () => {
     expect(tagPages).toEqual([guidePaths['pt-BR'], '/auth/signup-conversion']);
   });
 
+  test('a visitor previews their best matches and signs up with their answers', async ({
+    page,
+    context,
+  }) => {
+    await context.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        // Cloudflare's test secret accepts this dummy token.
+        body: `window.turnstile = {
+          render(box, options) { options.callback('XXXX.DUMMY.TOKEN.XXXX'); return 'widget'; },
+          reset() {},
+        };`,
+      }),
+    );
+    await page.goto('/?utm_source=community');
+    await page.getByRole('link', { name: 'Start my search' }).first().click();
+    await expect(page).toHaveURL('/preview?utm_source=community');
+    await page.getByRole('button', { name: /Start from my résumé/ }).click();
+    await page.getByLabel('Choose résumé').setInputFiles({
+      name: 'resume.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Data Engineer at Acme'),
+    });
+    await page.getByRole('button', { name: 'Read my résumé' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      'Add up to 5 job titles you’d be glad to see in your inbox.',
+    );
+    await expect(page.getByRole('button', { name: 'Remove Analytics Engineer' })).toBeVisible();
+    await page.getByLabel('Skills or focus').fill('Build data pipelines');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Show my matches' }).click();
+
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your best matches today');
+    const matches = page.getByRole('listitem').filter({ has: page.getByRole('heading') });
+    await expect(matches).toHaveCount(2);
+    await expect(matches.first()).toContainText('Remote · Brazil · R$ 18,000 a month');
+    await expect(matches.last()).toContainText(
+      'Check location Lumen Freight doesn’t say clearly where it hires.',
+    );
+    await page.getByRole('button', { name: 'Open Data Engineer after you sign up' }).click();
+    await expect(
+      page.getByRole('heading', {
+        name: 'See all your matches and be first to know about new jobs',
+      }),
+    ).toBeFocused();
+
+    await page.getByRole('link', { name: 'Create a free account' }).click();
+    await expect(page).toHaveURL(
+      '/sign-in?mode=register&utm_source=community&signup_entry=preview',
+    );
+    await fillSignupDetails(page, `preview-signup-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    const claimed = await page.request.get('/api/guest-preview/claim');
+    expect(await claimed.json()).toMatchObject({
+      titles: ['Data Engineer', 'Analytics Engineer'],
+      skills: ['Build data pipelines'],
+      residence: 'BR',
+      work_arrangements: ['remote'],
+    });
+  });
+
   test('switches to Portuguese and records the verified signup once', async ({ page, context }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
@@ -729,11 +795,11 @@ test.describe('open signup', () => {
         null,
       ]);
     await page.getByRole('link', { name: 'Começar minha busca' }).first().click();
-    await expect(page).toHaveURL(
-      '/sign-in?mode=register&utm_source=community&utm_campaign=launch&signup_entry=landing',
+    await expect(page).toHaveURL('/preview?utm_source=community&utm_campaign=launch');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      'Veja as melhores vagas de hoje para você, antes de criar sua conta',
     );
-    await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
-    expect(await events()).toEqual(['signup-cta-clicked']);
+    expect(await events()).toEqual(['preview-cta-clicked']);
 
     const guidesCampaign = '?utm_source=community&utm_campaign=guide-index';
     await page.goto(`/pt-br${guidesCampaign}`);
