@@ -1,5 +1,6 @@
 """Country names and regions shared by search settings, screening, and the posting readers."""
 import json
+import re
 import unicodedata
 from pathlib import Path
 from typing import Annotated
@@ -68,8 +69,8 @@ REGIONS = {name.casefold(): COUNTRIES["regions"][key]
 
 def region(name):
     """The countries of a world region, also when named by its adjective, as `Eastern European` names Eastern
-    Europe and `Latin American` Latin America."""
-    key = " ".join(name.casefold().split())
+    Europe and `Latin American` Latin America, or numbered into hiring groups, as `LatAm 2` and `Eastern Europe 11`."""
+    key = " ".join(re.sub(r"\s+#?\d{1,2}$", "", name.casefold()).split())
     return REGIONS.get(key) or (key.endswith("n") and (REGIONS.get(key[:-1]) or REGIONS.get(key[:-2]))) or None
 
 
