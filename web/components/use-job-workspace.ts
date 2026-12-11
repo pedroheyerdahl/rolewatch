@@ -13,7 +13,6 @@ import {
 } from '../lib/job-status';
 import { matchingQuery } from '../lib/matching';
 import type { JobBrowse, JobDetail, JobRow, SearchPreferencesData } from '../lib/types';
-import type { CompanyAction, DecideJob, JobAction, ReviewDecision } from './selected-job';
 import type { JOB_VIEWS } from './workspace-sidebar';
 
 export type JobSelection = { viewKey: string; id: string; cardId?: string } | null;
@@ -64,6 +63,12 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
     jobsQuery: `${filtersQuery}&sort=${sort}`,
   };
 }
+
+type CompanyAction = 'watch' | 'avoid';
+type ReviewDecision = 'accept' | 'yes' | 'no';
+type QueueDecision = 'skip' | 'restore';
+export type JobAction = CompanyAction | ReviewDecision | QueueDecision | 'application';
+export type JobActions = ReturnType<typeof useJobActions>;
 
 type WorkspaceAction = 'undo' | 'dismiss-setup';
 type Notice = {
@@ -312,7 +317,7 @@ export function useJobActions({
       },
     });
 
-  const decide: DecideJob = (job, action, reason) =>
+  const decide = (job: JobDetail, action: QueueDecision, reason: string) =>
     runAction({
       target: job.id,
       jobAction: action,

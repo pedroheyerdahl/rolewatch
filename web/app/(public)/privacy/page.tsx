@@ -46,10 +46,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       preview:
         'Before you sign up, you can preview your matches. Cloudflare Turnstile checks that you’re a person. Rolewatch keeps your answers, and the profile drafted from a résumé you upload, for one day so your account can start with them, then deletes them.',
       searchText:
-        'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Recent applications and skips can inform later searches. When Rolewatch uses Exa for web search, it sends queries that can reflect preferences such as your target role and location. When an administrator replays title screening with Jev, Rolewatch sends job titles, job descriptions, and search preferences to Jev through Vercel AI Gateway.',
+        'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Rolewatch uses Exa to find sources for the shared job index and check employer information. Queries can include preferred employer names or a job title from a posting. When an administrator replays title screening with Jev, Rolewatch sends job titles, job descriptions, and search preferences to Jev through Vercel AI Gateway.',
       choices: 'Your choices',
-      settings:
-        'Use Settings to update your profile and search preferences or pause automatic searches.',
+      settings: 'Use Settings to update your profile and search preferences.',
       contact: 'Contact Rolewatch',
       contactText:
         'with privacy questions or to ask for a copy, correction, or deletion of your data. When you email Rolewatch, Railway forwards your message to Gmail. Rolewatch uses the information you send to respond to your request.',
@@ -77,10 +76,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       preview:
         'Antes de criar sua conta, você pode ver uma prévia das suas vagas. O Cloudflare Turnstile confirma que você é uma pessoa. O Rolewatch guarda suas respostas, e o perfil criado a partir de um currículo enviado, por um dia para que sua conta comece com elas, e depois as apaga.',
       searchText:
-        'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. Candidaturas e vagas ignoradas recentemente podem orientar buscas futuras. Quando usa a Exa para pesquisar na web, o Rolewatch envia consultas que podem refletir preferências como cargo e localização desejados. Quando um administrador refaz a triagem de títulos com o Jev, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, títulos e descrições de vagas e preferências de busca.',
+        'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. O Rolewatch usa a Exa para encontrar fontes para a base de vagas compartilhada e consultar informações sobre as empresas. As consultas podem incluir nomes de empresas que você indicou como preferidas ou o cargo que consta em um anúncio. Quando um administrador refaz a triagem de títulos com o Jev, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, títulos e descrições de vagas e preferências de busca.',
       choices: 'Suas opções',
-      settings:
-        'Use Configurações para atualizar seu perfil e suas preferências de busca ou pausar buscas automáticas.',
+      settings: 'Use Configurações para atualizar seu perfil e suas preferências de busca.',
       contact: 'Entre em contato com o Rolewatch',
       contactText:
         'para tirar dúvidas sobre privacidade ou solicitar uma cópia, correção ou exclusão dos seus dados. Quando você envia um email ao Rolewatch, a Railway encaminha sua mensagem ao Gmail. O Rolewatch usa as informações enviadas para responder à solicitação.',
@@ -108,10 +106,9 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       preview:
         'Antes de crear tu cuenta, puedes ver una vista previa de tus empleos. Cloudflare Turnstile confirma que eres una persona. Rolewatch guarda tus respuestas, y el perfil creado a partir de un currículum que subas, durante un día para que tu cuenta empiece con ellas, y luego las borra.',
       searchText:
-        'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Las postulaciones y los empleos descartados recientemente pueden orientar búsquedas posteriores. Cuando usa Exa para buscar en la web, Rolewatch envía consultas que pueden reflejar preferencias como el puesto y la ubicación deseados. Cuando un administrador repite el filtrado de títulos con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway títulos y descripciones de ofertas y preferencias de búsqueda.',
+        'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Rolewatch usa Exa para encontrar fuentes para el índice compartido de vacantes y consultar información sobre las empresas. Las consultas pueden incluir nombres de empresas que marcaste como preferidas o el título de una vacante publicada. Cuando un administrador repite el filtrado de títulos con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway títulos y descripciones de ofertas y preferencias de búsqueda.',
       choices: 'Tus opciones',
-      settings:
-        'Usa Configuración para actualizar tu perfil y preferencias de búsqueda o pausar las búsquedas automáticas.',
+      settings: 'Usa Configuración para actualizar tu perfil y preferencias de búsqueda.',
       contact: 'Contacta con Rolewatch',
       contactText:
         'para consultar sobre privacidad o pedir una copia, corrección o eliminación de tus datos. Cuando envías un correo a Rolewatch, Railway lo reenvía a Gmail. Rolewatch usa la información que envías para responder a tu solicitud.',

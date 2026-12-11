@@ -14,7 +14,7 @@ import {
 import type { Locale } from '../../lib/locale';
 import { landingCopy } from './landing-copy';
 import LandingDotOrbit from './landing-dot-orbit';
-import { SearchFlowMotion, Walkthrough } from './landing-playback';
+import { Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
 import { canOpenWorkspace, PublicHeader } from './public-header';
 import './landing.css';
@@ -143,120 +143,32 @@ export default async function Landing({
             </div>
           </div>
 
-          <SearchFlowMotion label={copy.search.diagramLabel}>
-            <svg
-              className="flow-edges"
-              viewBox="0 0 1000 430"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              <defs>
-                <marker
-                  id="flow-arrow"
-                  viewBox="0 0 8 8"
-                  refX="7"
-                  refY="4"
-                  markerWidth="8"
-                  markerHeight="8"
-                  orient="auto-start-reverse"
-                >
-                  <path
-                    d="M1 1l5 3-5 3"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.15"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </marker>
-              </defs>
-              <path className="flow-edge" d="M280 152H379" markerEnd="url(#flow-arrow)" />
-              <path className="flow-edge" d="M620 152H719" markerEnd="url(#flow-arrow)" />
-              <path className="flow-edge" d="M840 220V275" markerEnd="url(#flow-arrow)" />
-              <path
-                className="flow-edge secondary"
-                d="M719 342H530Q500 342 500 312V221"
-                markerEnd="url(#flow-arrow)"
-              />
-              <path className="flow-pulse" pathLength="100" d="M281 152H375" />
-              <path className="flow-pulse pulse-match" pathLength="100" d="M621 152H715" />
-              <path className="flow-pulse pulse-decision" pathLength="100" d="M840 221V271" />
-              <path
-                className="flow-pulse pulse-return"
-                pathLength="100"
-                d="M718 342H530Q500 342 500 312V226"
-              />
-            </svg>
-
-            <div className="flow-node brief-node">
-              <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 7h16M4 17h16M8 4v6m8 4v6" />
-              </svg>
-              <strong>{copy.search.brief[0]}</strong>
-              <small>{copy.search.brief[1]}</small>
-            </div>
-            <div className="flow-node search-node">
-              <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m16 16 4 4m-9-12v6m-3-3h6" />
-              </svg>
-              <strong>{copy.search.adaptive}</strong>
-              <div className="flow-process">
-                {copy.search.process.map((step) => (
-                  <span key={step}>{step}</span>
-                ))}
-              </div>
-            </div>
-            <div className="flow-node inbox-node">
-              <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 12l2.8-7h12.4l2.8 7v7H3zm0 0h5l2 3h4l2-3h5" />
-              </svg>
-              <strong>{copy.search.inbox[0]}</strong>
-              <small>{copy.search.inbox[1]}</small>
-            </div>
-            <div className="flow-node decisions-node">
-              <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m3 7 2 2 4-4m4 2h8M4 15l4 4m0-4-4 4m9-2h8" />
-              </svg>
-              <strong>{copy.search.decisions[0]}</strong>
-              <small>{copy.search.decisions[1]}</small>
-            </div>
-            <div className="flow-return-line" aria-hidden="true">
-              <svg viewBox="0 0 23 175" preserveAspectRatio="none">
-                <defs>
-                  <marker
-                    id="mobile-return-arrow"
-                    viewBox="0 0 8 8"
-                    refX="6"
-                    refY="4"
-                    markerWidth="7"
-                    markerHeight="7"
-                    orient="auto"
-                  >
-                    <path
-                      d="M1 1l5 3-5 3"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.15"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </marker>
-                </defs>
-                <path
-                  className="flow-edge secondary"
-                  d="M1 174H12Q22 174 22 164V11Q22 1 12 1H2"
-                  markerEnd="url(#mobile-return-arrow)"
-                />
-                <path
-                  className="flow-pulse pulse-return"
-                  pathLength="100"
-                  d="M1 174H12Q22 174 22 164V11Q22 1 12 1H3"
-                />
-              </svg>
-            </div>
-            <figcaption className="flow-return-label">{copy.search.feedback}</figcaption>
-          </SearchFlowMotion>
+          <figure className="engine-flow" aria-labelledby="engine-title">
+            <ol className="flow-steps" role="list">
+              {(
+                [
+                  ['index', copy.search.index, 'M3 5h18v4H3zm0 6h18v4H3zm0 6h18v4H3z'],
+                  ['match', copy.search.match, 'M4 7h16M4 17h16M8 4v6m8 4v6'],
+                  ['inbox', copy.search.inbox, 'M3 12l2.8-7h12.4l2.8 7v7H3zm0 0h5l2 3h4l2-3h5'],
+                  ['decisions', copy.search.decisions, 'm3 7 2 2 4-4m4 2h8M4 15l4 4m0-4-4 4m9-2h8'],
+                ] as const
+              ).map(([step, [title, detail], icon]) => (
+                <li className={step === 'match' ? 'flow-node match-node' : 'flow-node'} key={step}>
+                  <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={icon} />
+                  </svg>
+                  <strong>{title}</strong>
+                  <small>{detail}</small>
+                  {step !== 'decisions' && (
+                    <svg className="flow-link" viewBox="0 0 32 12" aria-hidden="true">
+                      <path d="M0 6h30m-5-4 5 4-5 4" />
+                    </svg>
+                  )}
+                </li>
+              ))}
+            </ol>
+            <figcaption>{copy.search.caption}</figcaption>
+          </figure>
         </section>
 
         <Demo recording="stats" copy={copy} />

@@ -202,6 +202,7 @@ npm --prefix web run build
 ```
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
+For a standalone TypeScript check, run `npm --prefix web run typecheck`. It generates Next.js route types before running TypeScript.
 
 The structure checks fail on new problems only:
 
@@ -269,6 +270,15 @@ ROLEWATCH_BROWSER_URL=http://localhost:3039 node tests/capture-inbox.mjs data/in
 Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
 directory for each comparison. Keep the browser, viewport, and font
 environment the same across captures.
+
+- Compare the long title with unknown pay and eligibility in the queue and the
+  selected Submitted application in the desktop captures.
+- Walk through a populated inbox, an empty inbox, a detail load failure, and
+  a matching pass that stops after returning partial results. Check that the
+  available matches and their screening evidence remain easy to find. Open
+  the original posting, mark a job applied, then check Skip and Restore.
+- Check first paint with the system theme and reload with a saved appearance
+  preference. Inspect keyboard focus, hover, and selection in both themes.
 
 ### Worker and matching checks
 
