@@ -55,7 +55,7 @@ def sample(conn):
         SELECT DISTINCT ON (p.opening_id) 'inbox' AS sample, {READ_BUCKET} AS bucket, true AS held_open, {POSTING}
         FROM shown JOIN rolewatch_index.posting_presence p ON p.opening_id=shown.opening_id AND p.present {VERSION_JOIN}
         ORDER BY p.opening_id, p.last_seen DESC""", (INBOX_SAMPLE,)).fetchall()
-    # Postings are picked before their versions are read, so the sample reads 50 versions per cell, not all of them.
+    # Postings are picked before their versions are read, so each sample reads 50 versions per cell, not all of them.
     held_open = conn.execute(f"""
         SELECT 'open' AS sample, cell.bucket, true AS held_open, {POSTING}
         FROM (
@@ -67,15 +67,19 @@ def sample(conn):
         JOIN rolewatch_index.posting_presence p USING (source_id, posting_key) {VERSION_JOIN}
         WHERE cell.n <= %s""", (PER_CELL,)).fetchall()
     closed = conn.execute(f"""
-        SELECT * FROM (
-            SELECT *, row_number() OVER (PARTITION BY kind ORDER BY random()) AS n FROM (
-                SELECT DISTINCT ON (o.id) 'closed' AS sample, 'closed' AS bucket, false AS held_open, {POSTING}
+        SELECT 'closed' AS sample, 'closed' AS bucket, false AS held_open, {POSTING}
+        FROM (
+            SELECT latest.*, row_number() OVER (PARTITION BY latest.kind ORDER BY random()) AS n FROM (
+                SELECT DISTINCT ON (o.id) p.source_id, p.posting_key, s.kind
                 FROM rolewatch_index.openings o
-                JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id {VERSION_JOIN}
+                JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
+                JOIN rolewatch_index.sources s ON s.id=p.source_id
                 WHERE o.state='closed' AND o.closed_at > now() - %s
                 ORDER BY o.id, p.last_seen DESC
             ) latest
-        ) cell WHERE n <= %s""", (CLOSED_WITHIN, PER_CELL)).fetchall()
+        ) cell
+        JOIN rolewatch_index.posting_presence p USING (source_id, posting_key) {VERSION_JOIN}
+        WHERE cell.n <= %s""", (CLOSED_WITHIN, PER_CELL)).fetchall()
     return [*inbox, *held_open, *closed]
 
 
@@ -100,24 +104,28 @@ def check(rows, check_cancelled):
     listed = {}
     for source, _duration, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled,
                                                                concurrency=READ_CONCURRENCY):
-        listed[source["id"]] = ({posting["key"] for posting in postings}, failure is not None)
+        listed[source["id"]] = ({posting["key"]: posting["url"] for posting in postings}, failure is not None)
     for row in rows:
-        keys, partial = listed.get(row["source_id"], (set(), True))
-        row["live"] = True if row["posting_key"] in keys else None if partial else False
+        urls, partial = listed.get(row["source_id"], ({}, True))
+        row["live"] = True if row["posting_key"] in urls else None if partial else False
+        # SmartRecruiters still answers a reposted ad's old ID, with the new ad's URL.
+        row["moved"] = bool(row["live"]) and urls[row["posting_key"]] != row["url"]
     return rows
 
 
 def _cells(rows):
-    cells = defaultdict(lambda: {"checked": 0, "live": 0, "gone": 0, "unknown": 0})
+    cells = defaultdict(lambda: {"checked": 0, "live": 0, "moved": 0, "gone": 0, "unknown": 0})
     for row in rows:
         for name in (f"{row['sample']}/all", f"{row['sample']}/{row['kind']}/{row['bucket']}"):
             cell = cells[name]
             cell["checked"] += 1
             cell[{True: "live", False: "gone", None: "unknown"}[row["live"]]] += 1
+            cell["moved"] += row["moved"]
     for name, cell in cells.items():
         known = cell["live"] + cell["gone"]
-        # A posting the index holds open is wrong when gone, a closed one when live.
-        wrong = cell["live"] if name.startswith("closed/") else cell["gone"]
+        # A posting the index holds open is wrong when gone, a closed one when live at its own URL: one that moved to
+        # a repost's URL closed rightly, since the repost is an opening of its own.
+        wrong = cell["live"] - cell["moved"] if name.startswith("closed/") else cell["gone"]
         cell["wrong_share"] = round(wrong / known, 4) if known else None
     return dict(sorted(cells.items()))
 
@@ -151,7 +159,8 @@ def scorecard(conn, rows):
     """The audit's scorecard: verdict counts per cell, the inbox's and the index's wrong shares, and the misses."""
     cells = _cells(rows)
     misses = [{key: row[key] for key in ("sample", "kind", "bucket", "opening_id", "posting_key", "url")}
-              for row in rows if row["live"] is (not row["held_open"])][:MISSES_KEPT]
+              for row in rows if (row["live"] is False if row["held_open"] else row["live"] and not row["moved"])
+              ][:MISSES_KEPT]
     return {"cells": cells, "misses": misses, **index_state(conn)}
 
 

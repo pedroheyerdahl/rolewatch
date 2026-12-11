@@ -662,8 +662,9 @@ reads each posting's page. It samples up to 300 postings users see in an inbox, 
 and read bucket (`fresh`: the board's last full read is under 36 hours old, `stale`, `never`, or `file`: only the
 Workday daily file holds it), and up to 50 per kind of the postings closed in the last three days. Each cell counts
 postings the board lists now (`live`), postings a complete read no longer lists (`gone`) and postings on boards it
-could not read in full (`unknown`). `wrong_share` is the gone share of the open samples, and the live share of the
-closed sample. `misses` lists the wrong ones; `present_by_read` counts present postings per kind and bucket (only
+could not read in full (`unknown`); `moved` counts live postings whose page now shows another URL, as SmartRecruiters
+does for a reposted ad's old ID. `wrong_share` is the gone share of the open samples, and the share of the closed
+sample live at its own URL (a moved one closed rightly: the repost is an opening of its own). `misses` lists the wrong ones; `present_by_read` counts present postings per kind and bucket (only
 `fresh` boards close by their reads), and `closure_lag` gives the hours between the last sighting and the closure.
 The audit changes no posting. It runs again on a new worker when a deploy stops it. Stops: `closure_audit_failed`
 (urgent) when an audit fails, retried the next hour; `closure_audit_overdue` when the last scorecard is over eight days

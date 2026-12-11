@@ -145,9 +145,10 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
 
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='closures'")
     cells = card["scorecard"]["cells"]
-    assert cells["inbox/greenhouse/fresh"] == {"checked": 1, "live": 0, "gone": 1, "unknown": 0, "wrong_share": 1.0}
-    assert cells["open/greenhouse/fresh"] == {"checked": 2, "live": 1, "gone": 1, "unknown": 0, "wrong_share": 0.5}
-    assert cells["closed/greenhouse/closed"] == {"checked": 1, "live": 1, "gone": 0, "unknown": 0,
+    assert cells["inbox/greenhouse/fresh"] == {"checked": 1, "live": 0, "moved": 0, "gone": 1, "unknown": 0, "wrong_share": 1.0}
+    assert cells["open/greenhouse/fresh"] == {"checked": 2, "live": 1, "moved": 0, "gone": 1, "unknown": 0,
+                                              "wrong_share": 0.5}
+    assert cells["closed/greenhouse/closed"] == {"checked": 1, "live": 1, "moved": 0, "gone": 0, "unknown": 0,
                                                  "wrong_share": 1.0}
     assert sorted((miss["sample"], miss["posting_key"][-1]) for miss in card["scorecard"]["misses"]) == [
         ("closed", "3"), ("inbox", "2"), ("open", "2")]
