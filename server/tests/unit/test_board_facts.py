@@ -106,7 +106,7 @@ FULL = {
     # The employment services' labels are Swedish and French, so only their places are board facts.
     "jobtech": ({"workplace_address": {"municipality": "Järfälla", "region": "Stockholms län", "country": "Sverige"},
                  "working_hours_type": {"label": "Heltid"}},
-                {"work_options": [(None, ["SE"], ["Järfälla, Stockholms län, Sverige, SE"])]}),
+                {"work_options": [(None, ["SE"], ["Järfälla, Stockholms län, Sverige"])]}),
     "forem": ({"lieuxtravaillocalite": ["Namur", "NAMUR"], "lieuxtravailregion": ["Province de Namur"],
                "lieuxtravailregionnuts": ["BE", "BE35"], "typecontrat": "CDI"},
               {"work_options": [(None, ["BE"], ["Namur, BE"])]}),
@@ -309,8 +309,8 @@ def test_a_title_that_names_a_mode_and_a_region_is_a_work_option_of_its_own(titl
     ("Data Engineer - Mexico (Hybrid) or Brazil (Hybrid)", {("hybrid", "MX"), ("hybrid", "BR")}),
     ("Data Engineer - Remote Mexico, Hybrid (Latin America)", {("remote", "MX"), ("hybrid", "BR")}),
     ("Data Engineer - Remote Anywhere - Hybrid, US", {("remote", "anywhere"), ("hybrid", "US")}),
-    # An option the reader cannot read may hold another place, so the title states nothing.
-    ("Data Engineer - Remote (Mexico) | 100% Remote India", set()),
+    # A share of the time, as `100%`, says nothing about the place.
+    ("Data Engineer - Remote (Mexico) | 100% Remote India", {("remote", "MX"), ("remote", "IN")}),
     # A common abbreviation, such as UAE, reads as its country.
     ("Software Engineer - Remote (UAE) | Remote (Saudi Arabia)", {("remote", "AE"), ("remote", "SA")}),
     # Places a pipe parts are alternatives, so none narrows the other; a worldwide place is never narrowed.
@@ -414,8 +414,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
     ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),
-    # A region beside a city is a worksite, not a hiring area.
-    ("LATAM, São Paulo", [(None, None, ["LATAM, São Paulo"])]),
+    # A region beside a city is a worksite in the city's country, not a hiring area.
+    ("LATAM, São Paulo", [(None, ["BR"], ["LATAM, São Paulo"])]),
     # An option listed only at places in known countries hires there, whatever its mode.
     ("Pune, India", [(None, ["IN"], ["Pune, India"])]),
     # A spaced dash separates a place's pieces as a comma does, in either order.

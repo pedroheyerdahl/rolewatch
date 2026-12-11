@@ -11,8 +11,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .boards.facts import PLACE_PIECE, located
-from .countries import COUNTRIES, country_code, folded, subdivision_country
+from . import places
+from .countries import COUNTRIES
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
 from .text import text_key
@@ -346,12 +346,12 @@ def office_countries(option, options):
         return None
     countries = []
     for site in option.worksites:
-        city, *qualifiers = (piece.strip() for piece in PLACE_PIECE.split(site))
-        if any(subdivision_country(piece) or country_code(piece) for piece in qualifiers):
-            areas, _, reached, _ = located(site, None)
-            found = areas or reached
+        city, *qualifiers = places.pieces(site) or [site]
+        if any(map(places.qualifier, qualifiers)):
+            place = places.resolve(site)
+            found = place.area or place.countries
         else:
-            found = placed_sites(options).get(folded(city))
+            found = placed_sites(options).get(places.place_key(city))
         if not found:
             return None
         countries += found
@@ -364,9 +364,9 @@ def placed_sites(claims):
     for claim in claims:
         if claim.source == "board_field" and claim.value.worksite_countries:
             for site in claim.value.worksites:
-                areas, _, reached, _ = located(site, None)
+                place = places.resolve(site)
                 # A city the board lists in several countries, as Cambridge in the US and the UK, is in each.
-                sites.setdefault(folded(PLACE_PIECE.split(site)[0].strip()), []).extend(areas or reached)
+                sites.setdefault(places.place_key(site), []).extend(place.area or place.countries)
     return sites
 
 

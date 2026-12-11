@@ -17,7 +17,7 @@ POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "
 # The board-facts reader and everything it reads. Any edit to these files, comments included, changes the revision,
 # and the worker then re-derives the board facts of every open opening (free, but it takes hours).
 _FACT_READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
-                      "city_countries.json")
+                      "places.py", "places.json")
 BOARD_FACTS_REVISION = sha256(b"".join(sha256((Path(__file__).parent / path).read_bytes()).digest()
                                       for path in _FACT_READER_FILES)).hexdigest()
 CURRENT_BOARD_REVISION = "v.board_facts_revision=%(board_revision)s"

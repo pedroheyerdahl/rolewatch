@@ -60,6 +60,8 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
 max-complexity = 15
 
 [tool.deptry]
+# The gazetteer generator runs offline with its own dependency group.
+extend_exclude = ["gazetteer"]
 # psycopg_pool comes with psycopg[pool].
 package_module_name_map = { beautifulsoup4 = "bs4", pyjwt = "jwt", psycopg = ["psycopg", "psycopg_pool"] }
 
