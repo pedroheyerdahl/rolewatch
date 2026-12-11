@@ -15,7 +15,7 @@ from .boards import ADAPTERS
 from .collector import collect, collect_boards
 from .queues import AWAITING_DECISION, CANONICAL_JOB, INBOX_ASSESSMENT, JOBS
 from .store import bind_connection_pool, connection_pool, db
-from .telemetry import event
+from .telemetry import event, failure_reason
 
 SAMPLE = "closures"
 CHECK_SECONDS = 3600
@@ -79,11 +79,6 @@ def sample(conn):
     return [*inbox, *held_open, *closed]
 
 
-def _readable(kind):
-    adapter = ADAPTERS.get(kind)
-    return adapter is not None and adapter.read_changes is None
-
-
 def check(rows, check_cancelled):
     """Read each sampled posting's board again: a whole listing board, or a detail board's sampled pages alone.
 
@@ -95,11 +90,12 @@ def check(rows, check_cancelled):
     checks = []
     for rows_of in by_source.values():
         first = rows_of[0]
-        if not _readable(first["kind"]):
-            continue
+        adapter = ADAPTERS.get(first["kind"])
+        if adapter is None or adapter.read_changes:
+            continue  # An extractor site or a change feed has no listing to read again, so its postings stay unknown.
         source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"],
                   "aggregator": first["aggregator"]}
-        exact = ADAPTERS[first["kind"]].fetch_detail and tuple(row["url"] for row in rows_of if row["url"])
+        exact = adapter.fetch_detail and tuple(row["url"] for row in rows_of if row["url"])
         checks.append((source, {"exact_urls": exact} if exact else {}))
     listed = {}
     for source, _duration, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled,
@@ -181,6 +177,10 @@ def audit_tick():
     try:
         card = audit(store.check_worker_stopping)
     except CancelledError:
+        return
+    except Exception as exc:
+        # A failed audit must not stop the worker. The next hourly check retries it.
+        event("closure_audit_failed", level="error", reason=failure_reason(exc))
         return
     with db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, SAMPLE, card)
