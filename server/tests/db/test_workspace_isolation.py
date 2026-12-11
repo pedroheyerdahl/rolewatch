@@ -1091,5 +1091,6 @@ def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
 
 def test_pools_fit_the_database_connection_limit():
     # The database allows 97 app connections (max_connections 100, 3 reserved for superusers). Count the API's pool
-    # twice (a deploy overlaps two APIs), one worker's pool, and 10 sessions outside any pool.
-    assert 2 * store.API_POOL_SIZE + worker.WORKER_POOL_SIZE + 10 <= 97
+    # twice (a deploy overlaps two APIs), one worker's pool and the lease heartbeat's pool of one, and 10 sessions outside
+    # any pool.
+    assert 2 * store.API_POOL_SIZE + worker.WORKER_POOL_SIZE + 1 + 10 <= 97

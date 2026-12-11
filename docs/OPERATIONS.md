@@ -270,7 +270,7 @@ release supports the restored schema before reopening traffic.
 
 The database accepts 97 app connections (`max_connections` 100, 3 reserved). A deploy replaces the old worker, which drains
 for up to 90 seconds, while the new one starts, so a worker holds the worker slot (an advisory lock on a session of its
-own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (60 connections)
+own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (65 connections, plus 1 for the lease heartbeat)
 exists, and the API's two overlapping pools (8 each) and the sessions outside any pool fit beside it; a test checks
 the sum. A process that finds no free connection while starting (the pre-deploy migration, the API's schema check)
 retries for 60 seconds before it fails, so a burst of deploys queues instead of failing the release. A worker's wait
