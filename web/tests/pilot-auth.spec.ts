@@ -1039,38 +1039,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(sendEmail).toHaveCount(0);
 });
 
-test('Pilot Admin saves invitations without email when seat count is unavailable', async ({
-  page,
-}) => {
-  await page.route('**/api/admin/workspaces', async (route) => {
-    const response = await route.fetch();
-    const overview = await response.json();
-    delete overview.occupied_seats;
-    overview.workspace_limit = 2;
-    await route.fulfill({ response, json: overview });
-  });
-  await signIn(page);
-  await page.goto('/admin');
-  await expect(page.getByRole('definition').filter({ hasText: 'Invite-only' })).toHaveText(
-    'Invite-only',
-  );
-
-  const email = `no-seat-count-${Date.now()}@example.test`;
-  await page.getByRole('button', { name: 'Invite user' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Invite user' });
-  await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
-  await dialog.getByRole('button', { name: 'Create invitation' }).click();
-  const pending = page
-    .getByRole('region', { name: 'Pending invitations' })
-    .getByRole('listitem')
-    .filter({ hasText: email });
-  await expect(pending).toContainText('Email not sent');
-  await expect(pending.getByRole('button', { name: `Send email to ${email}` })).toHaveCount(0);
-  await expect(
-    page.getByText('You can send more invitations when a workspace slot opens.'),
-  ).toHaveCount(0);
-});
-
 test('Pilot Admin explains why an invitation was not saved', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const outcomes = [
@@ -1171,13 +1139,15 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   await expect(passes.getByText('Cancelled', { exact: true })).toBeVisible();
 });
 
-test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {
+test('an invitation saved without a seat count stays visible after refresh', async ({ page }) => {
   await signIn(page);
   const workspaces = '**/api/admin/workspaces';
   let overviewReads = 0;
   await page.route(workspaces, async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
+    delete overview.occupied_seats;
+    overview.workspace_limit = 2;
     overview.providers.openai.calls = ++overviewReads;
     overview.workspaces.push({
       ...overview.workspaces[0],
@@ -1232,6 +1202,9 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(
     usage.getByRole('cell', { name: '73 calls $1,234.56 estimated', exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: 'Invite-only' })).toHaveText(
+    'Invite-only',
+  );
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;
@@ -1239,19 +1212,25 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   const refresh = page.waitForResponse((response) =>
     response.url().endsWith('/api/admin/workspaces'),
   );
-  await dialog.getByRole('button', { name: 'Approve and email' }).click();
+  await dialog.getByRole('button', { name: 'Create invitation' }).click();
   const overview = await (await refresh).json();
   await expect(page.getByText('OpenAI calls today', { exact: true }).locator('..')).toContainText(
     String(overview.providers.openai.calls),
   );
   await expect(dialog).toBeHidden();
   const pending = page.getByRole('region', { name: 'Pending invitations' });
-  await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  const invitation = pending.getByRole('listitem').filter({ hasText: email });
+  const sendEmail = invitation.getByRole('button', { name: `Send email to ${email}` });
+  await expect(invitation).toContainText('Email not sent');
+  await expect(sendEmail).toHaveCount(0);
+  await expect(
+    pending.getByText('You can send more invitations when a workspace slot opens.'),
+  ).toHaveCount(0);
   await expect(pending.and(page.locator('.pilot-admin-table ~ section'))).toBeVisible();
 
   await page.unroute(workspaces);
   await page.reload();
-  await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  await expect(sendEmail).toBeVisible();
 
   await test.step('fits the Exa column in Spanish at a narrow desktop width', async () => {
     await page.setViewportSize({ width: 1096, height: 880 });
