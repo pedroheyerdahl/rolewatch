@@ -149,16 +149,24 @@ Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
 automatically after midnight UTC, and new searches can continue while a run is waiting.
 
-Each workspace has a **$4.00 lifetime provider budget** across OpenAI, Exa, and Jev.
+Each workspace has a **$2.00 monthly provider budget** across OpenAI, Exa, and Jev,
+counted per calendar month in UTC.
 The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
-workspace are exempt. Rolewatch counts historical recorded estimates and uses
-conservative standard pricing to estimate older OpenAI costs from token totals
-where a cost is missing. It reserves budget before each request using the
+workspace are exempt. Rolewatch reserves budget before each request using the
 selected model's rates and settles against reported usage. Finished requests
 without a usage report count at their reserved cost. Screening retries a limited
-number of times when in-flight requests tie up the remaining budget. Requests
-that would exceed the budget stop before the provider call. Saved jobs and
+number of times when in-flight requests tie up the remaining budget. A request
+that would exceed the budget stops before the provider call, logs
+`paid_limit_reached` with reason `account_monthly` (a stop in the daily digest),
+and the account's screening waits until the 1st of the next month. Saved jobs and
 account data remain available.
+
+Posting reads that screening saves for every account (the description, the
+application form and employer research pages) are billed to the index workspace
+under its own daily budget, `SHARED_READS_DAILY_USD` on the worker (default $5),
+not to the account that happened to screen the posting first. When that budget
+is spent, screening that needs a new read waits until the next UTC day and the
+stop alert is sent at once.
 
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered
@@ -191,8 +199,15 @@ for a posting version are saved for every workspace and the job index, so each
 description is read once and a settings change re-screens with no new read. The pages of the
 headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
 
-A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
-stage that cannot be read after the worker's last attempt, publishes the opening
+Each workspace saves the replies of the steps that read its profile (the fit step
+and its conflict confirmations) by step digest and exact input. A re-screen after
+a policy, board-fact or location change, or a profile edit those steps do not
+read, reuses the saved reply and runs only the code checks. A reply no re-screen
+used for 30 days is deleted.
+
+A daily limit holds the assessment until the next UTC day, and the monthly limit
+until the 1st of the next month. A
+stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
 confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
 after restoring credit.
@@ -359,7 +374,7 @@ WHERE reserved_dollars > 0;
 ```
 
 After confirming every returned reservation is abandoned, move those amounts
-to unreported cost in one transaction. This keeps the lifetime budget
+to unreported cost in one transaction. This keeps the monthly budget
 conservative and releases the holds. Daily call counts stay recorded.
 
 ```sql
@@ -613,7 +628,15 @@ sources, such as Greenhouse's API, read eight requests at a time), employer site
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
-five days old (`posting_presence.detail_read_at`), however often its site is read. Change feeds read after the boards.
+five days old (`posting_presence.detail_read_at`), however often its site is read. A detail page that fails, such as
+an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
+read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
+detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
+page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
+A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
+a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
+the way. A pause for review, such as held closures, clears the failure count, so
+that source stays paused.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends
@@ -653,6 +676,33 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
   GROUP BY 1 ORDER BY 3 DESC"
 ```
+
+### Closure audit
+
+Weekly, the worker reads a random sample of postings again through the crawl's own readers and saves a scorecard
+(`coverage_scorecards`, sample `closures`). It reads a listing board whole, and only the sampled pages of a board that
+reads each posting's page (a JSON-LD site's sampled pages are read one by one; a page whose link no longer routes to
+its board stays `unknown`). The inbox sample leaves out jobs hidden by an employer exclusion or an excluded location.
+It counts a posting live when the board lists its key or its URL's identity, since a Workday file posting can carry a
+key its page does not. It samples up to 300 postings users see in an inbox, up to 50 open postings per source kind
+and read bucket (`fresh`: the board's last full read is under 36 hours old, `stale`, `never`, or `file`: only the
+Workday daily file holds it), and up to 50 per kind of the postings closed in the last three days. Each cell counts
+postings the board lists now (`live`), postings a complete read no longer lists (`gone`) and postings on boards it
+could not read in full (`unknown`); `moved` counts live postings whose page now shows another URL, as SmartRecruiters
+does for a reposted ad's old ID. `wrong_share` is the gone share of the open samples, and the share of the closed
+sample live at its own URL (a moved one closed rightly: the repost is an opening of its own). `misses` lists up to 100 wrong ones per sample; `present_by_read` counts present postings per kind and bucket (only
+`fresh` boards close by their reads), and `closure_lag` gives the hours between the last sighting and the closure.
+The audit changes no posting. It runs again on a new worker when a deploy stops it. Stops: `closure_audit_failed`
+(urgent) when an audit fails, retried the next hour; `closure_audit_overdue` when the last scorecard is over eight days
+old.
+
+```sh
+ops/prod-sql.sh "SELECT created_at, scorecard->'cells' AS cells FROM rolewatch_index.coverage_scorecards
+  WHERE sample='closures' ORDER BY created_at DESC LIMIT 1"
+```
+
+To check a phase's effect without waiting a week, run `python -m rolewatch.closure_audit` from a shell with the
+worker's environment. It prints a scorecard and saves nothing.
 
 ### Workday daily file
 

@@ -133,11 +133,11 @@ def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatc
     assert card["scorecard"]["references_by_country"] == {"GB": 1}
 
 
-def test_index_workspace_audit_spend_is_outside_the_per_user_lifetime_budget(disposable_database):
+def test_index_workspace_audit_spend_is_outside_the_per_user_monthly_budget(disposable_database):
     with store.bind_workspace(INDEX_WORKSPACE_ID):
-        call = paid_usage.reserve_call("serpapi", paid_usage.LIFETIME_PROVIDER_BUDGET + 1)
-        paid_usage.record_usage(call, estimated_dollars=paid_usage.LIFETIME_PROVIDER_BUDGET + 1)
-        paid_usage.reserve_call("serpapi", paid_usage.LIFETIME_PROVIDER_BUDGET)
+        call = paid_usage.reserve_call("serpapi", paid_usage.MONTHLY_PROVIDER_BUDGET + 1)
+        paid_usage.record_usage(call, estimated_dollars=paid_usage.MONTHLY_PROVIDER_BUDGET + 1)
+        paid_usage.reserve_call("serpapi", paid_usage.MONTHLY_PROVIDER_BUDGET)
 
 
 def test_a_daily_limit_stops_only_its_engine_and_saves_the_audit_as_incomplete(disposable_database, monkeypatch):

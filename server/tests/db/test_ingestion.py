@@ -693,10 +693,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
     assert [unknown["criterion"] for unknown in detail["unknowns"]] == ["residence", "authorized"]
 
 
-@pytest.mark.parametrize("failure", ["daily", "lifetime"])
-def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile, failure):
-    """A limit while confirming a conflict the fit step found: a daily limit waits for tomorrow and confirms then;
-    the lifetime limit shows the fit step's card for review."""
+def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile):
+    """A limit while confirming a conflict the fit step found waits for the limit to reset and confirms then."""
     from rolewatch import description_facts, graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
     from rolewatch.posting_facts import PostingFacts
@@ -712,8 +710,6 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
-    if failure == "lifetime":
-        limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
     checks = []
 
     def invoke(schema, _prompt, _payload, *, step, model):
@@ -740,13 +736,6 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     worker.assess(task, matcher)
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
-    if failure == "lifetime":
-        result = conn.execute(read, params).fetchone()["result"]
-        assert (result["outcome"], result["requirements_fit"]) == ("needs_review", "unknown")
-        assert result["evidence"] == [{"quote": duty, "fact_ids": [fact["id"]]}]
-        assert uncertainty in result["uncertainties"] and result["screening_issues"] == ["account_lifetime"]
-        assert checks == ["screening_fit", "preference_confirmation"]
-        return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
     }
@@ -757,6 +746,54 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     assert saved["state"] == "complete"
     assert saved["result"]["screening_criterion"] == "avoid_required_duties"
     assert checks == ["screening_fit", "preference_confirmation"] * 2
+
+
+def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, profile):
+    """A new screening policy re-screens the opening in code. The fit step's reply to the unchanged posting and profile
+    is reused instead of bought again; a profile change the fit step reads asks the model again."""
+    from rolewatch import description_facts, graph, store
+    from rolewatch.posting_facts import PostingFacts
+
+    fact = {"id": "context", "text": "Built production agent systems."}
+    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"]}, "facts": [fact]}
+    # Description reads are saved for every workspace outside the test's transaction, so the posting is this test's own.
+    posting = {**POSTING, "description": f"{POSTING['description']}\nReference {uuid4()}."}
+    calls = []
+
+    def invoke(_model, _prompt, _payload, *, step):
+        calls.append(step)
+        return {"parsed": dict(outcome="strong", reason="The work matches.", uncertainties=[],
+                               evidence=[{"quote": POSTING["description"], "fact_ids": [fact["id"]]}],
+                               primary_work="target", requirements_fit="met", central_duty=POSTING["description"]),
+                "parsing_error": None, "raw": None}
+
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "invoke_openai", invoke)
+    workspace_db = store.db
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(store, "db", lambda control=False: workspace_db(control=True) if control else nullcontext(conn))
+    matcher = graph.build_graph()
+
+    def screen(policy, screened_profile):
+        monkeypatch.setattr(store, "POLICY", policy)
+        run = enqueue_run(conn, "live")
+        assert version_posting(conn, posting, screened_profile, run)
+        record_presence(conn, "requirements-board", [posting_id(posting)])
+        screening_runs.settle_run(conn, run, collected=True)
+        task, = claim_test_assessments(conn)
+        worker.assess(task, matcher)
+        return conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"]
+
+    first = screen("earlier-policy", profile)
+    again = screen("later-policy", profile)
+    assert calls == ["screening_fit"]
+    # The first screening reads the description and asks the fit step; the re-screen pays for neither.
+    assert (first["outcome"], first["model_calls"]) == ("strong", 2)
+    assert again == {**first, "model_calls": 0}
+    screen("later-policy", {**profile, "facts": [fact, {"id": "more", "text": "Led a data platform team."}]})
+    assert calls == ["screening_fit"] * 2
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])

@@ -81,7 +81,12 @@ export type Unknown = {
   disagreement: boolean;
 };
 export type ScreeningBudgetReason =
-  'account_screening' | 'account_openai' | 'shared_openai' | 'run_rechecks' | 'unknown';
+  | 'account_screening'
+  | 'account_monthly'
+  | 'account_openai'
+  | 'shared_openai'
+  | 'run_rechecks'
+  | 'unknown';
 type BillingIssue = 'exa_billing' | 'openai_billing';
 
 export type Run = {
@@ -109,7 +114,7 @@ export type Run = {
     stage?: 'screening';
     category:
       | 'rate_limited'
-      | 'account_lifetime'
+      | 'account_monthly'
       | 'blocked'
       | 'unavailable'
       | 'temporarily_unavailable'

@@ -12,7 +12,7 @@ ERROR_DETAIL_LIMIT = 250
 # Stable reason codes shared by telemetry and Search runs.
 OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
-LIFETIME_BUDGET_ERROR = 'account_lifetime'
+MONTHLY_BUDGET_ERROR = 'account_monthly'
 
 _context = ContextVar('telemetry_context', default={})  # noqa: B039
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id', 'route', 'method', 'status',
@@ -27,7 +27,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
            'cache_read_tokens', 'cache_write_tokens', 'reads', 'paid_reads', 'cache_hit_reads', 'assumed_reads', 'endpoint',
            'hold_usd', 'due', 'scope', 'left_unread', 'ok',
-           'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds'}
+           'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds', 'inbox', 'open'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 
@@ -77,8 +77,8 @@ def classify_failure(exc):
     from openai import APIConnectionError, APIStatusError
     from psycopg import Error as DatabaseError
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
-    if getattr(exc, 'reason', None) == LIFETIME_BUDGET_ERROR:
-        return LIFETIME_BUDGET_ERROR
+    if getattr(exc, 'reason', None) == MONTHLY_BUDGET_ERROR:
+        return MONTHLY_BUDGET_ERROR
     if isinstance(exc, APIStatusError) and (
         exc.code in ('insufficient_quota', 'billing_hard_limit_reached')
         or (status == 429 and 'You have no credits remaining.' in exc.message)
@@ -113,7 +113,7 @@ def source_failure_category(reason):
     return {
         OPENAI_QUOTA_ERROR: OPENAI_QUOTA_ERROR,
         EXA_QUOTA_ERROR: EXA_QUOTA_ERROR,
-        LIFETIME_BUDGET_ERROR: LIFETIME_BUDGET_ERROR,
+        MONTHLY_BUDGET_ERROR: MONTHLY_BUDGET_ERROR,
         'rate_limited': 'rate_limited',
         'authentication_failed': 'blocked',
         'not_found': 'unavailable',

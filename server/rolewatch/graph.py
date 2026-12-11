@@ -26,11 +26,12 @@ from .config import OPENAI_MODEL
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from, stage_brief
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
-from .paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit, completion_usage, invoke_openai, structured_model
+from .paid_usage import (MONTHLY_RESERVATION_PENDING, PaidUsageLimit, completion_usage, invoke_openai, provider_observer,
+                         shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
 from .resume import experience_fact_id, profile_facts
-from .store import digest
+from .store import current_workspace_id, digest, save_reply, saved_reply
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
@@ -46,15 +47,28 @@ class TitleTriage(BaseModel):
     excluded: list[int]
 
 
+# The steps that read the profile. Each workspace saves their replies by step digest and exact input, so a re-screen
+# after a rule, board-fact or unrelated profile change reuses them.
+SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requirement_confirmation",
+                               "qualification_confirmation"})
+
+
 def invoke_screening(schema, prompt, data, *, step, model):
-    """One model call of a screening or title triage step, reserved against the workspace's screening allowance. A
-    refusal raises like any other failed call."""
+    """One model call of a screening or title triage step, reserved against the workspace's screening allowance, or
+    the workspace's saved reply to the same input, marked `saved`. A refusal raises like any other failed call."""
+    # A benchmark or replay observes every call, so it always asks the model.
+    key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS and current_workspace_id() is not None
+           and provider_observer.get() is None else None)
+    if key and (saved := saved_reply(*key)) is not None:
+        return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)
     reserve_screening_call()
     with stage("model_call", provider="model", step=step):
         reply = invoke_openai(structured, prompt, data, step=step)
         if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
             raise error
+    if key and reply.get("parsing_error") is None and (parsed := reply.get("parsed")) is not None:
+        save_reply(*key, schema.model_validate(parsed).model_dump(mode="json"))
     return reply
 
 
@@ -228,7 +242,7 @@ def read_stage(state, runtime, name, read, *, parts=None):
         try:
             facts, count, problems = read(step)
         except PaidUsageLimit as error:
-            if error.work_deferred or (error.reason == LIFETIME_RESERVATION_PENDING and not attempt.final):
+            if error.work_deferred or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final):
                 raise
             facts, count, problems = unread_facts(fields, "deferred"), 0, [error.reason]
         except READ_ERRORS as error:
@@ -266,7 +280,8 @@ def saved_read(runtime, step, read_digest, read, posting=None):
         if posting is not None and (kept := store.carry(step, read_digest, posting)) is not None:
             return kept, 0
         reserve_screening_call()
-        facts, reading = read()
+        with shared_read():
+            facts, reading = read()
         store.save(step_digest, read_digest, facts,
                    None if reading is None else (reading_digests([step])[step], reading))
     return facts, 1
@@ -591,7 +606,7 @@ def confirm_conflict(proposal, posting, profile, facts):
         evidence = {"description": description, "quote": candidate["evidence"][0]["quote"],
                     "candidate_languages": profile.get("languages", []), "rule": LANGUAGE_CONFLICT_RULE}
     reply = invoke_screening(ConflictConfirmation, prompt, evidence, step=step, model=CONFIRMATION_MODEL)
-    return ConflictConfirmation.model_validate(reply["parsed"]).confirmed
+    return ConflictConfirmation.model_validate(reply["parsed"]).confirmed, 0 if reply.get("saved") else 1
 
 
 def saved_preference_exclusion(envelope):
@@ -627,7 +642,7 @@ def assess_fit(envelope, facts):
         data["compare_posting"] = True
     reply = invoke_screening(FitAssessment, FIT_PROMPT, data, step="screening_fit", model=FIT_MODEL)
     assessment = FitAssessment.model_validate(reply["parsed"])
-    return grounded_fit(assessment, posting, facts), assessment, 1
+    return grounded_fit(assessment, posting, facts), assessment, 0 if reply.get("saved") else 1
 
 
 def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["publish"]]:
@@ -647,8 +662,9 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["pu
     proposals = exclusion_proposals(work, assessment, posting, profile, facts) if assessment else []
     attempt.draft_result = card(state, {**work, "screening_model": FIT_MODEL})
     for proposal in proposals:
-        calls += 1
-        if confirm_conflict(proposal, posting, profile, facts):
+        confirmed, used = confirm_conflict(proposal, posting, profile, facts)
+        calls += used
+        if confirmed:
             work = {**proposal.card, "primary_work": work.get("primary_work", "unclear"),
                     "central_duty": work.get("central_duty")}
             break
