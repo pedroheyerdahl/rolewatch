@@ -1,0 +1,290 @@
+import json
+import threading
+from array import array
+from base64 import b64encode
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from fastapi.testclient import TestClient
+from openai import OpenAIError
+from psycopg import sql
+
+from rolewatch import api, index_crawl, index_match, index_store, index_version, paid_usage, store
+from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.eligibility import Settings, search_keys
+from rolewatch.index_match import ensure_search_indexes
+from rolewatch.posting_facts import Claim, Fact, PostingFacts
+from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings
+
+
+def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1)]
+    vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],
+                       "Engineer 1\nBuild streaming pipelines.": [0, 1],
+                       "Data engineer": [1, 0], "Pipeline engineer": [-1, 0]}
+    embedded = []
+
+    def embed(_model, texts, **_):
+        assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        embedded.extend(texts)
+        return [vectors_by_text[text] for text in texts], 0
+
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    index_crawl.embed_tick()
+    opening, = index_rows("SELECT id FROM rolewatch_index.openings")
+    brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        vectors = index_match.query_vectors(brief, index_match.RANKING_ENGINE)
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, brief, vectors, Settings()) == [(opening["id"], 1.0)]
+
+    boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
+    crawl(12)
+    index_crawl.embed_tick()
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions") == [{"n": 2}]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
+    assert index_rows("""SELECT v.board_facts#>>'{employment_types,claims,0,value}' AS employment
+                         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                         ON (v.opening_id,v.version)=(o.id,o.current_version)""") == [{"employment": "part-time"}]
+
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
+    crawl(24)
+    crawl(36)
+    index_crawl.embed_tick()
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
+        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"] + 1]) == []
+    assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
+    assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
+
+    opening_id = opening["id"]
+    with store.db(control=True) as conn:
+        row, _, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        ref = {index_version.INDEX_BOARD_VERSION: row["version"]}
+    old_revision = index_version.BOARD_FACTS_REVISION
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts_revision='zzz' WHERE version=%s",
+                     (row["version"],))
+    monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
+    replacement = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field",
+                                                            ref="company", quote="Acme")]))
+    reader = Mock(return_value=replacement)
+    monkeypatch.setattr(index_version, "board_facts", reader)
+    reads_before = list(boards.reads)
+    store.migrate(provision_local=True)
+    monkeypatch.setattr(api, "local_workspace_id", lambda: LOCAL_WORKSPACE_ID)
+    with TestClient(api.app):
+        reader.assert_not_called()
+    with store.db(control=True) as conn:
+        assert next(index_store.match_facts(conn, [opening_id], ()))[1].employer.state == "unread"
+    with monkeypatch.context() as older_worker:
+        older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
+        assert index_store.refresh_board_facts() == 0
+    assert index_store.refresh_board_facts() == 3
+    assert boards.reads == reads_before and reader.call_count == 3
+    assert reader.call_args_list[0].args[2]["description"] == "Build streaming pipelines."
+    with store.db(control=True) as conn:
+        newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        assert newer["version"] == row["version"] and board == replacement
+        assert store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
+    collect_posts = index_crawl.collect
+    monkeypatch.setattr(index_crawl, "collect",
+                        lambda source: [{**posting, "workplace": "onsite"} for posting in collect_posts(source)])
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.", updated_at="2026-12-04T00:00:00Z")]
+    crawl(48)
+    crawl(60)
+    assert reader.call_count == 3
+    with store.db(control=True) as conn:
+        newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        assert newer["version"] == row["version"] and board == replacement
+        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
+
+
+def test_embedding_pages_run_at_once_and_a_failure_stops_the_pass_with_one_event(boards, monkeypatch, caplog):
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    together = threading.Barrier(2, timeout=10)
+
+    def embed(*_args, **_kwargs):
+        # Each opening is its own page. Neither request fails until both are in flight.
+        together.wait()
+        raise OpenAIError("Embedding provider unavailable")
+
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    caplog.clear()
+    assert index_crawl.embed_tick() == 0
+    assert [record.message for record in caplog.records].count("index_embedding_failed") == 1
+
+
+def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_REQUEST_BYTES", 60)
+    embedded = []
+    fail = True
+
+    def embed(_model, texts, **_):
+        text, = texts
+        if fail and embedded:
+            raise OpenAIError("Embedding provider unavailable")
+        embedded.append(text)
+        return [[1, 0]], 0
+
+    monkeypatch.setattr(index_match, "invoke_embedding", embed)
+    crawl()
+    assert index_crawl.embed_tick() == 1
+    assert len(openings()) == 2
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
+    assert index_rows("SELECT state FROM rolewatch_index.crawl_runs") == [{"state": "complete"}]
+
+    fail = False
+    crawl(12)
+    index_crawl.embed_tick()
+    assert sorted(embedded) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
+
+
+def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    crawl()
+    boards.rows[BOARD].pop()
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
+    monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
+    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0.000001")
+    now = SLOT
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(paid_usage, "datetime", Clock)
+    requested = []
+
+    def create(*, input, dimensions, **_):
+        text, = input
+        requested.append(text)
+        vector = b64encode(array("f", [1.0] * dimensions).tobytes()).decode()
+        return SimpleNamespace(data=[SimpleNamespace(index=0, embedding=vector)],
+                               usage=SimpleNamespace(prompt_tokens=len(text.encode())))
+
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: SimpleNamespace(embeddings=SimpleNamespace(create=create)))
+    crawl(12)
+    index_crawl.embed_tick()
+    crawl(24)
+    index_crawl.embed_tick()
+    assert len(requested) == 1
+    now += timedelta(days=1)
+    crawl(36)
+    index_crawl.embed_tick()
+    assert sorted(requested) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
+    assert openings()["Engineer 3"] == "closed"
+
+    now += timedelta(days=1)
+    boards.rows[BOARD].append(listing(3))
+    crawl(48)
+    index_crawl.embed_tick()
+    assert requested[-1] == "Engineer 3\nBuild data pipelines."
+    assert openings()["Engineer 3"] == "open"
+    assert index_rows("""SELECT DISTINCT pg_typeof(embedding)::text AS type,
+                         pg_column_size(embedding) AS bytes FROM rolewatch_index.embeddings""") == [
+        {"type": "halfvec", "bytes": 1032},
+    ]
+
+
+def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(number) for number in range(1, 121)]
+    crawl()
+    model = index_match.embedding_model()
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+                        SELECT v.embedding_key,%s,ARRAY[cos(o.id),sin(o.id)]::halfvec
+                        FROM rolewatch_index.openings o
+                        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
+                     (model,))
+    assert sorted(ensure_search_indexes(dimensions=2)) == sorted(index_match.search_indexes(2))
+    assert ensure_search_indexes(dimensions=2) == []
+    vectors = [[1, 0], [0, 1]]
+    with store.db(control=True) as conn:
+        exact = [(row["id"], row["score"]) for row in conn.execute("""
+            SELECT o.id,1-least(e.embedding <=> '[1,0]',e.embedding <=> '[0,1]') AS score
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
+        # A first pass settles the cut; reading the whole pool takes deeper passes and keeps the same order.
+        assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == exact[:10]
+        assert index_match.rank(conn, {}, vectors, Settings(), limit=1) == exact[:1]
+        conn.execute("SET LOCAL enable_seqscan = off")
+        plan = conn.execute(sql.SQL("EXPLAIN {}").format(sql.SQL(index_match.NEAREST).format(
+            dims=sql.Literal(2), model=sql.Literal(model), eligible=index_match.ELIGIBLE, exact=sql.SQL(""))),
+            index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
+        assert index_match.ann_index_name(model) in str(plan)
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, {}, vectors, Settings()) == exact
+    # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.
+    scan = index_match.nearest
+    monkeypatch.setattr(index_match, "nearest", lambda conn, vector, params, depth, exact=False: (
+        scan(conn, vector, params, depth, exact=exact) if exact else scan(conn, vector, params, depth)[:3]))
+    with store.db(control=True) as conn:
+        assert index_match.rank(conn, {}, vectors, Settings()) == exact
+    monkeypatch.setattr(index_match, "nearest", scan)
+    with store.db(control=True) as conn:
+        # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
+        confirmed = {opening for opening, _ in exact[::3]}
+        conn.execute("""INSERT INTO rolewatch_index.location_keys
+                            (opening_id,version,revision,board_read,read_digests,reads_saved,keys,confirmed)
+                        SELECT o.id,o.current_version,%s,v.board_facts_revision IS NOT DISTINCT FROM %s,'{}','{}',NULL,%s
+                        FROM rolewatch_index.openings o
+                        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                        WHERE o.id=ANY(%s)""",
+                     (index_match.location_keys_revision(), index_version.BOARD_FACTS_REVISION,
+                      search_keys(Settings()), list(confirmed)))
+        boosted = sorted(((opening, score + index_match.CONFIRMED_BOOST * (opening in confirmed))
+                          for opening, score in exact), key=lambda row: (-row[1], row[0]))
+        assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == boosted[:10]
+        assert index_match.rank(conn, {}, vectors, Settings()) == boosted
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
+                     (f"rolewatch_index.{index_match.ann_index_name(model)}",))
+    assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]
+
+
+def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
+    from rolewatch.evals import __main__ as evals, recordings
+
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
+    monkeypatch.setattr(index_match, "embed", lambda texts, **_: ([[1, 0] for _ in texts], 0))
+    dataset = tmp_path / "panel.json"
+    report = tmp_path / "report.json"
+    dataset.write_text(json.dumps({
+        "private": True, "version": "matching-test",
+        "postings": [{"id": opening, "title": "Engineer", "description": "SQL"} for opening in (1, 2)],
+        "cases": [{
+            "id": "owner", "group": str(LOCAL_WORKSPACE_ID), "split": "private",
+            "brief": {"titles": ["Engineer"], "skills": ["SQL"]},
+            "positives": [1, 2], "negatives": [], "applied": [1, 2],
+            "board_eligibility": {"opening_ids": [2], "excluded_by_rule": {"residence": 1},
+                                  "excluded_positives": {"1": "residence"}},
+        }],
+    }))
+    args = ["index_match", "--dataset", str(dataset), "--max-usd", "0"]
+    original = dataset.read_bytes()
+    with pytest.raises(SystemExit, match="2"):
+        evals.main([*args, "--out", str(dataset)])
+    assert dataset.read_bytes() == original
+
+    assert evals.main([*args, "--out", str(report)]) == 0
+    result = json.loads(report.read_text())
+    item, = result["items"]
+    assert item["after_check"] == {"pool_size": 1, "positives": 1, "excluded_by_rule": {"residence": 1},
+                                   "excluded_positives": {"1": "residence"}}
+    for engine in index_match.ENGINES:
+        assert item["engines"][engine]["positive_ranks"] == {"1": None, "2": 1}
+        assert item["engines"][engine]["depths"]["1000"]["recall"] == .5

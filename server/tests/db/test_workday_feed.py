@@ -1,0 +1,252 @@
+import json
+from concurrent.futures import CancelledError
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+
+from rolewatch import api, index_crawl, index_store, store, workday_feed
+from rolewatch.config import LOCAL_WORKSPACE_ID
+from tests.index_fixtures import SLOT, WVU_SITES, claim, index_rows, list_posting, openings, workday_posting
+
+
+def feed_row(requisition, title, seen, *, url_requisition=None, site="WVUH", listed=True):
+    row = {"url": workday_posting(requisition, title, url_requisition=url_requisition, site=site)["url"],
+           "title": title, "company": f"Wvu ({site})", "description": "Care for patients.",
+           "requisition_id": requisition if listed else None, "fetched_at": seen.isoformat(),
+           "locations": json.dumps([{"label": "Morgantown", "country_iso": "US", "is_primary": True}]),
+           "raw": json.dumps({"remoteType": "On-site", "startDate": "2026-12-01"})}
+    return row
+
+
+def write_feed(path, rows):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=2)
+    return path
+
+
+def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_closes(disposable_database, tmp_path):
+    snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
+    site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        site["id"] = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (WVU_SITES[0],)).fetchone()["id"]
+        crawled = {"nurse": workday_feed.posting(site, feed_row("JR26-51933", "Nurse", snapshot), "JR26-51933"),
+                   "therapist": workday_feed.posting(site, feed_row("JR26-33311", "Therapist", snapshot), "JR26-33311"),
+                   "engineer": workday_feed.posting(site, feed_row("R-2729682", "Engineer", snapshot), "R-2729682"),
+                   "porter": workday_feed.posting(site, feed_row("JR26-1", "Porter", snapshot), "JR26-1"),
+                   "cook": workday_feed.posting(site, feed_row("JR26-2", "Cook", snapshot), "JR26-2")}
+        # Our reads saved these a day before the file, with text the file writes differently.
+        for posting in crawled.values():
+            list_posting(conn, WVU_SITES[0], {**posting, "description": "Care for patients in our words."})
+        conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s", (snapshot - timedelta(days=1),))
+        # Our own read found the porter gone after the snapshot, and saw the cook after it.
+        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE posting_key=%s",
+                     (crawled["porter"]["key"],))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s WHERE posting_key=%s",
+                     (snapshot + timedelta(hours=1), crawled["cook"]["key"]))
+        index_store._refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
+        versions = conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"]
+
+    rows = [feed_row("JR26-51933", "Nurse", snapshot),
+            # The engineer's URL adds a revision its requisition lacks. The therapist moved to the tenant's other site.
+            feed_row("R-2729682", "Engineer", snapshot, url_requisition="R-2729682-1"),
+            feed_row("JR26-33311", "Therapist", snapshot, site="Careers"),
+            feed_row("JR26-1", "Porter", snapshot),
+            # A row without a requisition is keyed by its URL ID.
+            feed_row("JR26-77", "Pharmacist", snapshot, listed=False)]
+    summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
+    assert summary | {"snapshot_at": None} == {
+        "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
+        "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
+    presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
+        SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.sources s ON s.id=p.source_id WHERE s.url=%s""", WVU_SITES[0])}
+    # The therapist is a candidate on its old site, and its opening stays open through the other site.
+    assert {key: (row["present"], row["feed_missing_since"]) for key, row in presence.items()} == {
+        "jr26-51933": (True, None), "jr26-33311": (True, snapshot), "r-2729682": (True, None),
+        "jr26-1": (False, None), "jr26-2": (True, None), "jr26-77": (True, None)}
+    assert openings() == {"Nurse": "open", "Therapist": "open", "Engineer": "open", "Porter": "closed",
+                          "Cook": "open", "Pharmacist": "open"}
+    # Newer rows replace the text our reads saved (nurse, engineer), and the moved therapist gets a version on its new
+    # site.
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 4
+    assert index_rows("SELECT url,feed_read_at FROM rolewatch_index.sources WHERE kind=%s ORDER BY url", "workday") == [
+        {"url": WVU_SITES[1], "feed_read_at": snapshot}, {"url": WVU_SITES[0], "feed_read_at": snapshot}]
+
+    # Our crawl lists the pharmacist and reuses the file's posting without reading its details again.
+    (pharmacist,) = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+                                  JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Pharmacist'""")
+    pharmacist = pharmacist["posting"]
+    index_store.record_source_read(claim(SLOT), site, [pharmacist], complete=False, fetched=set())
+
+    # The next day's file, with the same text, only sights the postings again, and updates the pharmacist.
+    later = snapshot + timedelta(days=1)
+    day2 = [{**row, "fetched_at": later.isoformat()} for row in rows]
+    day2[-1] |= {"description": "Care for patients. Remote from Brazil.",
+                 "fetched_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}
+    workday_feed.import_file(write_feed(tmp_path / "day2.parquet", day2))
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 5
+    # The porter stays closed though the file still lists it: only our reads reopen a posting.
+    assert openings()["Porter"] == "closed"
+
+    # A file leaving out most of a site's postings reads nothing there: no candidates, and the site stays unread.
+    summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row(
+        "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]))
+    assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
+    assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
+        {"feed_read_at": later}]
+
+
+def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_finds(disposable_database, monkeypatch):
+    checks = []
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    monkeypatch.setattr(workday_feed, "latest_file", lambda: checks.append(1) or (_ for _ in ()).throw(OSError("down")))
+    now = datetime(2026, 12, 9, 15, tzinfo=UTC)
+    for minutes in (0, 1, 59, 60):
+        workday_feed.feed_tick(now=now + timedelta(minutes=minutes))
+    assert len(checks) == 2
+
+
+def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_it(disposable_database, monkeypatch, tmp_path):
+    from threading import Event
+
+    seen = datetime(2026, 12, 9, tzinfo=UTC)
+    # Two row groups: the nurse and the porter, then the cook.
+    path = write_feed(tmp_path / "workday.parquet", [feed_row("JR26-51933", "Nurse", seen),
+                                                     feed_row("JR26-1", "Porter", seen), feed_row("JR26-2", "Cook", seen)])
+    file = {"published": "2026-12-09T00:00:00Z", "url": "https://example.test/jobs.parquet", "sha256": "abc"}
+    checks = []
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
+    monkeypatch.setattr(workday_feed, "latest_file", lambda: checks.append(1) or file)
+    monkeypatch.setattr(workday_feed, "download", lambda *_: path)
+    monkeypatch.setattr(workday_feed, "_checked_at", None)
+    # A worker a deploy is stopping still holds the file, which saved its first row group: the next worker checks
+    # again a minute later, not an hour.
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.feed_files (dataset,published,url,sha256,saved_groups)
+                        VALUES ('stapply_workday','2026-12-09','x','abc',1)""")
+    now = datetime.now(UTC)
+    for minutes in (0, 0.5, 1):
+        assert workday_feed.feed_tick(now=now + timedelta(minutes=minutes)) is None
+    assert len(checks) == 2
+    # It releases the file within its drain. The next worker that stops while its import's process still downloads
+    # releases it too, and that process stops with it.
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at='epoch' RETURNING id")
+    stopping = Event()
+    stopping.set()
+    token = store._worker_stopping.set(stopping)
+    with pytest.raises(CancelledError):
+        workday_feed.feed_tick(now=now + timedelta(minutes=2))
+    store._worker_stopping.reset(token)
+    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A download that fails as the worker stops is a stop too, so the file is released rather than held for hours.
+    stopping = Event()
+
+    class FailsAsWorkerStops:
+        returncode = None
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            stopping.set()
+            self.returncode = 1
+
+    monkeypatch.setattr(workday_feed.subprocess, "Popen", FailsAsWorkerStops)
+    token = store._worker_stopping.set(stopping)
+    with pytest.raises(CancelledError):
+        workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
+    store._worker_stopping.reset(token)
+    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
+    # A child that fails as the database refuses connections, so the release is refused too, still alerts, and its
+    # lease lapses for a later check instead of holding the file for hours.
+    events, opened, refused = [], workday_feed.db, Event()
+
+    def fails_as_connections_run_out(child, timeout=None):
+        refused.set()
+        child.returncode = 1
+
+    def refusing(**kwargs):
+        if refused.is_set():
+            raise psycopg.OperationalError("too many clients")
+        return opened(**kwargs)
+
+    monkeypatch.setattr(FailsAsWorkerStops, "wait", fails_as_connections_run_out)
+    monkeypatch.setattr(workday_feed, "db", refusing)
+    monkeypatch.setattr(workday_feed, "event", lambda name, **_: events.append(name))
+    assert workday_feed.feed_tick(now=now + timedelta(hours=2, minutes=3)) is None
+    assert events == ["workday_feed_failed"]
+    assert index_rows("SELECT started_at>'epoch' AS leased FROM rolewatch_index.feed_files") == [{"leased": True}]
+    monkeypatch.setattr(workday_feed, "db", opened)
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
+    # A worker whose lapsed lease another worker takes over stops its import and leaves the new holder's claim alone.
+    def taken_over(child, timeout=None):
+        index_rows("UPDATE rolewatch_index.feed_files SET started_at=clock_timestamp() RETURNING id")
+
+    monkeypatch.setattr(FailsAsWorkerStops, "wait", taken_over)
+    monkeypatch.setattr(FailsAsWorkerStops, "terminate", lambda child: setattr(child, "returncode", -15), raising=False)
+    monkeypatch.setattr(workday_feed, "RENEW_SECONDS", 0)
+    events.clear()
+    assert workday_feed.feed_tick(now=now + timedelta(hours=3, minutes=3)) is None
+    assert events == ["workday_feed_lost"]
+    assert index_rows("SELECT started_at>'epoch' AS held FROM rolewatch_index.feed_files") == [{"held": True}]
+    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
+    # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
+    with pytest.raises(SystemExit):
+        workday_feed.main([str(path), "--file-id", "1"])
+    # The next worker resumes after the saved row group: only the cook is new. Its import runs here in the test's own
+    # process, where the download can be faked.
+    def import_here(claim, summary_path):
+        workday_feed.main(["--file-id", str(claim["id"]), "--summary", str(summary_path)])
+        return json.loads(summary_path.read_text())
+
+    monkeypatch.setattr(workday_feed, "_import_apart", import_here)
+    assert workday_feed.feed_tick(now=now + timedelta(hours=4, minutes=3))["new_openings"] == 1
+    # A reclaim takes the manifest's current link for the file, so a moved file still downloads.
+    assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups,url FROM rolewatch_index.feed_files") == [
+        {"done": True, "saved_groups": 2, "url": file["url"]}]
+
+
+def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(disposable_database, monkeypatch):
+    snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        nurse = list_posting(conn, WVU_SITES[0], workday_posting("JR26-51933", "Nurse"))
+        list_posting(conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist"))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s", (snapshot,))
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}')""")
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('nurse',%s)", (nurse,))
+        assert api.job_detail(conn, "nurse")["may_be_closed"]
+    pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
+        "JR26-33311", "Therapist")["url"], "description": "Care for patients.", "jobPostingInfo": {}}}
+    checked = []
+
+    def read_page(_source, path):
+        checked.append(title := path.rsplit("/", 1)[1].split("_")[0])
+        return pages[title]
+
+    monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(fetch_detail=read_page)})
+    # The inbox job's candidate is due a check. The other waits for capacity the run has left.
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
+        "checked_live": 0, "checked_closed": 1}
+    assert checked == ["Nurse"]
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=False) == {
+        "checked_live": 1, "checked_closed": 0}
+    assert openings() == {"Nurse": "closed", "Therapist": "open"}
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"
+                      ) == [{"n": 0}]
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert not api.job_detail(conn, "nurse")["may_be_closed"]
