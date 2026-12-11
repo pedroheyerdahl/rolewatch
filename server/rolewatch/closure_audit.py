@@ -189,16 +189,10 @@ def audit_tick():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Read a sample of postings again and report how many the index "
-                                                 "holds open are gone and how many it closed are live.")
-    parser.add_argument("--save", action="store_true", help="Save the scorecard as the latest weekly audit.")
-    args = parser.parse_args(argv)
+    argparse.ArgumentParser(description="Read a sample of postings again and print how many the index holds open are "
+                                        "gone and how many it closed are live. The weekly audit saves its own.").parse_args(argv)
     with connection_pool() as pool, bind_connection_pool(pool):
-        card = audit(lambda: None)
-        if args.save:
-            with db(control=True) as conn:
-                index_store.save_coverage_scorecard(conn, SAMPLE, card)
-    print(json.dumps(card, indent=2, default=str))
+        print(json.dumps(audit(lambda: None), indent=2, default=str))
 
 
 if __name__ == "__main__":

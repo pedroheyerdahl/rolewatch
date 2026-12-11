@@ -674,8 +674,8 @@ ops/prod-sql.sh "SELECT created_at, scorecard->'cells' AS cells FROM rolewatch_i
   WHERE sample='closures' ORDER BY created_at DESC LIMIT 1"
 ```
 
-To run it now, from a shell with the worker's environment: `python -m rolewatch.closure_audit` (add `--save` to store
-it as the week's scorecard).
+To check a phase's effect without waiting a week, run `python -m rolewatch.closure_audit` from a shell with the
+worker's environment. It prints a scorecard and saves nothing.
 
 ### Workday daily file
 
