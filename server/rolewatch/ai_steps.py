@@ -17,6 +17,7 @@ STEPS = {
     "index_match": (
         "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
         "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
+        "index_match.CONFIRMED_BOOST",
     ),
     "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
                      "worker.TITLE_TRIAGE_BATCH"),

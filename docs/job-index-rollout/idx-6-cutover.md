@@ -55,7 +55,7 @@ The gate figures, the final shadow comparison, the screening scorecard on index 
 
 **After merge**
 
-- None.
+- Re-record the matching recording: `python -m rolewatch.evals --affected` prints the `model-regression.yml` command (the confirmed lift is part of the matching digest).
 
 **At deploy**
 
