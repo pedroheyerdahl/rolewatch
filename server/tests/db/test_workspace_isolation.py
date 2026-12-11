@@ -473,12 +473,20 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
         failed = {'step_id': 'index_match', 'state': 'error'}
         for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed])]:
             add_run('search', state, steps)
-            assert not overview()['onboarding']['search_completed']
+            summary = overview()
+            assert not summary['onboarding']['search_completed']
+            assert summary['updated_at'] is None
         add_run('live', 'complete', [checked])
-        assert not overview()['onboarding']['search_completed']
+        summary = overview()
+        assert not summary['onboarding']['search_completed']
+        live_updated_at = summary['updated_at']
+        assert live_updated_at is not None
         add_run('search', finished_state, [checked])
+        search_updated_at = overview()['updated_at']
+        assert search_updated_at > live_updated_at
         add_run('search', 'error')
         summary = overview()
+        assert summary['updated_at'] == search_updated_at
         assert summary['onboarding']['search_completed']
         assert summary['onboarding']['hidden']
         api.update_profile(api.Profile(facts=[], languages=[]))

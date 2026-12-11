@@ -678,14 +678,13 @@ def profile_data(conn, *, lock=False) -> dict:
     return conn.execute(PROFILE_DATA + (" FOR UPDATE" if lock else "")).fetchone()["data"]
 
 
-COMPLETED_SEARCH = """EXISTS (
-    SELECT FROM runs r WHERE kind='search' AND finished_at IS NOT NULL
-    AND (state='complete' OR (state='partial' AND EXISTS (
-        SELECT FROM run_steps s WHERE s.run_id=r.id AND s.state IN ('ok','partial')
+USEFUL_FINISHED_SEARCH = """r.finished_at IS NOT NULL
+    AND (r.state='complete' OR (r.state='partial' AND EXISTS (
+        SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id) AND s.state IN ('ok','partial')
             -- Runs from before the index kept planner steps that may never have searched.
             AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
-    )))
-)"""
+    )))"""
+COMPLETED_SEARCH = f"EXISTS (SELECT FROM runs r WHERE r.kind='search' AND {USEFUL_FINISHED_SEARCH})"
 
 
 def inbox_onboarding(conn):

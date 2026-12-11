@@ -39,7 +39,7 @@ from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INV
                     db, decline_invite_request, digest, inbox_onboarding, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria,
-                    SCHEMA_LOCK, _normalize_invite_email, _pilot_at_capacity)
+                    SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _normalize_invite_email, _pilot_at_capacity)
 
 
 @asynccontextmanager
@@ -1190,7 +1190,7 @@ MATCHING_STATUS = f"""
                        'matches',count(a.version) FILTER (WHERE {MATCH}))
             FROM latest LEFT JOIN assessments a ON a.run_id=latest.id
             GROUP BY latest.created_at,latest.finished_at) AS latest_pass,
-           (SELECT max(finished_at) FROM runs WHERE kind IN ('search','live') AND state<>'cancelled')
+           (SELECT max(r.finished_at) FROM runs r WHERE r.kind IN ('search','live') AND {USEFUL_FINISHED_SEARCH})
                AS updated_at,
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*

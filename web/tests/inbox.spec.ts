@@ -587,6 +587,27 @@ test('a previous screening question stays visible without a Keep job action', as
   await expect(detail.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
 });
 
+test('the inbox popover describes coverage of the shared index', async ({ page }) => {
+  await mockBrowse(page, () => []);
+  await mockMatching(page, () => ({
+    ...matchingStatus(false),
+    index: {
+      refreshed_at: '2026-11-24T12:00:00Z',
+      next_refresh_after: '2026-11-25T00:00:00Z',
+      open_jobs: 2_100_000,
+      sources: 10_000,
+    },
+  }));
+
+  await page.goto('/inbox');
+  await page.locator('.matching-status summary').click();
+  await expect(
+    page.getByText(
+      'The shared job index has 2,100,000 open jobs. The last crawl attempted 10,000 sources.',
+    ),
+  ).toBeVisible();
+});
+
 test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {
   await page.clock.install();
   let complete = false;
