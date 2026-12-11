@@ -735,8 +735,10 @@ _WORKDAY_URL_LOCATION = re.compile(r"/job/(?P<location>[^/]+)/[^/]+/?$")
 
 
 def _named_or_mode(name):
-    """A place name, or a mode word such as `Remote` or `Work from home` that work options read beside a place."""
-    return known(name) or re.sub(r"[\W\d_]", "", name.casefold()) in _MODE_TERMS
+    """A place or region name, or a mode word such as `Remote` or `Work from home` that work options read beside a
+    place."""
+    return (known(name) or country_data.region(name)
+            or re.sub(r"[\W\d_]", "", name.casefold()) in _MODE_TERMS)
 
 
 def _named(words, start, end, test=_named_or_mode):
@@ -760,18 +762,20 @@ def _url_places(words):
     return names or [" ".join(words)]
 
 
-def workday_url_place(url):
+def workday_url_place(url, country=None):
     """The location a Workday job URL names, its parts between spaced dashes. `Chicago-Accenture-Tower-Corp` is Chicago, as a
     building after the city drops; a street address, as `...-Madison-AL-35758`, is its city and state; and a part that
-    names neither, such as `Work-from-home`, stays whole."""
-    found = isinstance(url, str) and _WORKDAY_URL_LOCATION.search(url)
+    names neither, such as `Work-from-home`, stays whole. `country` is the raw field with its ref that gives the
+    posting's country."""
+    # The path alone, as a query string can end in a job-shaped suffix too.
+    found = isinstance(url, str) and _WORKDAY_URL_LOCATION.search(urllib.parse.urlsplit(url).path)
     if not found:
         return None
     # A decoded NUL, which Postgres cannot store, is no part of a name.
     written = urllib.parse.unquote(found["location"]).replace("\x00", "")
     pieces = [name for part in written.split("---") if (words := [word for word in part.split("-") if word])
               for name in _url_places(words)]
-    return Place(", ".join(pieces), (("url", written),)) if pieces else None
+    return Place(", ".join(pieces), (("url", written),), *country_of_field(country)) if pieces else None
 
 
 def workday_(raw, url=None):
@@ -787,10 +791,9 @@ def workday_(raw, url=None):
         remote_type = mode("jobPostingInfo.remoteType", details.get("remoteType"))
         ref, alpha2, descriptor = workday_requisition_country(details)
         # With other locations listed, the remote type describes the primary location only.
-        primary = place("jobPostingInfo.location", text(details, "location"),
-                        first((f"jobPostingInfo.{ref}.alpha2Code", alpha2),
-                              (f"jobPostingInfo.{ref}.descriptor", descriptor)),
-                        remote_type if additional else None) or (None if additional else workday_url_place(url))
+        country = first((f"jobPostingInfo.{ref}.alpha2Code", alpha2), (f"jobPostingInfo.{ref}.descriptor", descriptor))
+        primary = place("jobPostingInfo.location", text(details, "location"), country,
+                        remote_type if additional else None) or (None if additional else workday_url_place(url, country))
         others = [place(f"jobPostingInfo.{path}", label)
                   for path, label in records(details, "additionalLocations", str)]
         return work_options([primary, *others], [] if additional else [remote_type])

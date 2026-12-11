@@ -222,8 +222,21 @@ def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(
     unread = {"jobPostingInfo": {**raw["jobPostingInfo"], "remoteType": "Hybrid/Remote"}}
     city = url.replace(f"/{location}/", "/Bengaluru/")
     assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, None, ["Bengaluru"])]
-    # A URL with no location names none.
+    # A URL with no location names none, nor does a job-shaped query string.
     assert board_facts("workday", raw, {**POSTING, "url": url.replace(f"/{location}", "")}).work_options.state == "unstated"
+    queried = url.replace(f"/{location}", "") + "?from=/job/Paris/Engineer_R1"
+    assert board_facts("workday", raw, {**POSTING, "url": queried}).work_options.state == "unstated"
+
+
+def test_a_workday_url_place_keeps_the_payload_country_and_a_region_after_a_mode_word():
+    # A city the payload country contradicts reads as it would in the location field, in no known country.
+    raw = {"jobPostingInfo": {"title": "Engineer", "country": {"alpha2Code": "US", "descriptor": "United States"}}}
+    url = "https://acme.wd1.myworkdayjobs.com/careers/job/{}/Engineer_R1"
+    from_url = summary(board_facts("workday", raw, {**POSTING, "url": url.format("Bengaluru")}))["work_options"]
+    in_field = {"jobPostingInfo": {**raw["jobPostingInfo"], "location": "Bengaluru"}}
+    assert from_url == summary(board_facts("workday", in_field, POSTING))["work_options"] == [(None, None, ["Bengaluru"])]
+    europe = summary(board_facts("workday", {"jobPostingInfo": {}}, {**POSTING, "url": url.format("Remote-Europe")}))
+    assert [(mode, "DE" in areas) for mode, areas, _ in europe["work_options"]] == [("remote", True)]
 
 
 def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
