@@ -25,13 +25,12 @@ can replace a separate spreadsheet or tracker.
 
 **Find and verify open jobs.**
 
-Find jobs that match the search brief on supported applicant tracking system
-(ATS) boards and employers’ own careers sites. Use agentic web search to discover
-employers and follow leads to individual openings. Preferred companies focus
-part of the search while broad discovery continues. Verify who published each
-opening and confirm that it is still active at the source. Recognize the same
-role across sites and reposts. Let users search on demand or on a schedule and
-see when a search is still running or has returned partial results.
+Build a shared index of openings from supported job boards, employers’ careers
+sites, and public employment feeds. Discover new sources, including for
+preferred employers, and verify openings at the source. Recognize the same role
+across sites and reposts. Check the user’s watched boards and match the shared
+index against their search preferences. Show when matching last updated and
+when it will check again.
 
 **Build the search around the person.**
 
@@ -45,14 +44,14 @@ from where they want employers to be based. Let users set preferences for pay,
 work arrangement, employment type, and posting language, and choose companies
 to watch or block.
 
-Keep the professional Profile, Search preferences, and Schedule in Settings.
+Keep the professional Profile and Search preferences in Settings.
 Use the Account menu for appearance and session actions.
 
 Give visitors a clear example of what Rolewatch finds before they sign in.
 Hosted signup is open to verified accounts with shared daily provider limits.
 The operator can require invitations or cap total workspaces. After signing
 in, guide new users through adding experience, confirming their search
-preferences, and running their first search.
+preferences, and reviewing their first matches.
 
 A private admin page shows workspace signup, activity, search outcomes,
 applications, and provider usage. The admin can find, block, and unblock an
@@ -78,8 +77,8 @@ location, pay, and reasons for the match easy to scan on desktop and mobile.
 Users can confirm an application there or use **Mark applied**. They can also
 skip a role with an optional reason and restore skipped or screened-out roles.
 When a saved decision is reversed, the inbox asks again after a new posting visit.
-Carry those decisions across searches and reposts. Use them alongside feedback
-to improve future matching.
+Keep saved decisions when matching refreshes or an opening is reposted.
+A future goal is to use application outcomes and skip reasons to improve matching.
 
 **Track applications and outcomes.**
 
