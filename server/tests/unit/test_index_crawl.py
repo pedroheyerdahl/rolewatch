@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import CancelledError
 from threading import Event, Lock
 from types import SimpleNamespace
@@ -102,3 +103,23 @@ def test_crawl_scopes_can_be_narrowed_to_pause_one_and_reject_unknown_names(monk
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "boards,wrokday")
     with pytest.raises(RuntimeError):
         index_store.crawl_scopes()
+
+
+def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
+    import gc
+    from unittest.mock import Mock
+
+    from rolewatch import worker
+
+    monkeypatch.setattr(gc, "callbacks", [])
+    monkeypatch.setattr(gc, "set_threshold", Mock())
+    clock = iter((10.0, 10.5, 20.0, 23.0))
+    monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
+    worker.tune_garbage_collection()
+    for _ in range(2):  # A half-second pause is quiet, a three-second one is logged.
+        gc.callbacks[0]("start", {})
+        gc.callbacks[0]("stop", {"generation": 2})
+
+    gc.set_threshold.assert_called_once_with(700, 10, 1_000_000)
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"message": "gc_pause", "level": "warn", "generation": 2, "seconds": 3.0}]
