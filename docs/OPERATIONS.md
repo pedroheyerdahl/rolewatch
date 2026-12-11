@@ -479,10 +479,14 @@ finds the job again.
 
 Migration 47 adds the employer registry, drops `openings.employer`, keys
 `jobs` and blocked companies by employer key, and adds the dedup decision log.
-It backfills `jobs.employer_key` row by row in Python, so run it outside crawl
-windows. Openings start unsigned: the next crawl's dedup step signs every open
-opening (employer key, role, places) in batches before comparing, which is a
-one-time pass over the whole index. A rollback release that knows only
+It backfills `jobs.employer_key` in one statement and builds three indexes on
+`rolewatch_index.openings` while it holds the table, so run it outside crawl
+windows. Openings start unsigned: the next crawl's dedup step signs every
+opening (employer key, role, places) in batches, then compares every opening
+never compared before. Measured locally with a pool, signing takes about
+0.25 ms and comparing up to about 2 ms per opening, so the first crawl after the
+deploy runs roughly an hour or more longer on the current index; later crawls
+sign and compare only new and changed openings. A rollback release that knows only
 migration 46 refuses to start on the migrated database.
 
 After the deploy, report which past merges today's rules would not make:
