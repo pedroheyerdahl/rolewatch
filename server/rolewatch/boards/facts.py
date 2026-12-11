@@ -351,8 +351,9 @@ def located(where, country):
 
 def qualifier(name):
     """The countries a name can qualify a city with: a country by name or code, or a US state or Canadian province."""
-    return [country for country in (nation(name), subdivision_country(name), country_named(name),
-                                    name if name in COUNTRIES["names"] else None) if country]
+    return list(dict.fromkeys(country for country in (nation(name), subdivision_country(name),
+                                                      name if name in COUNTRIES["names"] else None,
+                                                      country_named(name)) if country))
 
 
 def known(name):
@@ -414,8 +415,7 @@ def place_country(pieces):
             # A full name or a US or Canadian state names its country. A bare country code can also be another
             # country's state, as `MG` in `Belo Horizonte, MG` is.
             spelled = [country for country in (nation(name), subdivision_country(name)) if country]
-            found = list(dict.fromkeys([*spelled, *([name] if name in COUNTRIES["names"] else []),
-                                        *([alpha3] if (alpha3 := COUNTRIES["alpha3"].get(name)) else [])]))
+            found = qualifier(name)
             if not found:
                 continue
             # The country that has a city of this name decides, else a qualifier that can name only one country, as
