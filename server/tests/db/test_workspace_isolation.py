@@ -3,6 +3,7 @@ from decimal import Decimal
 from time import sleep
 from uuid import uuid4
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
@@ -729,7 +730,7 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     with monkeypatch.context() as version_nine:
         version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
         assert store.migrate(provision_local=True) == 2
-    # Today's writer saves each job's employer key, a column migration 50 adds, so it is there only while it writes.
+    # Today's writer saves each job's employer key, a column migration 51 adds, so it is there only while it writes.
     with store.db(control=True) as conn:
         conn.execute("ALTER TABLE jobs ADD COLUMN employer_key text")
     with store.db() as conn, monkeypatch.context() as old_inputs:
@@ -1069,3 +1070,44 @@ def test_consolidation_requires_final_version_and_rolls_back_on_copy_failure(old
         conn.execute(sql.SQL("DELETE FROM {}").format(events))
     assert store.migrate() == len(store.MIGRATIONS)
     assert store.migrate() == 0
+
+
+def test_a_new_worker_waits_for_the_one_it_replaces(disposable_database, monkeypatch):
+    draining, waits = [], []
+    monkeypatch.setattr(store, "worker_draining", lambda: bool(draining))
+    monkeypatch.setattr(store, "sleep", lambda _: waits.append(1) or draining.append(1))
+    with store.worker_slot() as old:
+        assert old
+        # It waits while the old worker holds the slot, and gives up when a newer deploy replaces it meanwhile.
+        with store.worker_slot() as superseded:
+            assert not superseded
+        assert waits
+    draining.clear()
+    with store.worker_slot() as new:
+        assert new
+
+
+def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
+    attempts = []
+
+    def connect(*_, **__):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise psycopg.OperationalError("FATAL:  remaining connection slots are reserved for roles with SUPERUSER"
+                                           if len(attempts) == 1 else "FATAL:  sorry, too many clients already")
+        return "connection"
+
+    monkeypatch.setattr(psycopg, "connect", connect)
+    monkeypatch.setattr(store, "sleep", lambda _: None)
+    assert store.connect() == "connection"
+    monkeypatch.setattr(psycopg, "connect", lambda *_, **__: (_ for _ in ()).throw(psycopg.OperationalError("password authentication failed")))
+    with pytest.raises(psycopg.OperationalError, match="password"):
+        store.connect()
+    assert len(attempts) == 3
+
+
+def test_pools_fit_the_database_connection_limit():
+    # The database allows 97 app connections (max_connections 100, 3 reserved for superusers). Count the API's pool
+    # twice (a deploy overlaps two APIs), one worker's pool and the lease heartbeat's pool of one, and 10 sessions outside
+    # any pool.
+    assert 2 * store.API_POOL_SIZE + worker.WORKER_POOL_SIZE + 1 + 10 <= 97

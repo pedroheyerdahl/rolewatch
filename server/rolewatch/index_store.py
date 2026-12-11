@@ -1304,14 +1304,12 @@ def match_postings(conn, refs, *, lock=False):
     if not refs:
         return []
     ids, versions = zip(*refs)
-    return conn.execute(f"""
-        SELECT o.id,v.version,v.posting || jsonb_build_object(
-                   -- Workspaces show the employer by its registry name, whichever board's spelling the posting has,
-                   -- and find it by its key, once dedup has signed this version; until then by its own company.
-                   'company',COALESCE(e.name,v.posting->>'company'),
-                   'employer_key',CASE WHEN o.signed_version=o.current_version THEN o.employer_key END,
-                   '{index_version.INDEX_BOARD_VERSION}',CASE WHEN board.facts IS NOT NULL THEN v.version END,
-                   'board_facts',board.facts) AS posting,ARRAY(
+    rows = conn.execute(f"""
+        SELECT o.id,v.version,v.posting,{index_version.BOARD_FACTS_COLUMNS},
+               -- Workspaces show the employer by its registry name, whichever board's spelling the posting has, and
+               -- find it by its key, once dedup has signed this version; until then by its own company.
+               COALESCE(e.name,v.posting->>'company') AS company,
+               CASE WHEN o.signed_version=o.current_version THEN o.employer_key END AS employer_key,ARRAY(
             SELECT key FROM unnest(o.identity_keys) AS key
             WHERE key NOT LIKE 'feed-lead:%%' AND NOT EXISTS (
                 SELECT FROM rolewatch_index.openings other WHERE other.id<>o.id AND other.state='open'
@@ -1322,15 +1320,19 @@ def match_postings(conn, refs, *, lock=False):
         JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key AND o.signed_version=o.current_version
-        CROSS JOIN LATERAL (SELECT {index_version.CURRENT_BOARD_FACTS} AS facts) board
         WHERE o.state='open' ORDER BY wanted.position
     """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions),
                                               "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
+    return [{"id": row["id"], "version": row["version"], "identity_keys": row["identity_keys"],
+             "posting": row["posting"] | {"company": row["company"], "employer_key": row["employer_key"],
+                                          index_version.INDEX_BOARD_VERSION: row["version"],
+                                          "board_facts": index_version.board_facts_of(row)}}
+            for row in rows]
 
 
 def match_facts(conn, opening_ids, step_digests):
     rows = conn.execute(f"""
-        SELECT o.id,v.version,{index_version.CURRENT_BOARD_FACTS} AS board_facts,reads.facts,reads.saved,
+        SELECT o.id,v.version,{index_version.BOARD_FACTS_COLUMNS},reads.facts,reads.saved,
                array_remove(ARRAY[digests.full,digests.screened],NULL) AS read_digests
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
@@ -1345,7 +1347,7 @@ def match_facts(conn, opening_ids, step_digests):
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
     for row in rows:
-        board = PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else index_version.UNREAD_BOARD_FACTS
+        board = PostingFacts.model_validate(index_version.board_facts_of(row))
         saved = {step: facts for step, value in (row["facts"] or {}).items()
                  if (facts := index_version.saved_facts(value)) is not None}
         yield row, board, saved
@@ -1354,10 +1356,12 @@ def match_facts(conn, opening_ids, step_digests):
 def unread_versions(conn, step_digest):
     """Stream the open index's current versions with no saved read at the step: the ones a search ranked first, most
     recently demanded first, then the rest newest first, with whether each was demanded and the board facts that order
-    the reads. Each version stores its read key, so this never loads posting text."""
+    the reads. Each version stores its read key, so this never loads posting text: a version whose saved board facts
+    an older reader wrote orders as if it had none, until the refresh reaches it."""
     with conn.cursor("unread_versions") as cursor:
-        cursor.execute(f"""
-            SELECT v.opening_id,v.version,v.read_digest,{index_version.CURRENT_BOARD_FACTS} AS board_facts,
+        cursor.execute("""
+            SELECT v.opening_id,v.version,v.read_digest,
+                   CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts,
                    d.demanded_at IS NOT NULL AS demanded
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
@@ -1405,7 +1409,7 @@ def coverage_rows(conn, step_digest):
 
 def keys_due_versions(conn, step_digest, detail_digest, keys_revision):
     """Stream the open index's current versions with a saved read at the step whose location keys are missing or no
-    longer match their board, rules, or saved location and detail reads, newest first."""
+    longer match their rules or saved location and detail reads, newest first."""
     with conn.cursor("keys_due_versions") as cursor:
         cursor.execute(f"""
             SELECT v.opening_id
@@ -1419,11 +1423,9 @@ def keys_due_versions(conn, step_digest, detail_digest, keys_revision):
             WHERE o.state='open' AND NOT EXISTS (
                 SELECT FROM rolewatch_index.location_keys k
                 WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
-                  AND k.board_read=(v.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
                   AND k.reads_saved=reads.saved)
             ORDER BY v.seen_at DESC,v.opening_id DESC
-        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
-              "board_revision": index_version.BOARD_FACTS_REVISION})
+        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision})
         yield from cursor
 
 
@@ -1465,9 +1467,9 @@ def save_location_keys(conn, keys, revision):
     with conn.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO rolewatch_index.location_keys
-                (opening_id,version,revision,board_read,read_digests,reads_saved,keys,confirmed)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-            ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,
+                (opening_id,version,revision,read_digests,reads_saved,keys,confirmed)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,
                 read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys,
                 confirmed=EXCLUDED.confirmed
         """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in keys.rows])
@@ -1505,10 +1507,10 @@ def save_input_tokens(conn, step_digest, counts):
 
 def postings_for_facts(conn, refs, *, active=False, board=False):
     """Each version's posting, keyed by (opening ID, version). With `board`, the posting holds only its title and
-    description, beside its current board facts under "board_facts", None when not read yet."""
+    description, beside its board facts under "board_facts"."""
     opening_ids, versions = zip(*refs)
-    columns = (f"jsonb_build_object('title',v.posting->'title','description',v.posting->'description') AS posting,"
-               f"{index_version.CURRENT_BOARD_FACTS} AS board_facts" if board else "v.posting")
+    columns = (f"v.posting->'title' AS title,v.posting->'description' AS description,{index_version.BOARD_FACTS_COLUMNS}"
+               if board else "v.posting")
     rows = conn.execute(f"""
         SELECT v.opening_id,v.version,{columns}
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) ids(opening_id,version)
@@ -1517,7 +1519,10 @@ def postings_for_facts(conn, refs, *, active=False, board=False):
         WHERE NOT %(active)s OR (o.current_version=v.version AND o.state='open')
     """, {"ids": list(opening_ids), "versions": list(versions), "active": active,
           "board_revision": index_version.BOARD_FACTS_REVISION})
-    return {(row["opening_id"], row["version"]): row["posting"] | ({"board_facts": row["board_facts"]} if board else {})
+    if not board:
+        return {(row["opening_id"], row["version"]): row["posting"] for row in rows}
+    return {(row["opening_id"], row["version"]): {"title": row["title"], "description": row["description"],
+                                                   "board_facts": index_version.board_facts_of(row)}
             for row in rows}
 
 
@@ -1602,6 +1607,19 @@ def recent_discovery_searches(conn, since, limit):
 def sources_by_kind(conn):
     return {row["kind"]: row["count"] for row in conn.execute(
         "SELECT kind, count(*) AS count FROM rolewatch_index.sources GROUP BY kind ORDER BY count DESC")}
+
+
+def merge_repeat(conn, opening_id, into_id, method, evidence):
+    """Merge an opening dedup found to repeat an older one, unless a board now lists both: dedup runs beside the
+    crawls, and two openings one board lists at once are two roles. Returns whether it merged."""
+    conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id IN (%s,%s) ORDER BY id FOR UPDATE",
+                 (opening_id, into_id))
+    if conn.execute("""SELECT EXISTS (SELECT FROM rolewatch_index.posting_presence a
+                                      JOIN rolewatch_index.posting_presence b USING (source_id)
+                                      WHERE a.opening_id=%s AND b.opening_id=%s AND a.present AND b.present)
+                       AS shared""", (opening_id, into_id)).fetchone()["shared"]:
+        return False
+    return merge_openings(conn, opening_id, into_id, method, evidence)
 
 
 def merge_openings(conn, opening_id, into_id, method, evidence):

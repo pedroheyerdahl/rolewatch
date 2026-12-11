@@ -194,9 +194,9 @@ def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, cla
     assert employers.name_claim(fields, board) == claim
 
 
-def test_a_crawl_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
+def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
     calls = model("different")
-    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_CRAWL", 1)
+    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_PASS", 1)
     totals = {"dedup_model_calls": 0}
     pair = posting(description=TEXT[:90]), posting(sources=(2,))
     assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"

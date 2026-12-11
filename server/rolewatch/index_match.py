@@ -11,7 +11,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import monotonic
 
-import psycopg
 from openai import OpenAIError
 from psycopg import sql
 
@@ -23,7 +22,7 @@ from .eligibility import check, confirmed_keys, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
-from .store import bind_workspace, current_conninfo, db
+from .store import bind_workspace, connect, current_conninfo, db
 from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -48,7 +47,7 @@ RANK_DEPTHS = (300, 600, 1000, 2000, 5000)
 MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
-    SELECT o.id, v.version, v.posting, v.embedding_key, v.board_facts_revision
+    SELECT o.id, v.version, v.posting, v.embedding_key
     FROM rolewatch_index.openings o
     JOIN rolewatch_index.posting_versions v
         ON (v.opening_id, v.version) = (o.id, o.current_version)
@@ -68,12 +67,11 @@ def location_keys_revision():
     return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
 
 
-# Keys count only while they match what the check sees in the same snapshot: the rules, the board read, and every
+# Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
 # saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
 # than its snapshot horizon, so the openings with a read saved since then (`stale`), even one that scan could not
 # see yet, keep no keys until the next scan.
 CURRENT_KEYS = """(k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
-      AND k.board_read = (p.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
       AND k.opening_id <> ALL(%(stale)s::bigint[])"""
 # A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys.
 # A posting with no current keys is always kept.
@@ -332,7 +330,7 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
 
 def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
     return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
-            "excluded": list(excluded), "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
+            "excluded": list(excluded), "keys_revision": location_keys_revision(),
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
@@ -407,7 +405,7 @@ def search_settings(conn):
 
 def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
     return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
-            "excluded": list(excluded), "keys_revision": location_keys_revision(), "board_revision": BOARD_FACTS_REVISION,
+            "excluded": list(excluded), "keys_revision": location_keys_revision(),
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
@@ -468,7 +466,7 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     """Build each missing search index, replacing one an interrupted build left invalid. Returns the names built.
     One process builds at a time; another finds the lock held and leaves the build to it."""
     built = []
-    with psycopg.connect(current_conninfo(), autocommit=True) as conn:
+    with connect(current_conninfo(), autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
             return built
         # A serial build keeps the graph in this session's memory: parallel builds need the host's small /dev/shm.
@@ -503,10 +501,10 @@ def index_facts(board, saved, location, detail):
 
 
 def location_key_rows(conn, opening_ids):
-    """(opening ID, version, board read, read digests, reads saved, keys, confirmed keys) for the openings' current
+    """(opening ID, version, read digests, reads saved, keys, confirmed keys) for the openings' current
     versions, from the same facts the check on ranked pages reads."""
     location, detail = fact_steps()
-    return [(row["id"], row["version"], row["board_facts"] is not None, row["read_digests"], row["saved"],
+    return [(row["id"], row["version"], row["read_digests"], row["saved"],
              location_keys(facts), confirmed_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))

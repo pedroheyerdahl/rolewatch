@@ -4,11 +4,14 @@ Each opening is signed once per current version with its employer's registry key
 and mode suffixes, gender tags or requisition numbers), and the places its board facts resolve. Only openings of one
 employer and one role whose places agree are compared. Code decides the pairs whose text settles them, a model the
 ones in between, and every decision is saved with its evidence."""
+import os
 import re
 import unicodedata
 from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import timedelta
+from decimal import Decimal
+from time import monotonic
 from typing import Literal
 
 from langchain_core.exceptions import ModelRefusalError
@@ -20,14 +23,19 @@ from . import employers, index_store, index_version
 from .boards.facts import _TITLE_PART, label_part, located, location_like, title_place
 from .countries import COUNTRIES, country_code, folded
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
-from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
-from .store import bind_workspace, db
+from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
+from .store import bind_workspace, check_worker_stopping, db
 from .telemetry import event, failure_reason
 from .text import text_key
 
 DEDUP_MODEL = OPENAI_MODEL
-# Model calls one crawl's dedup makes at most. An opening whose pair needs one after that waits for the next crawl.
-DEDUP_MODEL_CALLS_PER_CRAWL = 400
+# Dedup runs in passes on the worker's own schedule, apart from the crawls. A pass makes at most these model calls (an
+# opening whose pair needs one after that waits for the next pass, while code still decides the others) and stops
+# after these seconds. The model calls also stop for the UTC day at the worker's INDEX_DEDUP_DAILY_USD, under the
+# daily_budgets name DEDUP_BUDGET.
+DEDUP_MODEL_CALLS_PER_PASS = 400
+DEDUP_PASS_SECONDS = 600
+DEDUP_BUDGET = "index_dedup"
 # A pair whose shorter description shares less than this share of its words, in order, with the other is two
 # openings. Identical text merges. The model decides the rest, since one word can carry the shift or the team.
 DEDUP_DIFFERENT = 0.5
@@ -242,13 +250,17 @@ def model_verdict(first, second):
 
 
 class ModelCallsSpent(Exception):
-    """This crawl's dedup reached DEDUP_MODEL_CALLS_PER_CRAWL."""
+    """This pass reached DEDUP_MODEL_CALLS_PER_PASS."""
+
+
+class PassSpent(Exception):
+    """This pass reached DEDUP_PASS_SECONDS."""
 
 
 def decide(first, second, scores=None, totals=None):
     """Return the verdict for a pair and the evidence it rests on. Only same merges.
 
-    With totals, a pair that needs the model counts its call, and raises ModelCallsSpent once the crawl's calls are
+    With totals, a pair that needs the model counts its call, and raises ModelCallsSpent once the pass's calls are
     spent, before the call."""
     if not candidate(first, second):
         return "different", {"method": "candidate"}
@@ -258,7 +270,7 @@ def decide(first, second, scores=None, totals=None):
     if not model_configured():
         return "unclear", {"method": "model_unavailable", **scores}
     if totals is not None:
-        if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_CRAWL:
+        if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
             raise ModelCallsSpent
         totals["dedup_model_calls"] += 1
     return model_verdict(first, second), {"method": "model", **scores}
@@ -290,15 +302,16 @@ def board_facts(row):
     return row["board_facts"] if unread is None else index_version.read_board_facts(row["kind"], unread)
 
 
-def sign_openings(check_claim):
-    """Sign every opening whose current version is unsigned: its employer key, role and places. Returns the count."""
-    signed, after = 0, 0
+def sign_openings(check_claim, totals):
+    """Sign every opening whose current version is unsigned: its employer key, role and places. Counts them in
+    totals as each batch commits."""
+    after = 0
     while True:
         check_claim()
         with db(control=True) as conn:
             rows = {row["id"]: row for row in index_store.unsigned_openings(conn, after, DEDUP_BATCH)}
             if not rows:
-                return signed
+                return
             after = max(rows)
             claims = {opening_id: employers.name_claim(row["posting"], row["board_name"])
                       for opening_id, row in rows.items()}
@@ -315,7 +328,7 @@ def sign_openings(check_claim):
                  "role_key": role_key(row["posting"]["title"]),
                  **dict(zip(("cities", "countries"), place_keys(board_facts(row), row["posting"]["title"])))}
                 for opening_id, row in rows.items()])
-        signed += len(rows)
+        totals["dedup_signed"] += len(rows)
 
 
 def _decide_new(new, olders, postings, totals):
@@ -359,20 +372,20 @@ def _dedup_batch(pending, check_claim, totals):
         except (CancelledError, PaidUsageLimit):
             raise
         except ModelCallsSpent:
-            continue  # This opening waits for the next crawl's model calls.
+            continue  # This opening waits for the next pass's model calls.
         except Exception as error:
-            # This opening waits for the next crawl, and the batch's later openings are still compared.
+            # This opening waits for the next pass, and the batch's later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
             continue
         check_claim()  # A stop or a lost lease during the model call writes nothing.
         try:
             with db(control=True) as conn:
                 index_store.record_dedup_decisions(conn, new, decisions)
-                merges = bool(into) and index_store.merge_openings(conn, new, into, decisions[-1][2]["method"],
+                merges = bool(into) and index_store.merge_repeat(conn, new, into, decisions[-1][2]["method"],
                                                                     decisions[-1][2])
                 index_store.mark_dedup_checked(conn, [new])
         except Exception as error:
-            # The write rolled back: this opening waits for the next crawl, and later openings are still compared.
+            # The write rolled back: this opening waits for the next pass, and later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
             continue
         totals["dedup_checked"] += 1
@@ -390,25 +403,48 @@ def _dedup_batch(pending, check_claim, totals):
 
 def dedup_new_openings(check_claim):
     """Sign new and changed openings, then compare each unchecked opening with the older openings it may repeat and
-    merge repeats. Returns crawl totals."""
+    merge repeats. Returns the pass's totals."""
     totals = Counter(dedup_signed=0, dedup_checked=0, dedup_merged=0, dedup_model_calls=0)
     with bind_workspace(INDEX_WORKSPACE_ID):
-        totals["dedup_signed"] = sign_openings(check_claim)
-        after = 0
-        while True:
-            with db(control=True) as conn:
-                pending = index_store.dedup_pending(conn, after, DEDUP_BATCH)
-            if not pending:
-                break
-            after = pending[-1]
-            try:
+        try:
+            sign_openings(check_claim, totals)
+            after = 0
+            while True:
+                with db(control=True) as conn:
+                    pending = index_store.dedup_pending(conn, after, DEDUP_BATCH)
+                if not pending:
+                    break
+                after = pending[-1]
                 _dedup_batch(pending, check_claim, totals)
-            except CancelledError:
-                raise
-            # Unchecked openings wait for the next crawl.
-            except PaidUsageLimit as error:
-                event("index_dedup_deferred", level="warn", reason=error.reason)
-                break
-    if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_CRAWL:
-        event("index_dedup_deferred", level="warn", reason="crawl_model_calls")
+        # Openings not signed or compared yet wait for the next pass.
+        except PassSpent:
+            pass
+        except PaidUsageLimit as error:
+            event("index_dedup_deferred", level="warn", reason=error.reason)
+    if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
+        event("index_dedup_deferred", level="warn", reason="pass_model_calls")
     return dict(totals)
+
+
+def dedup_tick():
+    """Run one dedup pass on the worker's own schedule. Returns how many openings it signed or compared, so the worker
+    chains the next pass while a backlog remains."""
+    deadline = monotonic() + DEDUP_PASS_SECONDS
+
+    def check():
+        check_worker_stopping()
+        if monotonic() >= deadline:
+            raise PassSpent
+
+    try:
+        with daily_budget(DEDUP_BUDGET, Decimal(os.getenv("INDEX_DEDUP_DAILY_USD", "1.00"))):
+            totals = dedup_new_openings(check)
+    except CancelledError:
+        return 0  # The worker is stopping. The openings compared so far are saved.
+    except Exception as error:
+        # A failed pass must not stop the worker. The next hourly pass retries the openings left.
+        event("index_dedup_failed", level="warn", reason=failure_reason(error))
+        return 0
+    if totals["dedup_signed"] or totals["dedup_checked"]:
+        event("index_dedup_pass", **totals)
+    return totals["dedup_signed"] + totals["dedup_checked"]
