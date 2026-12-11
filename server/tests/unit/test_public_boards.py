@@ -730,6 +730,10 @@ def test_a_crawl_read_stays_complete_when_listed_ads_fail_unless_every_page_does
     postings = collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes=outcomes)
     assert sorted(posting["key"] for posting in postings) == sorted(key(req) for req in ids if req != "1002")
     assert outcomes["without_posting"] == {key("1002")}
+    # Where no page key matches a saved posting, as on career sites keyed by an ID their pages carry, a failed page may
+    # be a known posting, so the read stays partial rather than closing it.
+    with pytest.raises(collector.PartialBoardRead):
+        collector.collect(board, known_postings={"saved-elsewhere": known[key("1003")]}, refresh=lambda _key: True)
     # A read whose every page fails, at least five, fails: a broken reader, not broken ads.
     broken.update(dict.fromkeys(ids, "empty"))
     with pytest.raises(ValueError, match="Invalid SmartRecruiters posting details"):

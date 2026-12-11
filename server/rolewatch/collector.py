@@ -161,6 +161,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             targets = unread
         rows, error = [], listing_error
         missing_schema, failed_pages = {}, []
+        # Some career sites key a saved posting by an ID its page carries, not by its link, so no page key matches a
+        # known posting. A failed page there may be a known posting the read would close, so it still fails the read.
+        keys_match = not known_postings or not known_postings.keys().isdisjoint(keys.values())
         closed_targets = set()
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
@@ -190,7 +193,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             else:
                                 reused[key] = known_postings[key]
                             continue
-                        if key is not None and not _throttled(source, exc):
+                        if key is not None and keys_match and not _throttled(source, exc):
                             # The listing still names a page whose read failed, so the read stays complete and one
                             # broken page, such as an ad with an empty body, cannot keep the board from ever closing
                             # what it no longer lists. A known posting keeps its last read until its page answers. A
