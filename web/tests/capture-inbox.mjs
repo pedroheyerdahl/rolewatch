@@ -1,7 +1,13 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, devices, expect } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import {
+  browseResponse,
+  emptyMetadata,
+  pollingJob,
+  matchingStatus,
+  mockMatching,
+} from './responses.mjs';
 
 const inboxUrl = new URL('/inbox', process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3039')
   .href;
@@ -51,7 +57,7 @@ const submittedJob = {
 };
 
 async function mockInbox(page) {
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  await mockMatching(page, () => matchingStatus(false));
   await page.route('**/api/jobs/metadata?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     return route.fulfill({

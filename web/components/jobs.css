@@ -269,7 +269,7 @@
 .job-card,
 .job-list-heading {
   display: grid;
-  grid-template-columns: minmax(0, 1.28fr) minmax(88px, 0.78fr) minmax(95px, 0.71fr);
+  grid-template-columns: minmax(0, 1.28fr) minmax(88px, 0.78fr) minmax(95px, 0.71fr) 4.5em;
   align-items: center;
   gap: 10px 12px;
   padding: 11px 13px;
@@ -771,10 +771,12 @@ blockquote {
 }
 
 @container job-rows (max-width: 500px) {
-  .job-card,
+  .job-card {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) auto;
+    row-gap: 6px;
+  }
   .workspace[data-application-view] :is(.job-card, .job-list-heading) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-    row-gap: 6px;
   }
   .job-row-identity {
     grid-column: 1 / -1;

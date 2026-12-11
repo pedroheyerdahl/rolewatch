@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import {
+  mockMatching,
+  mockBrowse,
+  emptyMetadata,
+  pollingJob,
+  matchingStatus,
+} from './responses.mjs';
 
 test('refreshes beta eligibility on focus, navigation, and during a deferred search', async ({
   page,
@@ -7,15 +13,12 @@ test('refreshes beta eligibility on focus, navigation, and during a deferred sea
   let phase: 'idle' | 'deferred' | 'ready' = 'idle';
   let reads = 0;
   await page.clock.install();
-  await mockLatestRun(page, () => {
+  await mockMatching(page, () => {
     reads++;
-    return {
-      ...runSummary(false),
-      search_in_progress: phase === 'deferred',
-      full_search_completed: phase === 'ready',
-    };
+    const status = matchingStatus(phase === 'deferred');
+    return { ...status, onboarding: { ...status.onboarding, search_completed: phase === 'ready' } };
   });
-  const nextStatus = () => page.waitForResponse('**/api/runs/latest');
+  const nextStatus = () => page.waitForResponse('**/api/matching');
   const initial = nextStatus();
   await page.goto('/settings');
   await (await initial).finished();
@@ -41,7 +44,7 @@ test('refreshes beta eligibility on focus, navigation, and during a deferred sea
 test('the inbox takes over feedback after dismissal and keeps a collapsed draft', async ({
   page,
 }) => {
-  await mockLatestRun(page, () => ({ ...runSummary(false), full_search_completed: true }));
+  await mockMatching(page, () => matchingStatus(false));
   const banner = page.getByRole('complementary', { name: 'Public beta' });
   await page.goto('/inbox');
   await expect(page.locator('.beta-feedback-inbox')).toHaveCount(0);
@@ -120,7 +123,7 @@ test('failed job actions show the error in job details without a misleading refr
   page,
 }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [pollingJob]);
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
   await page.route(`**/api/jobs/${pollingJob.id}/skip`, (route) =>

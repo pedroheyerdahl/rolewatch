@@ -6,16 +6,13 @@ import { useLocale, useT } from './locale-provider';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from '../lib/api-client';
-import { runsMessages } from '../lib/runs-messages';
-import { RUN_PHASES } from '../lib/run-state';
-import type { Run } from '../lib/types';
 import { workspaceMessages } from '../lib/workspace-messages';
 import { AdminFeedbackLink } from './admin-feedback';
+import { AdminPipeline } from './admin-pipeline';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { WorkspaceSelect } from './workspace-select';
 
-type Search = Pick<Run, 'phase' | 'created_at'>;
 type AdminAction = { blocked: boolean; admin_subject: string; reason: string; recorded_at: string };
 type Workspace = {
   id: string;
@@ -27,7 +24,6 @@ type Workspace = {
   blocked_at: string | null;
   is_self: boolean;
   last_admin_action: AdminAction | null;
-  latest_search: Search | null;
   searches: number;
   matches: number;
   applications: number;
@@ -239,7 +235,6 @@ function InviteUser({
 
 export function PilotAdmin() {
   const t = useT(adminMessages);
-  const runText = useT(runsMessages);
   const workspaceText = useT(workspaceMessages);
   const locale = useLocale();
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -467,6 +462,7 @@ export function PilotAdmin() {
               <dd>{number.format(data.index.new_on_last_crawl)}</dd>
             </div>
           </dl>
+          <AdminPipeline />
           {decline.isSuccess && (
             <p className="pilot-admin-feedback" role="status">
               {t('Request declined.')}
@@ -674,25 +670,6 @@ export function PilotAdmin() {
                               <div>
                                 <dt>{t('WorkOS ID')}</dt>
                                 <dd>{row.auth_subject}</dd>
-                              </div>
-                              <div>
-                                <dt>{t('Latest search')}</dt>
-                                <dd>
-                                  {row.latest_search ? (
-                                    <>
-                                      {runText(
-                                        RUN_PHASES[row.latest_search.phase] ??
-                                          row.latest_search.phase,
-                                      )}{' '}
-                                      ·{' '}
-                                      <time dateTime={row.latest_search.created_at}>
-                                        {dateTime.format(new Date(row.latest_search.created_at))}
-                                      </time>
-                                    </>
-                                  ) : (
-                                    t('Not started')
-                                  )}
-                                </dd>
                               </div>
                               {row.last_admin_action && (
                                 <div>

@@ -717,7 +717,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 
 def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 49])
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 50])
         store.migrate()
     twins = ["https://api.smartrecruiters.com/v1/companies/SIXT/postings",
              "https://api.smartrecruiters.com/v1/companies/sixt/postings"]
@@ -2955,6 +2955,23 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert index_rows(f"SELECT title FROM jobs j WHERE {ON_BOARD} ORDER BY title") == [
         {"title": "Engineer 1"}, {"title": "Engineer 2"}, {"title": "Engineer 3"},
     ]
+
+
+def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, monkeypatch):
+    run, _, _ = match_search
+    monkeypatch.setattr(index_cascade, "SAVE_BATCH_SIZE", 1)
+    original, locked = store.ingest_posting, []
+
+    def ingest(conn, posting, *args, opening_id, **kwargs):
+        # A crawl write to every other matched opening goes through while this batch saves.
+        with psycopg.connect(store.database_url(), autocommit=True) as other:
+            locked.append(len(other.execute("""SELECT id FROM rolewatch_index.openings WHERE id<>%s
+                                               FOR UPDATE NOWAIT""", (opening_id,)).fetchall()))
+        return original(conn, posting, *args, opening_id=opening_id, **kwargs)
+
+    monkeypatch.setattr(store, "ingest_posting", ingest)
+    run()
+    assert locked == [2, 2, 2]
 
 
 def read_in_run(conn, posting, profile, run_id, watched=True):

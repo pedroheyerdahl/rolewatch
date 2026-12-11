@@ -11,7 +11,7 @@ import {
   type ApplicationStage,
   type ApplicationStatus,
 } from '../lib/job-status';
-import { changeSearchRun, startSearch } from '../lib/run-state';
+import { matchingQuery } from '../lib/matching';
 import type { JobBrowse, JobDetail, JobRow, SearchPreferencesData } from '../lib/types';
 import type { CompanyAction, DecideJob, JobAction, ReviewDecision } from './selected-job';
 import type { JOB_VIEWS } from './workspace-sidebar';
@@ -65,7 +65,7 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   };
 }
 
-type WorkspaceAction = 'search' | 'first-search' | 'cancel' | 'undo' | 'dismiss-setup';
+type WorkspaceAction = 'undo' | 'dismiss-setup';
 type Notice = {
   message: keyof typeof jobMessages;
   values?: MessageValues;
@@ -132,22 +132,10 @@ export function useJobActions({
     perform: (recoverFocus: boolean) => Promise<void>,
   ) => runAction({ target: 'workspace', workspaceAction, perform });
 
-  const search = (source: 'search' | 'first-search') =>
-    workspaceAction(source, async () => {
-      await startSearch(queryClient);
-    });
-
-  const cancelRun = (id: string) =>
-    workspaceAction('cancel', () =>
-      changeSearchRun(queryClient, id, 'cancel', () => {
-        setNotice({ message: 'Run cancelled.' });
-      }),
-    );
-
   const dismissFirstSearch = () =>
     workspaceAction('dismiss-setup', async () => {
       await send('onboarding/dismiss', 'POST', {});
-      await queryClient.invalidateQueries({ queryKey: ['run-latest'] });
+      await queryClient.invalidateQueries({ queryKey: matchingQuery.queryKey });
     });
 
   async function updateBrowseJobs(update: (jobs: JobRow[]) => JobRow[]) {
@@ -239,7 +227,7 @@ export function useJobActions({
           });
           if (answered) await queryClient.invalidateQueries({ queryKey: ['profile'] });
         } finally {
-          refreshJobs(['run-latest']);
+          refreshJobs(matchingQuery.queryKey);
           await refreshQueries(queryClient, jobKey);
         }
       },
@@ -384,7 +372,6 @@ export function useJobActions({
     action,
     application,
     busy,
-    cancelRun,
     clearError,
     clearNotice,
     companyAction,
@@ -395,7 +382,6 @@ export function useJobActions({
     pendingAction,
     refreshJobs,
     review,
-    search,
     undo,
   };
 }

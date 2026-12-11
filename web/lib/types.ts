@@ -80,74 +80,36 @@ export type Unknown = {
   unread_cause: 'not_run' | 'deferred' | 'read_failed' | 'no_reader' | null;
   disagreement: boolean;
 };
-export type ScreeningBudgetReason =
-  | 'account_screening'
-  | 'account_monthly'
-  | 'account_openai'
-  | 'shared_openai'
-  | 'run_rechecks'
-  | 'unknown';
-type BillingIssue = 'exa_billing' | 'openai_billing';
-
-export type Run = {
-  id: string;
-  inbox_revision?: string;
-  kind: 'search' | 'live' | 'rescreen';
-  error?: string | null;
-  created_at: string;
-  finished_at: string | null;
-  new_versions: number;
-  pending_assessments: number;
-  screening_budget_deferred: number;
-  screening_resumes_at: string | null;
-  screening_budget_reasons?: ScreeningBudgetReason[];
-  blocks_search: boolean;
-  screening_daily_call_limit?: number;
-  screening_billing_blocked?: boolean;
-  matches: number;
-  waiting_for_review: number;
-  source_checks: number;
-  postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
-  source_failures: {
-    name: string;
-    error: string | null;
-    stage?: 'screening';
-    category:
-      | 'rate_limited'
-      | 'account_monthly'
-      | 'blocked'
-      | 'unavailable'
-      | 'temporarily_unavailable'
-      | 'failed'
-      | 'model_refusal'
-      | 'application_facts_unavailable'
-      | 'description_facts_unavailable'
-      | 'research_facts_unavailable'
-      | 'employer_research_unavailable'
-      | BillingIssue
-      | ScreeningBudgetReason;
-  }[];
-  current_assessment: { title: string; company: string } | null;
-  phase:
-    'queued' | 'collecting' | 'screening' | 'paused' | 'ready' | 'partial' | 'error' | 'cancelled';
-};
-export type OnboardingStatus = {
+type OnboardingStatus = {
   brief_saved: boolean;
   has_evidence: boolean;
   search_completed: boolean;
   hidden: boolean;
 };
-export type RunSummary = {
-  latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
-  search_in_progress?: boolean;
-  full_search_completed?: boolean;
-  search_running?: boolean;
-  active_run_id: string | null;
-  multiple_cancel_targets?: boolean;
-  onboarding?: OnboardingStatus;
-  screening_billing_blocked?: boolean;
-  watching: boolean;
-  polling: boolean;
+export type MatchingStatus = {
+  matching: boolean;
+  onboarding: OnboardingStatus;
+  index: {
+    refreshed_at: string;
+    next_refresh_after: string;
+    open_jobs: number | null;
+    sources: number | null;
+  } | null;
+  checking: {
+    count: number;
+    delay: 'billing' | 'limit' | 'monthly' | null;
+    resumes_at: string | null;
+  };
+  latest_pass: {
+    started_at: string;
+    finished_at: string | null;
+    total: number;
+    checked: number;
+    matches: number;
+  } | null;
+  /** When the last pass that was not cancelled finished, even while a newer one is still checking. */
+  updated_at: string | null;
+  new_since_visit: number;
   inbox_revision: string;
 };
 export type WorkRole = {

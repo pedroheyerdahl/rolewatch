@@ -974,7 +974,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     blocked_at: null as string | null,
     is_self: false,
     last_admin_action: null,
-    latest_search: null,
     searches: 0,
     matches: 0,
     applications: 0,
@@ -1054,6 +1053,73 @@ test('Pilot Admin explains why an invitation was not saved', async ({ page }) =>
       await dialog.getByRole('button', { name: 'Done' }).click();
     }
   }
+});
+
+test('Admin shows index crawls and cancels a stuck matching pass', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const pass = {
+    id: 'pass-1',
+    workspace_id: 'other',
+    email: 'other@example.test',
+    kind: 'search',
+    state: 'screening',
+    error: null,
+    created_at: '2026-12-11T05:10:00Z',
+    finished_at: null,
+    total: 40,
+    checked: 12,
+    matches: 3,
+    waiting: 28,
+    resumes_at: '2026-12-12T00:00:00Z',
+    wait_reasons: ['account_screening'],
+    issues: [],
+  };
+  let cancelled = 0;
+  await page.route('**/api/admin/pipeline', (route) =>
+    route.fulfill({
+      json: {
+        crawls: [
+          {
+            id: 7,
+            scope: 'workday',
+            state: 'running',
+            slot: '2026-12-11T05:00:00Z',
+            started_at: '2026-12-11T05:00:00Z',
+            finished_at: null,
+            subset: false,
+            sources: 300,
+            failed_sources: null,
+            left_unread: 120,
+            read: 180,
+            failed: 2,
+            seen: 9000,
+            new_openings: 40,
+            closed: 12,
+            failures: [{ error: 'MovingListing', sources: 2 }],
+          },
+        ],
+        match_runs: [pass],
+      },
+    }),
+  );
+  await page.route('**/api/admin/workspaces/other/runs/pass-1/cancel', (route) => {
+    cancelled++;
+    Object.assign(pass, { state: 'cancelled', waiting: 0, resumes_at: null });
+    return route.fulfill({ json: { cancelled: true } });
+  });
+  await signIn(page);
+  await page.goto('/admin');
+  const crawls = page.getByRole('table', { name: 'Index crawls' });
+  await expect(crawls.getByRole('rowheader', { name: 'Workday' })).toBeVisible();
+  await expect(crawls.getByText('120 left unread')).toBeVisible();
+  await crawls.getByRole('button', { name: 'Details' }).click();
+  await expect(crawls.getByText('2 sources: MovingListing')).toBeVisible();
+  const passes = page.getByRole('table', { name: 'Matching passes' });
+  await expect(passes.getByText('12 of 40')).toBeVisible();
+  await passes.getByRole('button', { name: 'Details' }).click();
+  await passes.getByRole('button', { name: 'Cancel pass' }).click();
+  await expect.poll(() => cancelled).toBe(1);
+  await expect(passes.getByText('Cancelled', { exact: true })).toBeVisible();
 });
 
 test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {

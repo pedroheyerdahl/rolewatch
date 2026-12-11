@@ -53,7 +53,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
-              (47, continuous_matching.migrate), (48, saved_replies.migrate), (49, job_index.merge_case_twins))
+              (47, continuous_matching.migrate), (48, saved_replies.migrate),
+              (49, continuous_matching.drop_pause), (50, job_index.merge_case_twins))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -642,26 +643,19 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
             last_check_present=job_sources.last_check_present OR excluded.last_check_present""", (applied_id, ids))
 
 
-MATCHES_PAUSED = "matches_paused"
 # An account the person has not used for this long is matched again only once they come back. The local workspace
 # records no activity and is always matched.
 MATCH_ACTIVE_DAYS = 14
 
 
-def matches_paused(conn, *, lock=False) -> bool:
-    return conn.execute("SELECT COALESCE((data->>%s)::boolean,false) AS paused FROM profile" +
-                        (" FOR UPDATE" if lock else ""), (MATCHES_PAUSED,)).fetchone()["paused"]
-
-
 def refresh_due_workspaces(conn, refreshed_at):
-    """The accounts no search covers since the index refresh at `refreshed_at`: active, unpaused, with a search
+    """The accounts no search covers since the index refresh at `refreshed_at`: active, with a search
     brief, and without a search queued or started since. Needs control access."""
-    rows = conn.execute(f"""
+    rows = conn.execute("""
         SELECT p.workspace_id,p.data->'criteria' AS criteria
         FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
         WHERE w.blocked_at IS NULL AND w.id<>%(index)s
           AND (w.last_activity_at IS NULL OR w.last_activity_at>now()-make_interval(days=>%(active)s))
-          AND NOT p.data @> '{{"{MATCHES_PAUSED}":true}}'
           AND NOT EXISTS (SELECT FROM runs r WHERE r.workspace_id=p.workspace_id AND r.kind='search'
                           AND (COALESCE(r.scheduled_for,r.created_at)>=%(refreshed)s
                                OR (r.state='queued' AND r.collection_started_at IS NULL)))
@@ -677,7 +671,7 @@ def saved_criteria(conn):
 
 
 # The saved profile without the keys that only the app uses.
-PROFILE_DATA = f"SELECT data - 'onboarding_hidden' - '{MATCHES_PAUSED}' AS data FROM profile"
+PROFILE_DATA = "SELECT data - 'onboarding_hidden' AS data FROM profile"
 
 
 def profile_data(conn, *, lock=False) -> dict:
@@ -721,8 +715,7 @@ def save_profile(conn, data: dict):
               OR (NOT %s AND data ? 'criteria' AND jsonb_array_length(data->'facts') > 0 AND {COMPLETED_SEARCH})
             THEN '{{"onboarding_hidden":true}}'::jsonb
             ELSE '{{}}'::jsonb
-        END || CASE WHEN data ? '{MATCHES_PAUSED}' THEN jsonb_build_object('{MATCHES_PAUSED}', data->'{MATCHES_PAUSED}')
-            ELSE '{{}}'::jsonb END
+        END
     """, (Jsonb(data), bool(data.get("facts"))))
 
 

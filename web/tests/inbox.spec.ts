@@ -4,9 +4,9 @@ import {
   browseResponse,
   emptyMetadata,
   mockBrowse,
-  mockLatestRun,
+  mockMatching,
   pollingJob,
-  runSummary,
+  matchingStatus,
 } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
@@ -27,7 +27,7 @@ async function mockJobWithVerdicts(page: Page) {
       pay: 'unknown',
     },
   };
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({
@@ -54,7 +54,7 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
     posting_clicked_at: '2026-11-24T12:00:00Z',
     application_prompt_dismissed: false,
   };
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
@@ -154,7 +154,7 @@ for (const [view, path, eligibility] of [
       location,
       fit: { role: 'target', requirements: 'met', location: eligibility, pay: 'unknown' },
     };
-    await mockLatestRun(page, () => runSummary(false));
+    await mockMatching(page, () => matchingStatus(false));
     await mockBrowse(page, () => [job]);
     await page.route(`**/api/jobs/${job.id}`, (route) =>
       route.fulfill({ json: { ...job, posting_url: postingUrl, location_source: postingUrl } }),
@@ -185,7 +185,7 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
     posting_url: 'https://example.test/jobs/alternate',
   };
   const next = { ...pollingJob, id: 'next', title: 'Analytics Engineer' };
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [first, next]);
   await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
   await page.route(`**/api/jobs/${first.id}`, (route) =>
@@ -285,7 +285,7 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
     company: 'Other employer',
   };
   let avoided = false;
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   const refresh = Promise.withResolvers<void>();
   await page.route('**/api/jobs/browse?*', async (route) => {
     if (avoided) await refresh.promise;
@@ -373,7 +373,7 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
 });
 
 test('a saved inbox link drops retired status filters and keeps current ones', async ({ page }) => {
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   const statuses: string[][] = [];
   await page.route('**/api/jobs/browse?*', (route) => {
     statuses.push(new URL(route.request().url()).searchParams.getAll('status'));
@@ -386,7 +386,7 @@ test('a saved inbox link drops retired status filters and keeps current ones', a
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
-  await mockLatestRun(page, () => ({ ...runSummary(false), full_search_completed: true }));
+  await mockMatching(page, () => matchingStatus(false));
   const requested: URL[] = [];
   page.on('request', (request) => requested.push(new URL(request.url())));
   const load = (path: string) =>
@@ -399,15 +399,12 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   expect((await profile).ok()).toBe(true);
   await expect(page.getByRole('complementary', { name: 'Public beta' })).toBeVisible();
   await page.waitForLoadState('networkidle');
-  expect(requested.some((url) => url.pathname === '/runs')).toBe(false);
   const preferences = Promise.all([load('/api/criteria'), load('/api/companies')]);
   await page.getByRole('link', { name: 'Search preferences', exact: true }).click();
   expect((await preferences).every((response) => response.ok())).toBe(true);
   expect(
-    requested
-      .filter((url) => url.pathname.startsWith('/api/runs'))
-      .map((url) => url.pathname + url.search),
-  ).toEqual(['/api/runs/latest']);
+    requested.filter((url) => url.pathname.startsWith('/api/matching')).map((url) => url.pathname),
+  ).toEqual(['/api/matching']);
   await page.goBack();
   await expect(page).toHaveURL('/settings');
   await page.goForward();
@@ -416,12 +413,9 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   const expand = page.getByRole('button', { name: 'Expand navigation' });
   await collapse.press('Enter');
   await expect(expand).toBeFocused();
-  const history = load('/api/runs');
-  const searchRuns = nav.getByRole('link', { name: 'Search runs', exact: true });
-  await searchRuns.click();
-  expect((await history).ok()).toBe(true);
-  await expect(searchRuns).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Search runs' })).toBeVisible();
+  const stats = nav.getByRole('link', { name: 'Stats & Trends', exact: true });
+  await stats.click();
+  await expect(stats).toHaveAttribute('aria-current', 'page');
   expect(await workspaceNav.evaluate((element) => element.isConnected)).toBe(true);
 
   const scripts = '**/_next/static/**/*.js';
@@ -438,8 +432,7 @@ test('workspace navigation only loads data shown in the destination', async ({ p
 
 test('returning to the inbox refreshes auto-opened job details', async ({ page }) => {
   let job = pollingJob;
-  await mockLatestRun(page, () => runSummary(false));
-  await page.route('**/api/runs', (route) => route.fulfill({ json: [] }));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
 
@@ -448,9 +441,9 @@ test('returning to the inbox refreshes auto-opened job details', async ({ page }
   await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
   await page
     .getByRole('navigation', { name: 'Workspace' })
-    .getByRole('link', { name: 'Search runs', exact: true })
+    .getByRole('link', { name: 'Stats & Trends', exact: true })
     .click();
-  await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
+  await expect(page).toHaveURL('/stats');
 
   job = { ...job, title: 'Updated job title' };
   await page.goBack();
@@ -475,7 +468,7 @@ test('things to confirm explain each unknown setting once per cause', async ({ p
     ],
   };
   await page.context().addCookies([{ name: 'rolewatch-locale', value: 'pt-BR', url: baseURL! }]);
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
 
@@ -496,7 +489,7 @@ test('switching jobs locks the previous details and leaves a failed load for Ret
   const reply = Promise.withResolvers<void>();
   let requests = 0;
   await page.clock.install();
-  await mockLatestRun(page, () => runSummary(true));
+  await mockMatching(page, () => matchingStatus(true));
   await mockBrowse(page, () => [pollingJob, nextJob]);
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
   await page.route(`**/api/jobs/${nextJob.id}`, async (route) => {
@@ -537,7 +530,7 @@ test('asks about reusable experience only in the job details', async ({ page }) 
     quote: 'Production APIs are required.',
   };
   let answered = false;
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({ json: { ...job, profile_question: answered ? null : question } }),
@@ -569,7 +562,7 @@ test('a previous screening question stays visible without a Keep job action', as
     review_pending: false,
     review_question: 'Did you lead this work?',
   };
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(true) }));
+  await mockMatching(page, () => matchingStatus(true));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   await page.goto('/inbox');
@@ -592,9 +585,7 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
   const browseStarted = Promise.withResolvers<void>();
   const releaseBrowse = Promise.withResolvers<void>();
   const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
-  await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({ json: runSummary(!complete, revision) }),
-  );
+  await mockMatching(page, () => matchingStatus(!complete, revision));
   await page.route('**/api/jobs/browse?*', async (route) => {
     const json = browseResponse(complete ? [match] : [], false, revision);
     if (holdNextBrowse) {
@@ -612,12 +603,12 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
 
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: 'No jobs to review yet' })).toBeVisible();
-  await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
+  await expect(page.getByText('Checking new jobs', { exact: true })).toBeVisible();
 
   try {
     holdNextBrowse = true;
     revision = '1';
-    const activeSummary = page.waitForResponse('**/api/runs/latest?*');
+    const activeSummary = page.waitForResponse('**/api/matching');
     await page.clock.fastForward(4000);
     await browseStarted.promise;
     await (await activeSummary).finished();
@@ -625,7 +616,7 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
     complete = true;
     revision = '2';
     await page.clock.fastForward(4000);
-    await expect(page.getByText('Updates in progress', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Checking new jobs', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
     const detail = page.getByRole('complementary', { name: 'Job details' });
     await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
@@ -651,7 +642,7 @@ test('inbox pages load independently of counts and details during polling', asyn
   let browseRequests = 0;
   let metadataRequests = 0;
   const scopes = new Set<string>();
-  await mockLatestRun(page, () => runSummary(true));
+  await mockMatching(page, () => matchingStatus(true));
   await page.route('**/api/jobs/browse?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     expect(params.get('separate_counts')).toBe('true');
@@ -679,7 +670,7 @@ test('inbox pages load independently of counts and details during polling', asyn
 
   try {
     await page.goto('/inbox');
-    await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
+    await expect(page.getByText('Checking new jobs', { exact: true })).toBeVisible();
     await expect.poll(() => [...scopes].sort()).toEqual(['filtered', 'queues']);
     const initialBrowseRequests = browseRequests;
     const initialMetadataRequests = metadataRequests;
@@ -716,39 +707,11 @@ test('inbox pages load independently of counts and details during polling', asyn
   }
 });
 
-test('focus moves from the empty inbox action to the first incoming results', async ({ page }) => {
-  await page.clock.install();
-  let revision = '0';
-  const job = { ...pollingJob, outcome: 'strong' };
-  await mockLatestRun(page, () => runSummary(false, revision));
-  await mockBrowse(
-    page,
-    () => (revision === '0' ? [] : [job]),
-    () => revision,
-  );
-  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
-
-  await page.goto('/inbox');
-  const inbox = page.getByRole('region', { name: 'Job inbox' });
-  const search = inbox.getByRole('button', { name: 'Run search', exact: true });
-  await expect(search).toBeEnabled();
-  await search.focus();
-  await expect(search).toBeFocused();
-
-  revision = '1';
-  await page.clock.fastForward(31_000);
-  await expect(inbox).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(inbox.getByRole('button', { name: /Data Engineer/ })).toBeFocused();
-});
-
 test('Screened out receives new results during an active search', async ({ page }) => {
   await page.clock.install();
   let watching = false;
   let screened = false;
-  await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({ json: runSummary(watching, screened ? '1' : '0') }),
-  );
+  await mockMatching(page, () => matchingStatus(watching, screened ? '1' : '0'));
   await mockBrowse(
     page,
     () => (screened ? [{ ...pollingJob, screened_out: true, outcome: 'excluded' }] : []),
@@ -758,7 +721,7 @@ test('Screened out receives new results during an active search', async ({ page 
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   watching = true;
-  const summary = page.waitForResponse('**/api/runs/latest', { timeout: 5000 });
+  const summary = page.waitForResponse('**/api/matching', { timeout: 5000 });
   await page.getByRole('link', { name: 'Screened out' }).click();
   await expect(page.getByRole('heading', { name: 'No screened-out jobs' })).toBeVisible();
   await (await summary).finished();
@@ -770,7 +733,7 @@ test('Screened out receives new results during an active search', async ({ page 
 test('focusing the inbox refreshes an application changed elsewhere', async ({ page }) => {
   let submitted = false;
   const job = { ...pollingJob, outcome: 'plausible' };
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => (submitted ? [] : [job]));
   await page.route('**/api/jobs/metadata?*', (route) => {
     const total = submitted ? 0 : 1;
@@ -812,7 +775,7 @@ for (const stale of [false, true]) {
         review_question: null,
       };
       let current: typeof waiting | typeof updated = waiting;
-      await mockLatestRun(page, () => runSummary(false));
+      await mockMatching(page, () => matchingStatus(false));
       await mockBrowse(page, () => [current]);
       await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: current }));
       await page.route(`**/api/jobs/${pollingJob.id}/review`, (route) => {
@@ -1016,7 +979,7 @@ for (const [status, destination] of [
   test(`a ${status} answer sends the inbox to sign-in instead of offering a retry`, async ({
     page,
   }) => {
-    await mockLatestRun(page, () => runSummary(false));
+    await mockMatching(page, () => matchingStatus(false));
     await page.route('**/api/jobs/browse?*', (route) =>
       route.fulfill({ status, json: { detail: 'Retry cannot fix this.' } }),
     );

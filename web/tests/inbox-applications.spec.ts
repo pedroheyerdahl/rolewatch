@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { chooseOption } from './choose-option';
 import {
-  mockLatestRun,
+  mockMatching,
   mockBrowse,
   browseResponse,
   emptyMetadata,
   pollingJob,
-  runSummary,
+  matchingStatus,
 } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
@@ -57,20 +57,10 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
   let submissionEvent: number | null = 42;
   const releaseSubmission = Promise.withResolvers<void>();
-  await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({
-      json: {
-        watching: false,
-        latest_search: null,
-        onboarding: {
-          brief_saved: false,
-          has_evidence: false,
-          search_completed: false,
-          hidden: false,
-        },
-      },
-    }),
-  );
+  await mockMatching(page, () => ({
+    ...matchingStatus(false),
+    onboarding: { brief_saved: false, has_evidence: false, search_completed: false, hidden: false },
+  }));
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const visible = queue === 'applications' ? application : application ? null : job;
@@ -226,7 +216,7 @@ test('records an interview in Applications and keeps the stage when declined', a
     closed_at_stage: string | null;
     application_event_id: number | null;
   } = { ...pollingJob, closed_at_stage: null, application_event_id: null };
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await page.route('**/api/jobs/browse?*', (route) => {
     const inInbox = new URL(route.request().url()).searchParams.get('queue') === 'review';
     return route.fulfill({
