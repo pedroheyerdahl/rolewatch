@@ -5,7 +5,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from rolewatch import application_facts, description_facts, employer, graph
-from rolewatch.ai_steps import reading_digests
+from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
@@ -13,6 +13,7 @@ from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE
 
 DUTY = "Build and own production agent orchestration."
+LOCATION_SILENT = description_facts.location_silent
 REMOTE = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
 
 
@@ -68,6 +69,8 @@ def reads(monkeypatch):
                                             if (name == "work_options") == location}), {}
 
     monkeypatch.setattr(description_facts, "extract", extract)
+    # The fake reads stand in for the model on any text, so no description is silent here.
+    monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     return seen
 
 
@@ -318,6 +321,16 @@ def test_an_earlier_read_that_still_holds_is_carried_instead_of_paid_for(model, 
     assert (reads["description"], result["result"]["role_level"]["level"]) == (1, "senior")
     step = description_facts.LOCATION_STEP
     assert [reading for _, reading in saved.values()] == [(reading_digests([step])[step], {})]
+
+
+def test_a_description_that_names_no_work_mode_takes_no_location_read(model, reads, monkeypatch):
+    monkeypatch.setattr(description_facts, "location_silent", LOCATION_SILENT)
+    saved = {}
+    store = graph.FactStore(lambda step, key: saved.get((step, key)),
+                            lambda step, key, facts, _reading: saved.setdefault((step, key), facts))
+    screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), saved_facts=store)
+    # Only the detail step reads and saves.
+    assert (reads["description"], [step for step, _ in saved]) == (1, [digests([description_facts.STEP])[description_facts.STEP]])
 
 
 @pytest.mark.parametrize(("grounded", "already_answered"), [(True, False), (False, False), (True, True)])

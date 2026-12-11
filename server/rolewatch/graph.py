@@ -303,9 +303,14 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
     key = description_facts.read_key(posting)
-    return read_stage(state, runtime, "description_facts", lambda step: (*saved_read(
-        runtime, step, key, lambda: description_facts.extract(posting, step), posting), []),
-        parts=tuple(description_facts.STEP_FIELDS.items()))
+
+    def read(step):
+        if step == description_facts.LOCATION_STEP and description_facts.location_silent(posting):
+            # No model reads a description that names no work mode, so it takes no call or saved read.
+            return description_facts.silent_location_facts(), 0, []
+        return *saved_read(runtime, step, key, lambda: description_facts.extract(posting, step), posting), []
+
+    return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()))
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):

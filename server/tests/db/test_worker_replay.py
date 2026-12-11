@@ -400,6 +400,8 @@ def remote_option(quote, hiring_area):
 def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):  # noqa: C901
     """Each stage of the funnel through the worker: what it calls, what it saves, and how a failure is retried."""
     monkeypatch.delenv("EXA_API_KEY", raising=False)
+    # The replayed location reply stands in for the model on any text, so the description is not silent.
+    monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     if path == "research":
         monkeypatch.setenv("EXA_API_KEY", "stub")
     raw = {"workplaceType": "remote"}
@@ -520,6 +522,8 @@ def screening_replay(monkeypatch, postings, *, headers=None):
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
+    # The stand-in reads any text, so no description is silent here.
+    monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)

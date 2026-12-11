@@ -1421,15 +1421,22 @@ def save_input_tokens(conn, step_digest, counts):
                               [(step_digest, key, tokens) for key, tokens in counts.items()])
 
 
-def postings_for_facts(conn, refs, *, active=False):
+def postings_for_facts(conn, refs, *, active=False, board=False):
+    """Each version's posting, keyed by (opening ID, version). With `board`, the posting holds only its title and
+    description, beside its current board facts under "board_facts", None when not read yet."""
     opening_ids, versions = zip(*refs)
-    return {(row["opening_id"], row["version"]): row["posting"] for row in conn.execute("""
-        SELECT v.opening_id,v.version,v.posting
-        FROM unnest(%s::bigint[],%s::text[]) ids(opening_id,version)
+    columns = (f"jsonb_build_object('title',v.posting->'title','description',v.posting->'description') AS posting,"
+               f"{index_version.CURRENT_BOARD_FACTS} AS board_facts" if board else "v.posting")
+    rows = conn.execute(f"""
+        SELECT v.opening_id,v.version,{columns}
+        FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) ids(opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
         JOIN rolewatch_index.openings o ON o.id=v.opening_id
-        WHERE NOT %s OR (o.current_version=v.version AND o.state='open')
-    """, (list(opening_ids), list(versions), active))}
+        WHERE NOT %(active)s OR (o.current_version=v.version AND o.state='open')
+    """, {"ids": list(opening_ids), "versions": list(versions), "active": active,
+          "board_revision": index_version.BOARD_FACTS_REVISION})
+    return {(row["opening_id"], row["version"]): row["posting"] | ({"board_facts": row["board_facts"]} if board else {})
+            for row in rows}
 
 
 def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
