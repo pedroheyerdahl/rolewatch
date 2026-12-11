@@ -211,11 +211,17 @@ def test_a_lever_location_reads_beside_its_country_field(workplace, label, count
     ("120-Cleghorn-Blvd-Madison-AL-35758-8806", [(None, ["US"], ["Madison, AL"])]),
     ("IN---Kokomo", [(None, ["US"], ["IN, Kokomo"])]),
     ("Cluj-Napoca", [(None, ["RO"], ["Cluj-Napoca"])]),
+    ("Remote-USA", "remote"),
 ])
 def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(location, options):
     raw = {"jobPostingInfo": {"title": "Engineer", "jobReqId": "R1"}}
     url = f"https://acme.wd1.myworkdayjobs.com/careers/job/{location}/Engineer_R1"
-    assert summary(board_facts("workday", raw, {**POSTING, "url": url}))["work_options"] == options
+    options_read = summary(board_facts("workday", raw, {**POSTING, "url": url}))["work_options"]
+    assert options_read == options if isinstance(options, list) else [mode for mode, *_ in options_read] == [options]
+    # A remote type no term reads leaves the URL's city in no known country, as it does a location field's.
+    unread = {"jobPostingInfo": {**raw["jobPostingInfo"], "remoteType": "Hybrid/Remote"}}
+    city = url.replace(f"/{location}/", "/Bengaluru/")
+    assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, None, ["Bengaluru"])]
     # A URL with no location names none.
     assert board_facts("workday", raw, {**POSTING, "url": url.replace(f"/{location}", "")}).work_options.state == "unstated"
 

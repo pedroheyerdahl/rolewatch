@@ -734,7 +734,12 @@ def workday_requisition_country(info):
 _WORKDAY_URL_LOCATION = re.compile(r"/job/(?P<location>[^/]+)/[^/]+/?$")
 
 
-def _named(words, start, end, test=known):
+def _named_or_mode(name):
+    """A place name, or a mode word such as `Remote` or `Work from home` that work options read beside a place."""
+    return known(name) or re.sub(r"[\W\d_]", "", name.casefold()) in _MODE_TERMS
+
+
+def _named(words, start, end, test=_named_or_mode):
     """The words from start to end as a name the test knows, spaced or, as in `Cluj-Napoca`, hyphenated."""
     return next((joined for joined in (" ".join(words[start:end]), "-".join(words[start:end])) if test(joined)), None)
 
@@ -762,13 +767,14 @@ def workday_url_place(url):
     found = isinstance(url, str) and _WORKDAY_URL_LOCATION.search(url)
     if not found:
         return None
-    written = urllib.parse.unquote(found["location"])
+    # A decoded NUL, which Postgres cannot store, is no part of a name.
+    written = urllib.parse.unquote(found["location"]).replace("\x00", "")
     pieces = [name for part in written.split("---") if (words := [word for word in part.split("-") if word])
               for name in _url_places(words)]
     return Place(", ".join(pieces), (("url", written),)) if pieces else None
 
 
-def workday_(raw):
+def workday_(raw, url=None):
     if "jobPostingInfo" not in raw and "place_labels" in raw:
         # Workspace jobs saved before the adapter kept Workday's payload hold only its labels and workplace (1,238 in
         # December 2026; every index version keeps the payload). Drop this branch when no such job is screened.
@@ -784,7 +790,7 @@ def workday_(raw):
         primary = place("jobPostingInfo.location", text(details, "location"),
                         first((f"jobPostingInfo.{ref}.alpha2Code", alpha2),
                               (f"jobPostingInfo.{ref}.descriptor", descriptor)),
-                        remote_type if additional else None)
+                        remote_type if additional else None) or (None if additional else workday_url_place(url))
         others = [place(f"jobPostingInfo.{path}", label)
                   for path, label in records(details, "additionalLocations", str)]
         return work_options([primary, *others], [] if additional else [remote_type])
@@ -1187,7 +1193,11 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
     facts = {}
     if employer := plain(posting.get("company")):
         facts["employer"] = {"claims": [claim(employer, [("company", employer)])]}
-    readers = MAPPINGS.get(kind, MAPPINGS["web"])[0](raw if isinstance(raw, dict) else {})
+    read = MAPPINGS.get(kind, MAPPINGS["web"])[0]
+    raw_fields = raw if isinstance(raw, dict) else {}
+    # A Workday job URL names the location its fields can leave out. The URL is a posting field, so reading it there
+    # re-versions no posting, as adding it to Workday's projected fields would.
+    readers = read(raw_fields, posting.get("url")) if kind == "workday" else read(raw_fields)
     for name, read in readers.items():
         try:
             facts[name] = {"claims": read()} if isinstance(raw, dict) else {"unread_cause": "read_failed"}
@@ -1197,10 +1207,6 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {}
     # A board read that failed may list the residence, so a title never stands in for it.
     options = facts.setdefault("work_options", {})
-    # A Workday job URL names the location, which stands in for fields that name no place and no mode. The URL is a
-    # posting field, so reading it re-versions no posting, as adding it to Workday's projected fields would.
-    if kind == "workday" and "unread_cause" not in options and not options.get("claims"):
-        options["claims"] = work_options([workday_url_place(posting.get("url"))])
     if "unread_cause" not in options:
         options["claims"] = [*options.get("claims", []), *title_options(plain(posting.get("title")))]
     return PostingFacts.model_validate(facts)
