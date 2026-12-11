@@ -63,6 +63,18 @@ def test_retired_employer_exclusion_is_rejected(api_client):
     assert api_client.get("/api/criteria").json()["employer_locations"] == []
 
 
+def test_unblocking_a_name_keeps_another_block_the_registry_names_the_same(conn, api_client):
+    from rolewatch import store
+
+    with store.db(control=True) as control:
+        control.execute("INSERT INTO rolewatch_index.employers(key,name,quality) VALUES ('acmeholdings','Acme',2)")
+    for name in ("Acme Holdings", "Acme"):
+        assert api_client.put("/api/companies/block", json={"name": name, "blocked": True}).status_code == 200
+    assert api_client.put("/api/companies/block", json={"name": "acme", "blocked": False}).status_code == 200
+    assert conn.execute("SELECT key,label FROM employer_exclusions ORDER BY key").fetchall() == [
+        {"key": "acmeholdings", "label": "Acme Holdings"}]
+
+
 @pytest.mark.parametrize("supported_board", [True, False], ids=["board", "preferred"])
 def test_watch_company_from_job(conn, api_client, supported_board):
     from rolewatch import store

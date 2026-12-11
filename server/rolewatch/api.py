@@ -25,6 +25,7 @@ from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
+from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
@@ -1424,7 +1425,10 @@ def block_company(company: BlockCompanyRequest):
             conn.execute("""INSERT INTO employer_exclusions(key,label) SELECT key,%s FROM unnest(%s::text[]) AS key
                             ON CONFLICT DO NOTHING""", (name, keys))
         else:
-            conn.execute("DELETE FROM employer_exclusions WHERE key=ANY(%s) OR label=%s", (keys, name))
+            # Only the block saved under this label or the typed name's own key: a key the registry names the same
+            # today may belong to another block the workspace saved under another label.
+            conn.execute("DELETE FROM employer_exclusions WHERE lower(label)=lower(%s) OR key=%s",
+                         (name, employer_key(name)))
     return {"name": name, "blocked": company.blocked}
 
 

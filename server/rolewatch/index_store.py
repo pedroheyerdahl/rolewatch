@@ -1688,7 +1688,8 @@ def unmerge_opening(conn, opening_id):
 
 def dedup_merges(conn):
     """Each merge dedup made that still stands, newest first, with the merged posting's latest version and the
-    survivor's own current posting, in the fields dedup compares. A survivor merged on since has no posting here."""
+    survivor's own latest posting, none another merge brought, in the fields dedup compares. A survivor merged on
+    since has no posting here."""
     fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',v.board_facts->'work_options'),
                 'unread_posting',unread_posting,'kind',kind,
                 'posting',jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
@@ -1701,7 +1702,10 @@ def dedup_merges(conn):
                     ORDER BY v.seen_at DESC LIMIT 1) v) AS merged,
                (SELECT {fields} FROM (SELECT v.*,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
-                    WHERE v.opening_id=m.into_id AND NOT v.posting->>'key'=ANY(m.posting_keys)
+                    WHERE v.opening_id=m.into_id AND NOT EXISTS (
+                        SELECT 1 FROM rolewatch_index.opening_merges other
+                        WHERE other.into_id=m.into_id AND other.reversed_at IS NULL
+                          AND v.posting->>'key'=ANY(other.posting_keys))
                     ORDER BY v.seen_at DESC LIMIT 1) v) AS survivor
         FROM rolewatch_index.opening_merges m JOIN rolewatch_index.openings i ON i.id=m.into_id AND i.state<>'merged'
         WHERE m.reversed_at IS NULL AND m.method<>'identity_key' ORDER BY m.id DESC""").fetchall()
@@ -1767,12 +1771,17 @@ _PLACES_AGREE = """(cardinality(n.city_keys)+cardinality(n.country_keys)=0
 
 def dedup_pairs(conn, opening_ids, closed_within):
     """Each opening's older openings of the same employer and role whose places agree, that are open, recently
-    closed or not compared yet, at most DEDUP_PAIRS_PER_OPENING: same places first, then openings with no place,
+    closed or not compared yet, and that no board lists beside it, at most DEDUP_PAIRS_PER_OPENING: same places first, then openings with no place,
     then the role's DEDUP_RECENT_OPENINGS newest openings. Only index lookups, so a role with thousands of
     openings in other cities costs no more than a small one."""
-    live = "o.state<>'merged' AND o.id<n.id AND (o.state='open' OR o.closed_at>now()-%(closed)s OR o.dedup_checked_at IS NULL)"
+    # A board that lists both at once keeps them apart, so such openings take no place in the budget.
+    live = """o.state<>'merged' AND o.id<n.id AND (o.state='open' OR o.closed_at>now()-%(closed)s OR o.dedup_checked_at IS NULL)
+        AND NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p
+                        WHERE p.opening_id=o.id AND p.present AND p.source_id=ANY(ns.sources))"""
     return [(row["new"], row["old"]) for row in conn.execute(f"""
         SELECT n.id AS new,o.id AS old FROM rolewatch_index.openings n
+        CROSS JOIN LATERAL (SELECT ARRAY(SELECT source_id FROM rolewatch_index.posting_presence
+                                         WHERE opening_id=n.id AND present) AS sources) ns
         CROSS JOIN LATERAL (
             SELECT c.id FROM (
                 (SELECT o.id,0 AS rank FROM rolewatch_index.openings o

@@ -1334,8 +1334,10 @@ def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back
             index_store.register_source(conn, "greenhouse", board, "Acme", "workspace")
     boards.rows[BOARD] = [listing(1, title="Analyst", location={"name": "Berlin, Germany"})]
     boards.rows[others[0]] = [listing(2, title="Analyst", location={"name": "Berlin, Germany"})]
-    boards.rows[others[1]] = [listing(3, title="Analyst", location={"name": "Munich, Germany"})]
+    boards.rows[others[1]] = []
     crawl()
+    boards.rows[others[1]] = [listing(3, title="Analyst", location={"name": "Munich, Germany"})]
+    crawl(12)
     # The crawl merges the two Berlin copies; a past rule merged Munich into them too.
     (berlin, survivor), = ((row["id"], row["merged_into"]) for row in index_rows(
         "SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'"))
@@ -1371,6 +1373,12 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
     assert rows == [{"state": "open", "merged": False, "checked": True},
                     {"state": "merged", "merged": True, "checked": True},
                     {"state": "open", "merged": False, "checked": True}]
+    # The second board's other copy is no candidate at all, so it takes no place in the comparison budget.
+    first, _, second = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id"))
+    with store.db(control=True) as conn:
+        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == []
+        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (first,))
+        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == [(second, first)]
 
 
 def index_posting(number, **changes):
