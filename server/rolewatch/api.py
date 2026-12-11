@@ -30,7 +30,7 @@ from .index_store import activate_board_facts_reader, index_summary, latest_craw
 from .invitation_email import send_invitation_email
 from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
@@ -538,8 +538,7 @@ def job_detail(conn, job_id):
                            -- The daily Workday dataset left out every live copy. It stays visible until a read of
                            -- our own checks it.
                            HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
-                   (SELECT max(o.closed_at) FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
-                    WHERE x.job_id=j.id) AS posting_closed_at,
+                   ({JOB_OPENINGS} SELECT max(closed_at) FROM lineage) AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
