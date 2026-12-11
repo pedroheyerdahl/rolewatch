@@ -49,10 +49,6 @@ export const apiMessages = {
     'Não foi possível analisar esses anúncios. Tente novamente para continuar.',
     'No se pudieron analizar estas ofertas. Vuelve a intentarlo para continuar.',
   ],
-  'Set OPENAI_API_KEY to run a search.': [
-    'Configure OPENAI_API_KEY para iniciar uma busca.',
-    'Configura OPENAI_API_KEY para iniciar una búsqueda.',
-  ],
   'This page is only available to the Rolewatch admin.': [
     'Esta página está disponível apenas para a administração do Rolewatch.',
     'Esta página solo está disponible para la administración de Rolewatch.',
@@ -218,18 +214,6 @@ export const apiMessages = {
     'Mantenha no máximo 20 idiomas.',
     'Mantén como máximo 20 idiomas.',
   ],
-  'Choose a valid IANA time zone.': [
-    'Escolha um fuso horário IANA válido.',
-    'Elige una zona horaria IANA válida.',
-  ],
-  'Choose a time in hours and minutes.': [
-    'Escolha um horário em horas e minutos.',
-    'Elige una hora en horas y minutos.',
-  ],
-  'Choose at least one weekday and a time.': [
-    'Escolha pelo menos um dia da semana e um horário.',
-    'Elige al menos un día de la semana y una hora.',
-  ],
   "Use the original employer's job board for postings found on Jobgether.": [
     'Use o site de vagas original do empregador para vagas encontradas no Jobgether.',
     'Usa el portal de empleo original del empleador para las ofertas encontradas en Jobgether.',
@@ -247,16 +231,8 @@ export const apiMessages = {
     'Mensagem de feedback não encontrada.',
     'Mensaje de comentarios no encontrado.',
   ],
-  'Only failed inbox updates can be retried.': [
-    'Só é possível tentar novamente atualizações da caixa de entrada que falharam.',
-    'Solo se pueden reintentar las actualizaciones de la bandeja que fallaron.',
-  ],
   'Run not found': ['Busca não encontrada', 'Búsqueda no encontrada'],
   'This run has already finished.': ['Esta busca já terminou.', 'Esta búsqueda ya terminó.'],
-  'This run has no screening to pause or resume.': [
-    'Esta busca não tem triagem para pausar ou retomar.',
-    'Esta búsqueda no tiene selección que pausar o reanudar.',
-  ],
   'This workspace is blocked.': [
     'Este espaço de trabalho está bloqueado.',
     'Este espacio de trabajo está bloqueado.',

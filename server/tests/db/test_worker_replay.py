@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import POSTING, expire_claims, process_next
+from tests.search_fixtures import POSTING, cancel_search, expire_claims, match_runs, process_next, start_search
 
 from rolewatch import screening_runs
 from rolewatch import api, description_facts, exa_client, graph, index_match, store, worker
@@ -595,7 +595,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
     postings = [job for job in screening_postings() if job["key"] in ("agent", "data")]
     with (store.bind_workspace(workspace),
           screening_replay(monkeypatch, postings, headers=token()) as (client, pool)):
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         assert process_next(pool)
         with store.db() as conn:
             day = conn.execute(f"SELECT {store.SCREENING_DAY} AS day").fetchone()["day"]
@@ -617,11 +617,10 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
 
         assert process_next(pool)
         assert not process_next(pool)
-        run, = client.get("/api/runs").json()
-        assert (run["phase"], run["screening_budget_deferred"]) == ("screening", 2)
-        assert run["screening_daily_call_limit"] == 2500
-        assert set(run["screening_budget_reasons"]) == {"account_screening", "shared_openai"}
-        assert datetime.fromisoformat(run["screening_resumes_at"]) == reset_at
+        run, = match_runs()
+        assert (run["state"], run["waiting"]) == ("screening", 2)
+        assert set(run["wait_reasons"]) == {"account_screening", "shared_openai"}
+        assert run["resumes_at"] == reset_at
         with store.db() as conn:
             assert conn.execute("SELECT retry_at,attempts FROM assessments ORDER BY retry_at").fetchall() == [
                 {"retry_at": reset_at, "attempts": 0},
@@ -631,20 +630,16 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "10000")
         worker.maintenance_tick()
         assert process_next(pool)
-        run, = client.get("/api/runs").json()
-        assert run["screening_daily_call_limit"] == 10_000
-        assert run["screening_budget_deferred"] == 1
-        assert run["screening_budget_reasons"] == ["shared_openai"]
-        assert run["screening_resumes_at"] == provider_limit.retry_at.isoformat()
+        run, = match_runs()
+        assert (run["waiting"], run["wait_reasons"], run["resumes_at"]) == (1, ["shared_openai"], provider_limit.retry_at)
 
         with store.db() as conn:
             assert conn.execute("SELECT used FROM screening_usage WHERE day=%s", (day,)).fetchone()["used"] == 2503
             conn.execute("UPDATE screening_usage SET day=day-1")
             conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (provider_limit.retry_at,))
         assert process_next(pool)
-        run, = client.get("/api/runs").json()
-        assert (run["screening_budget_deferred"], run["screening_budget_reasons"], run["screening_resumes_at"]) == (0, [], None)
-        assert run["phase"] == "ready"
+        run, = match_runs()
+        assert (run["waiting"], run["wait_reasons"], run["resumes_at"], run["state"]) == (0, [], None, "complete")
         with store.db() as conn:
             assert not conn.execute("SELECT 1 FROM assessments WHERE budget_deferred OR retry_at IS NOT NULL").fetchone()
         assert invoke.call_count == 3
@@ -655,7 +650,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
     postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}", "description": f"{sample['description']} Team {i}."}
                 for i in range(screening_runs.CONCURRENT_ASSESSMENTS + 2)]
     with screening_replay(monkeypatch, postings) as (client, pool):
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         while process_next(pool):
             pass
         postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
@@ -671,7 +666,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         monkeypatch.setattr(graph, "assess_fit", screen)
         # A recheck reads both groups of its changed description, then runs the fit step.
         monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 3)
-        run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+        run_id = start_search()
         assert process_next(pool)
         assert process_next(pool)
         assert screened == [sample["key"]]
@@ -685,19 +680,16 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert process_next(pool)  # Discard the now-submitted job's obsolete recheck.
         assert not process_next(pool)  # Even the rechecks outside the claimed batch were deferred.
         assert len(screened) == 2
-        run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
-        assert run["screening_budget_deferred"] == screening_runs.CONCURRENT_ASSESSMENTS and run["screening_budget_reasons"] == ["run_rechecks"]
-        summary = client.get("/api/runs/latest?include_onboarding=true").json()
-        assert not summary["search_running"]
-        assert summary["search_in_progress"]
+        run = next(row for row in match_runs() if row["id"] == run_id)
+        assert (run["waiting"], run["wait_reasons"]) == (screening_runs.CONCURRENT_ASSESSMENTS, ["run_rechecks"])
+        status = client.get("/api/matching").json()
+        assert not status["matching"] and status["checking"]["delay"] == "limit"
 
-        next_run = client.post("/api/runs", json={"kind": "search"}).json()
-        assert next_run["id"] != run_id
+        assert start_search() not in (None, run_id)
         assert process_next(pool)
         with store.db() as conn:
             conn.execute("UPDATE runs SET recheck_usage_day=recheck_usage_day-1 WHERE id=%s", (run_id,))
             conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s AND state='queued'", (run_id,))
-        assert client.post("/api/runs", json={"kind": "search"}).json()["id"] == run_id
         assert process_next(pool)
         assert len(screened) == 3
 
@@ -721,7 +713,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
         monkeypatch.setattr(employer, "_research", lambda *_: (source,))
         research = Mock(side_effect=[KeyboardInterrupt(), found])
         monkeypatch.setattr(employer, "research_facts", research)
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         assert process_next(pool)
 
         with pytest.raises(KeyboardInterrupt):
@@ -752,7 +744,8 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        with store.db() as conn:
+            store.enqueue_run(conn, "search")
         assert process_next(pool)
         if kind == "rescreen":
             assert process_next(pool)
@@ -780,12 +773,10 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
             assert waiting == {"state": "queued", "budget_deferred": True, "retry_at": resumes}
             return
 
-        run, = [run for run in client.get("/api/runs").json() if run["kind"] == kind]
-        assert (run["phase"], run["matches"]) == ("partial", 1)
+        run, = [run for run in match_runs() if run["kind"] == kind]
+        assert (run["state"], run["matches"]) == ("partial", 1)
         assert run["error"] == "Some sources or assessments failed."
-        assert run["source_checks"] == 2 * (kind == "search")  # The watched board and index matching.
-        assert run["source_failures"] == [{"name": "Screening follow-up", "stage": "screening",
-                                           "category": category, "error": None}]
+        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": category, "error": None}]
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):
@@ -794,8 +785,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
 
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        run = client.post("/api/runs", json={"kind": "search"})
-        assert run.status_code == 202
+        run_id = start_search()
         assert process_next(pool)
         with monkeypatch.context() as limited:
             limited.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
@@ -806,9 +796,9 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
             saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()
             assert saved["state"] == "queued" and saved["budget_deferred"]
             assert saved["retry_at"] > datetime.now(UTC)
-        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
+        cancel_search(run_id)
 
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         while process_next(pool):
             pass
         with store.db() as conn:
@@ -821,7 +811,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
 def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(workspace_database, monkeypatch, settles):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         assert process_next(pool)
         temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_monthly_pending")
         with monkeypatch.context() as pending:
@@ -842,8 +832,8 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
 
         if settles:
             assert process_next(pool)
-        run, = client.get("/api/runs").json()
-        assert (run["phase"], run["matches"]) == (("ready", 1) if settles else ("partial", 0))
+        run, = match_runs()
+        assert (run["state"], run["matches"]) == (("complete", 1) if settles else ("partial", 0))
         with store.db() as conn:
             saved = conn.execute("SELECT state,result FROM assessments").fetchone()
         # An opening that passed every check stays visible for review when the fit step never finishes.
@@ -853,10 +843,9 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
 def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspace_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        run = client.post("/api/runs", json={"kind": "search"})
-        assert run.status_code == 202
+        cancel_after = start_search()
         assert process_next(pool)
-        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
+        cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
@@ -906,7 +895,7 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
 
     with screening_replay(monkeypatch, [posting, other]) as (client, pool):
         monkeypatch.setattr(graph, "assess_fit", assess_fit)
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         assert process_next(pool)
         if late:
             with store.db() as conn:
@@ -968,7 +957,7 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
             conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (run_id,))
 
         assert [job_id] == [job["id"] for job in client.get(inbox_path).json()["jobs"]]
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert start_search()
         while process_next(pool):
             pass
 
@@ -994,9 +983,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         with monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
             old.setattr(worker, "POLICY", store.POLICY)
-            search = client.post("/api/runs", json={"kind": "search"})
-            assert search.status_code == 202
-            run_id = search.json()["id"]
+            run_id = start_search()
             drain()
         # Leave an automatic check in the same run while the user keeps a reviewed job.
         with store.db() as conn:
@@ -1008,14 +995,14 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         waiting = detail("ambiguous")
         assert waiting["review_pending"] and waiting["review_question"]
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
-        assert client.put(f"/api/runs/{run_id}/screening", json={"paused": True}).status_code == 200
+        with store.db() as conn:  # As when provider billing pauses screening.
+            conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
         response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
             "decision": "accept", "version": waiting["version"],
         })
         assert response.status_code == 200
-        assert not client.get("/api/runs/latest").json()["watching"]
         assert not process_next(pool)
-        assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
+        cancel_search(run_id)
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
 
@@ -1031,9 +1018,10 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
             conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s",
                          (Jsonb({"outcome": "strong", "location_scope": "unknown"}), legacy_id))
         old_version = client.get(f"/api/jobs/{legacy_id}").json()["version"]
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        search_id = start_search()
         drain()
-        assert client.get("/api/runs").json()[0]["new_versions"] == 1
+        with store.db() as conn:
+            assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (search_id,)).fetchone()["new_versions"] == 1
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
         assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
         assert detail("ambiguous")["version"] == accepted["version"]

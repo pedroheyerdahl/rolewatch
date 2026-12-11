@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
 import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
 import { apiQuery, invalidateJobs, send } from '../lib/api-client';
-import { invalidateRuns } from '../lib/run-state';
+import { matchingQuery } from '../lib/matching';
 import { CompanySettings } from './company-settings';
 import { PayPreferences } from './pay-preferences';
 import { Popup } from './popup';
@@ -257,7 +257,7 @@ export function SearchPreferences({
       setDraft(null);
       setEmployerDraft(null);
       void invalidateJobs(queryClient);
-      invalidateRuns(queryClient);
+      void queryClient.invalidateQueries({ queryKey: matchingQuery.queryKey });
       const { pathname, search } = window.location;
       if (returnAfterSave && pathname + search === submittedFrom) {
         router.push('/inbox');

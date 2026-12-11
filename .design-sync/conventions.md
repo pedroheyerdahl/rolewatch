@@ -76,7 +76,7 @@ const { JobCard, RetryAlert } = window.Rolewatch;
     </section>
   </div>
   <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-    <button>Run search</button>
+    <button>Mark applied</button>
     <button className="quiet">Edit preferences</button>
   </div>
   <RetryAlert error="Could not load this job." onRetry={() => {}} />

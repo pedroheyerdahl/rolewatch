@@ -117,10 +117,6 @@ export const jobMessages = {
   Previous: ['Anterior', 'Anterior'],
   Next: ['Próxima', 'Siguiente'],
   Undo: ['Desfazer', 'Deshacer'],
-  'Choose a run to cancel': [
-    'Escolher uma busca para cancelar',
-    'Elegir una búsqueda para cancelar',
-  ],
   'Restore to inbox': ['Restaurar para a caixa de entrada', 'Restaurar a la bandeja de entrada'],
   'Restore with reason': ['Restaurar com motivo', 'Restaurar con motivo'],
   'Job posting': ['Publicação da vaga', 'Oferta de empleo'],
@@ -211,14 +207,7 @@ export const jobMessages = {
   'Loading roles…': ['Carregando vagas…', 'Cargando empleos…'],
   Stage: ['Etapa', 'Etapa'],
   Activity: ['Atividade', 'Actividad'],
-  'Search in progress': ['Busca em andamento', 'Búsqueda en curso'],
   'Updates in progress': ['Atualizações em andamento', 'Actualizaciones en curso'],
-  'Search failed.': ['A busca falhou.', 'La búsqueda falló.'],
-  'Some sources or openings couldn’t be checked.': [
-    'Não foi possível verificar algumas fontes ou vagas.',
-    'No se pudieron verificar algunas fuentes u ofertas.',
-  ],
-  'Run cancelled.': ['Busca cancelada.', 'Búsqueda cancelada.'],
   'Profile updated': ['Perfil atualizado', 'Perfil actualizado'],
   'Job kept': ['Vaga mantida', 'Empleo conservado'],
   'Application marked submitted': [
@@ -317,14 +306,6 @@ export const jobMessages = {
     'As vagas de {company} estão ocultas da caixa de entrada e das descartadas na triagem.',
     'Los empleos de {company} están ocultos de la bandeja de entrada y de los descartados.',
   ],
-  'OpenAI billing paused screening. Your queued jobs are saved.': [
-    'A cobrança da OpenAI pausou a triagem. Suas vagas na fila estão salvas.',
-    'La facturación de OpenAI pausó la selección. Tus empleos en cola están guardados.',
-  ],
-  'to resume after billing is restored.': [
-    'para retomar depois que a cobrança for restabelecida.',
-    'para reanudar cuando se restablezca la facturación.',
-  ],
   'This is the previous screening result. It may reflect earlier search preferences or posting details.':
     [
       'Este é o resultado da triagem anterior. Ele pode refletir preferências de busca ou detalhes anteriores da vaga.',
@@ -342,4 +323,42 @@ export const jobMessages = {
   '{title} at {company}': ['{title} em {company}', '{title} en {company}'],
   '{title} (selected)': ['{title} (selecionada)', '{title} (seleccionado)'],
   'alternate {number}': ['alternativa {number}', 'alternativa {number}'],
+  '1 new': ['1 nova', '1 nueva'],
+  '{count} new': ['{count} novas', '{count} nuevas'],
+  'After this, new jobs are checked twice a day.': [
+    'Depois disso, novas vagas são verificadas duas vezes por dia.',
+    'Después de esto, las vacantes nuevas se revisan dos veces al día.',
+  ],
+  'Checked {jobs} open jobs from {employers} employers against your preferences.': [
+    '{jobs} vagas abertas de {employers} empregadores verificadas com suas preferências.',
+    'Se revisaron {jobs} vacantes abiertas de {employers} empleadores según tus preferencias.',
+  ],
+  'Checking new jobs': ['Verificando novas vagas', 'Revisando vacantes nuevas'],
+  'Checking stopped for a moment on our side. We’re on it, and no jobs are lost.': [
+    'A verificação parou por um momento do nosso lado. Já estamos resolvendo, e nenhuma vaga se perde.',
+    'La revisión se detuvo un momento por nuestra parte. Ya lo estamos resolviendo y no se pierde ninguna vacante.',
+  ],
+  'Checking the {total} open jobs that best fit your preferences: {checked} done.': [
+    'Verificando as {total} vagas abertas que melhor combinam com suas preferências: {checked} prontas.',
+    'Revisando las {total} vacantes abiertas que mejor encajan con tus preferencias: {checked} listas.',
+  ],
+  'Checking {count} more now.': ['Verificando mais {count} agora.', 'Revisando {count} más ahora.'],
+  'Finding your first matches': [
+    'Encontrando suas primeiras vagas',
+    'Buscando tus primeras vacantes',
+  ],
+  'Next check after {time}.': [
+    'Próxima verificação depois de {time}.',
+    'Próxima revisión después de {time}.',
+  ],
+  'Updated {time}': ['Atualizado {time}', 'Actualizado {time}'],
+  'Updated {time}.': ['Atualizado {time}.', 'Actualizado {time}.'],
+  '{count} more jobs get checked at {time}, after today’s limit resets.': [
+    'Mais {count} vagas serão verificadas às {time}, quando o limite de hoje reiniciar.',
+    '{count} vacantes más se revisarán a las {time}, cuando se reinicie el límite de hoy.',
+  ],
+  'Your monthly allowance is used up. {count} more jobs get checked on {date}.': [
+    'Sua cota mensal se esgotou. Mais {count} vagas serão verificadas em {date}.',
+    'Tu cuota mensual se agotó. {count} vacantes más se revisarán el {date}.',
+  ],
 } as const satisfies Messages;

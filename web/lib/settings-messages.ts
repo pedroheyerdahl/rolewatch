@@ -11,14 +11,6 @@ export const settingsMessages = {
     'Sua primeira busca não pôde ser concluída.',
     'Tu primera búsqueda no pudo terminar.',
   ],
-  'Your first search finished with incomplete results.': [
-    'Sua primeira busca terminou com resultados incompletos.',
-    'Tu primera búsqueda terminó con resultados incompletos.',
-  ],
-  'Your first search was cancelled.': [
-    'Sua primeira busca foi cancelada.',
-    'Tu primera búsqueda fue cancelada.',
-  ],
   'Your first search is paused': [
     'Sua primeira busca está pausada',
     'Tu primera búsqueda está en pausa',
@@ -27,15 +19,6 @@ export const settingsMessages = {
     'Sua primeira busca está em andamento',
     'Tu primera búsqueda está en curso',
   ],
-  'You can resume screening or cancel this run.': [
-    'Você pode retomar a triagem ou cancelar esta busca.',
-    'Puedes reanudar la evaluación o cancelar esta búsqueda.',
-  ],
-  'It takes about 15 minutes. Openings appear here as Rolewatch checks their location, pay, and fit, and we’ll email you when your first matches are ready.':
-    [
-      'Leva cerca de 15 minutos. As vagas aparecem aqui enquanto o Rolewatch verifica localização, remuneração e compatibilidade, e enviaremos um e-mail quando suas primeiras vagas estiverem prontas.',
-      'Tarda unos 15 minutos. Las vacantes aparecen aquí mientras Rolewatch comprueba su ubicación, remuneración y compatibilidad, y te enviaremos un correo cuando tus primeras vacantes estén listas.',
-    ],
   'View search progress': ['Ver progresso da busca', 'Ver progreso de la búsqueda'],
   'Start with your experience': ['Comece pela sua experiência', 'Empieza por tu experiencia'],
   'Import a résumé or add a skill manually so Rolewatch can explain how the work fits your background.':
@@ -51,15 +34,6 @@ export const settingsMessages = {
   'Confirm search preferences': [
     'Confirmar preferências de busca',
     'Confirmar preferencias de búsqueda',
-  ],
-  'Your search is ready': ['Sua busca está pronta', 'Tu búsqueda está lista'],
-  'Run it again or open Search runs for details.': [
-    'Execute novamente ou abra Buscas para ver os detalhes.',
-    'Vuelve a ejecutarla o abre Búsquedas para ver los detalles.',
-  ],
-  'Rolewatch will look for openings that match your search preferences.': [
-    'O Rolewatch buscará vagas que correspondam às suas preferências.',
-    'Rolewatch buscará vacantes que coincidan con tus preferencias.',
   ],
   'After that, Rolewatch checks new openings twice a day.': [
     'Depois, o Rolewatch verifica novas vagas duas vezes por dia.',
@@ -453,4 +427,35 @@ export const settingsMessages = {
   ],
   'No skills suggested.': ['Nenhuma habilidade sugerida.', 'No se sugirieron habilidades.'],
   'No languages suggested.': ['Nenhum idioma sugerido.', 'No se sugirieron idiomas.'],
+  'First matches': ['Primeiras vagas', 'Primeras vacantes'],
+  'Search preferences': ['Preferências de busca', 'Preferencias de búsqueda'],
+  'Finding your first matches': [
+    'Encontrando suas primeiras vagas',
+    'Buscando tus primeras vacantes',
+  ],
+  'Rolewatch is checking today’s openings against your preferences. Your best matches show up here first, and more arrive over the next few minutes. You don’t need to stay on this page.':
+    [
+      'O Rolewatch está comparando as vagas de hoje com suas preferências. As melhores aparecem aqui primeiro, e outras chegam nos próximos minutos. Você não precisa ficar nesta página.',
+      'Rolewatch está comparando las vacantes de hoy con tus preferencias. Las mejores aparecen aquí primero y llegan más en los próximos minutos. No necesitas quedarte en esta página.',
+    ],
+  'Rolewatch tries again after {time}.': [
+    'O Rolewatch tenta de novo depois de {time}.',
+    'Rolewatch vuelve a intentarlo después de {time}.',
+  ],
+  'Checking stopped for a moment on our side. We’re on it, and no jobs are lost.': [
+    'A verificação parou por um momento do nosso lado. Já estamos resolvendo, e nenhuma vaga se perde.',
+    'La revisión se detuvo un momento por nuestra parte. Ya lo estamos resolviendo y no se pierde ninguna vacante.',
+  ],
+  'Rolewatch tries again at the next check.': [
+    'O Rolewatch tenta de novo na próxima verificação.',
+    'Rolewatch vuelve a intentarlo en la próxima revisión.',
+  ],
+  'Your first matches are taking longer': [
+    'Suas primeiras vagas estão demorando mais',
+    'Tus primeras vacantes están tardando más',
+  ],
+  '{checked} of {total} checked': [
+    '{checked} de {total} verificadas',
+    '{checked} de {total} revisadas',
+  ],
 } as const satisfies Messages;

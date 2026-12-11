@@ -10,8 +10,8 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Landing page](web/app/(landing)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram explains adaptive search. |
 | [Sign-in](web/app/(public)/sign-in/page.tsx) | Offer one button per configured social provider and a **Continue with email** action. Keep invitation and sign-in errors near the relevant form or actions. After sign-in, open the workspace at `/inbox`. |
 | [Job inbox](web/components/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
-| [Search runs](web/components/search-runs.tsx) | Show queued, collecting, screening, and paused runs under Active, followed by finished runs under Recent runs. Use compact rows with a state icon, neutral status label, run type, and time. Show provider billing issues in the row summary. Active rows start open so controls are visible. Expanded rows show screening outcomes, collection steps, and source issues grouped by category. |
-| [First search](web/components/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work and residence in guided Search preferences. Let users set pay preferences there if they want. Show progress in the inbox and let users retry an incomplete search. |
+| [Matching status](web/components/matching-status.tsx) | One line at the top of the inbox says when matching last updated and how many jobs are new since the previous visit. It opens a short panel with what was checked, when the next check runs, and any delay in plain words. Users never see runs; the admin panel lists crawls and matching passes. |
+| [First search](web/components/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work and residence in guided Search preferences. Let users set pay preferences there if they want. Show the first matches' progress in the inbox; a first search that runs late is retried at the next index refresh. |
 | [Applications, Skipped and Screened out](web/components/job-workspace.tsx) | Reuse the inbox queue and detail layout. Show each queue's own actions: Skip or Restore, and status changes for applications. A restored job keeps its original screening notes in a collapsed section. |
 | [Stats & Trends](web/components/stats-trends.tsx) | Offer an Applications tab and a Skills tab with a period choice. Say when applications are undated or have no saved description instead of hiding them. |
 | [Companies](web/components/company-settings.tsx) | Keep watched and avoided employers in two lists with the same row layout and an add field above each. |
@@ -58,8 +58,7 @@ accessible names.
 The `:root` block in [`styles.css`](web/app/styles.css) holds the shared color,
 type, and corner roles. Reuse them across workspace and public pages.
 
-In the inbox, the posting link leads while reviewing an opening. Run search
-leads when the inbox is empty.
+In the inbox, the posting link leads while reviewing an opening.
 Restore leads when reviewing a skipped or screened-out opening.
 After the posting opens, show the confirmation bar directly below View job
 post and Skip, before the rest of the job details.
