@@ -21,7 +21,12 @@ import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
-import { useJobActions, useJobFilters, type JobSelection } from './use-job-workspace';
+import {
+  selectedCardId,
+  useJobActions,
+  useJobFilters,
+  type JobSelection,
+} from './use-job-workspace';
 
 const JOBS_PER_PAGE = 10;
 const NOTICE_DURATION = 8_000;
@@ -87,6 +92,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const [selection, setSelection] = useState<JobSelection>(null);
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
+  const cardId = selectedCardId(activeSelection);
   const jobList = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearchAfterClear = useRef(false);
@@ -164,7 +170,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     review,
     search,
     undo,
-  } = useJobActions({ queue, viewKey, browseQueryKey, jobs, setSelection });
+  } = useJobActions({ queue, viewKey, browseQueryKey, jobs, activeSelection, setSelection });
   const summaryLoaded = !!runSummary;
   const listingRevision = listing?.inbox_revision;
   const lastRevision = useRef<bigint | undefined>(undefined);
@@ -557,7 +563,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     key={job.id}
                     job={job}
                     applicationView={applicationView}
-                    selected={(activeSelection?.cardId ?? selectedId) === job.id}
+                    selected={cardId === job.id}
                     onOpen={() => {
                       clearError();
                       setSelection({ viewKey, id: job.id });
@@ -634,11 +640,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 onClose={closeDetails}
                 onSelectPosting={(id) => {
                   clearError();
-                  setSelection({
-                    viewKey,
-                    id,
-                    cardId: activeSelection.cardId ?? activeSelection.id,
-                  });
+                  setSelection({ viewKey, id, cardId });
                 }}
                 actionFeedback={showFeedbackInDetails ? actionFeedback : null}
                 onReview={review}

@@ -18,6 +18,10 @@ import type { JOB_VIEWS } from './workspace-sidebar';
 
 export type JobSelection = { viewKey: string; id: string; cardId?: string } | null;
 
+export function selectedCardId(selection: JobSelection) {
+  return selection?.cardId ?? selection?.id;
+}
+
 /** The filters in the URL and the API queries built from them. Saved links may carry retired status values. */
 export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   const searchParams = useSearchParams();
@@ -79,12 +83,14 @@ export function useJobActions({
   viewKey,
   browseQueryKey,
   jobs,
+  activeSelection,
   setSelection,
 }: {
   queue: keyof typeof JOB_VIEWS;
   viewKey: string;
   browseQueryKey: string[];
   jobs: JobRow[] | null;
+  activeSelection: JobSelection;
   setSelection: Dispatch<SetStateAction<JobSelection>>;
 }) {
   const queryClient = useQueryClient();
@@ -152,6 +158,14 @@ export function useJobActions({
     );
   }
 
+  async function removeFromQueue(id: string) {
+    const rowId = activeSelection?.id === id ? selectedCardId(activeSelection) : id;
+    await updateBrowseJobs((rows) => rows.filter((row) => row.id !== rowId));
+    setSelection((current) =>
+      current?.viewKey === viewKey && selectedCardId(current) === rowId ? null : current,
+    );
+  }
+
   /** Saves an application change, then patches the cached job and queue to match. */
   async function patchApplication(
     id: string,
@@ -189,9 +203,13 @@ export function useJobActions({
         },
     );
     const changesQueue = queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
-    await updateBrowseJobs((rows) =>
-      rows.flatMap((job) => (job.id !== id ? [job] : changesQueue ? [] : [{ ...job, ...cached }])),
-    );
+    if (changesQueue) {
+      await removeFromQueue(id);
+    } else {
+      await updateBrowseJobs((rows) =>
+        rows.map((job) => (job.id === id ? { ...job, ...cached } : job)),
+      );
+    }
     return event_id;
   }
 
@@ -291,7 +309,7 @@ export function useJobActions({
           await updateBrowseJobs((rows) => rows.filter((row) => !matches(row)));
           setSelection((current) =>
             current?.viewKey === viewKey &&
-            jobs?.some((row) => row.id === (current.cardId ?? current.id) && matches(row))
+            jobs?.some((row) => row.id === selectedCardId(current) && matches(row))
               ? null
               : current,
           );
@@ -317,11 +335,8 @@ export function useJobActions({
             'POST',
             { version: job.version, reason, expected_status: job.status },
           );
-          await updateBrowseJobs((rows) => rows.filter((row) => row.id !== job.id));
+          await removeFromQueue(job.id);
           refreshJobs(['job', job.id], ['screening-feedback']);
-          setSelection((current) =>
-            current?.viewKey === viewKey && current.id === job.id ? null : current,
-          );
           setNotice({
             message: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
             recoverFocus,

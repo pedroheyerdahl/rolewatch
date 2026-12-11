@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { chooseOption } from './choose-option';
 import {
   browseResponse,
@@ -177,15 +177,17 @@ for (const [view, path, eligibility] of [
   });
 }
 
-test('mark applied saves the selected posting from a grouped inbox card', async ({ page }) => {
+test('mark applied saves the alternate and advances past its group', async ({ page }) => {
   const first = { ...pollingJob, posting_url: 'https://example.test/jobs/first' };
   const alternate = {
     ...first,
     id: 'alternate',
     posting_url: 'https://example.test/jobs/alternate',
   };
+  const next = { ...pollingJob, id: 'next', title: 'Analytics Engineer' };
   await mockLatestRun(page, () => runSummary(false));
-  await mockBrowse(page, () => [first]);
+  await mockBrowse(page, () => [first, next]);
+  await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
   await page.route(`**/api/jobs/${first.id}`, (route) =>
     route.fulfill({
       json: {
@@ -195,9 +197,8 @@ test('mark applied saves the selected posting from a grouped inbox card', async 
     }),
   );
   await page.route(`**/api/jobs/${alternate.id}`, (route) => route.fulfill({ json: alternate }));
-  await page.route('**/api/jobs/*/application', (route) =>
-    route.fulfill({ json: { event_id: 1 } }),
-  );
+  const submission = Promise.withResolvers<Route>();
+  await page.route('**/api/jobs/*/application', submission.resolve);
   await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await chooseOption(
@@ -208,9 +209,15 @@ test('mark applied saves the selected posting from a grouped inbox card', async 
     'href',
     alternate.posting_url,
   );
-  const saved = page.waitForRequest((request) => request.method() === 'PATCH');
+  // Advancing must not depend on a successful inbox refresh.
+  await page.route('**/api/jobs/browse?*', (route) => route.abort());
   await detail.getByRole('button', { name: 'Mark applied' }).click();
-  expect(new URL((await saved).url()).pathname).toBe('/api/jobs/alternate/application');
+  const save = await submission.promise;
+  expect(save.request().method()).toBe('PATCH');
+  expect(new URL(save.request().url()).pathname).toBe('/api/jobs/alternate/application');
+  await page.getByRole('button', { name: /Data Engineer/ }).click();
+  await save.fulfill({ json: { event_id: 1 } });
+  await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
 });
 
 test('the phone inbox opens and closes details with screening verdicts @mobile', async ({
