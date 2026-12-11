@@ -54,6 +54,17 @@ def index_facts_daily_usd() -> Decimal:
     return budget
 
 
+def shared_reads_daily_usd() -> Decimal:
+    """The daily dollar budget of the posting reads screening saves for every account."""
+    try:
+        budget = Decimal(os.getenv("SHARED_READS_DAILY_USD", "5") or "5")
+    except InvalidOperation:
+        budget = Decimal(-1)
+    if not budget.is_finite() or budget < 0:
+        raise RuntimeError("Set SHARED_READS_DAILY_USD to a nonnegative dollar amount")
+    return budget
+
+
 def extractor_writer_daily_usd() -> Decimal:
     try:
         budget = Decimal(os.getenv("EXTRACTOR_WRITER_DAILY_USD", "0") or "0")

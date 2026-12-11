@@ -223,9 +223,9 @@ export const apiMessages = {
       'Use um site de vagas de empresa compatível ou um link de vaga desse site, como Greenhouse, Lever ou Ashby.',
       'Usa un portal de empleo de empresa compatible o un enlace a una oferta de ese portal, como Greenhouse, Lever o Ashby.',
     ],
-  'Other requests are holding the remaining lifetime provider budget. Try again shortly.': [
-    'Outras solicitações estão reservando o restante do orçamento vitalício de provedores. Tente novamente em instantes.',
-    'Otras solicitudes están reservando el resto del presupuesto vitalicio de proveedores. Inténtalo de nuevo en breve.',
+  'Other requests are holding the remaining monthly provider budget. Try again shortly.': [
+    'Outras solicitações estão reservando o restante do orçamento mensal de provedores. Tente novamente em instantes.',
+    'Otras solicitudes están reservando el resto del presupuesto mensual de proveedores. Inténtalo de nuevo en breve.',
   ],
   'Feedback message not found.': [
     'Mensagem de feedback não encontrada.',

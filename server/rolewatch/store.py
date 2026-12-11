@@ -29,7 +29,7 @@ from . import index_version
 from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
                          extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
                          job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, screening_funnel,
+                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies, screening_funnel,
                          slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
@@ -53,8 +53,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
-              (47, continuous_matching.migrate),
-              (48, continuous_matching.drop_pause))
+              (47, continuous_matching.migrate), (48, saved_replies.migrate),
+              (49, continuous_matching.drop_pause))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -254,6 +254,21 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
                          VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json")), reading_digest,
                       None if reply is None else Jsonb(reply)))
+
+
+def saved_reply(step_digest: str, input_digest: str) -> dict | None:
+    """The bound workspace's saved reply of a screening step to this exact input, marked used."""
+    with db() as conn:
+        row = conn.execute("""UPDATE screening_replies SET used_at=now() WHERE step_digest=%s AND input_digest=%s
+                              RETURNING reply""", (step_digest, input_digest)).fetchone()
+    return None if row is None else row["reply"]
+
+
+def save_reply(step_digest: str, input_digest: str, reply: dict) -> None:
+    with db() as conn:
+        conn.execute("""INSERT INTO screening_replies (step_digest, input_digest, reply) VALUES (%s,%s,%s)
+                        ON CONFLICT (workspace_id, step_digest, input_digest)
+                        DO UPDATE SET reply=EXCLUDED.reply, used_at=now()""", (step_digest, input_digest, Jsonb(reply)))
 
 
 def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:

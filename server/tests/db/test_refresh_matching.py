@@ -155,5 +155,5 @@ def test_migration_drops_the_retired_pause_switch(conn):
     from rolewatch.migrations import continuous_matching
 
     conn.execute("""UPDATE profile SET data=data || '{"matches_paused": true}'""")
-    continuous_matching.drop_pause(conn, 48)
+    continuous_matching.drop_pause(conn, 49)
     assert "matches_paused" not in conn.execute("SELECT data FROM profile").fetchone()["data"]

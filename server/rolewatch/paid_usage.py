@@ -6,7 +6,7 @@ from array import array
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, UTC
+from datetime import date, datetime, time, timedelta, UTC
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
@@ -23,9 +23,10 @@ from openai import ContentFilterFinishReasonError, LengthFinishReasonError, Open
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
-from .config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
-from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db, workspace_blocked
-from .telemetry import LIFETIME_BUDGET_ERROR, event
+from .config import (INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit,
+                     replay_providers, shared_reads_daily_usd)
+from .store import WorkspaceBlocked, bind_workspace, check_worker_stopping, current_workspace_id, db, workspace_blocked
+from .telemetry import MONTHLY_BUDGET_ERROR, event
 
 # Global work can bound its paid calls by a dollar budget per UTC day: (name, dollars), set by daily_budget.
 _daily_budget = ContextVar("daily_budget", default=None)
@@ -36,8 +37,13 @@ provider_observer = ContextVar("provider_observer", default=None)
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
 RUN_RECHECKS = "run_rechecks"
-LIFETIME_PROVIDER_BUDGET = Decimal("4.00")
-LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
+# Each account's provider spend per calendar month (UTC). Reads saved for every account are billed to the index.
+MONTHLY_PROVIDER_BUDGET = Decimal("2.00")
+# The monthly budget replaced a lifetime one mid-month, after per-user discovery had already spent most accounts' first
+# $2 of December. Spend counts from this day; once January starts it changes nothing and can go.
+MONTHLY_BUDGET_SINCE = date(2026, 12, 11)
+MONTHLY_RESERVATION_PENDING = "account_monthly_pending"
+SHARED_READS_BUDGET = "shared_reads"
 # Index OpenAI work has its own budgets or crawl bounds. Keep metering it in the provider ledger.
 SHARED_PROVIDER_CALLS = "(provider <> 'openai' OR workspace_id <> %(index_workspace)s)"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
@@ -100,15 +106,17 @@ def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
 class PaidUsageLimit(Exception):
     status_code = 429
 
-    def __init__(self, message, day, *, reason="unknown"):
+    def __init__(self, message, day, *, reason="unknown", resumes=None):
+        """`day` is the UTC day whose limit was reached, so the work waits for the next one, or for `resumes` when
+        the limit lasts longer."""
         super().__init__(message)
         self.reason = reason
         # Every limit reached is a stop, except a wait for reservations still in flight.
-        if reason != LIFETIME_RESERVATION_PENDING:
+        if reason != MONTHLY_RESERVATION_PENDING:
             workspace = current_workspace_id()
             event("paid_limit_reached", level="warn", reason=reason, workspace_id=workspace and str(workspace))
         self.work_deferred = day is not None
-        self.retry_at = datetime.combine(day + timedelta(days=1), time(), UTC) if day is not None else None
+        self.retry_at = resumes or (datetime.combine(day + timedelta(days=1), time(), UTC) if day is not None else None)
 
 
 _provider_claim_check = ContextVar("provider_claim_check", default=None)
@@ -147,6 +155,21 @@ def bind_provider_claim_check(check):
         _provider_claim_check.reset(token)
 
 
+@contextmanager
+def shared_read():
+    """Bill the paid calls inside to the index, under its daily shared-reads budget: they read a posting once for every
+    account, so no account's own budget pays for them. The account's claim is checked once before the read."""
+    if current_workspace_id() is None:
+        yield
+        return
+    if check := _provider_claim_check.get():
+        with db() as conn:
+            check(conn)
+    with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None),
+          daily_budget(SHARED_READS_BUDGET, shared_reads_daily_usd())):
+        yield
+
+
 def check_unpaid_provider_access():
     check_worker_stopping()
     if current_workspace_id() is not None:
@@ -174,30 +197,34 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        # The lifetime budget is per user.
-        lifetime_limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
+        # The monthly budget is per user.
+        limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
         # A budgeted call holds its worst case in the provider ledger too, so a failed call without usage is still counted.
-        reserved = maximum_cost if lifetime_limited or budget else Decimal(0)
+        reserved = maximum_cost if limited or budget else Decimal(0)
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
             before_reserve(conn=conn)
         if check_claim := _provider_claim_check.get():
             check_claim(conn)
-        if lifetime_limited:
+        if limited:
+            month = day.replace(day=1)
+            since = max(month, MONTHLY_BUDGET_SINCE)
             totals = conn.execute("""SELECT
                     COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,
                     COALESCE(sum(reserved_dollars),0) AS held
-                FROM rolewatch_control.provider_usage WHERE workspace_id=%s""", (workspace,)).fetchone()
-            if totals["spent"] + reserved > LIFETIME_PROVIDER_BUDGET:
+                FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day>=%s""", (workspace, since)).fetchone()
+            if totals["spent"] + reserved > MONTHLY_PROVIDER_BUDGET:
+                next_month = (month + timedelta(days=32)).replace(day=1)
                 raise PaidUsageLimit(
-                    f"This request would exceed your workspace's ${LIFETIME_PROVIDER_BUDGET} lifetime provider budget.",
-                    None, reason=LIFETIME_BUDGET_ERROR,
+                    f"This request would exceed your workspace's ${MONTHLY_PROVIDER_BUDGET} monthly provider budget. "
+                    "It resumes on the 1st (UTC).",
+                    day, reason=MONTHLY_BUDGET_ERROR, resumes=datetime.combine(next_month, time(), UTC),
                 )
-            if totals["spent"] + totals["held"] + reserved > LIFETIME_PROVIDER_BUDGET:
+            if totals["spent"] + totals["held"] + reserved > MONTHLY_PROVIDER_BUDGET:
                 raise PaidUsageLimit(
-                    "Other requests are holding the remaining lifetime provider budget. Try again shortly.",
-                    None, reason=LIFETIME_RESERVATION_PENDING,
+                    "Other requests are holding the remaining monthly provider budget. Try again shortly.",
+                    None, reason=MONTHLY_RESERVATION_PENDING,
                 )
         if limit is not None:
             usage = conn.execute(f"""SELECT COALESCE(sum(calls),0) AS total,
@@ -210,7 +237,7 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] + count > limit
             # Global work, system work and the admin's own account hold no seat, so only the shared limit bounds them.
-            seat_limit_reached = (lifetime_limited and not _system_work.get()
+            seat_limit_reached = (limited and not _system_work.get()
                                   and usage["workspace_calls"] + count > max(1, limit // seats))
             if shared_limit_reached or seat_limit_reached:
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")

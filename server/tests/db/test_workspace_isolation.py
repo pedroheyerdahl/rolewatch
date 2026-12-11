@@ -819,7 +819,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
         alice, bob = (new_workspace(f'user_{name}') for name in ('alice', 'bob'))
         steps = [
             {'id': 'board', 'name': 'Board', 'state': 'partial', 'seen': 3,
-             'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_lifetime',
+             'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_monthly',
              'title_triage_sample': {'decisions': {'Engineer': False}}},
             {'id': 'hn:jobs', 'name': 'Hacker News Jobs', 'state': 'ok', 'items': [42]},
             {'id': 'jobgether:jobs', 'name': 'Jobgether', 'state': 'ok', 'offers': [{'title': 'Engineer'}]},
@@ -873,7 +873,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
                     VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
     with store.bind_workspace(alice), store.db() as conn:
         assert conn.execute("SELECT state,seen FROM runs WHERE id=%s", (run_id,)).fetchone() == {'state': 'partial', 'seen': 5}
-        assert {issue['category'] for issue in run_issues(conn, run_id)} == {'temporarily_unavailable', 'account_lifetime'}
+        assert {issue['category'] for issue in run_issues(conn, run_id)} == {'temporarily_unavailable', 'account_monthly'}
     with store.bind_workspace(bob), store.db() as conn:
         assert run_issues(conn, run_id) == []
 
