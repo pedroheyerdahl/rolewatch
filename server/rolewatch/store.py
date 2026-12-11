@@ -227,17 +227,22 @@ def claim_posting_facts(step_digest: str, read_digest: str):
         yield
 
 
+ON_CONFLICT = {
+    True: "UPDATE SET facts=EXCLUDED.facts, reading_digest=EXCLUDED.reading_digest, reading=EXCLUDED.reading, "
+          "saved_at=now()",
+    False: "NOTHING",
+}
+
+
 def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
-                       reading: tuple[str, dict] | None = None, *, conn=None) -> None:
+                       reading: tuple[str, dict] | None = None, *, conn=None, replace=True) -> None:
     """Save the facts under both digests, for every workspace and the job index, with the reading digest and model
-    reading they were grounded from when the step keeps it. A later save replaces the earlier one."""
+    reading they were grounded from when the step keeps it. A later save replaces the earlier one, except a save that
+    carries an earlier read, which passes `replace=False`."""
     reading_digest, reply = reading or (None, None)
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
-                        VALUES (%s,%s,%s,%s,%s)
-                        ON CONFLICT (step_digest, read_digest)
-                        DO UPDATE SET facts=EXCLUDED.facts, reading_digest=EXCLUDED.reading_digest,
-                                      reading=EXCLUDED.reading, saved_at=now()""",
+        conn.execute(f"""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
+                         VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
                      (step_digest, read_digest, Jsonb(facts.model_dump(mode="json")), reading_digest,
                       None if reply is None else Jsonb(reply)))
 

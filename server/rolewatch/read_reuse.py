@@ -9,8 +9,6 @@ across changes that name the places they could ground differently."""
 import re
 from typing import Any, NamedTuple
 
-from psycopg.types.json import Jsonb
-
 from . import ai_steps, description_facts, index_store, index_version, store
 from .countries import COUNTRIES, folded, spellings
 from .posting_facts import PostingFacts
@@ -142,12 +140,9 @@ def carry(conn, step, postings: dict[str, dict], *, save=True) -> dict[str, Post
     step_digest = ai_steps.digests([step])[step]
     rows = saved(conn, step, postings)
     kept = {key: result for key, found in rows.items() if (result := carried(step, found, postings[key])) is not None}
-    if save and kept:
-        conn.cursor().executemany("""
-            INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,reading)
-            VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest,read_digest) DO NOTHING""",
-            [(step_digest, key, Jsonb(result.facts.model_dump(mode="json")), result.reading_digest,
-              None if result.reading is None else Jsonb(result.reading)) for key, result in kept.items()])
+    for key, result in kept.items() if save else ():
+        reading = None if result.reading is None else (result.reading_digest, result.reading)
+        store.save_posting_facts(step_digest, key, result.facts, reading, conn=conn, replace=False)
     return {key: result.facts for key, result in kept.items()}
 
 
