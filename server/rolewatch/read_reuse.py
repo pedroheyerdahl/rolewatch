@@ -76,13 +76,18 @@ def regrounded(step, reading, description):
     return description_facts.ground(description_facts.saved_reading(step, reading, description), description)[0]
 
 
+def names(places, text):
+    """Whether the text names one of the places, with or without its accents, as the country reader folds them."""
+    return places.search(text) is not None or places.search(folded(text)) is not None
+
+
 def touched(facts, description, places):
     """Whether a grounding change that maps `places` differently could change these saved facts."""
     for claim in facts.work_options.claims:
         # The stored quote holds the option's own passage and any separate passage it took its hiring area from.
-        if places.search(claim.quote) or places.search(folded(claim.quote)):
+        if names(places, claim.quote):
             return True
-        if claim.value.mode == "remote" and claim.value.hiring_area is None and places.search(description):
+        if claim.value.mode == "remote" and claim.value.hiring_area is None and names(places, description):
             return True
     return False
 

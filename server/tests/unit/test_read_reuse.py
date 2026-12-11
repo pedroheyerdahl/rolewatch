@@ -41,9 +41,9 @@ def test_a_read_saved_without_its_reading_carries_unless_a_later_grounding_chang
     california = "This is a fully remote role open to candidates in California."
     moved = grounded(reading(california, area=("California",)), california)
     assert read_reuse.carried(STEP, [Saved(OLD, moved, None, None)], posting(california)) is None
-    # A remote option with no hiring area may take one from a passage elsewhere that names such a place.
+    # A remote option with no hiring area may take one from a passage elsewhere that names such a place, accented or not.
     unplaced = grounded(reading("This is a fully remote role.", area=None), "This is a fully remote role.")
-    elsewhere = "This is a fully remote role.\nYou must live in Ontario."
+    elsewhere = "This is a fully remote role.\nYou must live in Québec."
     assert read_reuse.carried(STEP, [Saved(OLD, unplaced, None, None)], posting(elsewhere)) is None
     assert read_reuse.carried(STEP, [Saved(OLD, unplaced, None, None)],
                               posting("This is a fully remote role.")) is not None
