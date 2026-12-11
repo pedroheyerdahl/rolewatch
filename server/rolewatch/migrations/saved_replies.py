@@ -1,5 +1,6 @@
 """Each workspace saves the replies of its screening steps that read the profile, by step digest and exact input, so a
-re-screen whose input did not change reuses the reply instead of paying for it again."""
+re-screen whose input did not change reuses the reply instead of paying for it again. The lifetime provider budget
+became a monthly one, so runs that stopped on it show the monthly label."""
 
 
 def migrate(conn, _version):
@@ -18,4 +19,6 @@ def migrate(conn, _version):
         CREATE POLICY workspace_rows ON screening_replies TO rolewatch_workspace
             USING (workspace_id = current_setting('rolewatch.workspace_id')::uuid);
         GRANT SELECT, INSERT, UPDATE, DELETE ON screening_replies TO rolewatch_workspace;
+        UPDATE run_steps SET category='account_monthly' WHERE category='account_lifetime';
+        UPDATE run_steps SET triage_issue='account_monthly' WHERE triage_issue='account_lifetime';
     """)
