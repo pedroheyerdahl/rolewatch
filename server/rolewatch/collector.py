@@ -301,9 +301,9 @@ def without_body(raw: dict) -> dict:
 def _normalize(source: dict, raw: dict) -> dict:
     kind = source["kind"]
     adapter = ADAPTERS[kind]
-    # A title is one line. Some sites put the ad's body in it, which no search reads as a title and which is too long
-    # for the openings' employer and title index, so a save would fail.
-    title = plain(raw.get("title") or raw.get("text") or "").partition("\n")[0][:TITLE_CHARS]
+    # A title is one line. Some sites put the ad's body in it, often after a location line, so its lines join and it is
+    # cut to a length the openings' employer and title index takes; otherwise the whole save fails.
+    title = plain(raw.get("title") or raw.get("text") or "").replace("\n", " ")[:TITLE_CHARS]
     url = _job_url(raw.get("jobUrl") or raw.get("absolute_url") or raw.get("hostedUrl") or raw.get("url") or "")
     try:
         application_url = _job_url(raw.get("applyUrl") or raw.get("applicationUrl") or raw.get("application_url"))

@@ -163,11 +163,11 @@ def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_locatio
     duty = "Ship production AI agents."
     content = escape(escape(f'<div><p>{duty}</p><ul><li data-font="Symbol">Work from anywhere.</li></ul></div>'))
     posting = _normalize({"kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/fixture/jobs", "name": "Fixture"},
-                         # A site that puts the ad's body in the title keeps only its first line.
-                         {"id": 1, "title": "FDE\n" + "Number of openings: 5. " * 200,
+                         # A site that puts the ad's body in the title gets one line, cut short.
+                         {"id": 1, "title": "Remote\nFDE " + "Number of openings: 5. " * 200,
                           "absolute_url": "https://job-boards.greenhouse.io/fixture/jobs/1",
                           "location": {"name": "Latin America - Remote"}, "content": content})
-    assert posting["title"] == "FDE"
+    assert posting["title"].startswith("Remote FDE Number of openings") and len(posting["title"]) == 300
     assert posting["location"] == "Latin America - Remote"
     assert posting["description"] == duty + "\nWork from anywhere."
     assert posting["location_evidence"] == "Latin America - Remote"
