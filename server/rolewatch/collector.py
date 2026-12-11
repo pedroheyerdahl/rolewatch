@@ -264,9 +264,6 @@ def _job_url(value):
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
 
 
-TITLE_CHARS = 300  # Real titles we hold run to about 200 characters.
-
-
 def _normalize_board_rows(source, rows):
     postings = {}
     fallback = UNDISCLOSED_EMPLOYER if ADAPTERS[source["kind"]].feed else source["name"]
@@ -296,6 +293,9 @@ def without_body(raw: dict) -> dict:
         elif isinstance(raw.get(parent), dict) and child in raw[parent]:
             raw[parent] = {key: value for key, value in raw[parent].items() if key != child}
     return raw
+
+
+TITLE_CHARS = 300  # Real titles we hold run to about 200 characters.
 
 
 def _normalize(source: dict, raw: dict) -> dict:
