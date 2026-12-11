@@ -26,9 +26,9 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import index_version
-from .migrations import (consolidate, coverage_bench, crawl_subsets, employer_pages, employer_registry, enterprise_sites,
-                         extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
-                         job_index, jsonld_sites, posting_click,
+from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
+                         employer_registry, enterprise_sites, extracted_sources, first_matches_email, index_board_facts,
+                         index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, run_steps, saved_facts, screening_funnel,
                          slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
@@ -54,7 +54,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
-              (47, employer_registry.migrate))
+              (47, continuous_matching.migrate), (48, employer_registry.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -628,21 +628,33 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
             last_check_present=job_sources.last_check_present OR excluded.last_check_present""", (applied_id, ids))
 
 
-def search_rule(conn, *, lock=False):
-    return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
-                        (" FOR UPDATE" if lock else "")).fetchone()["rule"]
+MATCHES_PAUSED = "matches_paused"
+# An account the person has not used for this long is matched again only once they come back. The local workspace
+# records no activity and is always matched.
+MATCH_ACTIVE_DAYS = 14
 
 
-def scheduled_searches(conn):
-    """Each searchable workspace's schedule with the slots it queued in the last four days. Needs control access."""
-    rows = conn.execute("""
-        SELECT p.workspace_id,p.data->'search_schedule' AS rule,p.data->'criteria' AS criteria,
-               ARRAY(SELECT r.scheduled_for FROM runs r WHERE r.workspace_id=p.workspace_id
-                      AND r.scheduled_for>now()-interval '4 days') AS queued_slots
+def matches_paused(conn, *, lock=False) -> bool:
+    return conn.execute("SELECT COALESCE((data->>%s)::boolean,false) AS paused FROM profile" +
+                        (" FOR UPDATE" if lock else ""), (MATCHES_PAUSED,)).fetchone()["paused"]
+
+
+def refresh_due_workspaces(conn, refreshed_at):
+    """The accounts no search covers since the index refresh at `refreshed_at`: active, unpaused, with a search
+    brief, and without a search queued or started since. Needs control access."""
+    rows = conn.execute(f"""
+        SELECT p.workspace_id,p.data->'criteria' AS criteria
         FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
-        WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
-    """).fetchall()
-    return [row for row in rows if row["rule"] and not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
+        WHERE w.blocked_at IS NULL AND w.id<>%(index)s
+          AND (w.last_activity_at IS NULL OR w.last_activity_at>now()-make_interval(days=>%(active)s))
+          AND NOT p.data @> '{{"{MATCHES_PAUSED}":true}}'
+          AND NOT EXISTS (SELECT FROM runs r WHERE r.workspace_id=p.workspace_id AND r.kind='search'
+                          AND (COALESCE(r.scheduled_for,r.created_at)>=%(refreshed)s
+                               OR (r.state='queued' AND r.collection_started_at IS NULL)))
+        ORDER BY p.workspace_id
+    """, {"index": INDEX_WORKSPACE_ID, "active": MATCH_ACTIVE_DAYS, "refreshed": refreshed_at}).fetchall()
+    return [row["workspace_id"] for row in rows
+            if not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
 
 
 def saved_criteria(conn):
@@ -651,7 +663,7 @@ def saved_criteria(conn):
 
 
 # The saved profile without the keys that only the app uses.
-PROFILE_DATA = "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile"
+PROFILE_DATA = f"SELECT data - 'onboarding_hidden' - '{MATCHES_PAUSED}' AS data FROM profile"
 
 
 def profile_data(conn, *, lock=False) -> dict:
@@ -695,7 +707,7 @@ def save_profile(conn, data: dict):
               OR (NOT %s AND data ? 'criteria' AND jsonb_array_length(data->'facts') > 0 AND {COMPLETED_SEARCH})
             THEN '{{"onboarding_hidden":true}}'::jsonb
             ELSE '{{}}'::jsonb
-        END || CASE WHEN data ? 'search_schedule' THEN jsonb_build_object('search_schedule', data->'search_schedule')
+        END || CASE WHEN data ? '{MATCHES_PAUSED}' THEN jsonb_build_object('{MATCHES_PAUSED}', data->'{MATCHES_PAUSED}')
             ELSE '{{}}'::jsonb END
     """, (Jsonb(data), bool(data.get("facts"))))
 

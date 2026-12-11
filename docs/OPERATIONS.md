@@ -90,7 +90,7 @@ Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
 on the same host as the configured callback. Rolewatch creates the workspace
 after WorkOS returns the verified invited address.
 
-Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
+Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl; see [Continuous matching](#continuous-matching-schema-version-47).
 
 Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it). [Index facts rollout](job-index-rollout/idx-4c-index-facts.md)
 
@@ -441,6 +441,28 @@ with migration 46 added: the `ranking_evidence` function in
 column and the `read_demand` table, which that release ignores, but a release
 that knows only migration 45 refuses to start on the migrated database.
 
+### Continuous matching (schema version 47)
+
+Accounts no longer keep a search schedule. After each full boards crawl the
+worker queues one search per active account, and saving changed search
+preferences queues one at once. Accounts that have not signed in or saved
+anything for 14 days, and accounts that paused new matches, wait. Migration 47
+removes saved schedules, turns a paused schedule into the paused switch, adds
+`jobs.surfaced_at` (set for jobs already in an inbox) and the inbox visit
+times, and needs no backfill.
+
+The first refresh after deploy matches every active account at once against
+the latest crawl, so expect a burst of screening bounded by each account's
+limits and the shared daily limits. Later refreshes only screen openings that
+have no current assessment. An account still without a search an hour after a
+refresh raises the `refresh_not_matched` watchdog stop.
+
+To roll back, deploy the previous release with migration 47 added (the
+`continuous_matching` module and its `(47, ...)` entry in `store.MIGRATIONS`):
+the new columns are additive. Saved schedules are not restored, so on the
+older release accounts search only when started by hand until they set a
+schedule again.
+
 ### Hand discovery jobs over to the index
 
 Before the cutover, per-user discovery kept jobs it found on boards nobody
@@ -477,7 +499,7 @@ finds the job again.
 
 ### Employer registry and dedup recheck
 
-Migration 47 adds the employer registry, drops `openings.employer`, keys
+Migration 48 adds the employer registry, drops `openings.employer`, keys
 `jobs` and blocked companies by employer key, and adds the dedup decision log.
 It backfills `jobs.employer_key` in one statement and builds three indexes on
 `rolewatch_index.openings` while it holds the table, so run it outside crawl
@@ -487,7 +509,7 @@ never compared before. Measured locally with a pool, signing takes about
 0.25 ms and comparing up to about 2 ms per opening, so the first crawl after the
 deploy runs roughly an hour or more longer on the current index; later crawls
 sign and compare only new and changed openings. A rollback release that knows only
-migration 46 refuses to start on the migrated database.
+migration 47 refuses to start on the migrated database.
 
 After the deploy, report which past merges today's rules would not make:
 

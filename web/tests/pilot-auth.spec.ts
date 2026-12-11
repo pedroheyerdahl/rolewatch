@@ -1064,6 +1064,17 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     const response = await route.fetch();
     const overview = await response.json();
     overview.providers.openai.calls = ++overviewReads;
+    overview.workspaces.push({
+      ...overview.workspaces[0],
+      id: 'first',
+      auth_subject: 'user_first',
+      email: 'aaa@example.test',
+      is_self: false,
+      openai_calls: 0,
+      openai_estimated_dollars: null,
+      exa_calls: 0,
+      exa_estimated_dollars: null,
+    });
     await route.fulfill({ response, json: overview });
   });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -1093,14 +1104,13 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     });
     expect(overflow).toBeLessThanOrEqual(0);
   });
-  const period = usage.getByText(
-    'Call counts are lifetime. OpenAI spend covers usage since tracking began.',
-  );
-  await expect(period).toBeVisible();
   await expect(page.getByText('Open openings', { exact: true })).toBeVisible();
-  expect(
-    await period.evaluate((caption) => caption.clientWidth / caption.parentElement!.clientWidth),
-  ).toBeGreaterThan(0.9);
+  // The phone layout hides the column headers, so sort through the picker that shares their state.
+  const accountOrder = () => usage.locator('tbody tr button.pilot-admin-account').allInnerTexts();
+  await chooseOption(page.getByRole('combobox', { name: 'Sort by', exact: true }), 'Account');
+  expect(await accountOrder()).toEqual(['aaa@example.test', 'pilot@example.test']);
+  await page.getByRole('button', { name: 'Ascending' }).click();
+  expect(await accountOrder()).toEqual(['pilot@example.test', 'aaa@example.test']);
   await expect(
     usage.getByRole('cell', { name: '127 calls $0.70 estimated', exact: true }),
   ).toBeVisible();

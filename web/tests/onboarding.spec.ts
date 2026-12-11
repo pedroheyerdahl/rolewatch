@@ -99,14 +99,13 @@ test(
       expect(brief.pay_currency).toBeNull();
       expect(brief.work_arrangements).toEqual(['hybrid']);
       briefSaved = true;
+      // Saving preferences starts matching on the server.
+      phase = 'queued';
       return route.fulfill({ json: brief });
     });
     const starting = Promise.withResolvers<void>();
     await page.route('**/api/runs', async (route) => {
-      expect(route.request().postDataJSON()).toEqual({
-        kind: 'search',
-        timezone: expect.any(String),
-      });
+      expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
       await starting.promise;
       phase = 'queued';
       return route.fulfill({
@@ -163,25 +162,7 @@ test(
     await chooseOption(residence, 'Portugal');
     await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
     await page.getByRole('button', { name: 'Save and continue' }).click();
-    const firstSearch = checklist.getByRole('button', { name: 'Run first search' });
     await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');
-    await expect(
-      checklist.getByText('It will then search again weekly at this time.'),
-    ).toBeVisible();
-    await expect(checklist.getByRole('link', { name: 'Change schedule' })).toHaveAttribute(
-      'href',
-      '/settings/schedule',
-    );
-    await expect(firstSearch).toBeInViewport();
-    await firstSearch.press('Enter');
-    try {
-      await expect(firstSearch).toHaveCSS('opacity', '0.55');
-      const dismiss = checklist.getByRole('button', { name: 'Dismiss setup' });
-      await expect(dismiss).toBeDisabled();
-      await expect(dismiss).toHaveCSS('opacity', '1');
-    } finally {
-      starting.resolve();
-    }
     await expect(
       checklist.getByRole('heading', { name: 'Your first search is running' }),
     ).toBeVisible();
@@ -195,7 +176,17 @@ test(
       checklist.getByRole('heading', { name: 'Your first search couldn’t finish.' }),
     ).toBeVisible({ timeout: 10_000 });
     await expect(banner).toHaveCount(0);
-    await checklist.getByRole('button', { name: 'Run search again' }).click();
+    const runAgain = checklist.getByRole('button', { name: 'Run search again' });
+    await expect(runAgain).toBeInViewport();
+    await runAgain.press('Enter');
+    try {
+      await expect(runAgain).toHaveCSS('opacity', '0.55');
+      const dismiss = checklist.getByRole('button', { name: 'Dismiss setup' });
+      await expect(dismiss).toBeDisabled();
+      await expect(dismiss).toHaveCSS('opacity', '1');
+    } finally {
+      starting.resolve();
+    }
     await expect(
       checklist.getByRole('heading', { name: 'Your first search is running' }),
     ).toBeVisible();

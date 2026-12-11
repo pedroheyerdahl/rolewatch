@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { chooseOption } from './choose-option';
 import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('refreshes beta eligibility on focus, navigation, and during a deferred search', async ({
@@ -73,28 +72,6 @@ test('suggestion failures are alerts beside the suggestion action', async ({ pag
   await section.getByRole('button', { name: 'Suggest search targets' }).click();
   await expect(section.getByRole('alert')).toHaveText('Suggestions unavailable');
   await expect(section.getByRole('alert')).toHaveClass(/\berror\b/);
-});
-
-test('schedule feedback follows save and clears when the form changes', async ({ page }) => {
-  let fail = true;
-  await page.route('**/api/schedule', (route) => {
-    if (route.request().method() === 'GET')
-      return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
-    return fail
-      ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } })
-      : route.fulfill({ json: route.request().postDataJSON() });
-  });
-  await page.goto('/settings/schedule');
-  const form = page.locator('.schedule form');
-  await form.getByRole('button', { name: 'Save schedule' }).click();
-  await expect(form.getByRole('alert')).toHaveText('Invalid schedule');
-  await chooseOption(page.getByRole('combobox', { name: 'Frequency' }), 'Daily');
-  await expect(form.getByRole('alert')).toHaveCount(0);
-  fail = false;
-  await form.getByRole('button', { name: 'Save schedule' }).click();
-  await expect(form.getByRole('status')).toHaveText('Schedule saved.');
-  await form.getByRole('button', { name: 'Add time' }).click();
-  await expect(form.getByRole('status')).toHaveCount(0);
 });
 
 test('company failures appear in the section that failed', async ({ page }) => {

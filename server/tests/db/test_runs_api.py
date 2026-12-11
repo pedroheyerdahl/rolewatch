@@ -105,6 +105,31 @@ def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api
     assert not complete["watching"] and not complete["polling"]
 
 
+def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_visit(api_client, conn, profile):
+    assert api_client.post("/api/matching/visit").status_code == 200
+    run_id = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, run_id)
+    record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
+    screening_runs.settle_run(conn, run_id, collected=True)
+    conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true")
+
+    waiting = api_client.get("/api/matching").json()
+    assert waiting["checking"]["count"] == 1 and waiting["checking"]["delay"] == "limit"
+    assert (waiting["latest_pass"]["total"], waiting["latest_pass"]["checked"]) == (1, 0)
+
+    conn.execute("UPDATE assessments SET retry_at=now()")
+    task, = claim_test_assessments(conn)
+    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
+    # The first visit has nothing to compare with. A visit after half an hour away counts what reached the inbox since.
+    assert api_client.get("/api/matching").json()["new_since_visit"] == 0
+    conn.execute("UPDATE rolewatch_control.workspaces SET inbox_visited_at=now()-interval '1 hour'")
+    for _ in range(2):
+        assert api_client.post("/api/matching/visit").status_code == 200
+    status = api_client.get("/api/matching").json()
+    assert (status["new_since_visit"], status["needs_review"], status["checking"]["count"]) == (1, 0, 0)
+    assert (status["latest_pass"]["checked"], status["latest_pass"]["matches"]) == (1, 1)
+
+
 def test_screening_issues_appear_in_run_history(api_client, conn, profile):
     run_id = enqueue_run(conn, "rescreen")
     assert version_posting(conn, POSTING, profile, run_id)
@@ -290,7 +315,7 @@ def test_failed_inbox_update_can_be_retried_without_saving_preferences(api_clien
     assert (run["phase"], run["pending_assessments"], run["error"]) == ("screening", 1, None)
 
 
-def test_cancelling_an_older_rescreen_keeps_the_previous_result(api_client, conn, monkeypatch):
+def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_search, api_client, conn, monkeypatch):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
@@ -369,7 +394,7 @@ def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, pr
 
 
 @pytest.mark.parametrize("answered", [False, True])
-def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(api_client, conn, profile, answered, monkeypatch):
+def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(saves_queue_no_search, api_client, conn, profile, answered, monkeypatch):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     initial = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (initial,))

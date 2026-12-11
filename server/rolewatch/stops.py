@@ -14,14 +14,14 @@ import psycopg
 from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
-from .schedule import CATCH_UP, slots
-from .store import PENDING_INVITE_REQUEST, database_url, db, scheduled_searches
+from .store import PENDING_INVITE_REQUEST, database_url, db, refresh_due_workspaces
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
 ZONE = ZoneInfo("America/Sao_Paulo")
 DIGEST_HOUR = time(8)
 WATCHDOG_SECONDS = 600
 RETRY_SECONDS = 300  # After a failed send, as for the other emails.
+MATCH_GRACE = timedelta(hours=1)
 
 # What each stop event means. The ones in URGENT stop Rolewatch-wide work and are emailed right away.
 STOPS = {
@@ -170,20 +170,19 @@ def watch():
     with db(control=True) as conn:
         unmet = [name for name, (query, params) in checks.items()
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
-        dropped = _dropped_search_slots(conn, now)
+        unmatched = _unmatched_refresh(conn, now)
     for name in unmet:
         record("watchdog", name)
-    for workspace_id, slot in dropped:
-        record("watchdog", f"search_slot_dropped {slot:%d %b %H:%M} UTC", workspace_id, day=slot.date())
+    for workspace_id in unmatched:
+        record("watchdog", "refresh_not_matched", workspace_id)
 
 
-def _dropped_search_slots(conn, now):
-    """The scheduled searches (workspace, slot) that slipped past the catch-up window without a run of their own.
-
-    Looks two days back, so a worker that restarts after a long outage still reports what it missed."""
-    return [(schedule["workspace_id"], slot) for schedule in scheduled_searches(conn)
-            for slot in slots(now - CATCH_UP, schedule["rule"], within=timedelta(days=2))
-            if slot not in schedule["queued_slots"]]
+def _unmatched_refresh(conn, now):
+    """The accounts still waiting for a search an hour after the latest index refresh, which queues one at once."""
+    refresh = index_store.latest_crawl(conn)
+    if refresh is None or refresh["finished_at"] > now - MATCH_GRACE:
+        return []
+    return refresh_due_workspaces(conn, refresh["finished_at"])
 
 
 def deliver_alerts(admin_subject, *, now=None):

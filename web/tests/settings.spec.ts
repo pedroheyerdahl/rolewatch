@@ -188,7 +188,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   });
   await page.goto('/settings/search-preferences');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
-  await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences', 'Schedule']);
+  await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences']);
   await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute(
     'aria-current',
     'page',

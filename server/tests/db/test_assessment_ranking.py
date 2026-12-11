@@ -69,7 +69,7 @@ def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, r
     assert [job["id"] for job in response.json()["jobs"]] == ["legacy-plausible", "role-unknown"]
 
 
-def test_recommended_uses_current_target_level_for_saved_assessments(api_client, conn, ranked_jobs):
+def test_recommended_uses_current_target_level_for_saved_assessments(saves_queue_no_search, api_client, conn, ranked_jobs):
     level = {"level": "staff_principal", "quote": "Set engineering direction across teams."}
     conn.execute("UPDATE assessments SET result=result || %s WHERE job_id='above-target'",
                  (Jsonb({"role_level": level}),))

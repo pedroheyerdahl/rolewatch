@@ -637,7 +637,10 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert not pilot_client.get("/api/session/access", headers=bob).json()["is_admin"]
     assert pilot_client.get("/api/session/access", headers=alice).json()["is_admin"]
     after = pilot_client.get(path, headers=alice).json()["workspaces"]
-    assert next(item for item in after if item["auth_subject"] == "user_bob") == row
+    # Reading changes nothing, except that a page load's access check counts as activity.
+    later = next(item for item in after if item["auth_subject"] == "user_bob")
+    assert later.pop("last_activity_at") > row.pop("last_activity_at")
+    assert later == row
 
     assert pilot_client.post("/api/jobs/skipped-job/restore", headers=bob, json={"version": skipped_version}).status_code == 200
     after = pilot_client.get(path, headers=alice).json()["workspaces"]

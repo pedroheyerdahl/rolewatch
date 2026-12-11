@@ -180,6 +180,13 @@ def due_slot(now):
     return max(slot for slot in slots if slot <= now)
 
 
+def next_slot(now):
+    """Return the first crawl slot after now."""
+    slots = (datetime.combine(now.date() + timedelta(days=days), time.fromisoformat(slot), UTC)
+             for days in (0, 1) for slot in CRAWL_SLOTS)
+    return min(slot for slot in slots if slot > now)
+
+
 def queue_crawl(conn, slot, scope):
     conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,scope) VALUES (%s,%s)
                     ON CONFLICT (slot,scope) DO NOTHING""", (slot, scope))
@@ -241,8 +248,12 @@ FULL_BOARDS_CRAWL = "source_ids IS NULL AND scope='boards' AND state='complete'"
 
 
 def latest_crawl(conn):
-    """The latest complete full crawl, which carries the index's description coverage report, or None."""
-    return conn.execute(f"""SELECT id, summary ? 'description_facts' AS reported FROM rolewatch_index.crawl_runs
+    """The latest complete full crawl, the index's last refresh, or None. It carries the description coverage report
+    and how many sources it read."""
+    return conn.execute(f"""SELECT id, finished_at, summary ? 'description_facts' AS reported,
+                                  (summary#>>'{{description_facts,open}}')::int AS open_openings,
+                                  (summary->>'sources')::int AS sources
+                           FROM rolewatch_index.crawl_runs
                            WHERE {FULL_BOARDS_CRAWL}
                            ORDER BY finished_at DESC LIMIT 1""").fetchone()
 

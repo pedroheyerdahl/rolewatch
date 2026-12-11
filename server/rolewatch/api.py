@@ -26,21 +26,20 @@ from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, 
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
-from .index_store import activate_board_facts_reader, index_summary, watch_board
+from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
-from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, digest, enqueue_run, inbox_onboarding, employer_blocked, employer_keys,
                     profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
-                    saved_criteria, search_rule,
+                    MATCHES_PAUSED, matches_paused, saved_criteria,
                     SCHEMA_LOCK, _normalize_invite_email, _pilot_at_capacity)
 
 
@@ -128,7 +127,13 @@ async def observe_validation(request: Request, exc: RequestValidationError):
 
 class RunRequest(BaseModel):
     kind: Literal["search"]
-    timezone: str | None = Field(default=None, max_length=100)
+
+
+class MatchingControl(BaseModel):
+    paused: bool
+
+
+INBOX_VISIT_GAP = "interval '30 minutes'"
 
 
 class ScreeningControl(BaseModel):
@@ -197,29 +202,6 @@ class WatchCompanyRequest(BaseModel):
 class BlockCompanyRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     blocked: bool
-
-
-@app.get("/api/schedule")
-def get_schedule():
-    with db() as conn:
-        if rule := search_rule(conn):
-            return public_schedule(rule)
-        return {"mode": "daily", "times": [], "timezone": None}
-
-
-@app.put("/api/schedule")
-def set_schedule(schedule: SearchSchedule):
-    with db() as conn:
-        previous = search_rule(conn, lock=True)
-        now = datetime.now(UTC)
-        try:
-            rule = schedule.stored(now, previous=previous)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if previous != rule:
-            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
-                         (Jsonb(rule),))
-        return public_schedule(rule)
 
 
 @app.get("/api/health")
@@ -835,9 +817,6 @@ def run(request: RunRequest):
             SELECT id FROM runs r WHERE kind=%s AND {RUN_BLOCKS_START} LIMIT 1
         """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
-        if search_rule(conn, lock=True) is None:
-            rule = weekly_from(datetime.now(UTC), request.timezone)
-            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)", (Jsonb(rule),))
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
         return conn.execute(f"""SELECT id,created_at,finished_at,{RUN_PHASE} AS phase
                                 FROM runs r WHERE id=%s""", (run_id,)).fetchone()
@@ -1236,6 +1215,89 @@ def dismiss_onboarding():
     return {"hidden": True}
 
 
+# What the inbox shows about matching: the index's last refresh, the screening still to finish, and what is new.
+MATCHING_STATUS = f"""
+    WITH visit AS (
+        SELECT previous_inbox_visit_at AS previous FROM rolewatch_control.workspaces
+        WHERE id=current_setting('rolewatch.workspace_id')::uuid
+    ), latest AS (
+        SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live')
+        ORDER BY created_at DESC, id DESC LIMIT 1
+    ), pending AS (
+        SELECT count(*) AS total,
+               count(*) FILTER (WHERE budget_deferred AND retry_at>now()) AS deferred,
+               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at
+        FROM assessments WHERE state IN ('queued','running')
+    )
+    SELECT COALESCE((SELECT (data->>'{MATCHES_PAUSED}')::boolean FROM profile),false) AS paused,
+           EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
+           EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
+           pending.total AS checking, pending.deferred, pending.resumes_at,
+           (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
+                       'total',count(a.version),
+                       'checked',count(a.version) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')),
+                       'matches',count(a.version) FILTER (WHERE {MATCH}))
+            FROM latest LEFT JOIN assessments a ON a.run_id=latest.id
+            GROUP BY latest.created_at,latest.finished_at) AS latest_pass,
+           (SELECT revision::text FROM inbox_revision) AS inbox_revision,
+           inbox.*
+    FROM pending CROSS JOIN (
+        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER} AND j.surfaced_at>visit.previous)
+                   AS new_since_visit,
+               count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER} AND a.state='complete'
+                                                          AND a.result->>'outcome'='needs_review') AS needs_review
+        {JOBS} {REVIEW_AD_JOIN} LEFT JOIN visit ON true
+        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
+    ) inbox
+"""
+
+
+@app.get("/api/matching")
+def matching_status():
+    """The inbox's matching status. Board failures stay out of it: the index retries them at its next refresh."""
+    with db() as conn:
+        refresh = latest_crawl(conn)
+        row = conn.execute(MATCHING_STATUS).fetchone()
+    delay = "billing" if row.pop("billing_blocked") else "limit" if row["deferred"] else None
+    return {
+        "paused": row["paused"], "matching": row["matching"],
+        "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
+                              "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
+        "checking": {"count": row["checking"], "delay": delay,
+                     "resumes_at": row["resumes_at"] if delay == "limit" else None},
+        "latest_pass": row["latest_pass"], "new_since_visit": row["new_since_visit"],
+        "needs_review": row["needs_review"], "inbox_revision": row["inbox_revision"],
+    }
+
+
+@app.put("/api/matching")
+def set_matching(control: MatchingControl):
+    """Pause or resume new matches. Pausing drops a search still waiting to start; resuming matches again at once."""
+    with db() as conn:
+        if matches_paused(conn, lock=True) != control.paused:
+            conn.execute("UPDATE profile SET data=data || jsonb_build_object(%s::text,true)" if control.paused
+                         else "UPDATE profile SET data=data - %s::text", (MATCHES_PAUSED,))
+            if control.paused:
+                for run in conn.execute("""SELECT id FROM runs WHERE kind='search' AND state='queued'
+                                           AND collection_started_at IS NULL""").fetchall():
+                    screening_runs.cancel_run(conn, run["id"])
+            elif run_id := screening_runs.queue_match(conn):
+                event("run_queued", run_id=str(run_id), kind="search", outcome="matches_resumed")
+    return {"paused": control.paused}
+
+
+@app.post("/api/matching/visit")
+def record_inbox_visit():
+    """Start a visit after half an hour away, so the inbox counts what is new since the previous one."""
+    with db() as conn:
+        conn.execute(f"""UPDATE rolewatch_control.workspaces SET
+            previous_inbox_visit_at=CASE WHEN inbox_visited_at<now()-{INBOX_VISIT_GAP}
+                                         THEN inbox_visited_at ELSE previous_inbox_visit_at END,
+            inbox_visited_at=now()
+            WHERE id=current_setting('rolewatch.workspace_id')::uuid""")
+    return {"visited": True}
+
+
 @app.get("/api/runs")
 def runs(active_only: bool = False):
     active_runs = """SELECT id FROM runs candidate WHERE kind IN ('search','live','rescreen') AND (
@@ -1479,6 +1541,11 @@ def update_criteria(criteria: SearchCriteriaRequest):
         old = profile_data(conn, lock=True)
         conn.execute("UPDATE profile SET data=jsonb_set(data, '{criteria}', %s)", (Jsonb(settings),))
         screening_runs.queue_criteria_rescreen(conn, old, {**old, "criteria": settings})
+        # New preferences match the index again at once. An unchanged save matches only an account never matched.
+        if (criteria_from(old) != criteria_from({"criteria": settings})
+                or not conn.execute("SELECT 1 FROM runs WHERE kind='search' LIMIT 1").fetchone()):
+            if run_id := screening_runs.queue_match(conn):
+                event("run_queued", run_id=str(run_id), kind="search", outcome="criteria_changed")
     return settings
 
 

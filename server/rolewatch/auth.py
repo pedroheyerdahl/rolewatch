@@ -17,6 +17,7 @@ from .store import (
 from .telemetry import context, event
 
 EXISTING_SESSION_PATH = "/api/session/existing"
+ACCESS_PATH = "/api/session/access"
 
 
 def local_workspace_id():
@@ -108,7 +109,8 @@ async def authenticated_workspace(request: Request):
     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
         yield
         sign_in = request.url.path in ("/api/session", EXISTING_SESSION_PATH)
-        if sign_in or request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        # Each page load checks access, so reading the inbox keeps an account active and matched.
+        if sign_in or request.url.path == ACCESS_PATH or request.method in ("POST", "PUT", "PATCH", "DELETE"):
             try:
                 locale = request.headers.get("x-rolewatch-locale")
                 await run_in_threadpool(record_workspace_activity, workspace_id, email if sign_in and email else None,

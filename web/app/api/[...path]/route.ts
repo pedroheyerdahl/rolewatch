@@ -22,7 +22,6 @@ async function proxy(request: NextRequest, context: RouteContext) {
       'profile',
       'runs',
       'jobs',
-      'schedule',
       'criteria',
       'sources',
       'companies',
