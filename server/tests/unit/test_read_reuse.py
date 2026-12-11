@@ -45,8 +45,9 @@ def test_a_read_saved_without_its_reading_carries_unless_a_later_grounding_chang
     unplaced = grounded(reading("This is a fully remote role.", area=None), "This is a fully remote role.")
     elsewhere = "This is a fully remote role.\nYou must live in Québec."
     assert read_reuse.carried(STEP, [Saved(OLD, unplaced, None, None)], posting(elsewhere)) is None
-    based = "This is a fully remote role.\nWe hire NY-based candidates."
-    assert read_reuse.carried(STEP, [Saved(OLD, unplaced, None, None)], posting(based)) is None
+    for joined in ("We hire NY-based candidates.", "Remote, NY-only."):
+        based = f"This is a fully remote role.\n{joined}"
+        assert read_reuse.carried(STEP, [Saved(OLD, unplaced, None, None)], posting(based)) is None
     assert read_reuse.carried(STEP, [Saved(OLD, unplaced, None, None)],
                               posting("This is a fully remote role.")) is not None
 

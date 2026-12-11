@@ -38,14 +38,17 @@ class Carried(NamedTuple):
     reading: dict | None
 
 
+QUALIFIERS = f"{description_facts.PLACE_QUALIFIERS}|{description_facts.PART_QUALIFIERS}"
+
+
 def _names(names, codes=()):
-    """Whole names in any case, with or without accents, and codes in capitals as written, alone or before "-based",
-    which grounding strips as it does from "US-based hires"."""
+    """Whole names in any case, with or without accents, and codes in capitals as written, alone or joined by a hyphen
+    to a word grounding strips from a place, as in "NY-based" or "NY-only"."""
     alternatives = "|".join(sorted({re.escape(spelled) for name in names for spelled in (name, folded(name))},
                                    key=len, reverse=True))
     pattern = rf"(?<!\w)(?i:{alternatives})(?!\w)"
     if codes:
-        pattern += rf"|(?<![\w-])(?:{'|'.join(sorted(map(re.escape, codes), key=len, reverse=True))})(?:(?![\w-])|(?=-\s*(?i:based)\b))"
+        pattern += rf"|(?<![\w-])(?:{'|'.join(sorted(map(re.escape, codes), key=len, reverse=True))})(?:(?![\w-])|(?=-\s*(?i:{QUALIFIERS})))"
     return re.compile(pattern)
 
 
