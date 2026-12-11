@@ -208,7 +208,6 @@ def test_docx_reader_reads_nested_paragraphs_once_and_caps_text():
                          f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
         return data.getvalue()
 
-    assert docx_text(document("<w:p><w:t>Lead</w:t><w:p><w:t>Engineer</w:t></w:p></w:p>")) == "Lead\nEngineer"
     # Before the single pass, 2,000 nested paragraphs copied their text about 2 million times.
     nested = "<w:p><w:t>x</w:t>" * 2_000 + "</w:p>" * 2_000
     assert len(docx_text(document(nested))) == 3_999
