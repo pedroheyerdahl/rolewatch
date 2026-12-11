@@ -1,3 +1,4 @@
+import gc
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
 from time import sleep
@@ -499,8 +500,10 @@ def test_worker_requires_migration_before_dispatching(unmigrated_database, monke
     with store.db(control=True) as conn:
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with pytest.raises(RuntimeError, match="Run python -m rolewatch.pilot migrate"):
         worker.main()
+    assert (gc.callbacks, gc.get_threshold()) == gc_state
 
 
 def test_a_refresh_matches_each_workspace_without_waiting_on_a_locked_one(disposable_database):
@@ -587,7 +590,6 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
     import json
     from datetime import datetime, timedelta
     from threading import Event, Lock
-    from types import SimpleNamespace
 
     workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
     with store.db(control=True) as conn:
@@ -628,7 +630,7 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_run", collect)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     # An empty index's crawl would finish at once and be a second refresh.
     monkeypatch.setattr(index_crawl, "crawl_tick", lambda *_: None)
     with ThreadPoolExecutor(max_workers=1) as process:

@@ -3,7 +3,6 @@ import gc
 import logging
 import os
 import signal
-import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
@@ -11,6 +10,7 @@ from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
 from threading import Event, Thread
+from time import monotonic, sleep
 from heapq import nsmallest
 from itertools import batched
 from uuid import uuid4
@@ -686,12 +686,12 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
     while True:
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
-            draining_since = draining_since or time.monotonic()
+            draining_since = draining_since or monotonic()
             saved = all(crawl is None or crawl.done() for crawl in crawls.values())
-            if saved or time.monotonic() - draining_since >= DRAIN_SECONDS:
+            if saved or monotonic() - draining_since >= DRAIN_SECONDS:
                 event("worker_drained", outcome="saved" if saved else "timed_out")
                 return
-            time.sleep(1)
+            sleep(1)
             continue
         for active in (active_runs, active_assessments):
             for future in tuple(active):
@@ -781,31 +781,39 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 active_assessments.add(future)
                 if task["attempt"] == screening_runs.MAX_ATTEMPTS:
                     final_attempt = future
-        time.sleep(1)
+        sleep(1)
 
 
 GC_PAUSE_LOG_SECONDS = 1
 
 
-def tune_garbage_collection():
-    """Keep the cyclic collector from freezing every thread over the crawls' big in-memory boards.
+@contextmanager
+def worker_garbage_collection():
+    """Limit full collections during crawls and log long pauses for the lifetime of this worker.
 
-    A full collection walks the whole heap, and a crawl holds whole boards of tens of thousands of postings: they
-    froze the worker for tens of seconds, so run leases lapsed and runs restarted forever. Postings are trees with
-    no cycles, which reference counting frees, so the oldest generation is left to collect rarely. A long pause is
-    logged."""
-    gc.set_threshold(700, 10, 1_000_000)
-    started = []
+    Full collections of large boards have paused every thread long enough for run leases to expire.
+    Reference counting frees the acyclic posting trees, so the oldest generation can be collected rarely.
+    """
+    previous_thresholds = gc.get_threshold()
+    started = None
 
     def log_pause(phase, info):
+        nonlocal started
         if phase == "start":
-            started[:] = [time.monotonic()]
-        elif started and (paused := time.monotonic() - started[0]) >= GC_PAUSE_LOG_SECONDS:
+            started = monotonic()
+        elif started is not None and (paused := monotonic() - started) >= GC_PAUSE_LOG_SECONDS:
             event("gc_pause", level="warn", generation=info["generation"], seconds=round(paused, 1))
 
     gc.callbacks.append(log_pause)
+    try:
+        gc.set_threshold(700, 10, 1_000_000)
+        yield
+    finally:
+        gc.callbacks.remove(log_pause)
+        gc.set_threshold(*previous_thresholds)
 
 
+@worker_garbage_collection()
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
@@ -815,7 +823,6 @@ def main():
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
     index_store.crawl_scopes()
-    tune_garbage_collection()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

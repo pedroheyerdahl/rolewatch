@@ -1,3 +1,4 @@
+import gc
 import json
 import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -31,7 +32,7 @@ def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_da
     pending = SimpleNamespace(done=lambda: False)
     executor = SimpleNamespace(submit=Mock(return_value=pending))
     monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+    monkeypatch.setattr(worker, "sleep", Mock(side_effect=[None, CancelledError()]))
 
     with pytest.raises(CancelledError):
         worker.worker_loop(uuid4(), executor, executor, None, False, 0)
@@ -268,7 +269,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_assessment", assess)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:
@@ -295,8 +296,11 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
     monkeypatch.setattr(store, "_worker_draining", Event())
     monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
     store.drain_worker()
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with ThreadPoolExecutor(max_workers=1) as process:
-        assert process.submit(worker.main).result(timeout=10) is None
+        for _ in range(2):
+            assert process.submit(worker.main).result(timeout=10) is None
+            assert (gc.callbacks, gc.get_threshold()) == gc_state
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
 
