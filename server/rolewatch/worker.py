@@ -98,7 +98,7 @@ def enrich_board_pay(run_id, source, postings, skipped):
     return [enriched.get(posting["key"], posting) for posting in postings]
 
 
-def skip_board_titles(triage, titles, *, complete):
+def skip_board_titles(triage, titles, *, complete=True):
     return triage.select(titles, complete=complete).skipped
 
 
