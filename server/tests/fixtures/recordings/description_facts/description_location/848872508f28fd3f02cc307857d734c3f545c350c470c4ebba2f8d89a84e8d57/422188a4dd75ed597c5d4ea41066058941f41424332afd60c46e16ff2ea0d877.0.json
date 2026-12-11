@@ -1,1 +1,1 @@
-{"parsed":{"work_options":[]},"input_tokens":1251,"output_tokens":13,"dollars":2.414e-05,"latency_ms":1526.3669849999815,"parsing_error":null}
+{"parsed":{"work_options":[{"quote":"Remote candidates in Brazil are also welcome.","mode":"remote","area_quote":null,"hiring_area":["Brazil"],"worksites":[],"zone_words":null,"attendance":null}]},"input_tokens":1251,"output_tokens":115,"dollars":7.514e-05,"latency_ms":2032.4454909996348,"parsing_error":null}
