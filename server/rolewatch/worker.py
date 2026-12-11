@@ -20,7 +20,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store,
+from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_harvest, index_match, index_store,
                read_reuse, screening_runs, source_discovery, stops, workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
@@ -43,8 +43,8 @@ from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, f
 
 CONCURRENT_RUNS = 6
 # Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
-# the embedding pass and the two facts jobs.
-BACKGROUND_TASKS = 9 + len(index_store.CRAWL_SCOPES)
+# the embedding pass, the dedup pass and the two facts jobs.
+BACKGROUND_TASKS = 10 + len(index_store.CRAWL_SCOPES)
 # Each background task holds a connection, plus one spare. A run saves its matches holding the index's openings and
 # its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
 # so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
@@ -680,9 +680,9 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
     active_assessments = set()
     maintenance = email_delivery = workday_file = harvest = closure_audit_run = discovery = final_attempt = draining_since = None
     crawls = dict.fromkeys(index_store.crawl_scopes())
-    facts = board_facts_refresh = embedding = None
-    retry_reads, embedded = False, 0
-    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = None
+    facts = board_facts_refresh = embedding = dedup = None
+    retry_reads, embedded, deduped = False, 0, 0
+    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = last_dedup_hour = None
     while True:
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
@@ -734,6 +734,13 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if embedded or embedding_hour != last_embedding_hour:
                     embedding = runs.submit(copy_context().run, index_crawl.embed_tick)
                     last_embedding_hour = embedding_hour
+            # Dedup compares new openings on its own schedule too, chaining passes while a backlog remains.
+            if dedup is None or dedup.done():
+                if dedup is not None:
+                    deduped = dedup.result()
+                if deduped or embedding_hour != last_dedup_hour:
+                    dedup = runs.submit(copy_context().run, index_dedup.dedup_tick)
+                    last_dedup_hour = embedding_hour
             if workday_file is None or workday_file.done():
                 if workday_file is not None:
                     workday_file.result()

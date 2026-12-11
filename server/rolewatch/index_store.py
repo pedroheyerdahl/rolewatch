@@ -1720,10 +1720,11 @@ def dedup_pending_employers(conn):
 def employer_openings(conn, employer, closed_within):
     """One employer's openings a new opening could repeat: open, recently closed, or not yet compared."""
     return conn.execute(f"""
-        SELECT o.id,o.title,o.dedup_checked_at IS NULL AS pending,
+        SELECT o.id,o.title,v.posting->>'location' AS location,o.dedup_checked_at IS NULL AS pending,
                ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
         WHERE {COMPANY_NAME_KEY_SQL.format('o.employer')}=%s AND o.state<>'merged'
           AND (o.state='open' OR o.closed_at>now()-%s OR o.dedup_checked_at IS NULL)
         ORDER BY o.id""", (employer, closed_within)).fetchall()
