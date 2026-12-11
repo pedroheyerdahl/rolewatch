@@ -37,7 +37,8 @@ for each content change. [Job index crawls](OPERATIONS.md#job-index-crawls)
 A complete listing that omits an opening, or a confirmed missing detail page,
 can close a posting. For Workday, Stapply’s CC0 daily file adds and refreshes
 postings. Rolewatch’s rolling Workday crawl also covers tenants the file misses.
-Rolewatch checks dropped postings directly with Workday before closing them.
+A posting the file drops three days in a row closes until a file lists it again, and
+Rolewatch checks a dropped posting directly with Workday when a workspace needs it.
 
 Each new version gets facts from the board’s fields and an embedding. An
 hourly batch reads location details from descriptions within a daily budget.

@@ -8,6 +8,8 @@ ad removed in it. Its times are Swedish local time.
 """
 import json
 import re
+import shutil
+import tempfile
 from codecs import getincrementaldecoder
 from datetime import datetime, timedelta, UTC
 from urllib.parse import urlencode
@@ -101,8 +103,13 @@ def _snapshot():
     started = datetime.now(UTC)
     request = source_http.build_request(SNAPSHOT, "application/json")
     batch = []
-    with source_http.open_response(request, SNAPSHOT_TIMEOUT) as response:
-        for row in array_items(response):
+    # The whole body downloads before any batch is saved: read at the pace of the saves, the stream sat idle for minutes
+    # and the server cut it partway (IncompleteRead), every read since Dec 9.
+    with tempfile.TemporaryFile() as body:
+        with source_http.open_response(request, SNAPSHOT_TIMEOUT) as response:
+            shutil.copyfileobj(response, body, 1 << 20)
+        body.seek(0)
+        for row in array_items(body):
             batch.append(row)
             if len(batch) == SNAPSHOT_BATCH:
                 yield _ads(batch), None, None

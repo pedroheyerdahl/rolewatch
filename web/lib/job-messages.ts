@@ -333,10 +333,6 @@ export const jobMessages = {
     'Depois disso, novas vagas são verificadas duas vezes por dia.',
     'Después de esto, las vacantes nuevas se revisan dos veces al día.',
   ],
-  'Checked {jobs} open jobs from {employers} employers against your preferences.': [
-    '{jobs} vagas abertas de {employers} empregadores verificadas com suas preferências.',
-    'Se revisaron {jobs} vacantes abiertas de {employers} empleadores según tus preferencias.',
-  ],
   'Checking new jobs': ['Verificando novas vagas', 'Revisando vacantes nuevas'],
   'Checking stopped for a moment on our side. We’re on it, and no jobs are lost.': [
     'A verificação parou por um momento do nosso lado. Já estamos resolvendo, e nenhuma vaga se perde.',
@@ -354,6 +350,10 @@ export const jobMessages = {
   'Next check after {time}.': [
     'Próxima verificação depois de {time}.',
     'Próxima revisión después de {time}.',
+  ],
+  'The shared job index has {jobs} open jobs. The last crawl attempted {sources} sources.': [
+    'O índice compartilhado tem {jobs} vagas abertas. A última coleta tentou consultar {sources} fontes.',
+    'El índice compartido tiene {jobs} vacantes abiertas. En la última recopilación se intentó consultar {sources} fuentes.',
   ],
   'Updated {time}': ['Atualizado {time}', 'Actualizado {time}'],
   'Updated {time}.': ['Atualizado {time}.', 'Actualizado {time}.'],

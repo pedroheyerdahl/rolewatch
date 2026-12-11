@@ -64,7 +64,7 @@ STEPS = {
         "resume._SEARCH_TARGET_PROMPT", "resume.SearchTargetSuggestions", "resume.SUGGESTION_MODEL",
     ),
     "eval_judge": (
-        "jev.MODEL", "jev.TIMEOUT", "evals.targets.search_suggestions.JUDGE_INSTRUCTIONS",
+        "evals.jev.MODEL", "evals.jev.TIMEOUT", "evals.targets.search_suggestions.JUDGE_INSTRUCTIONS",
         "evals.targets.search_suggestions.JUDGE_THRESHOLD",
     ),
     "audit_search": (
@@ -105,6 +105,7 @@ STEPS = {
 # A constant that moved keeps the name its steps were digested under, so the move alone re-buys no saved reads. Drop
 # an entry when its steps' digests change for another reason.
 DIGESTED_AS = {
+    "evals.jev.MODEL": "jev.MODEL", "evals.jev.TIMEOUT": "jev.TIMEOUT",
     "posting_facts.MODE_WORDS": "criteria.MODE_WORDS", "countries.REGIONS": "criteria.REGIONS",
     "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",
     "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",

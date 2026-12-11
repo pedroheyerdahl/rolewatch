@@ -1,8 +1,8 @@
 """Read Workday postings from a daily dataset beside our own Workday reads (idx-4g).
 
-The dataset's rows are sightings of employers' own postings, saved under the Workday site that publishes them. A file
-never closes a posting: a present posting its site's rows leave out becomes a closure candidate that our own reads
-check. The migration also splits the openings that cut-short Workday URL IDs had collapsed, since a Workday posting is
+The dataset's rows are sightings of employers' own postings, saved under the Workday site that publishes them. A
+present posting its site's rows leave out becomes a closure candidate that our own reads check, and count_misses
+later lets the third file in a row to leave it out close it. The migration also splits the openings that cut-short Workday URL IDs had collapsed, since a Workday posting is
 now identified by its requisition and its URL adds only the ID as the URL writes it."""
 
 
@@ -139,4 +139,26 @@ def resume(conn, _version):
         ALTER TABLE rolewatch_index.feed_files ADD COLUMN saved_groups integer NOT NULL DEFAULT 0;
         COMMENT ON COLUMN rolewatch_index.feed_files.saved_groups IS
             'Row groups of the file saved so far, in file order; an import resumes after them.';
+    """)
+
+
+def count_misses(conn, _version):
+    """Count the files in a row that left a posting out, so the third closes it until a file lists it again. Existing
+    candidates count the finished files from their first miss through the last file that read their site, so a file
+    that skipped the site counts no miss."""
+    conn.execute("""
+        ALTER TABLE rolewatch_index.posting_presence ADD COLUMN feed_misses smallint NOT NULL DEFAULT 0;
+        COMMENT ON COLUMN rolewatch_index.posting_presence.feed_missing_since IS
+            'The snapshot of the first daily dataset file in a row whose rows for this site left the posting out. A '
+            'present posting is a closure candidate; one the third such file closed reopens when a file lists it.';
+        COMMENT ON COLUMN rolewatch_index.posting_presence.feed_misses IS
+            'Daily dataset files in a row that read the site and left the posting out; the third closes it.';
+        -- A file's snapshot is its latest site's, so the file that last read a site is the first at or after it.
+        UPDATE rolewatch_index.posting_presence p SET feed_misses=(
+            SELECT count(*) FROM rolewatch_index.feed_files f
+            WHERE f.finished_at IS NOT NULL AND f.snapshot_at>=p.feed_missing_since AND f.snapshot_at<=(
+                SELECT min(l.snapshot_at) FROM rolewatch_index.feed_files l
+                WHERE l.finished_at IS NOT NULL AND l.snapshot_at>=s.feed_read_at))
+        FROM rolewatch_index.sources s
+        WHERE s.id=p.source_id AND p.present AND p.feed_missing_since IS NOT NULL;
     """)

@@ -440,10 +440,10 @@ def ann_index_name(model):
     return f"embeddings_ann_{sha256(model.encode()).hexdigest()[:12]}"
 
 
-# Indexes over the whole index that ranking and dedup read: the HNSW index on the current model's embeddings, the
-# lookup from an embedded text to the versions that carry it, and dedup's lookups by employer, role and places. Each
-# builds CONCURRENTLY outside the migrations, since a build over millions of rows can outlast their statement timeout
-# and a plain build would block the crawl's writes.
+# Indexes on the index's big tables: the HNSW index on the current model's embeddings ranking reads, the lookups
+# from an embedded text and from a read text to the versions that carry them, and dedup's lookups by employer, role
+# and places. Each builds CONCURRENTLY outside the migrations, since a build over millions of rows can outlast their
+# statement timeout and a plain build would block the crawl's writes.
 def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     model = embedding_model()
     return {
@@ -459,6 +459,9 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
                                         "(employer_key, role_key, city_keys, country_keys, id) WHERE state<>'merged'"),
         "openings_unsigned": sql.SQL("CREATE INDEX CONCURRENTLY openings_unsigned ON rolewatch_index.openings (id) "
                                      "WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged'"),
+        # Retention keeps a saved read while any kept posting has its text (index_retention).
+        "posting_versions_read_digest": sql.SQL(
+            "CREATE INDEX CONCURRENTLY posting_versions_read_digest ON rolewatch_index.posting_versions (read_digest)"),
     }
 
 

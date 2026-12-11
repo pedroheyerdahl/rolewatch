@@ -1,3 +1,4 @@
+import gc
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
 from time import sleep
@@ -386,9 +387,9 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     assert pilot_client.post('/api/jobs/alice-only/review', headers=bob,
                              json={'decision': 'yes', 'version': version}).status_code == 409
     assert pilot_client.get('/api/jobs/alice-only', headers=alice).json()['profile_question']
-    assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
+    assert pilot_client.patch('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
     for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Stage unknown')]:
-        assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
+        assert pilot_client.patch('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
             store.record_presence(conn, 'shared-source', ['same-opening'])
@@ -397,7 +398,7 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
     assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None
-    assert pilot_client.put('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
+    assert pilot_client.patch('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
     counts = '/api/jobs/metadata?scope=queues'
     assert pilot_client.get(counts).status_code == 401
     assert pilot_client.get(counts, headers=alice).json()['totals']['applications'] == 2
@@ -486,12 +487,20 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
         failed = {'step_id': 'index_match', 'state': 'error'}
         for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed])]:
             add_run('search', state, steps)
-            assert not overview()['onboarding']['search_completed']
+            summary = overview()
+            assert not summary['onboarding']['search_completed']
+            assert summary['updated_at'] is None
         add_run('live', 'complete', [checked])
-        assert not overview()['onboarding']['search_completed']
+        summary = overview()
+        assert not summary['onboarding']['search_completed']
+        live_updated_at = summary['updated_at']
+        assert live_updated_at is not None
         add_run('search', finished_state, [checked])
+        search_updated_at = overview()['updated_at']
+        assert search_updated_at > live_updated_at
         add_run('search', 'error')
         summary = overview()
+        assert summary['updated_at'] == search_updated_at
         assert summary['onboarding']['search_completed']
         assert summary['onboarding']['hidden']
         api.update_profile(api.Profile(facts=[], languages=[]))
@@ -503,8 +512,10 @@ def test_worker_requires_migration_before_dispatching(unmigrated_database, monke
     with store.db(control=True) as conn:
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with pytest.raises(RuntimeError, match="Run python -m rolewatch.pilot migrate"):
         worker.main()
+    assert (gc.callbacks, gc.get_threshold()) == gc_state
 
 
 def test_a_refresh_matches_each_workspace_without_waiting_on_a_locked_one(disposable_database):
@@ -591,7 +602,6 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
     import json
     from datetime import datetime, timedelta
     from threading import Event, Lock
-    from types import SimpleNamespace
 
     workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
     with store.db(control=True) as conn:
@@ -632,7 +642,7 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_run", collect)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     # An empty index's crawl would finish at once and be a second refresh.
     monkeypatch.setattr(index_crawl, "crawl_tick", lambda *_: None)
     with ThreadPoolExecutor(max_workers=1) as process:
@@ -730,7 +740,7 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     with monkeypatch.context() as version_nine:
         version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
         assert store.migrate(provision_local=True) == 2
-    # Today's writer saves each job's employer key, a column migration 51 adds, so it is there only while it writes.
+    # Today's writer saves each job's employer key, a column migration 52 adds, so it is there only while it writes.
     with store.db(control=True) as conn:
         conn.execute("ALTER TABLE jobs ADD COLUMN employer_key text")
     with store.db() as conn, monkeypatch.context() as old_inputs:

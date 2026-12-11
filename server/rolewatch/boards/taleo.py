@@ -87,9 +87,9 @@ def _detail(source, target):
     fields = re.search(r"api\.fillList\('requisitionDescriptionInterface', 'descRequisition', \[(.*?)\]\);", html, re.S)
     values = [value.replace("\\'", "'") for value in _JS_STRING.findall(fields[1])] if fields else []
     descriptions = [unquote(value[len(_ENCODED):]) for value in values if value.startswith(_ENCODED)]
-    # The page lists the job number next to the title.
-    position = next((index for index, value in enumerate(values) if index and value.lower() == job.lower()), None)
-    title = values[position - 1] if position else None
+    # The page lists the job number next to the title. Some sections also list it after a description field.
+    title = next((values[index - 1] for index, value in enumerate(values)
+                  if index and value.lower() == job.lower() and not values[index - 1].startswith(_ENCODED)), None)
     if not title or not descriptions:
         raise ValueError("Invalid Taleo posting details")
     return {"id": job, "title": title, "url": url, "place_labels": list(places),
