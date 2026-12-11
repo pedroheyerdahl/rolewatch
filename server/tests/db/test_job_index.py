@@ -1433,8 +1433,11 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     newer = list_posting(index_conn, OTHER_BOARD, dated_posting(2, 1))
     # The merged opening's earlier publication date is the survivor's until the merge reverses.
     before = {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)}
+    # Two openings one board lists at once stay two roles, however alike a pass found them.
+    same_board = list_posting(index_conn, BOARD, dated_posting(3, 2))
+    assert not index_store.merge_repeat(index_conn, same_board, older, "model", {"method": "model"})
 
-    assert index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
+    assert index_store.merge_repeat(index_conn, newer, older, "model", {"method": "model"})
     assert not index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
     merged = index_state(index_conn, older)
     assert index_state(index_conn, newer) | {"identity_keys": None, "published_at": None} == {

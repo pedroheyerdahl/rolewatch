@@ -215,9 +215,13 @@ def _comparison_groups(openings):
     for row in openings:
         group = groups[frozenset(row["sources"])]
         group["all"].append(row)
-        for place in places(row["location"]) or (None,):
-            (group["at"][place] if place else group["placeless"]).append(row)
+        _place(group, row, row["location"])
     return groups
+
+
+def _place(group, row, location):
+    for place in places(location) or (None,):
+        (group["at"][place] if place else group["placeless"]).append(row)
 
 
 def _comparable(new, groups):
@@ -259,11 +263,13 @@ def _dedup_employer(employer, check_claim, totals):
             if repeat:
                 check_claim()
                 with db(control=True) as conn:
-                    if index_store.merge_openings(conn, new["id"], repeat[0], repeat[1]["method"], repeat[1]):
+                    if index_store.merge_repeat(conn, new["id"], repeat[0], repeat[1]["method"], repeat[1]):
                         # The older opening now carries the merged boards, so a later opening they list is no repeat.
                         rows[repeat[0]]["sources"] = sorted({*rows[repeat[0]]["sources"], *new["sources"]})
+                        # Its current posting can now be the merged one, so it can also meet openings at its places.
+                        _place(groups[frozenset(rows[repeat[0]]["sources"])], rows[repeat[0]], new["location"])
                         del rows[new["id"]]
-                        postings.pop(repeat[0], None)  # Its current posting can now be the merged one.
+                        postings.pop(repeat[0], None)
                         totals["dedup_merged"] += 1
             checked.append(new["id"])
     finally:

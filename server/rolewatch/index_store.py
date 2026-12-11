@@ -1598,6 +1598,19 @@ def sources_by_kind(conn):
         "SELECT kind, count(*) AS count FROM rolewatch_index.sources GROUP BY kind ORDER BY count DESC")}
 
 
+def merge_repeat(conn, opening_id, into_id, method, evidence):
+    """Merge an opening dedup found to repeat an older one, unless a board now lists both: dedup runs beside the
+    crawls, and two openings one board lists at once are two roles. Returns whether it merged."""
+    conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id IN (%s,%s) ORDER BY id FOR UPDATE",
+                 (opening_id, into_id))
+    if conn.execute("""SELECT EXISTS (SELECT FROM rolewatch_index.posting_presence a
+                                      JOIN rolewatch_index.posting_presence b USING (source_id)
+                                      WHERE a.opening_id=%s AND b.opening_id=%s AND a.present AND b.present)
+                       AS shared""", (opening_id, into_id)).fetchone()["shared"]:
+        return False
+    return merge_openings(conn, opening_id, into_id, method, evidence)
+
+
 def merge_openings(conn, opening_id, into_id, method, evidence):
     """Move a newer opening's postings, sources, and identity keys to an older opening. Returns whether it merged."""
     rows = conn.execute("""SELECT id,state,identity_keys FROM rolewatch_index.openings
