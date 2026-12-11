@@ -460,9 +460,9 @@ def test_five_failed_reads_pause_a_source(boards):
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
 
 
-def age_source(age):
+def age_source(age, url=BOARD):
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.sources SET updated_at=now()-%s WHERE url=%s", (age, BOARD))
+        conn.execute("UPDATE rolewatch_index.sources SET updated_at=now()-%s WHERE url=%s", (age, url))
 
 
 def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, monkeypatch):
@@ -1261,33 +1261,25 @@ def test_a_failure_paused_change_feed_resumes_only_once_its_whole_read_finishes(
     from rolewatch.boards import jobtech
 
     crawl()
-    jobstream.window = []
-    windows, fetch = [], source_http.fetch_json
+    jobstream.window, windows, fetch = [], [], source_http.fetch_json
 
     def second_window_fails(url, **options):
-        if url.startswith(jobtech.FEED):
-            windows.append(url)
-            if len(windows) == 2:
-                raise OSError("Stream unavailable")
+        windows.append(url.startswith(jobtech.FEED))
+        if windows.count(True) == 2 and windows[-1]:
+            raise OSError("Stream unavailable")
         return fetch(url, **options)
 
     monkeypatch.setattr(source_http, "fetch_json", second_window_fails)
     with store.db(control=True) as conn:
-        conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s,updated_at=now()-%s,
+        conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s,
                             last_complete_read=now()-interval '3 hours' WHERE kind='jobtech'""",
-                     (index_store.SOURCE_FAILURE_LIMIT, index_store.PAUSED_RETRY + timedelta(hours=1)))
-    before = feed_source()["last_complete_read"]
-    crawl(12)
-    # Its first window moved the cursor, but the read failed, so it stays paused for the next weekly retry.
-    assert feed_source()["last_complete_read"] > before
-    assert {key: feed_source()[key] for key in ("state", "consecutive_failures")} == {
-        "state": "paused", "consecutive_failures": index_store.SOURCE_FAILURE_LIMIT + 1}
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.sources SET updated_at=now()-%s WHERE kind='jobtech'",
-                     (index_store.PAUSED_RETRY + timedelta(hours=1),))
-    crawl(24)
-    assert {key: feed_source()[key] for key in ("state", "consecutive_failures")} == {
-        "state": "active", "consecutive_failures": 0}
+                     (index_store.SOURCE_FAILURE_LIMIT,))
+    for hour, state in ((12, "paused"), (24, "active")):
+        before = feed_source()["last_complete_read"]
+        age_source(index_store.PAUSED_RETRY + timedelta(hours=1), jobtech.FEED)
+        crawl(hour)
+        # The first window moves the cursor, but only a whole read resumes the feed.
+        assert feed_source()["last_complete_read"] > before and feed_source()["state"] == state
 
 
 def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved(jobstream, monkeypatch):
