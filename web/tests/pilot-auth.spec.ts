@@ -697,6 +697,8 @@ test.describe('open signup', () => {
     await page.goto('/?utm_source=community');
     await page.getByRole('link', { name: 'Start my search' }).first().click();
     await expect(page).toHaveURL('/preview?utm_source=community');
+    // Each step moves focus to its question once the page is interactive.
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
     await page.getByRole('button', { name: /Start from my résumé/ }).click();
     await page.getByLabel('Choose résumé').setInputFiles({
       name: 'resume.txt',
