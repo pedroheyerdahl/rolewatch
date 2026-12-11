@@ -33,7 +33,7 @@ from .invitation_email import email_configured, send_first_matches_email, send_i
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
+                    check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
@@ -45,11 +45,12 @@ CONCURRENT_RUNS = 6
 # Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
 # the embedding pass and the two facts jobs.
 BACKGROUND_TASKS = 9 + len(index_store.CRAWL_SCOPES)
-# Each run and background task holds a connection, plus the lease heartbeat's and one spare. Each assessment holds its fact-read claim's
-# connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
-# known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
-# embedding pass saves at once.
-WORKER_POOL_SIZE = (CONCURRENT_RUNS + BACKGROUND_TASKS + 2 + 2 * index_crawl.INDEX_WRITERS
+# Each background task holds a connection, plus one spare. A run saves its matches holding the index's openings and
+# its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
+# so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
+# file's writers and the board facts refresh, and the pages the embedding pass saves at once. The lease heartbeat
+# has a connection of its own.
+WORKER_POOL_SIZE = (2 * CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
                     + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
 # platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
@@ -651,17 +652,19 @@ def deliver_emails(admin):
 
 @contextmanager
 def lease_heartbeat(worker_id):
-    """Renew this worker's leases on a thread of its own, so a busy loop or a heavy read never lets them lapse."""
+    """Renew this worker's leases on a thread and connection of their own, so a busy loop, a heavy read or a pool the
+    work has used up never lets them lapse."""
     stopped = Event()
 
     def beat():
-        while not stopped.wait(SCHEDULE_CHECK_SECONDS):
-            try:
-                with db(control=True) as conn:
-                    screening_runs.renew_leases(conn, worker_id)
-                    index_store.renew_crawl_lease(conn, worker_id)
-            except Exception as exc:  # noqa: BLE001 - one failed renewal must never end the heartbeat
-                event("lease_renewal_failed", level="warn", reason=failure_reason(exc))
+        with connection_pool(max_size=1, conninfo=current_conninfo()) as own, bind_connection_pool(own):
+            while not stopped.wait(SCHEDULE_CHECK_SECONDS):
+                try:
+                    with db(control=True) as conn:
+                        screening_runs.renew_leases(conn, worker_id)
+                        index_store.renew_crawl_lease(conn, worker_id)
+                except Exception as exc:  # noqa: BLE001 - one failed renewal must never end the heartbeat
+                    event("lease_renewal_failed", level="warn", reason=failure_reason(exc))
 
     thread = Thread(target=copy_context().run, args=(beat,), name="lease-heartbeat", daemon=True)
     thread.start()
