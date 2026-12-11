@@ -63,10 +63,10 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
         api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=False))
         with store.db(control=True) as conn:
             conn.execute("INSERT INTO rolewatch_index.employers VALUES ('strasselabs','Strasse Laboratories',2)")
-        api.block_company(api.BlockCompanyRequest(name='Strasse Laboratories', blocked=True))
+        api.block_company(api.BlockCompanyRequest(name='strasse laboratories', blocked=True))
         with store.db() as conn:
             assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-        assert api.companies()['blocked'] == ['Strasse Laboratories']
+        assert api.companies()['blocked'] == ['strasse laboratories']
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])

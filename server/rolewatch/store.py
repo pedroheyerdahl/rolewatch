@@ -747,7 +747,7 @@ def employer_keys(conn, name: str) -> list[str]:
     """The registry keys a typed or shown employer name stands for: its own key, and the key of each employer the
     registry shows by that name, such as a board's own name for its employer."""
     return sorted({employer_key(name), *(row["key"] for row in conn.execute(
-        "SELECT key FROM rolewatch_index.employers WHERE name=%s", (name,)))} - {""})
+        "SELECT key FROM rolewatch_index.employers WHERE lower(name)=lower(%s)", (name,)))} - {""})
 
 
 def employer_blocked(conn, keys: list[str]) -> bool:

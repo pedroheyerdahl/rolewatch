@@ -81,7 +81,7 @@ def build(per_band, seed=0):
         for batch in batched(openings, index_dedup.DEDUP_BATCH):
             found = index_store.dedup_pairs(conn, batch, timedelta(days=index_dedup.DEDUP_CLOSED_DAYS))
             ids = sorted({opening_id for pair in found for opening_id in pair})
-            postings = {row["id"]: {**index_dedup.comparable(row["posting"], row["board_facts"]),
+            postings = {row["id"]: {**index_dedup.comparable(row["posting"], index_dedup.board_facts(row)),
                                     "opening_id": row["id"], "boards": set(row["sources"])}
                         for row in index_store.dedup_postings(conn, ids)} if ids else {}
             olders = {}

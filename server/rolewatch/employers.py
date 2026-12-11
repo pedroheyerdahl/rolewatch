@@ -51,9 +51,9 @@ def spelling(text, key):
         end = start
         while spelled != key and end + 1 < min(len(words), start + NAME_WORDS):
             gap = text[words[end].end():words[end + 1].start()]
-            spelled += words[end + 1][0].lower()
-            if not _JOINER.fullmatch(gap) or not key.startswith(spelled):
+            if not _JOINER.fullmatch(gap) or not key.startswith(spelled + words[end + 1][0].lower()):
                 break
+            spelled += words[end + 1][0].lower()
             end += 1
         if spelled == key:
             name = text[first.start():words[end].end()]

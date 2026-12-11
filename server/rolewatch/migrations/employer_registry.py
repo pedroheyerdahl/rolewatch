@@ -56,3 +56,15 @@ def migrate(conn, _version):
         conn.execute("""INSERT INTO employer_exclusions(workspace_id,key,label) VALUES (%s,%s,%s)
                         ON CONFLICT DO NOTHING""", (row["workspace_id"], employer_key(row["name"]), row["name"]))
     conn.execute("ALTER TABLE employer_exclusions ALTER COLUMN label SET NOT NULL")
+    # Source discovery's backoff is kept per employer, so each employer keeps its attempts and wait under the new key.
+    waiting = {}
+    for row in conn.execute("SELECT employer,evidence,attempts,retry_at FROM rolewatch_index.discovery_employers"):
+        if not (key := employer_key(row["employer"])):
+            continue
+        kept = waiting.setdefault(key, row)
+        if (row["attempts"], row["retry_at"]) > (kept["attempts"], kept["retry_at"]):
+            waiting[key] = row
+    conn.execute("DELETE FROM rolewatch_index.discovery_employers")
+    for key, row in waiting.items():
+        conn.execute("""INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,evidence,attempts,retry_at)
+                        VALUES (%s,%s,%s,%s,%s)""", (key, row["employer"], row["evidence"], row["attempts"], row["retry_at"]))

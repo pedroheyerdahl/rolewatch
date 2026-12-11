@@ -193,29 +193,33 @@ def recheck_merges(apply):
     """Reverse the past dedup merges today's rules would not make: openings of two roles, places that disagree,
     stated work modes that conflict, or descriptions that share too little text. Each reversal is saved as a dedup
     decision, so the next crawl leaves the pair apart. Without --apply, the change is rolled back after the report."""
-    totals, examples = Counter(kept=0, reversed=0), []
+    totals, examples, seen = Counter(kept=0, reversed=0), [], set()
     with (bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn,
           conn.transaction(force_rollback=not apply)):
-        for merge in index_store.dedup_merges(conn):
-            if not merge["merged"] or not merge["survivor"]:
-                totals["kept"] += 1
-                continue
-            merged, survivor = (index_dedup.comparable(side["posting"], index_dedup.board_facts(side))
-                                for side in (merge["merged"], merge["survivor"]))
-            if index_dedup.candidate(merged, survivor):
-                scores = index_dedup.similarity(merged, survivor)
-                if index_dedup.similarity_verdict(scores) != "different":
+        # A reversal can bring back a survivor whose own earlier merges were hidden, so look again until none are new.
+        while merges := [merge for merge in index_store.dedup_merges(conn)
+                         if (merge["opening_id"], merge["into_id"]) not in seen]:
+            for merge in merges:
+                seen.add((merge["opening_id"], merge["into_id"]))
+                if not merge["merged"] or not merge["survivor"]:
                     totals["kept"] += 1
                     continue
-                evidence = {"method": "recheck", **scores}
-            else:
-                evidence = {"method": "recheck_candidate"}
-            index_store.unmerge_opening(conn, merge["opening_id"])
-            index_store.record_dedup_decisions(conn, merge["opening_id"], [(merge["into_id"], "different", evidence)])
-            totals["reversed"] += 1
-            if len(examples) < 20:
-                examples.append((merge["method"], merged["title"], merged["location"], survivor["title"],
-                                 survivor["location"]))
+                merged, survivor = (index_dedup.comparable(side["posting"], index_dedup.board_facts(side))
+                                    for side in (merge["merged"], merge["survivor"]))
+                if index_dedup.candidate(merged, survivor):
+                    scores = index_dedup.similarity(merged, survivor)
+                    if index_dedup.similarity_verdict(scores) != "different":
+                        totals["kept"] += 1
+                        continue
+                    evidence = {"method": "recheck", **scores}
+                else:
+                    evidence = {"method": "recheck_candidate"}
+                index_store.unmerge_opening(conn, merge["opening_id"])
+                index_store.record_dedup_decisions(conn, merge["opening_id"], [(merge["into_id"], "different", evidence)])
+                totals["reversed"] += 1
+                if len(examples) < 20:
+                    examples.append((merge["method"], merged["title"], merged["location"], survivor["title"],
+                                     survivor["location"]))
     print(dict(totals))
     for example in examples:
         print(" | ".join(example))

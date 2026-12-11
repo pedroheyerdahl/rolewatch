@@ -157,10 +157,11 @@ def test_the_registry_spelling_of_a_slug_is_no_new_screening_content():
     ({"company": "cvshealth", "description": "Join CVS  Health today. cvshealth.com"}, "cvshealth",
      ("cvshealth", "CVS  Health", 1)),
     ({"company": "cvshealth", "description": "Apply at cvshealth.com"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
+    ({"company": "cvshealth", "description": "Join CVS/Health"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
     ({"company": "Acme Corp"}, "acme-careers", ("acme", "Acme Corp", 2)),
     ({"company": "Not disclosed"}, "feed", None),
 ], ids=["a board's own label keeps the slug's key", "stated object without company",
-        "spelled in description", "slug", "company differs from account", "undisclosed"])
+        "spelled in description", "slug", "split by a slash", "company differs from account", "undisclosed"])
 def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, claim):
     assert employers.name_claim(fields, board) == claim
 
