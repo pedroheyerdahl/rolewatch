@@ -503,7 +503,9 @@ Migration 48 adds the employer registry, drops `openings.employer`, keys
 `jobs` and blocked companies by employer key, and adds the dedup decision log.
 It backfills `jobs.employer_key` in one statement and builds three indexes on
 `rolewatch_index.openings` while it holds the table, so run it outside crawl
-windows. Openings start unsigned: the next crawl's dedup step signs every
+windows with index writers stopped, and complete it with `python -m
+rolewatch.pilot migrate` before starting the new services so the default
+120-second Railway pre-deploy timeout does not interrupt it. Openings start unsigned: the next crawl's dedup step signs every
 opening (employer key, role, places) in batches, then compares every opening
 never compared before. Measured locally with a pool, signing takes about
 0.25 ms and comparing up to about 2 ms per opening, so the first crawl after the
