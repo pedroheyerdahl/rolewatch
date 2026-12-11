@@ -1,4 +1,5 @@
 """Dispatch scheduled searches, collection, and assessment across workspaces."""
+import gc
 import logging
 import os
 import signal
@@ -789,6 +790,28 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
         time.sleep(1)
 
 
+GC_PAUSE_LOG_SECONDS = 1
+
+
+def tune_garbage_collection():
+    """Keep the cyclic collector from freezing every thread over the crawls' big in-memory boards.
+
+    A full collection walks the whole heap, and a crawl holds whole boards of tens of thousands of postings: they
+    froze the worker for tens of seconds, so run leases lapsed and runs restarted forever. Postings are trees with
+    no cycles, which reference counting frees, so the oldest generation is left to collect rarely. A long pause is
+    logged."""
+    gc.set_threshold(700, 10, 1_000_000)
+    started = []
+
+    def log_pause(phase, info):
+        if phase == "start":
+            started[:] = [time.monotonic()]
+        elif started and (paused := time.monotonic() - started[0]) >= GC_PAUSE_LOG_SECONDS:
+            event("gc_pause", level="warn", generation=info["generation"], seconds=round(paused, 1))
+
+    gc.callbacks.append(log_pause)
+
+
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
@@ -798,6 +821,7 @@ def main():
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
     index_store.crawl_scopes()
+    tune_garbage_collection()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

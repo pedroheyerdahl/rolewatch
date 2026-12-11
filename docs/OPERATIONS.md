@@ -14,6 +14,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES`, the comma-separated crawl scopes this worker runs (`boards`, `slow`, `workday`). Unset runs all three. Set it to pause a scope, for example `boards` while its big boards freeze the worker. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -603,7 +604,11 @@ and exits; background work that can't stop at once, such as a harvest's download
 they saved. The worker service needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
 
-The Workday run reads in one lane per egress proxy IP.
+The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
+requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one
+site at a time: the IP's pace sets its requests either way, and a listing read slowly changes midway. A listing that
+changes during all three passes still gets the pages it named read, as a partial read that closes nothing and leaves
+the site without a complete read.
 Workday throttles a whole IP, so each IP paces itself: a 429 makes it rest (60 seconds, doubling while 429s continue,
 up to 30 minutes, or the capped Retry-After) and halves its request rate, and each success raises the rate a little.
 A resting IP sends nothing, and the run waits it out rather than failing the read. A 503 fails only its own request.
@@ -636,20 +641,20 @@ the crawl and screening). The claim is a lease the worker renews each minute; a 
 reach the database to release it, lets it lapse after 10 minutes. A worker renews, releases and finishes the file only while
 its lease is still the current one, and stops its import when another worker has taken the lease over. A deploy stops that process and releases the claim. The next worker resumes after the last
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
-`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
-reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
-last read changes nothing, and a file never reopens a closed posting.
+`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. A newer row also
+replaces the text of a posting our own reads saved, since scheduled Workday reads leave the sites the file covers. A
+sighting older than our own last read changes nothing, and a file never reopens a closed posting.
 
 A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
 (`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
 any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
-card shows "may be closed". Sites the file read within two days go to the back of the Workday run's queue.
+card shows "may be closed". The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
 it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
-days; `workday_sites_unread` when a site outside the file goes unread for seven days. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
+days; `workday_sites_unread` (checked whether the file is on or off) when a site outside the file goes 36 hours, three slots, without a complete read, whatever stalled it: a blocked IP, the paused Workday scope or failing reads. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
 open until our reads check them.
 
 To count what a file would add, or import one by hand:

@@ -22,7 +22,7 @@ from rolewatch.boards import (ADAPTERS, application, ats_lead, board_name, jobte
                               posting_key,
                               validate_source, watchable_board, workday)
 from rolewatch.boards.career import structured_salary
-from rolewatch.boards.common import pages, public_url
+from rolewatch.boards.common import MovingListing, pages, public_url
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 
 
@@ -240,6 +240,23 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert opening["location"] == "Hybrid, United States | Remote, Brazil"
     assert opening["location_evidence"] == "Hybrid, United States | Remote, Brazil"
     assert len(calls) == 1 and calls[0][1] is None and opening["url"] == public
+    # A listing whose total changes during every pass is still read for the pages it names, but only as a partial
+    # read, so nothing it may have skipped closes.
+    rows.append({"externalPath": "/job/NY/Agent-Engineer_JR9999"})
+
+    def moving(url, payload=None):
+        if payload is None and url.endswith("JR1234"):
+            raise HTTPError(url, 404, "Posting unavailable", None, None)
+        return {**fetch(url, payload), "total": len(rows) - 1} if payload and payload["offset"] == 0 else fetch(url, payload)
+
+    monkeypatch.setattr(workday, "fetch_json", moving)
+    listings = []
+    with pytest.raises(collector.PartialBoardRead) as partial:
+        collector.collect(board, known_urls=[public],
+                          skip_titles=lambda _titles, *, complete: listings.append(complete) or set())
+    # Even the saved page that is gone closes nothing, as the listing may have missed its live alternate.
+    assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_requisitions
+    assert listings == [False]  # Title triage keeps its decisions on titles the listing may have skipped.
 
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
@@ -439,8 +456,10 @@ def test_a_listing_that_changes_while_read_is_read_again(change, first_page_tota
         board.insert(0, f"N{offset}-{len(board)}")
         return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": len(board)}
 
-    with pytest.raises(ValueError, match="pagination"):
+    with pytest.raises(MovingListing, match="pagination") as moving:
         pages(busy, "content", "total", lambda row: row["id"], first_page_total=first_page_total, page_size=2)
+    # It keeps every row its passes read, for a read that closes nothing.
+    assert {row["id"] for row in moving.value.rows} <= set(board) and moving.value.rows
     # Nor does a pass read on without end past a total reported once.
     endless = lambda offset: {"content": [{"id": offset}, {"id": offset + 1}], "total": 4 if offset == 0 else 0}
     with pytest.raises(ValueError, match="pagination"):
@@ -740,7 +759,7 @@ def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_know
     monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 3, "jobPostings": rows})
     known = {ADAPTERS["workday"].posting_key("workday", board, req) for req in ("jr1", "jr26-51933")}
     targets = workday._workday_targets({"url": board}, (), exact_only=False,
-                                       skip_titles=lambda titles: set(titles), known_keys=known)
+                                       skip_titles=lambda titles, complete: set(titles), known_keys=known)
     assert targets == ["/job/Remote/Known_JR1", "/job/Remote/Replacement_JR26-51933"]
 
 

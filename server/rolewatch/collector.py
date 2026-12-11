@@ -9,7 +9,7 @@ from urllib.parse import urlunsplit
 from . import source_http
 from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, career, posting_key,
                      posting_location, validate_source, with_greenhouse_pay, workday)
-from .boards.common import exact_routes, https_parts, plain
+from .boards.common import MovingListing, exact_routes, https_parts, plain
 
 # Pages whose last read failed in passing get at most this fraction (1/n) of a read's new-page budget.
 RETRY_SHARE = 5
@@ -115,8 +115,15 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         if kind == "workday" and not exact_urls:
             saved = saved_urls or [posting["url"] for posting in (known_postings or {}).values()]
             options["saved"] = tuple(exact_routes(source, adapter, saved, strict=False))
-        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
-                   if adapter.detail_targets else sorted(exact.values()))
+        listing_error = None
+        try:
+            targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
+                       if adapter.detail_targets else sorted(exact.values()))
+        except MovingListing as moving:
+            if moving.targets is None:
+                raise
+            # The pages a moving listing named are read, but the read is partial, so it closes nothing it missed.
+            targets, listing_error = moving.targets, moving
         reused, keys = {}, {}
         if known_postings or adapter.new_detail_limit is not None:
             known_postings = known_postings or {}
@@ -150,7 +157,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                     untried += not retry
                 unread.append(target)
             targets = unread
-        rows, error = [], None
+        rows, error = [], listing_error
         missing_schema = {}
         closed_targets = set()
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -211,7 +218,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             error = error or next(iter(unresolved.values()), None)
         postings = list({**reused, **{posting["key"]: posting for posting in _normalize_board_rows(source, rows)}}.values())
         if error:
-            closed = workday.confirmed_closures(source, exact, targets, closed_targets) if closed_targets else ()
+            # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
+            closed = (workday.confirmed_closures(source, exact, targets, closed_targets)
+                      if closed_targets and listing_error is None else ())
             if not postings and not closed:
                 raise error
             raise PartialBoardRead(postings, error, closed_requisitions=closed)

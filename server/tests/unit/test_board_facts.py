@@ -205,6 +205,40 @@ def test_a_lever_location_reads_beside_its_country_field(workplace, label, count
     assert summary(board_facts("lever", raw, POSTING))["work_options"] == options
 
 
+@pytest.mark.parametrize(("location", "options"), [
+    # A building after the city drops; a street address reads as its city and state; a spaced dash separates parts.
+    ("Chicago-Accenture-Tower-Corp", [(None, ["US"], ["Chicago"])]),
+    ("120-Cleghorn-Blvd-Madison-AL-35758-8806", [(None, ["US"], ["Madison, AL"])]),
+    ("IN---Kokomo", [(None, ["US"], ["IN, Kokomo"])]),
+    ("Cluj-Napoca", [(None, ["RO"], ["Cluj-Napoca"])]),
+    ("Remote-USA", "remote"),
+])
+def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(location, options):
+    raw = {"jobPostingInfo": {"title": "Engineer", "jobReqId": "R1"}}
+    url = f"https://acme.wd1.myworkdayjobs.com/careers/job/{location}/Engineer_R1"
+    options_read = summary(board_facts("workday", raw, {**POSTING, "url": url}))["work_options"]
+    assert options_read == options if isinstance(options, list) else [mode for mode, *_ in options_read] == [options]
+    # A remote type no term reads leaves the URL's city in no known country, as it does a location field's.
+    unread = {"jobPostingInfo": {**raw["jobPostingInfo"], "remoteType": "Hybrid/Remote"}}
+    city = url.replace(f"/{location}/", "/Bengaluru/")
+    assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, None, ["Bengaluru"])]
+    # A URL with no location names none, nor does a job-shaped query string.
+    assert board_facts("workday", raw, {**POSTING, "url": url.replace(f"/{location}", "")}).work_options.state == "unstated"
+    queried = url.replace(f"/{location}", "") + "?from=/job/Paris/Engineer_R1"
+    assert board_facts("workday", raw, {**POSTING, "url": queried}).work_options.state == "unstated"
+
+
+def test_a_workday_url_place_keeps_the_payload_country_and_a_region_after_a_mode_word():
+    # A city the payload country contradicts reads as it would in the location field, in no known country.
+    raw = {"jobPostingInfo": {"title": "Engineer", "country": {"alpha2Code": "US", "descriptor": "United States"}}}
+    url = "https://acme.wd1.myworkdayjobs.com/careers/job/{}/Engineer_R1"
+    from_url = summary(board_facts("workday", raw, {**POSTING, "url": url.format("Bengaluru")}))["work_options"]
+    in_field = {"jobPostingInfo": {**raw["jobPostingInfo"], "location": "Bengaluru"}}
+    assert from_url == summary(board_facts("workday", in_field, POSTING))["work_options"] == [(None, None, ["Bengaluru"])]
+    europe = summary(board_facts("workday", {"jobPostingInfo": {}}, {**POSTING, "url": url.format("Remote-Europe")}))
+    assert [(mode, "DE" in areas) for mode, areas, _ in europe["work_options"]] == [("remote", True)]
+
+
 def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
     raw = {"locations": [{"name": "Remote", "is_remote": True},
                          {"name": "Toronto", "country": {"name": "Canada", "id": "CA"}, "is_remote": True}]}

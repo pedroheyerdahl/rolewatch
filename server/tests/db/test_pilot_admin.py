@@ -396,21 +396,17 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
                         VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
                      (f"discovery-{datetime.now(UTC).date().isoformat()}",))
-        # One proxy IP reads its Workday sites, but the other's sites had no completed read in 14 hours.
-        conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,last_complete_read)
-                        VALUES ('workday','https://t.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs','T','harvest',NULL),
-                               ('workday','https://v.wd5.myworkdayjobs.com/wday/cxs/v/Careers/jobs','V','harvest',now())""")
+        # A Workday site the daily dataset leaves out has gone two days without a complete read.
+        conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,created_at)
+                        VALUES ('workday','https://t.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs','T','harvest',
+                                now()-interval '2 days')""")
         # A slow site has gone three days without a complete read.
         conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,created_at)
                         VALUES ('icims','https://careers-x.icims.com/jobs','X','harvest',now()-interval '4 days')""")
-    monkeypatch.setattr(source_http, "PROXY_OPENERS", (None, None))
     # With every opening read, quiet reads are healthy.
     stops.watch()
     with store.db(control=True) as conn:
         assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_reads_idle'").fetchone() is None
-        assert [row["reason"] for row in conn.execute(
-            "SELECT reason FROM rolewatch_control.stops WHERE reason LIKE 'workday_reads_idle%'")] == [
-            "workday_reads_idle proxy 1"]
         conn.execute("""UPDATE rolewatch_index.crawl_runs SET summary='{"description_facts":{"unread":3}}'""")
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
@@ -427,7 +423,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
     assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
-    assert "(slow_sites_unread)" in urgent["text"]
+    assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
@@ -439,7 +435,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
     # Urgent stops are emailed right away and never listed in the summary.
-    assert "workday_reads_idle" not in summary["text"] and "exa_billing" not in summary["text"]
+    assert "workday_sites_unread" not in summary["text"] and "exa_billing" not in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):

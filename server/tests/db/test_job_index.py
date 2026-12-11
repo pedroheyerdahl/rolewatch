@@ -476,7 +476,7 @@ def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads
 
 
 def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over_at_the_next_slot(boards, monkeypatch):
-    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(3)]
+    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(4)]
     with store.db(control=True) as conn:
         for number, url in enumerate(sites):
             index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
@@ -484,6 +484,8 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
         # Site 1 was never read in full, site 2 was read before site 0.
         conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
                             WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
+        # The daily dataset, which is on, read site 3, so the Workday runs leave it out.
+        conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=now() WHERE url=%s", (sites[3],))
     ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     due, reads, hand_over_after = [SLOT], [], [1]
     boards.rows[BOARD] = [listing(1)]
@@ -499,8 +501,8 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
 
     monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
     monkeypatch.setattr(index_crawl, "read_source", read)
-    monkeypatch.setattr(index_crawl, "WORKDAY_LANE_CONCURRENCY", 1)
     monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # One lane, so the reads go in queue order.
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
 
     index_crawl.crawl_tick(uuid4(), "workday")
     assert reads == [sites[1]]
@@ -1612,7 +1614,7 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
             feed_row("JR26-77", "Pharmacist", snapshot, listed=False)]
     summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
-        "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 1,
+        "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
         "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
     presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
         SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
@@ -1623,9 +1625,9 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
         "jr26-1": (False, None), "jr26-2": (True, None), "jr26-77": (True, None)}
     assert openings() == {"Nurse": "open", "Therapist": "open", "Engineer": "open", "Porter": "closed",
                           "Cook": "open", "Pharmacist": "open"}
-    # Rows of postings our reads saved only refresh their sighting, and the moved therapist gets a version on its new
+    # Newer rows replace the text our reads saved (nurse, engineer), and the moved therapist gets a version on its new
     # site.
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 2
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 4
     assert index_rows("SELECT url,feed_read_at FROM rolewatch_index.sources WHERE kind=%s ORDER BY url", "workday") == [
         {"url": WVU_SITES[1], "feed_read_at": snapshot}, {"url": WVU_SITES[0], "feed_read_at": snapshot}]
 
@@ -1635,14 +1637,13 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     pharmacist = pharmacist["posting"]
     index_store.record_source_read(claim(SLOT), site, [pharmacist], complete=False, fetched=set())
 
-    # The next day's file sights the postings our reads saved again, still without writing over their text. It still
-    # updates the pharmacist, whose text no read of ours has fetched.
+    # The next day's file, with the same text, only sights the postings again, and updates the pharmacist.
     later = snapshot + timedelta(days=1)
     day2 = [{**row, "fetched_at": later.isoformat()} for row in rows]
     day2[-1] |= {"description": "Care for patients. Remote from Brazil.",
                  "fetched_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}
     workday_feed.import_file(write_feed(tmp_path / "day2.parquet", day2))
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 3
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions")[0]["n"] == versions + 5
     # The porter stays closed though the file still lists it: only our reads reopen a posting.
     assert openings()["Porter"] == "closed"
 
