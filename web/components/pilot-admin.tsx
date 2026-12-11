@@ -82,12 +82,6 @@ type AdminOverview = {
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
   invite_requests: { email: string; requested_at: string; source: string | null }[];
   providers: { openai: Usage; exa: Usage };
-  index: {
-    active_sources: number;
-    paused_sources: number;
-    open_openings: number;
-    new_on_last_crawl: number;
-  };
 };
 type AdminData = AdminOverview & { at_capacity: boolean };
 
@@ -437,24 +431,6 @@ export function PilotAdmin() {
             <div>
               <dt>{t('Exa calls today')}</dt>
               <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
-            </div>
-          </dl>
-          <dl className="pilot-admin-limits" aria-label={t('Job index')}>
-            <div>
-              <dt>{t('Active index sources')}</dt>
-              <dd>{number.format(data.index.active_sources)}</dd>
-            </div>
-            <div>
-              <dt>{t('Paused index sources')}</dt>
-              <dd>{number.format(data.index.paused_sources)}</dd>
-            </div>
-            <div>
-              <dt>{t('Open openings')}</dt>
-              <dd>{number.format(data.index.open_openings)}</dd>
-            </div>
-            <div>
-              <dt>{t('New on the last crawl')}</dt>
-              <dd>{number.format(data.index.new_on_last_crawl)}</dd>
             </div>
           </dl>
           {decline.isSuccess && (

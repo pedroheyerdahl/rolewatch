@@ -644,7 +644,9 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("UPDATE runs SET created_at='2026-01-02' WHERE id=%s", (queued,))
     monkeypatch.setattr(api, "ADMIN_ROWS", 0)
-    crawl, = pilot_client.get("/api/admin/crawls", headers=alice).json()["crawls"]
+    crawls = pilot_client.get("/api/admin/crawls", headers=alice).json()
+    assert crawls["index"]["open_openings"] == 0
+    crawl, = crawls["crawls"]
     assert (crawl["scope"], crawl["state"], crawl["sources"], crawl["read"], crawl["failures"]) == ("boards", "complete", 38, 0, [])
     passes = pilot_client.get("/api/admin/match-passes", headers=alice).json()["match_runs"]
     run, = [run for run in passes if run["workspace_id"] == str(workspace_id)]

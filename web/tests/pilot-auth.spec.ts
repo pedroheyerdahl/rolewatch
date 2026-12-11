@@ -1078,6 +1078,7 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   await page.route('**/api/admin/crawls', (route) =>
     route.fulfill({
       json: {
+        index: { active_sources: 3, paused_sources: 1, open_openings: 1200, new_on_last_crawl: 40 },
         crawls: [
           {
             id: 7,
@@ -1114,6 +1115,7 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   await expect(page.getByRole('table', { name: 'Index crawls' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Index crawls', exact: true }).click();
   await expect(page).toHaveURL('/admin/crawls');
+  await expect(page.getByRole('definition').filter({ hasText: '1,200' })).toBeVisible();
   const crawls = page.getByRole('table', { name: 'Index crawls' });
   await expect(crawls.getByRole('rowheader', { name: 'Workday' })).toBeVisible();
   await expect(crawls.getByText('120 left unread')).toBeVisible();
@@ -1176,7 +1178,6 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     });
     expect(overflow).toBeLessThanOrEqual(0);
   });
-  await expect(page.getByText('Open openings', { exact: true })).toBeVisible();
   // The phone layout hides the column headers, so sort through the picker that shares their state.
   const accountOrder = () => usage.locator('tbody tr button.pilot-admin-account').allInnerTexts();
   await chooseOption(page.getByRole('combobox', { name: 'Sort by', exact: true }), 'Account');

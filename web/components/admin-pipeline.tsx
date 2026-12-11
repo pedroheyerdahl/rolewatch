@@ -8,6 +8,12 @@ import { AdminHeader } from './admin-header';
 import { useLocale, useT } from './locale-provider';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 
+type IndexSummary = {
+  active_sources: number;
+  paused_sources: number;
+  open_openings: number;
+  new_on_last_crawl: number;
+};
 type Crawl = {
   id: number;
   scope: 'boards' | 'slow' | 'workday';
@@ -111,82 +117,106 @@ function useAdminList<T>(path: string) {
 /** The Index crawls tab: the latest crawls and why their sources failed, refreshed while open. */
 export function AdminCrawls() {
   const { t, number, open, duration, time, toggle } = usePipelineTable();
-  const { data, error, refetch } = useAdminList<{ crawls: Crawl[] }>('admin/crawls');
+  const { data, error, refetch } = useAdminList<{ index: IndexSummary; crawls: Crawl[] }>(
+    'admin/crawls',
+  );
   return (
     <section className="pilot-admin" aria-label={t('Index crawls')}>
       <AdminHeader />
       {error && <RetryAlert error={error.message} onRetry={() => void refetch()} />}
       {data && (
-        <section className="panel" aria-labelledby="admin-crawls-title">
-          <h2 id="admin-crawls-title">{t('Index crawls')}</h2>
-          <div className="pilot-admin-table">
-            <table aria-labelledby="admin-crawls-title">
-              <thead>
-                <tr>
-                  <th scope="col">{t('Crawl')}</th>
-                  <th scope="col">{t('State')}</th>
-                  <th scope="col">{t('Started')}</th>
-                  <th scope="col">{t('Duration')}</th>
-                  <th scope="col">{t('Sources read')}</th>
-                  <th scope="col">{t('Failed')}</th>
-                  <th scope="col">{t('New / closed')}</th>
-                  <th scope="col">
-                    <span className="sr-only">{t('Details')}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.crawls.map((crawl) => {
-                  const id = `crawl-${crawl.id}`;
-                  return (
-                    <Fragment key={crawl.id}>
-                      <tr>
-                        <th scope="row">
-                          {t(SCOPES[crawl.scope])}
-                          {crawl.subset && <small>{t('Chosen sources')}</small>}
-                        </th>
-                        <td data-label={t('State')}>{t(CRAWL_STATES[crawl.state])}</td>
-                        <td data-label={t('Started')}>{time(crawl.started_at)}</td>
-                        <td data-label={t('Duration')}>
-                          {duration(crawl.started_at, crawl.finished_at)}
-                        </td>
-                        <td data-label={t('Sources read')}>
-                          {number.format(crawl.read)}
-                          {crawl.left_unread ? (
-                            <small>
-                              {t('{count} left unread', {
-                                count: number.format(crawl.left_unread),
-                              })}
-                            </small>
-                          ) : null}
-                        </td>
-                        <td data-label={t('Failed')}>{number.format(crawl.failed)}</td>
-                        <td data-label={t('New / closed')}>
-                          {number.format(crawl.new_openings)} / {number.format(crawl.closed)}
-                        </td>
-                        <td>{crawl.failures.length > 0 && toggle(id)}</td>
-                      </tr>
-                      {open === id && (
-                        <tr className="pilot-admin-detail" id={id}>
-                          <td colSpan={8}>
-                            <ul>
-                              {crawl.failures.map((failure) => (
-                                <li key={failure.error}>
-                                  {t('{count} sources', { count: number.format(failure.sources) })}:{' '}
-                                  {failure.error}
-                                </li>
-                              ))}
-                            </ul>
+        <>
+          <dl className="pilot-admin-limits" aria-label={t('Job index')}>
+            <div>
+              <dt>{t('Active index sources')}</dt>
+              <dd>{number.format(data.index.active_sources)}</dd>
+            </div>
+            <div>
+              <dt>{t('Paused index sources')}</dt>
+              <dd>{number.format(data.index.paused_sources)}</dd>
+            </div>
+            <div>
+              <dt>{t('Open openings')}</dt>
+              <dd>{number.format(data.index.open_openings)}</dd>
+            </div>
+            <div>
+              <dt>{t('New on the last crawl')}</dt>
+              <dd>{number.format(data.index.new_on_last_crawl)}</dd>
+            </div>
+          </dl>
+          <section className="panel" aria-labelledby="admin-crawls-title">
+            <h2 id="admin-crawls-title">{t('Index crawls')}</h2>
+            <div className="pilot-admin-table">
+              <table aria-labelledby="admin-crawls-title">
+                <thead>
+                  <tr>
+                    <th scope="col">{t('Crawl')}</th>
+                    <th scope="col">{t('State')}</th>
+                    <th scope="col">{t('Started')}</th>
+                    <th scope="col">{t('Duration')}</th>
+                    <th scope="col">{t('Sources read')}</th>
+                    <th scope="col">{t('Failed')}</th>
+                    <th scope="col">{t('New / closed')}</th>
+                    <th scope="col">
+                      <span className="sr-only">{t('Details')}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.crawls.map((crawl) => {
+                    const id = `crawl-${crawl.id}`;
+                    return (
+                      <Fragment key={crawl.id}>
+                        <tr>
+                          <th scope="row">
+                            {t(SCOPES[crawl.scope])}
+                            {crawl.subset && <small>{t('Chosen sources')}</small>}
+                          </th>
+                          <td data-label={t('State')}>{t(CRAWL_STATES[crawl.state])}</td>
+                          <td data-label={t('Started')}>{time(crawl.started_at)}</td>
+                          <td data-label={t('Duration')}>
+                            {duration(crawl.started_at, crawl.finished_at)}
                           </td>
+                          <td data-label={t('Sources read')}>
+                            {number.format(crawl.read)}
+                            {crawl.left_unread ? (
+                              <small>
+                                {t('{count} left unread', {
+                                  count: number.format(crawl.left_unread),
+                                })}
+                              </small>
+                            ) : null}
+                          </td>
+                          <td data-label={t('Failed')}>{number.format(crawl.failed)}</td>
+                          <td data-label={t('New / closed')}>
+                            {number.format(crawl.new_openings)} / {number.format(crawl.closed)}
+                          </td>
+                          <td>{crawl.failures.length > 0 && toggle(id)}</td>
                         </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                        {open === id && (
+                          <tr className="pilot-admin-detail" id={id}>
+                            <td colSpan={8}>
+                              <ul>
+                                {crawl.failures.map((failure) => (
+                                  <li key={failure.error}>
+                                    {t('{count} sources', {
+                                      count: number.format(failure.sources),
+                                    })}
+                                    : {failure.error}
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       )}
     </section>
   );

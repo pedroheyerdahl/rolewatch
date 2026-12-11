@@ -1040,9 +1040,7 @@ def admin_workspaces(request: Request):
             WHERE {PENDING_INVITE_REQUEST}
             ORDER BY r.requested_at, r.email
         """).fetchall()
-        index = index_summary(conn)
     return {
-        "index": index,
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "invite_only": invite_only_enabled(),
@@ -1106,9 +1104,9 @@ ADMIN_CRAWL_ROWS = 20
 
 @app.get("/api/admin/crawls", dependencies=[Depends(require_admin)])
 def admin_crawls():
-    """The latest index crawls, so the admin sees how far each got and why sources failed."""
+    """The index's size and its latest crawls, so the admin sees how far each got and why sources failed."""
     with db(control=True) as conn:
-        return {"crawls": conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()}
+        return {"index": index_summary(conn), "crawls": conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()}
 
 
 @app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)])
