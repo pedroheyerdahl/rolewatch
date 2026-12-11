@@ -13,14 +13,14 @@ from psycopg.types.json import Jsonb
 
 from . import ai_steps, description_facts, index_store, index_version, store
 from .countries import COUNTRIES, folded, spellings
-from .posting_facts import PostingFacts, own_quote
+from .posting_facts import PostingFacts
 
 
 class Kept(NamedTuple):
     """Reads saved under `step_digest` stay valid under the digest that replaced it, except for the postings the change
     reads differently. `text` names a reply change's postings, matched in the title and description. `places` names
     the places a grounding change maps differently, which only a read saved without its reading needs: it is matched
-    in each option's own quote and, for a remote option with no hiring area, in the whole description, where a separate
+    in each option's quote, with any separate area passage it cites, and, for a remote option with no hiring area, in the whole description, where a separate
     passage may state its area. A change without `places` grounds as before."""
     step_digest: str
     text: re.Pattern | None = None
@@ -75,14 +75,14 @@ def lookup(step):
 
 
 def regrounded(step, reading, description):
-    model = description_facts.READINGS[step]
-    return description_facts.ground(model.model_validate(reading), description)[0]
+    return description_facts.ground(description_facts.saved_reading(step, reading, description), description)[0]
 
 
 def touched(facts, description, places):
     """Whether a grounding change that maps `places` differently could change these saved facts."""
     for claim in facts.work_options.claims:
-        if places.search(own_quote(claim.quote)) or places.search(folded(own_quote(claim.quote))):
+        # The stored quote holds the option's own passage and any separate passage it took its hiring area from.
+        if places.search(claim.quote) or places.search(folded(claim.quote)):
             return True
         if claim.value.mode == "remote" and claim.value.hiring_area is None and places.search(description):
             return True

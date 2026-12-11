@@ -322,6 +322,39 @@ STEP_FIELDS = {step: tuple(field for name in groups for field in GROUPS[name].fi
 LocationReading = create_model("DescriptionLocation", work_options=(list[EvidenceFirst], ...))
 DetailReading = create_model("DescriptionDetails", **{name: (GROUPS[name].output, ...) for name in DETAIL_GROUPS})
 READINGS = {LOCATION_STEP: LocationReading, STEP: DetailReading}
+# A saved reading keeps a passage the description holds word for word as its span, since every re-grounding loads the
+# description anyway. That makes a saved reading a fraction of the size of the facts grounded from it.
+SPAN = "$at"
+SPAN_CHARS = 24
+
+
+def kept_reading(reading: BaseModel, description: str):
+    """The reading as saved: each long string the description holds as {"$at": [start, end]}."""
+    def keep(value):
+        if isinstance(value, dict):
+            return {name: keep(item) for name, item in value.items()}
+        if isinstance(value, list):
+            return [keep(item) for item in value]
+        if isinstance(value, str) and len(value) >= SPAN_CHARS and (start := description.find(value)) >= 0:
+            return {SPAN: [start, start + len(value)]}
+        return value
+
+    return keep(reading.model_dump(mode="json"))
+
+
+def saved_reading(step, kept, description) -> BaseModel:
+    """The reading a saved one was kept from, given the same description."""
+    def restore(value):
+        if isinstance(value, dict):
+            if value.keys() == {SPAN}:
+                start, end = value[SPAN]
+                return description[start:end]
+            return {name: restore(item) for name, item in value.items()}
+        if isinstance(value, list):
+            return [restore(item) for item in value]
+        return value
+
+    return READINGS[step].model_validate(restore(kept))
 
 
 def prompt(groups):
@@ -393,7 +426,7 @@ def extract(posting, step) -> tuple[PostingFacts, dict]:
     facts, dropped = ground(reading, posting["description"])
     if dropped:
         event("description_quotes_dropped", level="warn", step=step, quote_not_found_count=sum(dropped.values()))
-    return facts, reading.model_dump(mode="json")
+    return facts, kept_reading(reading, posting["description"])
 
 
 def in_quote(words, quote):

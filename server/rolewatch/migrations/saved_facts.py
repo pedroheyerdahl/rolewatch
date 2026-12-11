@@ -25,5 +25,6 @@ def keep_readings(conn, _version):
         ALTER TABLE rolewatch_index.description_batches ADD COLUMN reading_digest text;
         COMMENT ON COLUMN rolewatch_index.saved_facts.reading IS
             'The model''s reply the facts were grounded from, under the step''s digest without its grounding refs '
-            '(ai_steps.reading_digests). Null on reads saved before 2026-12-11 and on steps that keep no reading.';
+            '(ai_steps.reading_digests). Passages the description holds are kept as {"$at": [start, end]} spans '
+            '(description_facts.kept_reading). Null on reads saved before 2026-12-11 and on steps that keep none.';
     """)

@@ -250,7 +250,8 @@ def collect(client, job, claim_id):
                     reading = description_facts.LocationReading.model_validate_json(text)
                 except ValidationError:
                     continue
-                facts[key] = description_facts.ground(reading, posting["description"])[0], reading.model_dump(mode="json")
+                facts[key] = (description_facts.ground(reading, posting["description"])[0],
+                              description_facts.kept_reading(reading, posting["description"]))
     # Validation failure runs zero requests. Else assume the hold for missing or unpriced usage.
     total = Decimal(0)
     assumed_reads = 0

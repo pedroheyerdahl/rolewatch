@@ -27,6 +27,14 @@ def areas(facts):
     return [claim.value.hiring_area for claim in facts.work_options.claims]
 
 
+def test_a_saved_reading_keeps_passages_the_description_holds_as_spans():
+    value = description_facts.LocationReading.model_validate(reading())
+    kept = description_facts.kept_reading(value, f"Intro.\n{QUOTE}")
+    assert kept["work_options"][0]["quote"] == {"$at": [7, 7 + len(QUOTE)]}
+    assert kept["work_options"][0]["hiring_area"] == ["Brazil"]
+    assert description_facts.saved_reading(STEP, kept, f"Intro.\n{QUOTE}") == value
+
+
 def test_a_reading_saved_under_the_current_reading_digest_is_grounded_again_by_the_current_code():
     current = ai_steps.reading_digests([STEP])[STEP]
     stale = grounded(reading()).model_copy(update={"work_options": PostingFacts().work_options})
