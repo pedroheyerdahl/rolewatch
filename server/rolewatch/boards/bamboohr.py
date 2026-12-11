@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlsplit
 
 from .. import source_http
-from .common import Adapter, ListedRow, TENANT, plain
+from .common import Adapter, ListedRow, TENANT, match_opening, opening_path, plain, url_parts
 from .facts import BAMBOOHR_WORKPLACES, bamboohr_location
 
 _HOST = re.compile(rf"({TENANT})\.bamboohr\.com")
@@ -24,10 +24,11 @@ def _detail(source, target):
     payload = source_http.fetch_json(f"https://{host}/careers/{req}/detail")
     result = payload.get("result") if isinstance(payload, dict) else None
     job = result.get("jobOpening") if isinstance(result, dict) else None
-    # The share link spells the tenant in its display case (https://AcmeCo.bamboohr.com/...); hosts ignore case.
+    share = job.get("jobOpeningShareUrl") if isinstance(job, dict) else None
+    # The share link spells the tenant in its display case (https://AcmeCo.bamboohr.com/careers/21).
+    lead = match_opening(ADAPTER, parts, opening_path(parts)) if (parts := url_parts(share)) else None
     if (not isinstance(job, dict) or not str(job.get("jobOpeningStatus") or "").strip()
-            or job.get("jobOpeningShareUrl") is not None
-            and str(job["jobOpeningShareUrl"]).lower() != f"https://{host}/careers/{req}"):
+            or share is not None and (not lead or lead[1] != source["url"] or lead[2] != req)):
         raise ValueError("Invalid BambooHR opening response")
     if job.get("jobOpeningStatus") != "Open":
         return None
