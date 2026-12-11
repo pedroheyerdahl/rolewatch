@@ -261,20 +261,32 @@ def docx_text(content: bytes) -> str:
             info = archive.getinfo("word/document.xml")
             if info.file_size > MAX_RESUME_BYTES:
                 raise ValueError("This document is too large.")
-            root = ElementTree.fromstring(archive.read(info))
             word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-            pieces = {word + "p": "\n", word + "tab": "\t", word + "br": "\n", word + "cr": "\n"}
-            # One pass over the tree reads each text node once, so nested paragraphs can't repeat
-            # their text, and the length cap applies while reading instead of after.
-            parts, length = [], 0
-            for node in root.iter():
-                piece = (node.text or "") if node.tag == word + "t" else pieces.get(node.tag, "")
-                if not piece or node.tag == word + "p" and not parts:
+            separators = {word + "tab": "\t", word + "br": "\n", word + "cr": "\n"}
+            # One pass reads each text node once, so nested paragraphs, as in text boxes, can't repeat their text,
+            # and the length cap applies while reading. A paragraph's end, and a nested one's start after text,
+            # break the line before the next text.
+            parts, length, breaks, open_paragraphs = [], 0, 0, []
+            for event, node in ElementTree.iterparse(archive.open(info), ("start", "end")):
+                if node.tag == word + "p":
+                    if event == "start":
+                        breaks += bool(open_paragraphs and open_paragraphs[-1])
+                        open_paragraphs.append(False)
+                    else:
+                        open_paragraphs.pop()
+                        breaks += 1
                     continue
-                length += len(piece)
+                piece = (node.text or "") if node.tag == word + "t" else separators.get(node.tag, "")
+                if event == "start" or not piece:
+                    continue
+                if parts:
+                    piece = "\n" * breaks + piece
+                breaks, length = 0, length + len(piece)
                 if length > MAX_RESUME_TEXT:
                     raise ValueError(TEXT_LIMIT_MESSAGE)
                 parts.append(piece)
+                if open_paragraphs:
+                    open_paragraphs[-1] = True
             text = "".join(parts)
     except (BadZipFile, KeyError, ElementTree.ParseError, OSError) as exc:
         raise ValueError("Could not read this DOCX file.") from exc

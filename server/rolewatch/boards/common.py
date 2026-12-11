@@ -318,5 +318,6 @@ def _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_s
         seen |= keys
         read += rows
         offset += len(rows)
-        if not rows or offset >= total and not (first_page_total and len(rows) == page_size):
+        # A pass past the total missed nothing it would close, but rows moved, so it starts over.
+        if not rows or offset > total or offset == total and not (first_page_total and len(rows) == page_size):
             return read if offset == total else None

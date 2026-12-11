@@ -443,7 +443,11 @@ def test_a_listing_that_changes_while_read_is_read_again(change, first_page_tota
         return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": len(board)}
 
     with pytest.raises(ValueError, match="pagination"):
-        pages(busy, "content", "total", lambda row: row["id"])
+        pages(busy, "content", "total", lambda row: row["id"], first_page_total=first_page_total, page_size=2)
+    # Nor does a pass read on without end past a total reported once.
+    endless = lambda offset: {"content": [{"id": offset}, {"id": offset + 1}], "total": 4 if offset == 0 else 0}
+    with pytest.raises(ValueError, match="pagination"):
+        pages(endless, "content", "total", lambda row: row["id"], first_page_total=True, page_size=2)
 
 
 def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):

@@ -208,11 +208,14 @@ def test_docx_reader_reads_nested_paragraphs_once_and_caps_text():
                          f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
         return data.getvalue()
 
+    # A text box's paragraph stays its own line inside the paragraph that holds it.
+    assert docx_text(document("<w:p><w:t>Skills</w:t><w:r><w:p><w:t>Python</w:t></w:p></w:r><w:t>Experience</w:t>"
+                              "</w:p><w:p/><w:p><w:t>Engineer</w:t></w:p>")) == "Skills\nPython\nExperience\n\nEngineer"
     # Before the single pass, 2,000 nested paragraphs copied their text about 2 million times.
     nested = "<w:p><w:t>x</w:t>" * 2_000 + "</w:p>" * 2_000
     assert len(docx_text(document(nested))) == 3_999
     with pytest.raises(ValueError, match="40,000 characters"):
-        docx_text(document("<w:p><w:t>" + "x" * MAX_RESUME_TEXT + "</w:t></w:p><w:p/>"))
+        docx_text(document("<w:p><w:t>" + "x" * MAX_RESUME_TEXT + "</w:t></w:p><w:p><w:t>y</w:t></w:p>"))
 
 
 def test_structured_resume_import_projects_and_updates_work(monkeypatch):
