@@ -5,7 +5,8 @@ from decimal import Decimal
 
 from .auth import local_workspace_id
 from .boards import ats_identity_key, posting_key, url_identity_key
-from .index_store import WORKSPACE_OPENINGS
+from .index_store import WORKSPACE_OPENINGS, _write_board_facts
+from .index_version import read_board_facts
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
                      LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED, TO_REVIEW)
 from .screening_runs import mark_inbox_changed, rescreen_postings
@@ -149,6 +150,32 @@ def hand_over_postings(apply):
         print("Nothing changed. Pass --apply to hand them over.")
 
 
+def fill_board_facts(apply):
+    """Parse board facts from the saved posting of each open current version that has none: the versions the
+    idx-4f rekey (migration 35) left unread. Their saved postings are the full detail reads a fresh fetch would
+    give the same version (same raw fields as versions read since), so a parse settles them now instead of at their
+    next detail refresh. Without --apply, only counts them."""
+    after, filled, unread = 0, 0, 0
+    while True:
+        with db(control=True) as conn:
+            rows = conn.execute("""
+                SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
+                FROM rolewatch_index.openings o
+                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                JOIN rolewatch_index.sources s ON s.id=v.source_id
+                WHERE o.state='open' AND o.id>%s AND v.board_facts_revision IS NULL
+                ORDER BY o.id LIMIT 1000""", (after,)).fetchall()
+            if not rows:
+                break
+            after, unread = rows[-1]["opening_id"], unread + len(rows)
+            if apply:
+                filled += len(_write_board_facts(conn, {
+                    (row["opening_id"], row["version"]): read_board_facts(row["kind"], row["posting"]) for row in rows
+                }, first_read=True))
+    print(f"Open versions without board facts: {unread}. Filled: {filled}." if apply else
+          f"Open versions without board facts: {unread}. Nothing changed. Pass --apply to fill them.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -162,6 +189,9 @@ def main():
     handover = commands.add_parser("hand-over-postings",
                                    help="Report, or with --apply make, the index the owner of discovery jobs' posting state")
     handover.add_argument("--apply", action="store_true")
+    fill = commands.add_parser("fill-board-facts",
+                               help="Count, or with --apply fill, open versions' board facts from their saved postings")
+    fill.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
     if args.command == "migrate":
@@ -170,6 +200,8 @@ def main():
         rescreen_old_policy(args.apply)
     elif args.command == "hand-over-postings":
         hand_over_postings(args.apply)
+    elif args.command == "fill-board-facts":
+        fill_board_facts(args.apply)
     else:
         invitation = allow_workspace_email(args.email)
         print({
