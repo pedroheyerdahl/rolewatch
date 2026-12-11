@@ -1,5 +1,6 @@
 import json
 from contextlib import contextmanager
+from datetime import date
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -7,7 +8,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import application_facts, description_facts, employer, graph
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
-from rolewatch.paid_usage import LIFETIME_RESERVATION_PENDING, PaidUsageLimit
+from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE
@@ -176,8 +177,9 @@ def test_a_board_conflict_stays_unknown_when_the_last_description_read_fails(mod
 
 
 def test_a_board_location_conflict_stands_when_a_spending_limit_defers_the_description(model, reads):
-    """A read the account's lifetime budget skipped is no answer either way, so the board's conflict excludes."""
-    reads["facts"] = PaidUsageLimit("lifetime", None, reason="account_lifetime")
+    """A read the account's held budget still blocked on the last attempt is no answer either way, so the board's
+    conflict excludes."""
+    reads["facts"] = PaidUsageLimit("held", None, reason=MONTHLY_RESERVATION_PENDING)
     result = screen(opening({"workplaceType": "remote", "categories": {"location": "Ukraine"}}), final=True)["result"]
     assert (result["outcome"], result["screening_criterion"]) == ("excluded", "residence")
 
@@ -264,8 +266,8 @@ def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkey
 
 @pytest.mark.parametrize(("error", "issue", "cause"), [
     (OSError("provider unavailable"), "description_facts_unavailable", "read_failed"),
-    # Another assessment's lifetime hold clears shortly, so it retries like an outage.
-    (PaidUsageLimit("held", None, reason=LIFETIME_RESERVATION_PENDING), LIFETIME_RESERVATION_PENDING, "deferred"),
+    # Another assessment's hold on the monthly budget clears shortly, so it retries like an outage.
+    (PaidUsageLimit("held", None, reason=MONTHLY_RESERVATION_PENDING), MONTHLY_RESERVATION_PENDING, "deferred"),
 ])
 def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, reads, error, issue, cause):
     reads["facts"] = error
@@ -430,7 +432,7 @@ def test_the_card_shown_when_a_confirmation_cannot_finish_keeps_the_missing_skil
     def invoke(*_args, step, **_kwargs):
         if step == "screening_fit":
             return Model(fit)(*_args, step=step, **_kwargs)
-        raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
+        raise PaidUsageLimit("Monthly allowance used", date.today(), reason="account_monthly")
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     profile = {**REMOTE, "missing_skills": ["Cloud Platform"],

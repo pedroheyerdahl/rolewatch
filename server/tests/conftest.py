@@ -172,6 +172,9 @@ def conn(rollback_database, database_environment, local_workspace, monkeypatch):
     with store.db() as connection, connection.transaction(force_rollback=True):
         monkeypatch.setattr(paid_usage, "db", lambda: nullcontext(connection))
         yield connection
+    # Saved screening replies commit on their own connection, so the next test asks the model again.
+    with store.db(control=True) as cleanup:
+        cleanup.execute("DELETE FROM screening_replies")
 
 
 @pytest.fixture

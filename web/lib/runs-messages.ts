@@ -32,6 +32,11 @@ export const runsMessages = {
     'Limite diário de triagem atingido',
     'Límite diario de filtrado alcanzado',
   ],
+  'Monthly allowance used up': ['Cota mensal esgotada', 'Cuota mensual agotada'],
+  'Monthly allowance used up. Screening resumes on the 1st': [
+    'Cota mensal esgotada. A triagem volta no dia 1º',
+    'Cuota mensual agotada. El filtrado se reanuda el día 1',
+  ],
   'Your OpenAI allowance is used up': [
     'Sua cota da OpenAI se esgotou',
     'Has agotado tu cuota de OpenAI',
@@ -60,10 +65,6 @@ export const runsMessages = {
   ],
   'Update complete': ['Atualização concluída', 'Actualización completada'],
   'No matches': ['Nenhuma vaga compatível', 'No hay ofertas compatibles'],
-  'Lifetime provider budget reached': [
-    'Orçamento total do provedor atingido',
-    'Presupuesto total del proveedor alcanzado',
-  ],
   'Search progress': ['Progresso da busca', 'Progreso de la búsqueda'],
   'Full search': ['Busca completa', 'Búsqueda completa'],
   'Inbox update': ['Atualização da caixa de entrada', 'Actualización de la bandeja'],
