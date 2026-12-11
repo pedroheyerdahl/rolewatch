@@ -628,7 +628,13 @@ sources, such as Greenhouse's API, read eight requests at a time), employer site
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
-five days old (`posting_presence.detail_read_at`), however often its site is read. Change feeds read after the boards.
+five days old (`posting_presence.detail_read_at`), however often its site is read. A detail page that fails, such as
+an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
+read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
+detail pages all fail, at least five, fails as a whole. Change feeds read after the boards. A source paused after five
+failed reads (other than an extractor site, which its own generation retries) is read again a week after its last
+failure and resumes when that read completes. A pause for review, such as held closures, clears the failure count, so
+that source stays paused.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends

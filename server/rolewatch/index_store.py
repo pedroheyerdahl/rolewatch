@@ -32,6 +32,9 @@ EXTRACTOR_QUEUE_BATCH = 30
 EXTRACTOR_SAMPLE_URLS = 5
 EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
+# A source paused for repeated failures is read again this long after its last failure, so a fixed reader or a board
+# that recovered resumes, and one still broken pauses again at once.
+PAUSED_RETRY = timedelta(days=7)
 DEADLOCK_ATTEMPTS = 3
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_REFRESH_LOCK = 111943
@@ -369,7 +372,8 @@ def claim_extractor_generation(conn, source_id, revision):
 
 
 def crawl_sources(conn, run, *, generate_extractors=False):
-    """The run's active sources it has not finished, the least recently read in full first. A scheduled run reads its
+    """The run's active sources it has not finished, and the ones paused for repeated failures whose retry is due,
+    the least recently read in full first. A scheduled run reads its
     scope's kinds: Workday, the slow sites or every other board. A scheduled Workday run leaves out the sites the daily
     dataset covers, as our Workday capacity is a small share of what reading them all would take. A source is on a
     platform host when that host lists at least PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads
@@ -377,7 +381,9 @@ def crawl_sources(conn, run, *, generate_extractors=False):
     return conn.execute("""
         WITH active AS (
             SELECT s.*, count(*) OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)')) AS host_sources
-            FROM rolewatch_index.sources s WHERE s.state='active'
+            FROM rolewatch_index.sources s
+            WHERE s.state='active' OR (s.state='paused' AND s.kind<>'extracted' AND s.consecutive_failures>=%(failures)s
+                                       AND s.updated_at<now()-%(retry)s)
         )
         SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
                a.host_sources>=%(platform)s AS platform
@@ -391,6 +397,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
                  a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
+          "failures": SOURCE_FAILURE_LIMIT, "retry": PAUSED_RETRY,
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
           "covered": feed_covers()}).fetchall()
 
@@ -642,7 +649,9 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 
 def _pause(conn, source_id, reason="mass_closure_held"):
-    conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+    # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
+    conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now() WHERE id=%s",
+                 (source_id,))
     event("index_source_paused", level="warn", reason=reason)
 
 
@@ -999,8 +1008,11 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
 
 
 def _completed(conn, source_id, through, seen):
+    """Record a complete read. One that a source paused for repeated failures completes resumes it; a source paused
+    for review has no failures counted, so it stays paused."""
     conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,last_yield=%s,
-                        updated_at=now() WHERE id=%s""", (through, seen, source_id))
+                        state=CASE WHEN state='paused' AND consecutive_failures>=%s THEN 'active' ELSE state END,
+                        updated_at=now() WHERE id=%s""", (through, seen, SOURCE_FAILURE_LIMIT, source_id))
 
 
 def _write(save):
