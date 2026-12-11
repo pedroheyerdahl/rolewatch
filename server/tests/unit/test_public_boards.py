@@ -418,11 +418,15 @@ def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monk
 def test_incomplete_listing_is_an_error():
     with pytest.raises(ValueError, match="pagination"):
         list(pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"]))
-    # A listing that shifts between pages repeats row 2 and reaches the reported total without row 4.
-    shifted = iter([[1, 2], [2, 3]])
+    # A row added while the listing is read repeats row 2 on the next page and pushes row 4 past the total.
+    def listing(*shifted_pages):
+        shifted = iter(shifted_pages)
+        return {row["id"] for row in pages(lambda _: {"content": [{"id": row} for row in next(shifted)], "total": 4},
+                                           "content", "total", lambda row: row["id"])}
+
+    assert listing([1, 2], [2, 3], [4]) == {1, 2, 3, 4}
     with pytest.raises(ValueError, match="pagination"):
-        list(pages(lambda _: {"content": [{"id": row} for row in next(shifted)], "total": 4},
-                   "content", "total", lambda row: row["id"]))
+        listing([1, 2], [2, 3], [])
 
 
 def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):

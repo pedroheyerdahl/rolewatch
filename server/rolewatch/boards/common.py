@@ -295,14 +295,13 @@ def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
         if not isinstance(rows, list) or not isinstance(total, int) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid paginated ATS response")
         keys = {identity(row) for row in rows}
-        if (not rows and offset < total) or (keys and keys <= seen):
+        if (not rows and len(seen) < total) or (keys and keys <= seen):
             raise ValueError("ATS pagination stopped before the listing was complete")
         seen.update(keys)
         yield from rows
         offset += len(rows)
-        if offset >= total:
-            # Listings that shift between pages repeat some rows and skip others, so a read is complete only when it
-            # saw as many distinct rows as the board reports.
-            if len(seen) < total:
-                raise ValueError("ATS pagination stopped before the listing was complete")
+        # A listing can shift while it is read. Rows added meanwhile push others to later pages, even past the
+        # reported total, so the read goes on until it has seen that many distinct rows. Rows removed pull others
+        # onto pages already read, and the read ends short: incomplete, so it closes nothing.
+        if len(seen) >= total:
             return
