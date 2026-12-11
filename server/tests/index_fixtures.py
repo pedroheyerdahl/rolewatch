@@ -15,7 +15,7 @@ ACME_JOB = "https://job-boards.greenhouse.io/acme/jobs/"
 
 def listing(number, **changes):
     return {"id": number, "title": f"Engineer {number}", "updated_at": "2026-12-01T00:00:00Z",
-            "absolute_url": f"https://job-boards.greenhouse.io/acme/jobs/{number}",
+            "absolute_url": f"{ACME_JOB}{number}",
             "content": "Build data pipelines.", "location": {"name": "Remote"}, **changes}
 
 

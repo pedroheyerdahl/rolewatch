@@ -74,7 +74,7 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
 
 
 @pytest.fixture
-def exa_search(boards, monkeypatch):
+def exa_search(monkeypatch):
     """Answer each Exa search from a queue of result URLs, billed at its worst case, and plan the given queries."""
     from rolewatch import exa_client, source_discovery
 
@@ -115,7 +115,7 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
     assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
 
 
-def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(boards, exa_search):
+def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(disposable_database, exa_search):
     from rolewatch import exa_client, source_discovery
 
     exa_search.plans = [[{"query": "first", "scope": "ats"}, {"query": "second", "scope": "ats"}],
@@ -129,7 +129,7 @@ def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(boards, exa_sear
     assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "complete"}]
 
 
-def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boards, exa_search):
+def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(disposable_database, exa_search):
     from rolewatch import source_discovery
 
     exa_search.plans = [[{"query": f"query {number}", "scope": "ats"} for number in range(5)]] * 3
@@ -210,17 +210,13 @@ CAREERS = "https://werkenbij.vanderzee.nl"
 AGGREGATOR = "https://dewolffwerkt.nl"
 
 
-@pytest.fixture
-def sites(disposable_database, jsonld_site):
-    return jsonld_site
-
-
-def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_aggregator_ads_as_leads(sites,
-                                                                                                         monkeypatch):
+def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_aggregator_ads_as_leads(
+    disposable_database, jsonld_site, monkeypatch,
+):
     from rolewatch.boards import jsonld
 
     planner = f"{CAREERS}/vacatures/planner/"
-    sites.pages[planner] = sites.pages[planner].replace('"title": "Planner"',
+    jsonld_site.pages[planner] = jsonld_site.pages[planner].replace('"title": "Planner"',
                                                         '"title": "Planner", "validThrough": "2027-01-31"')
     with store.db(control=True) as conn:
         index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
@@ -228,13 +224,13 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
         index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
                                     "harvest", aggregator=True)
     teamleider = f"{CAREERS}/vacatures/teamleider/"
-    sites.pages[teamleider], answer = 503, sites.pages[teamleider]
+    jsonld_site.pages[teamleider], answer = 503, jsonld_site.pages[teamleider]
     crawl(scope="slow")
     assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
     # A page that failed in passing is retried by the next crawl, unlike a page without a posting.
     assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key LIKE '%%/teamleider/'") == [
         {"retry": True}]
-    sites.pages[teamleider] = answer
+    jsonld_site.pages[teamleider] = answer
     assert [row["employer"] for row in index_rows("SELECT employer FROM rolewatch_index.leads ORDER BY employer")] == [
         "Bokma Bouw & Hoveniers", "Elzinga Irnsum", "Flevo Dijkstra"]
 
@@ -245,37 +241,37 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
             return datetime(2027, 2, 1, tzinfo=tz)
 
     monkeypatch.setattr(jsonld, "datetime", Later)
-    sites.reads.clear()
+    jsonld_site.reads.clear()
     crawl(12, "slow")
     assert openings() == {"Chauffeur CE": "closed", "Planner": "closed", "Heftruckchauffeur": "open"}
     assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s",
                       f"{CAREERS}/vacature-sitemap.xml") == [{"state": "active"}]
     # Known leads and pages found without a posting are not read again.
-    assert not [url for url in sites.reads if url.startswith(f"{AGGREGATOR}/vacature/")
+    assert not [url for url in jsonld_site.reads if url.startswith(f"{AGGREGATOR}/vacature/")
                 or url.endswith(("/magazijnmedewerker/", "/vervuld/"))]
-    assert sites.reads.count(teamleider) == 1
+    assert jsonld_site.reads.count(teamleider) == 1
     assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key LIKE '%%/teamleider/'") == [
         {"retry": False}]
 
     # A known page that answers without its markup keeps its opening, and a gone aggregator ad drops its lead.
-    sites.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
-    gone_ad = sorted(url for url in sites.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
-    sites.pages[gone_ad] = 410
+    jsonld_site.pages[f"{CAREERS}/vacatures/heftruckchauffeur/"] = "<html><body>Even geduld...</body></html>"
+    gone_ad = sorted(url for url in jsonld_site.pages if url.startswith(f"{AGGREGATOR}/vacature/"))[0]
+    jsonld_site.pages[gone_ad] = 410
     monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
     crawl(24, "slow")
     assert openings()["Heftruckchauffeur"] == "open"
     assert len(index_rows("SELECT key FROM rolewatch_index.leads")) == 2
 
     # A failed sitemap read closes nothing.
-    sites.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
+    jsonld_site.pages[f"{CAREERS}/vacature-sitemap.xml"] = 503
     crawl(36, "slow")
     assert openings()["Heftruckchauffeur"] == "open"
 
 
-def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(sites, monkeypatch):
+def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable_database, jsonld_site, monkeypatch):
     from rolewatch import index_harvest
 
-    sites.pages["https://geblokkeerd.nl/robots.txt"] = 403
+    jsonld_site.pages["https://geblokkeerd.nl/robots.txt"] = 403
     monkeypatch.setattr(index_harvest, "wdc_domains", lambda release: [
         "werkenbij.vanderzee.nl", "dewolffwerkt.nl", "geblokkeerd.nl", "indeed.co.uk", "myworkdayjobs.com", "co.uk"])
     assert index_harvest.run_harvest("WDC-2024-12") == {"jsonld": {
