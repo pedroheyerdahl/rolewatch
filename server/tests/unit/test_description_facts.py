@@ -230,6 +230,7 @@ WORKDAY = ("Fully remote within Brazil.\n"
            "Applicants may work fully remotely from any country, including Brazil.\n"
            "Hybrid work is available only to Canadian residents.\n"
            "We hire remotely throughout the Americas and Latin America.\n"
+           "Remote (EU, LATAM, or North America preferred)\n"
            "Salary: USD 100,000 per year. This role is fully remote within Brazil.\n"
            "Compensation\n"
            "Remote (Regardless of Location): $286,200 - $326,700\n"
@@ -331,6 +332,9 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "We hire remotely throughout the Americas and Latin America.",
             hiring_area=["the Americas", "Latin America"]),
      ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["americas"] + description_facts.country_data.REGIONS["latin america"])))),
+    # The European Union names its member states.
+    (option("remote", "Remote (EU, LATAM, or North America preferred)", hiring_area=["EU", "LATAM"]),
+     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["eu"] + description_facts.country_data.REGIONS["latam"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
     facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
