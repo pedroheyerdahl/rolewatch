@@ -6,8 +6,9 @@ results, so a row carries only the fields Workday's listing gives: title, requis
 time type and start date. Its description comes from the posting's page. Stapply's derived columns (country,
 workplace type, remote flag) never become board facts, because Rolewatch reads where a job hires itself.
 
-A file never closes a posting. A present posting a site's rows leave out becomes a closure candidate, which our own
-Workday reads check when a workspace needs it (see index_crawl.check_closure_candidates)."""
+A present posting a site's rows leave out becomes a closure candidate, which our own Workday reads check when a
+workspace needs it (see index_crawl.check_closure_candidates). The third file in a row to leave it out closes it, and a
+later file that lists it reopens it."""
 import argparse
 import contextlib
 import hashlib
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
@@ -221,13 +222,12 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     # Progress never goes back, should an import still running past its lease's takeover save late.
                     conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=GREATEST(saved_groups,%s) WHERE id=%s",
                                  (group + 1, file_id))
-    candidates = unread = 0
+    marks = Counter(new_candidates=0, feed_closed=0, sites_below_drop_guard=0)
     for url, source in sources.items():
         with db(control=True) as conn:
             marked = index_store.mark_feed_candidates(conn, source["id"], listed[url], snapshot[url])
-        candidates += marked or 0
-        unread += marked is None
-    return {**summary, **totals, "new_candidates": candidates, "sites_below_drop_guard": unread,
+        marks.update(marked or {"sites_below_drop_guard": 1})
+    return {**summary, **totals, **marks,
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 

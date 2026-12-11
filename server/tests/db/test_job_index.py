@@ -1657,7 +1657,7 @@ def write_feed(path, rows):
     return path
 
 
-def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_closes(boards, tmp_path):
+def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(boards, tmp_path):
     from rolewatch import workday_feed
 
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
@@ -1692,7 +1692,7 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
-        "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
+        "new_sources": 0, "new_candidates": 1, "feed_closed": 0, "sites_below_drop_guard": 0, "snapshot_at": None}
     presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
         SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id WHERE s.url=%s""", WVU_SITES[0])}
@@ -1730,6 +1730,31 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
     assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
         {"feed_read_at": later}]
+
+    # The third file in a row to leave the therapist out of its old site closes that sighting; the other site keeps
+    # its opening open. The cook, left out since the second file, closes with the fourth, and only once although the
+    # fourth file is imported again.
+    def misses():
+        return {row["posting_key"].rsplit(":", 1)[1]: (row["present"], row["feed_misses"]) for row in index_rows("""
+            SELECT p.posting_key,p.present,p.feed_misses FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.sources s ON s.id=p.source_id
+            WHERE s.url=%s AND p.posting_key ~ '(33311|jr26-2)$'""", WVU_SITES[0])}
+
+    def day(days, extra=()):
+        at = snapshot + timedelta(days=days)
+        return write_feed(tmp_path / f"day{days}.parquet", [{**row, "fetched_at": at.isoformat()} for row in [*rows, *extra]])
+
+    workday_feed.import_file(day(3))
+    assert misses() == {"jr26-33311": (False, 3), "jr26-2": (True, 2)}
+    assert openings()["Therapist"] == "open"
+    assert workday_feed.import_file(day(4))["feed_closed"] == 1
+    assert workday_feed.import_file(day(4))["feed_closed"] == 0
+    assert misses() == {"jr26-33311": (False, 3), "jr26-2": (False, 3)}
+    assert openings()["Cook"] == "closed"
+    # A file that lists the cook again reopens it, while the porter our own read closed stays closed.
+    workday_feed.import_file(day(5, [feed_row("JR26-2", "Cook", snapshot)]))
+    assert misses()["jr26-2"] == (True, 0)
+    assert (openings()["Cook"], openings()["Porter"]) == ("open", "closed")
 
 
 def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_finds(boards, monkeypatch):

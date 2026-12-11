@@ -140,3 +140,20 @@ def resume(conn, _version):
         COMMENT ON COLUMN rolewatch_index.feed_files.saved_groups IS
             'Row groups of the file saved so far, in file order; an import resumes after them.';
     """)
+
+
+def count_misses(conn, _version):
+    """Count the files in a row that left a posting out, so the third closes it until a file lists it again. Existing
+    candidates count the finished files since their first miss."""
+    conn.execute("""
+        ALTER TABLE rolewatch_index.posting_presence ADD COLUMN feed_misses smallint NOT NULL DEFAULT 0;
+        COMMENT ON COLUMN rolewatch_index.posting_presence.feed_missing_since IS
+            'The snapshot of the first daily dataset file in a row whose rows for this site left the posting out. A '
+            'present posting is a closure candidate; one the third such file closed reopens when a file lists it.';
+        COMMENT ON COLUMN rolewatch_index.posting_presence.feed_misses IS
+            'Daily dataset files in a row that read the site and left the posting out; the third closes it.';
+        UPDATE rolewatch_index.posting_presence p SET feed_misses=(
+            SELECT count(*) FROM rolewatch_index.feed_files f
+            WHERE f.finished_at IS NOT NULL AND f.snapshot_at>=p.feed_missing_since)
+        WHERE p.present AND p.feed_missing_since IS NOT NULL;
+    """)
