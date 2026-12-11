@@ -63,22 +63,42 @@ export const settingsMessages = {
   'Remove role {name}': ['Remover cargo {name}', 'Eliminar puesto {name}'],
   'Remove {name}': ['Remover {name}', 'Eliminar {name}'],
   'Loading companies…': ['Carregando empresas…', 'Cargando empresas…'],
-  'Companies to watch': ['Empresas para acompanhar', 'Empresas para seguir'],
-  'Paste a job board URL or a posting from that board. Rolewatch checks the whole board on each search. Supported boards include Greenhouse, Lever, and Ashby.':
+  'Companies to cover': ['Empresas para acompanhar', 'Empresas para seguir'],
+  'Name a company you’d like to work for. Rolewatch finds its careers page and adds its jobs to the ones it checks for you. Changes apply right away.':
     [
-      'Cole a URL de uma página de vagas ou de uma vaga dessa página. O Rolewatch verifica toda a página em cada busca. As páginas compatíveis incluem Greenhouse, Lever e Ashby.',
-      'Pega la URL de una página de empleos o de una vacante de esa página. Rolewatch revisa toda la página en cada búsqueda. Las páginas compatibles incluyen Greenhouse, Lever y Ashby.',
+      'Indique uma empresa onde você gostaria de trabalhar. O Rolewatch encontra a página de vagas dela e inclui as vagas nas que verifica para você. As alterações valem na hora.',
+      'Indica una empresa en la que te gustaría trabajar. Rolewatch encuentra su página de empleo y suma sus ofertas a las que revisa para ti. Los cambios se aplican al instante.',
     ],
   'Company name': ['Nome da empresa', 'Nombre de la empresa'],
-  'Careers or job URL': [
-    'URL da página de carreiras ou da vaga',
-    'URL de la página de empleo o de la vacante',
+  'Add company': ['Adicionar empresa', 'Añadir empresa'],
+  'Stop covering {name}': ['Parar de acompanhar {name}', 'Dejar de seguir a {name}'],
+  'No companies to cover yet.': [
+    'Nenhuma empresa para acompanhar ainda.',
+    'Aún no hay empresas para seguir.',
   ],
-  'Stop watching {name}': ['Parar de acompanhar {name}', 'Dejar de seguir a {name}'],
-  'No job boards watched.': [
-    'Nenhuma página de vagas acompanhada.',
-    'No sigues ninguna página de empleos.',
+  'Looking for their careers page': [
+    'Procurando a página de vagas',
+    'Buscando su página de empleo',
   ],
+  'Couldn’t find a careers page Rolewatch can read. Paste it if you know where they post jobs.': [
+    'Não encontramos uma página de vagas que o Rolewatch consiga ler. Cole o endereço se souber onde publicam vagas.',
+    'No encontramos una página de empleo que Rolewatch pueda leer. Pégala si sabes dónde publican sus ofertas.',
+  ],
+  '1 open job': ['1 vaga aberta', '1 oferta abierta'],
+  '{count} open jobs': ['{count} vagas abertas', '{count} ofertas abiertas'],
+  '1 in your inbox': ['1 na sua caixa de entrada', '1 en tu bandeja de entrada'],
+  '{count} in your inbox': ['{count} na sua caixa de entrada', '{count} en tu bandeja de entrada'],
+  'none match yet': ['nenhuma combina ainda', 'ninguna coincide aún'],
+  'Covered · {open}, {matched}': ['Acompanhada · {open}, {matched}', 'Seguida · {open}, {matched}'],
+  '{name} careers page URL': [
+    'URL da página de vagas de {name}',
+    'URL de la página de empleo de {name}',
+  ],
+  'Paste their careers or job board URL': [
+    'Cole a URL da página de vagas',
+    'Pega la URL de su página de empleo',
+  ],
+  'Use this page': ['Usar esta página', 'Usar esta página'],
   'Companies to avoid': ['Empresas a evitar', 'Empresas que quieres evitar'],
   'Enter the company name as it appears on the posting to hide its jobs from the Job inbox and Screened out.':
     [
@@ -383,12 +403,6 @@ export const settingsMessages = {
     'Adicione atividades que você recusaria mesmo como parte de um cargo desejado, como plantões.',
     'Añade tareas que rechazarías incluso como parte de un puesto deseado, como turnos de guardia.',
   ],
-  'Preferred employers': ['Empresas preferidas', 'Empresas preferidas'],
-  "Rolewatch looks for each company's careers page and, when it finds one it can read, reads it with its other job sources. Use Save search preferences to apply these changes.":
-    [
-      'O Rolewatch procura a página de carreiras de cada empresa e, quando encontra uma que consegue ler, passa a lê-la com as outras fontes de vagas. Use Salvar preferências de busca para aplicar as alterações.',
-      'Rolewatch busca la página de empleo de cada empresa y, cuando encuentra una que puede leer, la lee junto con las demás fuentes de ofertas. Usa Guardar preferencias de búsqueda para aplicar estos cambios.',
-    ],
   'Remove {value} from {label}': ['Remover {value} de {label}', 'Eliminar {value} de {label}'],
   'Add {label}': ['Adicionar {label}', 'Añadir {label}'],
   'Remove {name} authorization': [

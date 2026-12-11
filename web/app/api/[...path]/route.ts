@@ -20,11 +20,10 @@ async function proxy(request: NextRequest, context: RouteContext) {
     const { path } = await context.params;
     const groups = [
       'profile',
-      'runs',
       'jobs',
       'criteria',
-      'sources',
       'companies',
+      'matching',
       'health',
       'session',
       'countries',

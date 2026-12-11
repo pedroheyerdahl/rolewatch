@@ -26,7 +26,7 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import index_version
-from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
+from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, index_board_facts,
                          index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
@@ -58,7 +58,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
               (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
-              (53, employer_registry.migrate))
+              (53, employer_registry.migrate),
+              (54, companies_to_cover.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -921,7 +922,7 @@ def screening_content(posting: dict, employer: str | None = None) -> dict:
 def screening_profile(profile: dict) -> dict:
     criteria = criteria_from(profile) | LEGACY_SCREENING_DEFAULTS
     # Keep code-only screening settings in the snapshot and assessment version.
-    for field in ("pay_period", "preferred_employers", "target_levels"):
+    for field in ("pay_period", "target_levels"):
         del criteria[field]
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):

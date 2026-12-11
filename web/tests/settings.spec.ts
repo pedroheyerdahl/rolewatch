@@ -123,41 +123,6 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   await expect.poll(() => saved?.salary_minimum).toBeNull();
 });
 
-test('preferred employer drafts preserve additions and removals from other saves', async ({
-  page,
-}) => {
-  let serverEmployers = ['Acme', 'Keep'];
-  let saved: Record<string, unknown> | undefined;
-  await page.route('**/api/criteria', async (route) => {
-    if (route.request().method() === 'PUT') {
-      saved = route.request().postDataJSON();
-      return route.fulfill({ json: saved });
-    }
-    const response = await route.fetch();
-    return route.fulfill({
-      json: {
-        ...(await response.json()),
-        residence: 'BR',
-        skills: ['Build products'],
-        preferred_employers: serverEmployers,
-      },
-    });
-  });
-  await page.goto('/settings/search-preferences');
-  const employers = page.getByLabel('Add Preferred employers');
-  await employers.fill('Beta');
-  await employers.press('Enter');
-  await page.getByRole('button', { name: 'Remove Keep from Preferred employers' }).click();
-  serverEmployers = ['Keep', 'Fresh'];
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  await expect(
-    page.getByRole('button', { name: 'Remove Fresh from Preferred employers' }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Save search preferences' }).click();
-  await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  expect(saved?.preferred_employers).toEqual(['Fresh', 'Beta']);
-});
-
 test('suggested targets remain editable drafts until preferences are saved', async ({ page }) => {
   let saves = 0;
   let saved: Record<string, unknown> | undefined;
@@ -193,7 +158,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     'aria-current',
     'page',
   );
-  await expect(page.getByRole('heading', { name: 'Companies to watch' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Companies to cover' })).toBeVisible();
   const addButtons = page.locator('.preferences-tag-grid .add-input > button');
   await expect(addButtons).toHaveCount(4);
   const rows = await addButtons.evaluateAll((buttons) =>
@@ -206,7 +171,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   await expect(page.getByRole('region', { name: 'Companies to avoid' })).toBeVisible();
   expect(
     await save.evaluate((button) =>
-      ['watch-heading', 'avoid-heading'].every(
+      ['cover-heading', 'avoid-heading'].every(
         (id) =>
           (document.getElementById(id)?.compareDocumentPosition(button) ?? 0) &
           Node.DOCUMENT_POSITION_FOLLOWING,
@@ -271,9 +236,6 @@ test('search preferences edit and reload authorization and location controls', a
   await subregions.getByRole('checkbox', { name: 'Northern America', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Full-time', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Part-time', exact: true }).check();
-  const preferredEmployer = page.getByLabel('Add Preferred employers');
-  await preferredEmployer.fill('Tulip Software');
-  await preferredEmployer.press('Enter');
   await chooseOption(
     page.getByRole('combobox', { name: 'Exclude job postings written in' }),
     'Portuguese',
@@ -290,10 +252,6 @@ test('search preferences edit and reload authorization and location controls', a
   ).toBeVisible();
   await expect(locations).toHaveText('United Kingdom, Europe, Northern America');
   await expect(page.getByRole('checkbox', { name: 'Full-time', exact: true })).toBeChecked();
-  await expect(
-    page.getByRole('button', { name: 'Remove Tulip Software from Preferred employers' }),
-  ).toBeVisible();
-  expect(saved?.preferred_employers).toEqual(['Tulip Software']);
   await expect(
     page.getByRole('button', { name: 'Remove Portuguese language exclusion' }),
   ).toBeVisible();
@@ -386,34 +344,31 @@ test('profile adds a skill and retries a failed skill gap save before removing i
   await expect(savedGap).toHaveCount(0);
 });
 
-test('watches and blocks companies from search preferences', async ({ page, request }) => {
-  const releaseWatch = Promise.withResolvers<void>();
-  await page.route('**/api/companies/watch', async (route) => {
-    await releaseWatch.promise;
+test('covers and blocks companies from search preferences', async ({ page, request }) => {
+  const releaseCover = Promise.withResolvers<void>();
+  await page.route('**/api/companies/cover', async (route) => {
+    await releaseCover.promise;
     await route.continue();
   });
   await page.goto('/settings/search-preferences');
-  const sibling = await request.post('/api/companies/watch', {
-    data: { name: 'Second Hiring Fixture', url: 'https://jobs.lever.co/second-hiring-fixture' },
+  const sibling = { name: 'Second Hiring Fixture', covered: true };
+  await request.put('/api/companies/cover', {
+    data: { ...sibling, url: 'https://jobs.lever.co/second-hiring-fixture' },
     failOnStatusCode: true,
   });
-  const { id: siblingId } = await sibling.json();
   try {
-    await page.getByLabel('Company name').fill('Example Hiring Fixture');
-    const careersUrl = page.getByLabel('Careers or job URL');
-    await careersUrl.fill('https://jobs.lever.co/example-hiring-fixture');
-    await careersUrl.press('Enter');
+    const name = page.getByLabel('Company name');
+    await name.fill('Example Hiring Fixture');
+    await name.press('Enter');
     try {
-      await expect(page.getByLabel('Company name')).not.toBeEditable();
-      await expect(careersUrl).not.toBeEditable();
-      await expect(careersUrl).toBeFocused();
+      await expect(name).not.toBeEditable();
+      await expect(name).toBeFocused();
     } finally {
-      releaseWatch.resolve();
+      releaseCover.resolve();
     }
-    await expect(
-      page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }),
-    ).toBeVisible();
-    await expect(careersUrl).toBeFocused();
+    const company = page.getByRole('listitem').filter({ hasText: 'Example Hiring Fixture' });
+    await expect(company).toContainText('Looking for their careers page');
+    await expect(name).toBeFocused();
     const blockedCompany = page.getByLabel('Company to avoid');
     await blockedCompany.fill('Example Blocked Fixture');
     await blockedCompany.press('Enter');
@@ -426,12 +381,12 @@ test('watches and blocks companies from search preferences', async ({ page, requ
       page.getByRole('button', { name: 'Stop avoiding example blocked fixture' }),
     ).toBeVisible();
     const removal = Promise.withResolvers<void>();
-    await page.route('**/api/sources/*', async (route) => {
+    await page.route('**/api/companies/cover', async (route) => {
       await removal.promise;
       await route.continue();
     });
-    const remove = page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' });
-    const otherRemove = page.getByRole('button', { name: 'Stop watching Second Hiring Fixture' });
+    const remove = page.getByRole('button', { name: 'Stop covering Example Hiring Fixture' });
+    const otherRemove = page.getByRole('button', { name: 'Stop covering Second Hiring Fixture' });
     try {
       await remove.click();
       await expect(remove).toHaveCSS('opacity', '0.55');
@@ -443,11 +398,49 @@ test('watches and blocks companies from search preferences', async ({ page, requ
     await expect(remove).toHaveCount(0);
     await expect(otherRemove).toBeEnabled();
   } finally {
-    await request.delete(`/api/sources/${siblingId}`);
+    for (const name of ['Second Hiring Fixture', 'Example Hiring Fixture'])
+      await request.put('/api/companies/cover', { data: { name, covered: false } });
     await request.put('/api/companies/block', {
       data: { name: 'Example Blocked Fixture', blocked: false },
     });
   }
+});
+
+test('companies to cover show how far each is covered and ask for a careers page', async ({
+  page,
+}) => {
+  const company = (name: string, state: string, open_jobs = 0, inbox_jobs = 0) => ({
+    name,
+    state,
+    open_jobs,
+    inbox_jobs,
+  });
+  let cover = [
+    company('Loft', 'not_found'),
+    company('Mercado Livre', 'covered', 212),
+    company('Nubank', 'covered', 64, 3),
+    company('Stone', 'looking'),
+  ];
+  let saved: Record<string, unknown> | undefined;
+  await page.route('**/api/companies', (route) => route.fulfill({ json: { cover, blocked: [] } }));
+  await page.route('**/api/companies/cover', (route) => {
+    saved = route.request().postDataJSON();
+    cover = [company('Loft', 'covered'), ...cover.slice(1)];
+    return route.fulfill({ json: { name: 'Loft', covered: true } });
+  });
+  await page.goto('/settings/search-preferences');
+  const rows = page.getByRole('region', { name: 'Companies to cover' }).getByRole('listitem');
+  await expect(rows).toHaveText([
+    /Loft.*Couldn’t find a careers page Rolewatch can read\./,
+    /Mercado Livre.*Covered · 212 open jobs, none match yet/,
+    /Nubank.*Covered · 64 open jobs, 3 in your inbox/,
+    /Stone.*Looking for their careers page/,
+  ]);
+  const careersPage = rows.first().getByRole('textbox', { name: 'Loft careers page URL' });
+  await careersPage.fill('https://jobs.lever.co/loft');
+  await rows.first().getByRole('button', { name: 'Use this page' }).click();
+  await expect(rows.first()).toContainText('Covered · 0 open jobs, none match yet');
+  expect(saved).toEqual({ name: 'Loft', url: 'https://jobs.lever.co/loft', covered: true });
 });
 
 test('search preferences retry their own data and keep feedback and drafts local', async ({

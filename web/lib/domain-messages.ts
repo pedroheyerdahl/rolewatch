@@ -40,5 +40,5 @@ export const domainMessages = {
   Submitted: ['Enviada', 'Enviada'],
   Unknown: ['Desconhecido', 'Desconocido'],
   'View Search runs': ['Ver buscas', 'Ver búsquedas'],
-  'Watch company': ['Acompanhar empresa', 'Seguir empresa'],
+  'Cover company': ['Acompanhar empresa', 'Seguir empresa'],
 } as const satisfies Messages;

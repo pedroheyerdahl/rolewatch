@@ -1,17 +1,17 @@
-import { useT } from './locale-provider';
+import { useLocale, useT } from './locale-provider';
 import { settingsMessages } from '../lib/settings-messages';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiQuery, invalidateJobs, send } from '../lib/api-client';
+import { apiQuery, invalidateJobs, send } from '../lib/api-client';
+import type { CoveredCompany } from '../lib/types';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 
-type CompanySettingsData = {
-  watched: { id: string; name: string; url: string }[];
-  blocked: string[];
-};
+type CompanySettingsData = { cover: CoveredCompany[]; blocked: string[] };
+type Section = 'cover' | 'page' | 'block';
 
-export function CompanySettings({ children }: { children?: ReactNode }) {
+export function CompanySettings() {
   const t = useT(settingsMessages);
+  const number = new Intl.NumberFormat(useLocale());
   const queryClient = useQueryClient();
   const {
     data: settings,
@@ -19,13 +19,13 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
     refetch,
   } = useQuery(apiQuery<CompanySettingsData>('companies'));
   const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
+  const [pages, setPages] = useState<Record<string, string>>({});
   const [blockedName, setBlockedName] = useState('');
   const change = useMutation({
     mutationFn: ({
       perform,
     }: {
-      section: 'watch' | 'block';
+      section: Section;
       row?: string;
       perform: () => Promise<unknown>;
     }) => perform(),
@@ -36,113 +36,159 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
       ]),
   });
   const busy = change.isPending;
-  function matchesAction(section: 'watch' | 'block', row?: string) {
+  function matchesAction(section: Section, row?: string) {
     return change.variables?.section === section && change.variables.row === row;
   }
-
-  function companyRows(
-    section: 'watch' | 'block',
-    rows: { id: string; name: string }[],
-    removeLabel: (name: string) => string,
-    empty: string,
-    remove: (id: string) => Promise<unknown>,
-  ) {
-    if (!rows.length) return <p>{empty}</p>;
+  function failure(section: Section, row?: string) {
     return (
-      <ul className="company-list" data-pending-action={busy || undefined}>
-        {rows.map(({ id, name }) => (
-          <li key={id}>
-            <span>{name}</span>
-            <button
-              type="button"
-              className="quiet"
-              disabled={busy}
-              aria-busy={(busy && matchesAction(section, id)) || undefined}
-              aria-label={removeLabel(name)}
-              onClick={() => change.mutate({ section, row: id, perform: () => remove(id) })}
-            >
-              {t('Remove')}
-            </button>
-            {matchesAction(section, id) && change.error && (
-              <ErrorAlert message={change.error.message} />
-            )}
-          </li>
-        ))}
-      </ul>
+      matchesAction(section, row) && change.error && <ErrorAlert message={change.error.message} />
     );
+  }
+  function removeButton(
+    section: Section,
+    row: string,
+    label: string,
+    remove: () => Promise<unknown>,
+  ) {
+    return (
+      <button
+        type="button"
+        className="quiet"
+        disabled={busy}
+        aria-busy={(busy && matchesAction(section, row)) || undefined}
+        aria-label={label}
+        onClick={() => change.mutate({ section, row, perform: remove })}
+      >
+        {t('Remove')}
+      </button>
+    );
+  }
+  function coverage({ state, open_jobs: jobs, inbox_jobs: inbox }: CoveredCompany) {
+    if (state === 'looking') return t('Looking for their careers page');
+    if (state === 'not_found')
+      return t(
+        'Couldn’t find a careers page Rolewatch can read. Paste it if you know where they post jobs.',
+      );
+    const open = t(jobs === 1 ? '1 open job' : '{count} open jobs', { count: number.format(jobs) });
+    const matched = inbox
+      ? t(inbox === 1 ? '1 in your inbox' : '{count} in your inbox', {
+          count: number.format(inbox),
+        })
+      : t('none match yet');
+    return t('Covered · {open}, {matched}', { open, matched });
   }
 
   return (
     <div id="companies" className="company-settings">
       {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
       {!settings && !loadError && <p role="status">{t('Loading companies…')}</p>}
-      <section className="preferences-group" aria-labelledby="watch-heading">
-        <h2 id="watch-heading">{t('Companies to watch')}</h2>
-        {settings && (
-          <>
-            <p>
-              {t(
-                'Paste a job board URL or a posting from that board. Rolewatch checks the whole board on each search. Supported boards include Greenhouse, Lever, and Ashby.',
-              )}
-            </p>
-            <form
-              className="add-input"
-              data-pending-action={busy || undefined}
-              onChange={() => {
-                if (!busy) change.reset();
-              }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (busy) return;
-                change.mutate({
-                  section: 'watch',
-                  perform: async () => {
-                    await send('companies/watch', 'POST', { name, url });
-                    setName('');
-                    setUrl('');
-                  },
-                });
-              }}
-            >
-              <label>
-                {t('Company name')}
-                <input
-                  value={name}
-                  readOnly={busy}
-                  maxLength={120}
-                  required
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </label>
-              <label>
-                {t('Careers or job URL')}
-                <input
-                  type="url"
-                  maxLength={1000}
-                  value={url}
-                  readOnly={busy}
-                  required
-                  onChange={(event) => setUrl(event.target.value)}
-                />
-              </label>
-              <button disabled={busy} aria-busy={(busy && matchesAction('watch')) || undefined}>
-                {t('Watch company')}
-              </button>
-            </form>
-            {matchesAction('watch') && change.error && (
-              <ErrorAlert message={change.error.message} />
+      {settings && (
+        <section className="preferences-group" aria-labelledby="cover-heading">
+          <h2 id="cover-heading">{t('Companies to cover')}</h2>
+          <p>
+            {t(
+              'Name a company you’d like to work for. Rolewatch finds its careers page and adds its jobs to the ones it checks for you. Changes apply right away.',
             )}
-            {companyRows(
-              'watch',
-              settings.watched.map(({ id, name }) => ({ id, name })),
-              (name) => t('Stop watching {name}', { name }),
-              t('No job boards watched.'),
-              (id) => api(`sources/${id}`, { method: 'DELETE' }),
-            )}
-          </>
-        )}
-        {children}
-      </section>
+          </p>
+          <form
+            className="add-input"
+            data-pending-action={busy || undefined}
+            onChange={() => {
+              if (!busy) change.reset();
+            }}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (busy) return;
+              change.mutate({
+                section: 'cover',
+                perform: async () => {
+                  await send('companies/cover', 'PUT', { name, covered: true });
+                  setName('');
+                },
+              });
+            }}
+          >
+            <label>
+              {t('Company name')}
+              <input
+                value={name}
+                readOnly={busy}
+                maxLength={120}
+                required
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <button disabled={busy} aria-busy={(busy && matchesAction('cover')) || undefined}>
+              {t('Add company')}
+            </button>
+          </form>
+          {failure('cover')}
+          {settings.cover.length ? (
+            <ul className="company-list" data-pending-action={busy || undefined}>
+              {settings.cover.map((company) => (
+                <li key={company.name} className="covered-company">
+                  <span className="covered-company-name">{company.name}</span>
+                  {removeButton(
+                    'cover',
+                    company.name,
+                    t('Stop covering {name}', { name: company.name }),
+                    () => send('companies/cover', 'PUT', { name: company.name, covered: false }),
+                  )}
+                  <span className="covered-company-state" data-state={company.state}>
+                    {coverage(company)}
+                  </span>
+                  {company.state === 'not_found' && (
+                    <form
+                      className="add-input"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (busy) return;
+                        change.mutate({
+                          section: 'page',
+                          row: company.name,
+                          perform: async () => {
+                            await send('companies/cover', 'PUT', {
+                              name: company.name,
+                              url: pages[company.name],
+                              covered: true,
+                            });
+                            setPages((current) => ({ ...current, [company.name]: '' }));
+                          },
+                        });
+                      }}
+                    >
+                      <input
+                        type="url"
+                        maxLength={1000}
+                        required
+                        readOnly={busy}
+                        value={pages[company.name] ?? ''}
+                        aria-label={t('{name} careers page URL', { name: company.name })}
+                        placeholder={t('Paste their careers or job board URL')}
+                        onChange={(event) => {
+                          if (!busy) change.reset();
+                          setPages({ ...pages, [company.name]: event.target.value });
+                        }}
+                      />
+                      <button
+                        className="quiet"
+                        disabled={busy}
+                        aria-busy={(busy && matchesAction('page', company.name)) || undefined}
+                      >
+                        {t('Use this page')}
+                      </button>
+                    </form>
+                  )}
+                  {failure('cover', company.name)}
+                  {failure('page', company.name)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{t('No companies to cover yet.')}</p>
+          )}
+        </section>
+      )}
       {settings && (
         <section className="preferences-group" aria-labelledby="avoid-heading">
           <h2 id="avoid-heading">{t('Companies to avoid')}</h2>
@@ -183,13 +229,24 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               {t('Avoid company')}
             </button>
           </form>
-          {matchesAction('block') && change.error && <ErrorAlert message={change.error.message} />}
-          {companyRows(
-            'block',
-            settings.blocked.map((name) => ({ id: name, name })),
-            (name) => t('Stop avoiding {name}', { name }),
-            t('No companies to avoid.'),
-            (name) => send('companies/block', 'PUT', { name, blocked: false }),
+          {failure('block')}
+          {settings.blocked.length ? (
+            <ul className="company-list" data-pending-action={busy || undefined}>
+              {settings.blocked.map((blocked) => (
+                <li key={blocked}>
+                  <span>{blocked}</span>
+                  {removeButton(
+                    'block',
+                    blocked,
+                    t('Stop avoiding {name}', { name: blocked }),
+                    () => send('companies/block', 'PUT', { name: blocked, blocked: false }),
+                  )}
+                  {failure('block', blocked)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{t('No companies to avoid.')}</p>
           )}
         </section>
       )}

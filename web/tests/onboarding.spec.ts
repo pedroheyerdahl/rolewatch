@@ -83,7 +83,6 @@ test(
             avoid: [],
             avoid_required_duties: [],
             target_levels: [],
-            preferred_employers: [],
             residence: null,
             authorized: [],
             employer_locations: [],

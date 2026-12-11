@@ -718,7 +718,7 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchone()["url"] == BOARD
         with pytest.raises(InsufficientPrivilege), conn.transaction():
-            conn.execute("SELECT source_id FROM rolewatch_index.posting_presence")
+            conn.execute("SELECT last_seen FROM rolewatch_index.posting_presence")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE rolewatch_index.sources SET state='retired'")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
@@ -1134,13 +1134,13 @@ def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boar
     assert exa_search.queries == ["query 0", "query 1"]
 
 
-def test_discovery_looks_up_preferred_employers_no_source_names_first(boards, exa_search):
+def test_discovery_looks_up_companies_to_cover_no_source_names_first(boards, exa_search):
     from rolewatch import source_discovery
 
     store.migrate(provision_local=True)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("""UPDATE profile SET data=jsonb_set(data,'{criteria}',%s)""",
-                     (Jsonb({"preferred_employers": ["Initech", "ACME", "Newco"]}),))
+        conn.cursor().executemany("INSERT INTO covered_companies (key,name) VALUES (lower(%s),%s)",
+                                  [(name, name) for name in ("Initech", "ACME", "Newco")])
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", {"misses": [
             {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})

@@ -81,9 +81,9 @@ export const apiMessages = {
     'O piloto está cheio. Libere uma vaga ou aumente o limite de cadastros para desbloquear este espaço de trabalho.',
     'El piloto está lleno. Libera un lugar o aumenta el límite de registros para desbloquear este espacio de trabajo.',
   ],
-  'Remove this company from Companies to avoid in Search preferences before watching it.': [
-    'Remova esta empresa da lista de empresas a evitar nas Preferências de busca para poder acompanhá-la.',
-    'Quita esta empresa de la lista de empresas que quieres evitar en Preferencias de búsqueda para poder seguirla.',
+  'Remove this company from Companies to avoid before covering it.': [
+    'Remova esta empresa das empresas a evitar para poder acompanhá-la.',
+    'Quita esta empresa de las empresas que quieres evitar para poder seguirla.',
   ],
   'This posting has no company name.': [
     'Este anúncio não informa o nome da empresa.',
@@ -241,8 +241,8 @@ export const apiMessages = {
     'As candidaturas ou as evidências do perfil mudaram. Tente novamente para continuar.',
     'Las candidaturas o las evidencias del perfil cambiaron. Inténtalo de nuevo para continuar.',
   ],
-  'You can keep up to 25 preferred employers, each up to 100 characters.': [
-    'Você pode manter até 25 empregadores preferidos, com até 100 caracteres cada.',
-    'Puedes mantener hasta 25 empleadores preferidos, de hasta 100 caracteres cada uno.',
+  'You can name up to 25 companies without a careers page.': [
+    'Você pode indicar até 25 empresas sem página de vagas.',
+    'Puedes indicar hasta 25 empresas sin página de empleo.',
   ],
 } as const satisfies Messages;

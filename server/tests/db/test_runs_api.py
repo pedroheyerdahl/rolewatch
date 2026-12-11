@@ -74,6 +74,24 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     assert later["latest_pass"]["finished_at"] is None and later["updated_at"] == status["updated_at"] is not None
 
 
+def test_screen_outs_name_the_setting_behind_most_of_the_checked_jobs(api_client, conn, profile):
+    nothing = {"ever_matched": False, "checked": 0, "criterion": None, "screened_out": 0}
+    assert api_client.get("/api/matching/screen-outs").json() == nothing
+    run_id = enqueue_run(conn, "search")
+    outcomes = {"a": "authorized", "b": "authorized", "c": "salary_minimum", "d": None}
+    postings = {name: {**POSTING, "key": f"fixture:{name}"} for name in outcomes}
+    for posting in postings.values():
+        assert version_posting(conn, posting, profile, run_id)
+    record_presence(conn, "screen-outs", [store.posting_id(posting) for posting in postings.values()])
+    screening_runs.settle_run(conn, run_id, collected=True)
+    for task in claim_test_assessments(conn):
+        criterion = outcomes[next(name for name, posting in postings.items() if store.posting_id(posting) == task["job_id"])]
+        screening_runs.record_assessment_result(conn, task, {"outcome": "excluded", "screening_criterion": criterion}
+                                                if criterion else {"outcome": "strong"})
+    assert api_client.get("/api/matching/screen-outs").json() == {
+        "ever_matched": True, "checked": 4, "criterion": "authorized", "screened_out": 2}
+
+
 def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
     run_id = enqueue_run(conn, "search")
     for _ in range(2):
@@ -661,9 +679,10 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     record_presence(conn, other["id"], [second_id])
     record_status(conn, first_id, "Submitted")
 
-    assert api_client.delete(f"/api/sources/{board['id']}").json() == {"removed": True}
+    uncover = {"name": "Fixture", "covered": False}
+    assert api_client.put("/api/companies/cover", json=uncover).json() == uncover
     expire_claims(conn)
-    assert api_client.get("/api/companies").json()["watched"] == [other]
+    assert [company["name"] for company in api_client.get("/api/companies").json()["cover"]] == [other["name"]]
     first_detail = api_client.get(f"/api/jobs/{first_id}").json()
     assert first_detail["status"] == "Submitted" and not first_detail["has_live_source"]
     assert first_detail["posting_status"] is None
@@ -680,7 +699,8 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
     assert checks == [other["id"]]
 
-    assert api_client.post("/api/companies/watch", json={"name": "Fixture", "url": job_url}).json() == board
+    assert api_client.put("/api/companies/cover", json={"name": "Fixture", "url": job_url, "covered": True}).status_code == 200
+    assert conn.execute("SELECT id FROM sources WHERE watched AND name='Fixture'").fetchone() == {"id": board["id"]}
     first_detail = api_client.get(f"/api/jobs/{first_id}").json()
     assert not first_detail["has_live_source"]
     worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
@@ -689,22 +709,25 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
 
 
 @pytest.mark.parametrize("url", ["https://jobs.lever.co/jobgether", "https://jobs.lever.co/jobgether/repost"])
-def test_watch_company_rejects_jobgether_reposts(api_client, url):
-    result = api_client.post("/api/companies/watch", json={"name": "Reposts", "url": url})
+def test_cover_company_rejects_jobgether_reposts(api_client, url):
+    result = api_client.put("/api/companies/cover", json={"name": "Reposts", "url": url, "covered": True})
     assert result.status_code == 422
     assert "original employer" in result.json()["detail"]
 
 
-def test_watch_company_reuses_the_keyrus_board_for_official_links(api_client):
+def test_cover_company_reuses_the_keyrus_board_for_official_links(api_client, conn):
     name = "Keyrus Brazil"
-    legacy = api_client.post("/api/companies/watch", json={
-        "name": name, "url": "https://keyrusbrazil.teamtailor.com/jobs",
+    watched = "SELECT id,kind,url FROM sources WHERE watched"
+    legacy = api_client.put("/api/companies/cover", json={
+        "name": name, "url": "https://keyrusbrazil.teamtailor.com/jobs", "covered": True,
     })
-    assert legacy.status_code == 201
+    assert legacy.status_code == 200
+    board = conn.execute(watched).fetchall()
     for path in ("/jobs", "/jobs/123-engineer"):
-        official = api_client.post("/api/companies/watch", json={"name": name, "url": f"https://jobs.keyrus.com.br{path}"})
-        assert official.status_code == 201
-        assert official.json() == legacy.json()
+        official = api_client.put("/api/companies/cover",
+                                  json={"name": name, "url": f"https://jobs.keyrus.com.br{path}", "covered": True})
+        assert official.status_code == 200
+        assert conn.execute(watched).fetchall() == board
 
 
 def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch):
@@ -714,7 +737,7 @@ def test_board_fetch_cannot_publish_after_removal(api_client, search_connections
 
     def collect(source):
         reads.append(source["id"])
-        assert api_client.delete(f"/api/sources/{board['id']}").status_code == 200
+        assert api_client.put("/api/companies/cover", json={"name": "Fixture", "covered": False}).status_code == 200
         return [collector._normalize(source, {"id": "first", "text": "Data Engineer", "hostedUrl": url})]
 
     monkeypatch.setattr(worker, "collect", collect)
@@ -723,7 +746,7 @@ def test_board_fetch_cannot_publish_after_removal(api_client, search_connections
         worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
         assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
     assert reads == [board["id"]]
-    assert api_client.get("/api/companies").json()["watched"] == []
+    assert api_client.get("/api/companies").json()["cover"] == []
     assert not conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
 
 

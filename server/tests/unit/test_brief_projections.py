@@ -17,7 +17,7 @@ def profile():
         "criteria": {
             **WORK,
             "avoid_required_duties": ["on-call"], "target_levels": ["senior"],
-            "preferred_employers": ["Acme"], "residence": "BR", "authorized": ["CA"],
+            "residence": "BR", "authorized": ["CA"],
             "employer_locations": ["CA", "EUROPE"], "employment_types": ["contract"],
             "work_arrangements": ["remote"], "excluded_posting_languages": ["de"],
             "exclude_local_payroll": True, "salary_minimum": 100_000,

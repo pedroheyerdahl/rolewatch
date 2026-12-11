@@ -11,7 +11,7 @@ import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
-import type { JobBrowse, JobFacetName } from '../lib/types';
+import type { JobBrowse, JobFacetName, ScreenOuts } from '../lib/types';
 import { jobStatusLabel } from '../lib/job-status';
 import { matchingBusy, matchingQuery, useInboxVisit } from '../lib/matching';
 import { JobCard } from './job-card';
@@ -21,6 +21,7 @@ import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
+import { NoMatches } from './no-matches';
 import { MatchingStatus } from './matching-status';
 import {
   selectedCardId,
@@ -240,6 +241,16 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
   const firstSearchOwnsInbox = emptyInbox && showFirstSearch;
   const matchingNow = !!matching && matchingBusy(matching);
+  // An inbox that never had a match explains why, once a pass has finished.
+  const screenOutsQuery = useQuery({
+    ...apiQuery<ScreenOuts>('matching/screen-outs', ['matching', 'screen-outs']),
+    enabled:
+      emptyInbox && !firstSearchOwnsInbox && !matchingNow && !!matching?.latest_pass?.finished_at,
+  });
+  const noMatches =
+    screenOutsQuery.data && !screenOutsQuery.data.ever_matched && screenOutsQuery.data.checked
+      ? screenOutsQuery.data
+      : undefined;
   const emptyInboxTitle = matchingNow
     ? t('No jobs to review yet')
     : emptyInbox && statusQuery.isSuccess
@@ -471,6 +482,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     }}
                   />
                 ))
+              ) : noMatches && emptyInbox ? (
+                <NoMatches screenOuts={noMatches} />
               ) : (
                 <div className="jobs-empty">
                   <h2>
