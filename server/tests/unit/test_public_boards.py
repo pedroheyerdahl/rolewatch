@@ -703,22 +703,69 @@ def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(mo
         collector.collect(board, exact_urls=[urls[1]])
 
 
+def test_a_crawl_read_stays_complete_when_listed_ads_fail_unless_every_page_does(monkeypatch):
+    public = "https://jobs.smartrecruiters.com/Sample/{}-engineer"
+    board, _ = source(public.format(1001))
+    ids = [str(n) for n in range(1001, 1008)]
+    broken = {"1002": "empty", "1003": "timeout"}
+
+    def fetch(url, payload=None):
+        if "?" in url:
+            return {"totalFound": len(ids), "content": [{"id": req} for req in ids]}
+        req = url.rsplit("/", 1)[1]
+        if broken.get(req) == "timeout":
+            raise TimeoutError("posting timed out")
+        text = "" if broken.get(req) == "empty" else "Build systems."
+        return {"id": req, "name": "Engineer", "postingUrl": public.format(req),
+                "jobAd": {"sections": {"description": {"text": text}}}}
+
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    key = lambda req: posting_key("smartrecruiters", board["url"], req)
+    del broken["1003"]
+    known = {posting["key"]: posting for posting in collector.collect(board, exact_urls=[public.format(1003)])}
+    broken["1003"] = "timeout"
+    # A new ad with an empty body waits like a page without a posting, and a known ad whose page times out keeps its
+    # last read, so the read is complete and closes what the board no longer lists.
+    outcomes = {}
+    postings = collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes=outcomes)
+    assert sorted(posting["key"] for posting in postings) == sorted(key(req) for req in ids if req != "1002")
+    assert outcomes["without_posting"] == {key("1002")}
+    # Where no page key matches a saved posting, as on career sites keyed by an ID their pages carry, a failed page may
+    # be a known posting, so the read stays partial rather than closing it.
+    with pytest.raises(collector.PartialBoardRead):
+        collector.collect(board, known_postings={"saved-elsewhere": known[key("1003")]}, refresh=lambda _key: True)
+    # A read whose every page fails, at least five, fails: a broken reader, not broken ads.
+    broken.update(dict.fromkeys(ids, "empty"))
+    outcomes = {}
+    with pytest.raises(ValueError, match="Invalid SmartRecruiters posting details"):
+        collector.collect(board, known_postings={}, refresh=lambda _key: True, outcomes=outcomes)
+    assert outcomes == {"retry": {key(req) for req in ids}}  # Retried next crawl, not parked for days.
+
+
 def test_workday_pages_sharing_a_shortened_requisition_are_two_postings(monkeypatch):
     board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
     paths = ["/job/Engineer_JR1", "/job/Remote/Engineer_JR1-2"]
 
+    failing = set()
+
     def fetch(url, payload=None):
         if payload is not None:
             return {"total": 2, "jobPostings": [{"externalPath": path, "title": "Engineer"} for path in paths]}
+        if url.endswith(tuple(failing)):
+            raise ValueError("Invalid Workday posting details")
         return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[1], "title": "Engineer", "canApply": True,
                                    "jobDescription": "Build systems."}}
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     first = collector.collect(board)
     assert len(first) == 2
+    known = {posting["key"]: posting for posting in first}
     # A reread that refreshes both keeps both, though their pages shorten to the same requisition.
-    assert collector.collect(board, known_postings={posting["key"]: posting for posting in first},
-                             refresh=lambda _key: True, outcomes={}) == first
+    assert collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes={}) == first
+    # A failed Workday page cannot be matched to the posting it saved, so the read stays partial and closes nothing.
+    failing.add("JR1-2")
+    with pytest.raises(collector.PartialBoardRead):
+        collector.collect(board, known_postings=known, refresh=lambda _key: True, outcomes={})
 
 
 def test_oracle_listing_skips_deleted_requisitions_and_fails_on_a_repeated_page(monkeypatch):

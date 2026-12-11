@@ -57,19 +57,8 @@ def test_each_refresh_queues_one_search_unless_a_waiting_one_covers_it(client):
     assert searches()[-1] == {"state": "queued", "scheduled_for": later}
 
 
-def test_paused_and_dormant_accounts_wait_and_resume_on_their_own(client):
+def test_dormant_accounts_wait_and_resume_on_their_own(client):
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
-    assert client.put("/api/matching", json={"paused": True}).json() == {"paused": True}
-    # Pausing drops the search still waiting to start, and a refresh leaves the account alone.
-    assert searches() == []
-    refresh_index()
-    worker.maintenance_tick()
-    assert searches() == [] and client.get("/api/matching").json()["paused"]
-    # Profile edits keep the switch.
-    assert client.put("/api/profile", json={"facts": [], "languages": ["pt"]}).status_code == 200
-    assert client.get("/api/matching").json()["paused"]
-
-    assert client.put("/api/matching", json={"paused": False}).status_code == 200
     assert searches() == [{"state": "queued", "scheduled_for": None}]
 
     finish_searches()
@@ -121,16 +110,13 @@ def test_a_refresh_resumes_screening_waiting_on_billing_and_a_failed_preference_
     paused = store.enqueue_run(conn, "search")
     store.version_posting(conn, POSTING, profile, paused)
     conn.execute("UPDATE runs SET state='paused',error=%s WHERE id=%s", (OPENAI_QUOTA_ERROR, paused))
-    held = store.enqueue_run(conn, "search")
-    conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (held,))
     failed = store.enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET state='error' WHERE id=%s", (failed,))
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
     assert worker.queue_refresh_match(datetime.now(UTC))
     states = {row["id"]: row["state"] for row in conn.execute("SELECT id,state FROM runs")}
-    # A run paused by hand stays paused.
-    assert (states[paused], states[held], states[failed]) == ("screening", "paused", "queued")
+    assert (states[paused], states[failed]) == ("screening", "queued")
 
 
 def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys, monkeypatch):
@@ -163,3 +149,11 @@ def test_an_account_still_unmatched_an_hour_after_a_refresh_is_reported(client):
     with store.db(control=True) as conn:
         assert not stops._unmatched_refresh(conn, late)
     assert workspace_id == store.LOCAL_WORKSPACE_ID
+
+
+def test_migration_drops_the_retired_pause_switch(conn):
+    from rolewatch.migrations import continuous_matching
+
+    conn.execute("""UPDATE profile SET data=data || '{"matches_paused": true}'""")
+    continuous_matching.drop_pause(conn, 49)
+    assert "matches_paused" not in conn.execute("SELECT data FROM profile").fetchone()["data"]

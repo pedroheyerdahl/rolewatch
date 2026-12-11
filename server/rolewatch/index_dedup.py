@@ -205,7 +205,11 @@ def similarity(first, second):
     posting without a description has no containment, since no text was compared."""
     first_words, second_words = _words(first.get("description")), _words(second.get("description"))
     shared = LCSseq.similarity(first_words, second_words) if first_words and second_words else 0
-    return {"same_places": (first["cities"], first["countries"]) == (second["cities"], second["countries"]),
+    def places(posting):
+        # Pairs reach here only when their places agree, so a qualifier one side states and the other leaves out
+        # changes nothing: `Berlin` and `Berlin, Germany` are the same place.
+        return {city for city in posting["cities"] if "/" not in city}, set(posting["countries"])
+    return {"same_places": places(first) == places(second),
             "same_text": bool(first_words) and first_words == second_words,
             "overlap": 2 * shared / (len(first_words) + len(second_words)) if first_words or second_words else 0.0,
             "containment": shared / min(len(first_words), len(second_words))

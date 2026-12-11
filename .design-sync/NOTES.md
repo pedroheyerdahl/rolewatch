@@ -22,7 +22,7 @@ There is no Storybook and no package build.
   `web/public/icon.svg` so esbuild can inline it. Any new root-absolute
   `url('/…')` in the shared CSS needs a mapping there or the build fails with
   `Could not resolve "/…"`.
-- Data-bound screens (JobWorkspace, SearchRuns, SearchPreferences, StatsTrends,
+- Data-bound screens (JobWorkspace, SearchPreferences, StatsTrends,
   PilotAdmin, ProfileEditor, SearchSchedule, CompanySettings, Workspace,
   ScreeningFeedback, ResumeImport) are left out: they need react-query + the API.
 - React 19 is vendored (`_vendor/react.js`); next/link renders as a plain anchor.
@@ -32,16 +32,13 @@ There is no Storybook and no package build.
 
 - Components only look right inside their app wrapper classes; previews copy
   the app's wrapper markup (e.g. `.workspace > .jobs-list` for JobCard,
-  `.preferences-tag-grid > .preferences-tag-field` for TagList, `.runs-page`
-  for finished RunProgress rows).
-- RunProgress rows start expanded only when `onCancel` is passed (active runs);
-  finished runs render collapsed, which is the real default.
+  `.preferences-tag-grid > .preferences-tag-field` for TagList).
 
 - `.workspace` has a fixed clamp() height: detail-pane previews (JobDate,
   JobFacts) set `height: auto` and use `.workspace > aside.job-detail >
   .job-detail-content`. EvidenceQuote sits in `.job-detail >
   section.screening-decision`; FeedbackCheck in `.notice.job-action-feedback`.
-- Popup, JobFacet, AccountMenu and WorkHistory have no `open` prop: previews
+- Popup, MatchingStatus, JobFacet, AccountMenu and WorkHistory have no `open` prop: previews
   set `open` on their `<details>` in a cell-scoped useEffect and reserve height
   (`.popup-panel` is absolutely positioned; `.account-panel` opens upward).
   Popup needs a flex parent (`.application-actions`, `.jobs-filters`) or its

@@ -32,6 +32,9 @@ EXTRACTOR_QUEUE_BATCH = 30
 EXTRACTOR_SAMPLE_URLS = 5
 EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
+# A source paused for repeated failures is read again this long after its last failure, so a fixed reader or a board
+# that recovered resumes, and one still broken pauses again at once.
+PAUSED_RETRY = timedelta(days=7)
 DEADLOCK_ATTEMPTS = 3
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
 DEDUP_PAIRS_PER_OPENING = 20
@@ -372,7 +375,8 @@ def claim_extractor_generation(conn, source_id, revision):
 
 
 def crawl_sources(conn, run, *, generate_extractors=False):
-    """The run's active sources it has not finished, the least recently read in full first. A scheduled run reads its
+    """The run's active sources it has not finished, and the ones paused for repeated failures whose retry is due,
+    the least recently read in full first. A scheduled run reads its
     scope's kinds: Workday, the slow sites or every other board. A scheduled Workday run leaves out the sites the daily
     dataset covers, as our Workday capacity is a small share of what reading them all would take. A source is on a
     platform host when that host lists at least PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads
@@ -380,7 +384,9 @@ def crawl_sources(conn, run, *, generate_extractors=False):
     return conn.execute("""
         WITH active AS (
             SELECT s.*, count(*) OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)')) AS host_sources
-            FROM rolewatch_index.sources s WHERE s.state='active'
+            FROM rolewatch_index.sources s
+            WHERE s.state='active' OR (s.state='paused' AND s.kind<>'extracted' AND s.consecutive_failures>=%(failures)s
+                                       AND s.updated_at<now()-%(retry)s)
         )
         SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
                a.host_sources>=%(platform)s AS platform
@@ -394,6 +400,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
                  a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
+          "failures": SOURCE_FAILURE_LIMIT, "retry": PAUSED_RETRY,
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
           "covered": feed_covers()}).fetchall()
 
@@ -645,7 +652,9 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 
 def _pause(conn, source_id, reason="mass_closure_held"):
-    conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+    # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
+    conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now() WHERE id=%s",
+                 (source_id,))
     event("index_source_paused", level="warn", reason=reason)
 
 
@@ -986,10 +995,15 @@ def record_closure_checks(source, live, gone):
 
 def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True):
     if count_failure and step["state"] != "complete":
-        paused = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=consecutive_failures+1,
+        # A source paused for review keeps its cleared count, so a read that started before the pause and fails after
+        # it cannot make it look failure-paused.
+        paused = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
+                                WHEN state='paused' AND consecutive_failures<%s THEN consecutive_failures
+                                ELSE consecutive_failures+1 END,
                             state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
                             updated_at=now() WHERE id=%s RETURNING consecutive_failures=%s AS paused""",
-                              (SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)).fetchone()["paused"]
+                              (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)
+                              ).fetchone()["paused"]
         if paused:
             event("index_source_paused", level="warn", reason="repeated_failures", kind=source["kind"])
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
@@ -1002,8 +1016,18 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
 
 
 def _completed(conn, source_id, through, seen):
-    conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,last_yield=%s,
+    """Move a source's cursor to a read that finished through a time. A source paused for repeated failures keeps its
+    count until its whole read finishes (_resume), since a change feed completes window by window."""
+    conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=%s,last_yield=%s,
+                        consecutive_failures=CASE WHEN state='paused' THEN consecutive_failures ELSE 0 END,
                         updated_at=now() WHERE id=%s""", (through, seen, source_id))
+
+
+def _resume(conn, source_id):
+    """Resume a source paused for repeated failures once a whole read finished. A source paused for review has no
+    failures counted, so it stays paused."""
+    conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,state='active',updated_at=now()
+                    WHERE id=%s AND state='paused' AND consecutive_failures>=%s""", (source_id, SOURCE_FAILURE_LIMIT))
 
 
 def _write(save):
@@ -1084,6 +1108,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
         _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
         if complete:
             _completed(conn, source["id"], datetime.now(UTC), seen)
+            _resume(conn, source["id"])
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         if stopped:
@@ -1137,6 +1162,8 @@ def record_change_step(run, source, totals, *, error=None, duration_ms=None):
     """Record a change feed's step once its batches are saved. As for a board, a read held for review is complete."""
     step = {**totals, "state": "complete" if error is None else "partial" if totals["seen"] else "error"}
     with db(control=True) as conn:
+        if error is None:
+            _resume(conn, source["id"])
         _record_step(conn, run, source, step, error, duration_ms, totals["write_ms"])
     return step
 

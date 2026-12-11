@@ -8,6 +8,8 @@ from . import graph, index_match, index_store, screening_runs, store
 from .criteria import stage_brief
 from .telemetry import OPENAI_QUOTA_ERROR
 
+SAVE_BATCH_SIZE = 25
+
 
 class ProfileChanged(RuntimeError):
     pass
@@ -87,16 +89,17 @@ def live_run(run, title_filter):
     due = [row for row in candidates if versions[row["id"]] not in reusable]
     dropped, deferred, usage = _triage([row["posting"]["title"] for row in due], profile, title_filter)
     refs = [(row["id"], row["version"]) for row in candidates]
-    with store.db(control=True) as index:
-        current = index_store.match_postings(index, refs, lock=True)
-        with store.db() as conn:
+    saved = 0
+    # Each batch holds only its own openings, so crawls and other accounts' searches wait seconds, not the whole save.
+    for batch_refs in batched(refs, SAVE_BATCH_SIZE):
+        with store.db(control=True) as index, store.db() as conn:
             store.check_run_cancelled(conn, run["id"], lock=True)
+            batch = index_store.match_postings(index, batch_refs, lock=True)
+            saved += len(batch)
             repaired = index_store.repair_split_links(
-                conn, [row["id"] for row in current], [store.posting_id(row["posting"]) for row in current],
+                conn, [row["id"] for row in batch], [store.posting_id(row["posting"]) for row in batch],
             )
-        for batch in batched(current, 25):
-            with store.db() as conn:
-                store.check_run_cancelled(conn, run["id"], lock=True)
+            if batch:
                 profile = store.profile_data(conn, lock=True)
                 if (store.screening_profile(profile) != snapshot
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
@@ -148,9 +151,9 @@ def live_run(run, title_filter):
                     screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 
     issue = OPENAI_QUOTA_ERROR if usage.get("billing_blocked") else usage.get("deferred_reason")
-    if not issue and len(current) != len(candidates):
+    if not issue and saved != len(candidates):
         issue = "posting_changed"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="partial" if issue else "ok",
-                                     seen=len(current), category=issue)
+                                     seen=saved, category=issue)

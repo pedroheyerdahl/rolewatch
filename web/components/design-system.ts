@@ -17,7 +17,7 @@ export { JobFacet } from './job-facet';
 export { PayPreferences } from './pay-preferences';
 export { Popup } from './popup';
 export { ProfileCredentials, WorkHistory } from './profile-records';
-export { RunProgress } from './run-progress';
+export { MatchingStatus } from './matching-status';
 export { ErrorAlert, FeedbackCheck, RetryAlert, SavedNotice } from './workflow-feedback';
 export { WorkspaceDialog } from './workspace-dialog';
 export { WorkspaceIcon } from './workspace-icon';

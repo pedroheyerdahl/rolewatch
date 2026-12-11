@@ -95,12 +95,6 @@ export function WorkspaceSidebar({
       divider: true,
     },
     {
-      href: '/runs',
-      label: 'Search runs',
-      icon: 'history',
-      current: pathname === '/runs',
-    },
-    {
       href: '/settings',
       label: 'Settings',
       icon: 'settings',

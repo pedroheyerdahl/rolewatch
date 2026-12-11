@@ -209,8 +209,8 @@ A daily limit holds the assessment until the next UTC day, and the monthly limit
 until the 1st of the next month. A
 stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
-confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
-after restoring credit.
+confirm. When billing pauses a run, restore credit; the next index refresh
+resumes it.
 
 ### Long-tail index sources
 
@@ -343,7 +343,7 @@ application decisions are present afterward.
    version 10 and review the recovery counts. A retry after a committed upgrade
    applies zero migrations.
 3. Start the API if needed and **one worker**. Check API health, the worker
-   heartbeat, the inbox, and Search runs before reopening web traffic and
+   heartbeat, the inbox, and the admin panel before reopening web traffic and
    restoring autodeploys.
 
 The migration requeues interrupted collection and retains committed progress.
@@ -461,7 +461,7 @@ that knows only migration 45 refuses to start on the migrated database.
 Accounts no longer keep a search schedule. After each full boards crawl the
 worker queues one search per active account, and saving changed search
 preferences queues one at once. Accounts that have not signed in or saved
-anything for 14 days, and accounts that paused new matches, wait. Migration 47
+anything for 14 days wait. Migration 47
 removes saved schedules, turns a paused schedule into the paused switch, adds
 `jobs.surfaced_at` (set for jobs already in an inbox) and the inbox visit
 times, and needs no backfill.
@@ -477,6 +477,21 @@ To roll back, deploy the previous release with migration 47 added (the
 the new columns are additive. Saved schedules are not restored, so on the
 older release accounts search only when started by hand until they set a
 schedule again.
+
+### Inbox without runs (schema version 49)
+
+Users no longer see runs: the inbox shows one matching status line
+(`GET /api/matching`), and `/runs`, Run search, the run banners and the pause
+switch are gone, with their `/api/runs` endpoints. The admin panel lists index
+crawls and every account's matching passes from the last two days
+(`GET /api/admin/pipeline`) and can cancel a stuck pass. A run paused for
+provider billing resumes at the next index refresh. Migration 49 removes the
+saved `matches_paused` key, so an account that had paused is matched again
+unless it is dormant.
+
+To roll back, deploy the previous release with migration 49 added (the
+`drop_pause` function and its `(49, ...)` entry in `store.MIGRATIONS`). Paused
+accounts stay unpaused on the older release.
 
 ### Hand discovery jobs over to the index
 
@@ -514,7 +529,7 @@ finds the job again.
 
 ### Employer registry and dedup recheck
 
-Migration 49 adds the employer registry, drops `openings.employer`, keys
+Migration 50 adds the employer registry, drops `openings.employer`, keys
 `jobs` and blocked companies by employer key, and adds the dedup decision log.
 It backfills `jobs.employer_key` and rekeys blocked companies and source
 discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
@@ -527,7 +542,7 @@ never compared before. Measured locally with a pool, signing takes about
 0.25 ms and comparing up to about 2 ms per opening, so the first crawl after the
 deploy runs roughly an hour or more longer on the current index; later crawls
 sign and compare only new and changed openings. A rollback release that knows only
-migration 48 refuses to start on the migrated database.
+migration 49 refuses to start on the migrated database.
 
 After the deploy, report which past merges today's rules would not make:
 
@@ -656,7 +671,15 @@ sources, such as Greenhouse's API, read eight requests at a time), employer site
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
-five days old (`posting_presence.detail_read_at`), however often its site is read. Change feeds read after the boards.
+five days old (`posting_presence.detail_read_at`), however often its site is read. A detail page that fails, such as
+an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
+read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
+detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
+page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
+A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
+a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
+the way. A pause for review, such as held closures, clears the failure count, so
+that source stays paused.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends

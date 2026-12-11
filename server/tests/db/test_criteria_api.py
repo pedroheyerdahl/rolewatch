@@ -338,9 +338,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     })
     assert response.status_code == 200, response.text
     assert conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version'] == before
-    rescreen, = [run for run in api_client.get('/api/runs').json() if run['kind'] == 'rescreen']
-    assert rescreen['phase'] == 'queued'
-    assert api_client.get('/api/runs/latest').json()['active_run_id'] == rescreen['id']
+    assert conn.execute("SELECT state FROM runs WHERE kind='rescreen'").fetchall() == [{'state': 'queued'}]
 
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     assert process_next(None)
@@ -419,8 +417,9 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
             for minimum in (85000, 90000):
                 save = pool.submit(client.put, "/api/criteria", json={**criteria, "salary_minimum": minimum})
                 assert save.result(timeout=3).status_code == 200
-            runs = [run for run in client.get("/api/runs").json() if run["kind"] == "rescreen"]
-            assert sorted(run["phase"] for run in runs) == ["collecting", "queued"]
+            with store.db() as conn:
+                runs = conn.execute("SELECT state FROM runs WHERE kind='rescreen' ORDER BY state").fetchall()
+            assert [run["state"] for run in runs] == ["queued", "running"]
             first_job, second_job = preparing_jobs
             cards = client.get("/api/jobs/browse?queue=review").json()["jobs"]
             assert {card["id"]: card["outcome"] for card in cards} == {first_job: "strong", second_job: "strong"}
@@ -551,19 +550,14 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     criteria = api_client.get("/api/criteria").json()
     assert criteria["residence"] is None
     assert criteria["salary_minimum"] is None
-    assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 422
-    assert api_client.post("/api/runs", json={"kind": "live"}).status_code == 422
+    assert screening_runs.queue_match(conn) is None
     ready = {**criteria, "residence": "PT", "work_arrangements": ["hybrid", "onsite"], "skills": ["Build data platforms"]}
     for field, missing in (("residence", None), ("skills", [])):
         assert api_client.put("/api/criteria", json={**ready, field: missing}).status_code == 422
+    # The save queues the first search; a refresh before it starts does not queue another.
     assert api_client.put("/api/criteria", json=ready).json() == ready
-    response = api_client.post("/api/runs", json={"kind": "search"})
-    assert response.status_code == 202
-    started = response.json()
-    assert started["phase"] == "queued" and started["created_at"] and started["finished_at"] is None
-    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (started["id"],))
-    existing = api_client.post("/api/runs", json={"kind": "search"}).json()
-    assert existing == {**started, "phase": "screening"}
+    assert conn.execute("SELECT kind,state FROM runs").fetchall() == [{"kind": "search", "state": "queued"}]
+    assert screening_runs.queue_match(conn) is None
 
 
 def test_resume_migration_drops_the_retired_evidence_and_count(conn):

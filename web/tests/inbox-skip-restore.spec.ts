@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { chooseOption } from './choose-option';
 import {
-  mockLatestRun,
+  mockMatching,
   browseResponse,
   emptyMetadata,
   pollingJob,
-  runSummary,
+  matchingStatus,
 } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
@@ -32,10 +32,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     status: skipped ? 'Decided not to apply' : job.status,
     ...(skipped && { skip_reason: reason }),
   });
-  const summary = runSummary(false);
-  await mockLatestRun(page, () => ({
+  const summary = matchingStatus(false);
+  await mockMatching(page, () => ({
     ...summary,
-    latest_search: { ...summary.latest_search, phase: 'paused' },
     onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },
   }));
   await page.route('**/api/jobs/browse?*', async (route) => {
@@ -117,8 +116,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   );
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(moved).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run search', exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: 'View Search runs' }).focus();
+  await page.getByRole('button', { name: 'Dismiss setup' }).focus();
   await page.clock.fastForward(10_000);
   await expect(moved).toHaveCount(0);
 
@@ -254,7 +252,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   });
   const restoreStarted = Promise.withResolvers<void>();
   const releaseRestore = Promise.withResolvers<void>();
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const visibleJobs = skipped === (queue === 'skipped') ? [currentJob()] : [];

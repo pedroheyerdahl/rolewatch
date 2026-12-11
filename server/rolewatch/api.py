@@ -29,18 +29,17 @@ from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
-from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SHARED_PROVIDER_CALLS, PaidUsageLimit
+from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
-                    allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, employer_blocked, employer_keys,
-                    profile_data,
+                    allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
+                    db, decline_invite_request, digest, inbox_onboarding, employer_blocked, employer_keys, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
-                    MATCHES_PAUSED, matches_paused, saved_criteria,
+                    saved_criteria,
                     SCHEMA_LOCK, _normalize_invite_email, _pilot_at_capacity)
 
 
@@ -126,19 +125,7 @@ async def observe_validation(request: Request, exc: RequestValidationError):
     return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
 
 
-class RunRequest(BaseModel):
-    kind: Literal["search"]
-
-
-class MatchingControl(BaseModel):
-    paused: bool
-
-
 INBOX_VISIT_GAP = "interval '30 minutes'"
-
-
-class ScreeningControl(BaseModel):
-    paused: bool
 
 
 class ReviewRequest(BaseModel):
@@ -806,53 +793,6 @@ def analyze_application_skills(days: application_stats.Days = "90"):
     return {"saved": saved, "more": False, "analysis_error": error}
 
 
-@app.post("/api/runs", status_code=202)
-def run(request: RunRequest):
-    if not model_configured():
-        raise HTTPException(503, "Set OPENAI_API_KEY to run a search.")
-    with db() as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(111917)")
-        if error := search_setup_error(saved_criteria(conn)):
-            raise HTTPException(422, error)
-        existing = conn.execute(f"""
-            SELECT id FROM runs r WHERE kind=%s AND {RUN_BLOCKS_START} LIMIT 1
-        """, (request.kind,)).fetchone()
-        run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
-        event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
-        return conn.execute(f"""SELECT id,created_at,finished_at,{RUN_PHASE} AS phase
-                                FROM runs r WHERE id=%s""", (run_id,)).fetchone()
-
-
-@app.put("/api/runs/{run_id}/screening")
-def set_screening_paused(run_id: UUID, control: ScreeningControl):
-    with db() as conn:
-        state = screening_runs.set_screening_paused(conn, run_id, control.paused)
-    return {"paused": control.paused, "phase": "ready" if state == "complete" else state}
-
-
-@app.post("/api/runs/{run_id}/cancel")
-def cancel_run(run_id: UUID):
-    with db() as conn:
-        screening_runs.cancel_run(conn, run_id)
-    return {"cancelled": True}
-
-
-@app.post("/api/runs/{run_id}/retry", status_code=202)
-def retry_inbox_update(run_id: UUID):
-    with db() as conn:
-        screening_runs.retry_rescreen(conn, run_id)
-    return {"id": run_id}
-
-
-RECENT_RUNS = "FROM runs WHERE kind IN ('search','live','rescreen') ORDER BY created_at DESC, id DESC"
-LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
-RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-RUN_WAITING_FOR_RECHECKS = f"""(r.state='screening' AND COALESCE((
-    SELECT bool_and((a.state='queued' AND a.budget_deferred AND a.error='{RUN_RECHECKS}' AND a.retry_at>now()) IS TRUE)
-    FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running')
-),false))"""
-RUN_BLOCKS_START = f"""r.state IN ('running','queued','screening')
-    AND NOT {RUN_WAITING_FOR_RECHECKS}"""
 SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
@@ -864,7 +804,7 @@ RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object
         SELECT s.error,s.category
         UNION ALL SELECT NULL,s.triage_issue WHERE s.triage_issue IS NOT NULL
     ) issue(error,category)
-    WHERE s.run_id=r.id AND s.state IN ('error','partial')
+    WHERE s.workspace_id=r.workspace_id AND s.run_id=r.id AND s.state IN ('error','partial')
 ) failures)"""
 
 
@@ -1045,11 +985,7 @@ def admin_workspaces(request: Request):
                 FROM rolewatch_control.provider_usage
                 GROUP BY workspace_id
             ), searches AS (
-                SELECT DISTINCT ON (r.workspace_id) r.workspace_id,
-                       count(*) OVER (PARTITION BY r.workspace_id) AS total,
-                       jsonb_build_object('phase', {RUN_PHASE}, 'created_at', r.created_at) AS latest
-                FROM runs r WHERE r.kind='search'
-                ORDER BY r.workspace_id, r.created_at DESC, r.id DESC
+                SELECT r.workspace_id, count(*) AS total FROM runs r WHERE r.kind='search' GROUP BY r.workspace_id
             ), matches AS (
                 SELECT a.workspace_id, count(*) AS total
                 FROM assessments a JOIN runs r ON r.workspace_id=a.workspace_id AND r.id=a.run_id
@@ -1075,7 +1011,7 @@ def admin_workspaces(request: Request):
                    COALESCE(u.input_tokens,0) AS input_tokens,
                    COALESCE(u.output_tokens,0) AS output_tokens,
                    u.openai_estimated_dollars, COALESCE(u.exa_calls,0) AS exa_calls, u.exa_estimated_dollars,
-                   COALESCE(s.total,0) AS searches, s.latest AS latest_search,
+                   COALESCE(s.total,0) AS searches,
                    COALESCE(m.total,0) AS matches, COALESCE(jc.opened_posts,0) AS opened_posts,
                    COALESCE(jc.applications,0) AS applications, COALESCE(jc.skipped,0) AS skipped,
                    actions.latest AS last_admin_action
@@ -1118,6 +1054,75 @@ def admin_workspaces(request: Request):
     }
 
 
+# The newest index crawls, with what each read so far. A running crawl has no summary yet. The limit applies
+# before the steps are added up, since a boards crawl has a step per source.
+ADMIN_CRAWLS = """
+    SELECT r.id, r.scope, r.state, r.slot, r.started_at, r.finished_at, r.source_ids IS NOT NULL AS subset,
+           (r.summary->>'sources')::int AS sources, (r.summary->>'failed_sources')::int AS failed_sources,
+           (r.summary->>'left_unread')::int AS left_unread,
+           steps.read, steps.failed, steps.seen, steps.new_openings, steps.closed,
+           (SELECT COALESCE(jsonb_agg(jsonb_build_object('error', error, 'sources', n) ORDER BY n DESC), '[]')
+            FROM (SELECT left(split_part(COALESCE(s.error, s.state), E'\n', 1), 160) AS error, count(*) AS n
+                  FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id AND s.state<>'complete'
+                  GROUP BY 1 ORDER BY n DESC LIMIT 5) top) AS failures
+    FROM (SELECT * FROM rolewatch_index.crawl_runs ORDER BY slot DESC, id DESC LIMIT %s) r
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS read, count(*) FILTER (WHERE s.state<>'complete') AS failed,
+               COALESCE(sum(s.seen),0)::bigint AS seen, COALESCE(sum(s.new_openings),0)::bigint AS new_openings,
+               COALESCE(sum(s.closed),0)::bigint AS closed
+        FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id
+    ) steps
+    ORDER BY r.slot DESC, r.id DESC
+"""
+# Each account's matching passes of the last two days and any still open, newest first.
+ADMIN_MATCH_RUNS = f"""
+    SELECT r.id, r.workspace_id, w.email, r.kind, r.state, r.error, r.created_at, r.finished_at,
+           m.total, m.checked, m.matches, m.waiting, m.resumes_at, m.wait_reasons,
+           {RUN_SOURCE_FAILURES} AS issues
+    FROM runs r JOIN rolewatch_control.workspaces w ON w.id=r.workspace_id
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS total,
+               count(*) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')) AS checked,
+               count(*) FILTER (WHERE {MATCH}) AS matches,
+               count(*) FILTER (WHERE a.state='queued' AND a.budget_deferred AND a.retry_at>now()) AS waiting,
+               min(a.retry_at) FILTER (WHERE a.state='queued' AND a.budget_deferred AND a.retry_at>now()) AS resumes_at,
+               COALESCE(array_agg(DISTINCT a.error) FILTER (WHERE a.state='queued' AND a.budget_deferred
+                                                            AND a.retry_at>now() AND a.error IS NOT NULL),
+                        ARRAY[]::text[]) AS wait_reasons
+        FROM assessments a WHERE a.workspace_id=r.workspace_id AND a.run_id=r.id
+    ) m
+    WHERE (r.workspace_id, r.id) IN (
+        -- Every open pass stays listed so it can be cancelled; finished ones are recent history.
+        SELECT workspace_id, id FROM runs
+        WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening','paused')
+        UNION (SELECT workspace_id, id FROM runs
+               WHERE kind IN ('search','live','rescreen') AND created_at>now()-interval '2 days'
+               ORDER BY created_at DESC, id DESC LIMIT %s)
+    ) AND r.workspace_id<>%s
+    ORDER BY r.created_at DESC, r.id DESC
+"""
+ADMIN_ROWS = 100
+ADMIN_CRAWL_ROWS = 20
+
+
+@app.get("/api/admin/pipeline", dependencies=[Depends(require_admin)])
+def admin_pipeline():
+    """The index crawls and every account's matching passes, so the admin sees where each one stands and why."""
+    with db(control=True, read_snapshot=True) as conn:
+        crawls = conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()
+        runs = conn.execute(ADMIN_MATCH_RUNS, (ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
+    return {"crawls": crawls, "match_runs": runs}
+
+
+@app.post("/api/admin/workspaces/{workspace_id}/runs/{run_id}/cancel", dependencies=[Depends(require_admin)])
+def admin_cancel_run(workspace_id: UUID, run_id: UUID):
+    """Stop an account's matching pass, as when one is stuck. The next index refresh matches the account again."""
+    with bind_workspace(workspace_id), db() as conn:
+        screening_runs.cancel_run(conn, run_id)
+    event("run_cancelled", run_id=str(run_id), workspace_id=str(workspace_id), outcome="admin")
+    return {"cancelled": True}
+
+
 class WorkspaceBlockRequest(BaseModel):
     blocked: bool
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=280)]
@@ -1145,67 +1150,6 @@ def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, r
     return {"blocked": change.blocked}
 
 
-@app.get("/api/runs/latest")
-def latest_run(include_onboarding: bool = False):
-    eligible_assessments = """FROM assessments a JOIN runs pending_run ON pending_run.id=a.run_id
-        WHERE pending_run.kind IN ('search','live','rescreen') AND a.state IN ('queued','running')
-          AND (a.state='running' OR pending_run.state<>'paused')"""
-    with db() as conn:
-        row = conn.execute(f"""
-            WITH cancellable AS (
-                SELECT active.id, active.kind, (active.state='running' OR EXISTS (
-                    SELECT FROM assessments a WHERE a.run_id=active.id AND a.state='running'
-                )) AS in_flight
-                FROM runs active
-                WHERE active.kind IN ('search','live','rescreen') AND active.state IN ('queued','running','screening')
-            ), cancel_target AS (
-                SELECT id, count(*) OVER (PARTITION BY in_flight) AS choices
-                FROM cancellable ORDER BY in_flight DESC LIMIT 1
-            )
-            SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
-                   jsonb_array_length({RUN_SOURCE_FAILURES}) AS source_failure_count,
-                   i.revision::text AS inbox_revision,
-                   CASE WHEN cancel_target.choices=1 THEN cancel_target.id END AS active_run_id,
-                   COALESCE(cancel_target.choices>1,false) AS multiple_cancel_targets,
-                   EXISTS (SELECT FROM cancellable WHERE kind='search') AS search_in_progress,
-                   EXISTS (SELECT FROM runs WHERE kind='search' AND state='complete' AND finished_at IS NOT NULL)
-                       AS full_search_completed,
-                   EXISTS (SELECT {eligible_assessments}) AS pending_assessments,
-                   (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
-                    OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
-                        AS polling,
-                   (%s AND EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen')
-                       AND {SCREENING_BILLING_BLOCKED})) AS screening_billing_blocked
-            FROM inbox_revision i
-            LEFT JOIN (SELECT id,created_at,finished_at,state {RECENT_RUNS} LIMIT 1) r ON true
-            LEFT JOIN cancel_target ON true
-        """, (include_onboarding,)).fetchone()
-        active_run_id = row.pop("active_run_id")
-        multiple_cancel_targets = row.pop("multiple_cancel_targets")
-        search_in_progress = row.pop("search_in_progress")
-        full_search_completed = row.pop("full_search_completed")
-        pending_assessments = row.pop("pending_assessments")
-        billing_blocked = row.pop("screening_billing_blocked")
-        summary = {"active_run_id": active_run_id,
-                   "watching": bool(active_run_id or multiple_cancel_targets or pending_assessments),
-                   "search_in_progress": search_in_progress, "full_search_completed": full_search_completed,
-                   "polling": row.pop("polling"), "inbox_revision": row.pop("inbox_revision"),
-                   "latest": row if row["created_at"] else None}
-        if multiple_cancel_targets:
-            summary["multiple_cancel_targets"] = True
-        if include_onboarding:
-            latest_search = conn.execute(f"""
-                SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
-                       EXISTS (SELECT FROM runs r WHERE kind='search' AND {RUN_BLOCKS_START}) AS search_running
-                {LATEST_SEARCH}
-            """).fetchone()
-            summary["latest_search"] = latest_search
-            summary["search_running"] = latest_search.pop("search_running") if latest_search else False
-            summary["screening_billing_blocked"] = bool(billing_blocked)
-            summary["onboarding"] = inbox_onboarding(conn)
-        return summary
-
-
 @app.post("/api/onboarding/dismiss")
 def dismiss_onboarding():
     with db() as conn:
@@ -1222,31 +1166,38 @@ MATCHING_STATUS = f"""
         SELECT previous_inbox_visit_at AS previous FROM rolewatch_control.workspaces
         WHERE id=current_setting('rolewatch.workspace_id')::uuid
     ), latest AS (
-        SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live')
+        -- A cancelled pass checked nothing, so the status follows the pass before it.
+        SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live') AND state<>'cancelled'
         ORDER BY created_at DESC, id DESC LIMIT 1
+    ), paused AS (
+        SELECT id FROM runs WHERE state='paused'
     ), pending AS (
         SELECT count(*) AS total,
                count(*) FILTER (WHERE budget_deferred AND retry_at>now()) AS deferred,
-               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at
+               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at,
+               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()
+                                           AND error='{MONTHLY_BUDGET_ERROR}') AS monthly_resumes_at,
+               -- Checks that can run now; a paused run's checks wait for its billing to recover.
+               count(*) FILTER (WHERE (state='running' OR retry_at IS NULL OR retry_at<=now())
+                                  AND run_id NOT IN (SELECT id FROM paused)) AS ready
         FROM assessments WHERE state IN ('queued','running')
     )
-    SELECT COALESCE((SELECT (data->>'{MATCHES_PAUSED}')::boolean FROM profile),false) AS paused,
-           EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
+    SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
            EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
-           pending.total AS checking, pending.deferred, pending.resumes_at,
+           pending.total AS checking, pending.deferred, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
                        'total',count(a.version),
                        'checked',count(a.version) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')),
                        'matches',count(a.version) FILTER (WHERE {MATCH}))
             FROM latest LEFT JOIN assessments a ON a.run_id=latest.id
             GROUP BY latest.created_at,latest.finished_at) AS latest_pass,
+           (SELECT max(finished_at) FROM runs WHERE kind IN ('search','live') AND state<>'cancelled')
+               AS updated_at,
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*
     FROM pending CROSS JOIN (
         SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER} AND j.surfaced_at>visit.previous)
-                   AS new_since_visit,
-               count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER} AND a.state='complete'
-                                                          AND a.result->>'outcome'='needs_review') AS needs_review
+                   AS new_since_visit
         {JOBS} {REVIEW_AD_JOIN} LEFT JOIN visit ON true
         WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
     ) inbox
@@ -1259,32 +1210,19 @@ def matching_status():
     with db() as conn:
         refresh = latest_crawl(conn)
         row = conn.execute(MATCHING_STATUS).fetchone()
-    delay = "billing" if row.pop("billing_blocked") else "limit" if row["deferred"] else None
+        onboarding = inbox_onboarding(conn)
+    # A billing pause or a limit delays matching only while no other check can run now; until then screening carries on.
+    delay = None if row["ready"] else "billing" if row["billing_blocked"] else (
+        "monthly" if row["monthly_resumes_at"] else "limit") if row["deferred"] else None
     return {
-        "paused": row["paused"], "matching": row["matching"],
+        "matching": row["matching"], "onboarding": onboarding,
         "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
                               "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
-                     "resumes_at": row["resumes_at"] if delay == "limit" else None},
-        "latest_pass": row["latest_pass"], "new_since_visit": row["new_since_visit"],
-        "needs_review": row["needs_review"], "inbox_revision": row["inbox_revision"],
+                     "resumes_at": {"limit": row["resumes_at"], "monthly": row["monthly_resumes_at"]}.get(delay)},
+        "latest_pass": row["latest_pass"], "updated_at": row["updated_at"], "new_since_visit": row["new_since_visit"],
+        "inbox_revision": row["inbox_revision"],
     }
-
-
-@app.put("/api/matching")
-def set_matching(control: MatchingControl):
-    """Pause or resume new matches. Pausing drops a search still waiting to start; resuming matches again at once."""
-    with db() as conn:
-        if matches_paused(conn, lock=True) != control.paused:
-            conn.execute("UPDATE profile SET data=data || jsonb_build_object(%s::text,true)" if control.paused
-                         else "UPDATE profile SET data=data - %s::text", (MATCHES_PAUSED,))
-            if control.paused:
-                for run in conn.execute("""SELECT id FROM runs WHERE kind='search' AND state='queued'
-                                           AND collection_started_at IS NULL""").fetchall():
-                    screening_runs.cancel_run(conn, run["id"])
-            elif run_id := screening_runs.queue_match(conn):
-                event("run_queued", run_id=str(run_id), kind="search", outcome="matches_resumed")
-    return {"paused": control.paused}
 
 
 @app.post("/api/matching/visit")
@@ -1297,55 +1235,6 @@ def record_inbox_visit():
             inbox_visited_at=now()
             WHERE id=current_setting('rolewatch.workspace_id')::uuid""")
     return {"visited": True}
-
-
-@app.get("/api/runs")
-def runs(active_only: bool = False):
-    active_runs = """SELECT id FROM runs candidate WHERE kind IN ('search','live','rescreen') AND (
-        state IN ('queued','running','screening','paused') OR EXISTS (
-            SELECT FROM assessments WHERE run_id=candidate.id AND state IN ('queued','running')
-        )
-    )"""
-    history = active_runs if active_only else f"""
-        (SELECT id {RECENT_RUNS} LIMIT 50)
-        UNION (SELECT id {LATEST_SEARCH})
-        UNION {active_runs}
-    """
-    budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
-    budget_reasons = [ACCOUNT_SCREENING, MONTHLY_BUDGET_ERROR, "account_openai", "shared_openai", RUN_RECHECKS]
-    with db() as conn:
-        return conn.execute(f"""
-            SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
-                   {RUN_PHASE} AS phase, (r.kind='search' AND {RUN_BLOCKS_START}) AS blocks_search,
-                   ({SCREENING_BILLING_BLOCKED}) IS TRUE AS screening_billing_blocked,
-                   m.pending AS pending_assessments, m.review AS waiting_for_review,
-                   m.matches, (SELECT revision::text FROM inbox_revision) AS inbox_revision,
-                   m.budget_deferred AS screening_budget_deferred, m.resumes_at AS screening_resumes_at,
-                   m.budget_reasons AS screening_budget_reasons, %s AS screening_daily_call_limit,
-                   (SELECT count(*) FROM run_steps s
-                    WHERE s.run_id=r.id AND s.stage IS DISTINCT FROM 'screening') AS source_checks,
-                   (SELECT jsonb_object_agg(disposition, n) FROM (
-                        SELECT disposition, count(*) AS n FROM run_postings
-                        WHERE run_id=r.id GROUP BY disposition
-                    ) counts) AS postings,
-                   (SELECT jsonb_build_object('title',j.title,'company',j.company)
-                    FROM assessments a JOIN jobs j ON j.id=a.job_id
-                    WHERE a.run_id=r.id AND a.state='running' LIMIT 1) AS current_assessment,
-                   {RUN_SOURCE_FAILURES} AS source_failures
-            FROM runs r JOIN ({history}) history USING (id)
-            CROSS JOIN LATERAL (
-              SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
-                     count(*) FILTER (WHERE {budget_wait}) AS budget_deferred,
-                     min(a.retry_at) FILTER (WHERE {budget_wait}) AS resumes_at,
-                     COALESCE(array_agg(DISTINCT CASE WHEN a.error=ANY(%s) THEN a.error ELSE 'unknown' END)
-                         FILTER (WHERE {budget_wait}), ARRAY[]::text[]) AS budget_reasons,
-                     count(*) FILTER (WHERE state='review') AS review,
-                     count(*) FILTER (WHERE {MATCH}) AS matches
-              FROM assessments a
-              WHERE a.run_id=r.id
-            ) m
-            ORDER BY r.created_at DESC, r.id DESC
-        """, (screening_runs.screening_call_limit(conn), budget_reasons)).fetchall()
 
 
 @app.get("/api/companies")
