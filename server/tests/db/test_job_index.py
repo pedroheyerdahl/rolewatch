@@ -1327,6 +1327,33 @@ def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys
         {"opening_id": analysts[1], "other_id": analysts[0], "verdict": "different", "method": "recheck_candidate"}]
 
 
+def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back(boards, capsys):
+    others = [f"https://boards-api.greenhouse.io/v1/boards/acme{name}/jobs" for name in ("de", "jobs")]
+    with store.db(control=True) as conn:
+        for board in others:
+            index_store.register_source(conn, "greenhouse", board, "Acme", "workspace")
+    boards.rows[BOARD] = [listing(1, title="Analyst", location={"name": "Berlin, Germany"})]
+    boards.rows[others[0]] = [listing(2, title="Analyst", location={"name": "Berlin, Germany"})]
+    boards.rows[others[1]] = [listing(3, title="Analyst", location={"name": "Munich, Germany"})]
+    crawl()
+    # The crawl merges the two Berlin copies; a past rule merged Munich into them too.
+    (berlin, survivor), = ((row["id"], row["merged_into"]) for row in index_rows(
+        "SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'"))
+    munich, = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings WHERE id NOT IN (%s,%s)",
+                                                berlin, survivor))
+    with store.db(control=True) as conn:
+        assert index_store.merge_openings(conn, munich, survivor, "similarity", {})
+        # Munich's posting is the survivor's newest, so Berlin's merge first meets it as the survivor's posting.
+        conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
+                        WHERE posting->>'key' LIKE '%%:' || %s""", (3, "3"))
+        conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
+                        WHERE posting->>'key' LIKE '%%:' || %s""", (2, "1"))
+    pilot.recheck_merges(apply=True)
+    assert "{'kept': 1, 'reversed': 1}" in capsys.readouterr().out
+    assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
+        {"id": berlin, "merged_into": survivor}]
+
+
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:

@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from rapidfuzz.distance import LCSseq
 
 from . import employers, index_store, index_version
-from .boards.facts import _TITLE_PART, label_part, location_like
+from .boards.facts import _TITLE_PART, label_part, located, location_like, title_place
 from .countries import country_code
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
@@ -64,8 +64,9 @@ class DedupVerdict(BaseModel):
     verdict: Literal["same", "different", "unclear"]
 
 
-# Gender tags such as (m/w/d), H/F or (all genders) say who may apply, not which role it is.
-_GENDER = re.compile(r"\(\s*(?:all genders|[a-z*]{1,3}(?:\s*/\s*[a-z*]{1,3}){1,3})\s*\)"
+# Gender tags such as (m/w/d), H/F or (all genders) say who may apply, not which role it is. Only gender letters
+# count, so specialties such as (AI/ML) or AR/VR stay part of the role.
+_GENDER = re.compile(r"\(\s*(?:all genders|(?:[mwfhdxn]|div)(?:\s*/\s*(?:[mwfhdxn*]|div)){1,3})\s*\)"
                      r"|(?<!\w)[mwfhdxn](?:\s*/\s*[mwfhdxn*]){1,3}(?!\w)", re.I)
 # A requisition or reference number: any word with four digits or more that is not a year, since `Intern 2027` and
 # `Intern 2026` are two cohorts.
@@ -85,8 +86,11 @@ def title_role(title):
     pieces = [piece for index, piece in enumerate(_TITLE_PART.split(title)) if not index % 2 and piece.strip()]
     role, cities, countries = [], set(), set()
     for index, piece in enumerate(pieces):
-        if index and location_like(piece):
-            _, where = label_part(piece)
+        _, where = label_part(piece)
+        areas, site, _, _ = located(where, None) if where else ([], None, [], False)
+        # Codes count as places only alone, as title_place reads them: `AI/ML` is a field, not Anguilla and Mali.
+        field = bool(areas) and not site and not title_place(where)
+        if index and location_like(piece) and not field:
             if code := country_code(where):
                 countries.add(code)
             elif where:
@@ -145,8 +149,9 @@ def candidate(first, second):
 
 
 def _words(text):
-    """A description's words without case, punctuation or layout, so a board's bullets or spacing change nothing."""
-    return re.findall(r"\w+", (text or "").casefold())
+    """A description's words without case, punctuation or layout, so a board's bullets or spacing change nothing. Words
+    keep trailing + and #, as role words do, so C++ and C# stay apart."""
+    return re.findall(r"\w+[+#]*", (text or "").casefold())
 
 
 def similarity(first, second):

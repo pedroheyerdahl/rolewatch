@@ -131,8 +131,10 @@ def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can
     ("Platform Engineer - DK", "platform engineer", set(), {"DK"}),
     ("Registered Nurse - ICU", "registered nurse icu", set(), set()),
     ("C# Developer", "c# developer", set(), set()),
+    ("Software Engineer (AI/ML)", "software engineer ai ml", set(), set()),
+    ("Software Engineer (m/w/div)", "software engineer", set(), set()),
 ], ids=["gender tag", "abbreviation and mode", "requisition", "cohort year", "city part", "country part", "unit",
-        "language sign"])
+        "language sign", "specialty", "div gender tag"])
 def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
     assert index_dedup.title_role(title) == (role, cities, countries)
 
@@ -143,6 +145,11 @@ def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
 ], ids=["legal suffix", "comma suffix", "spaces", "slug", "only a legal form", "blank"])
 def test_every_spelling_of_an_employer_shares_one_key(name, key):
     assert employers.employer_key(name) == key
+
+
+def test_descriptions_that_differ_only_by_a_language_sign_are_different_text():
+    assert not index_dedup.similarity(posting(description="Build services in C++."),
+                                      posting(description="Build services in C#."))["same_text"]
 
 
 def test_a_registry_name_for_the_same_employer_is_no_new_screening_content():
