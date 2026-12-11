@@ -92,3 +92,15 @@ def test_a_lost_crawl_claim_stops_the_crawl(proxies, monkeypatch):
 
     with pytest.raises(CancelledError):
         read_all(tenants(5), lost)
+
+
+def test_crawl_scopes_default_to_all_and_can_be_narrowed_to_pause_one(monkeypatch):
+    from rolewatch import index_store
+
+    monkeypatch.delenv("ROLEWATCH_CRAWL_SCOPES", raising=False)
+    assert index_store.crawl_scopes() == index_store.CRAWL_SCOPES
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "boards, slow")
+    assert index_store.crawl_scopes() == ("boards", "slow")
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "boards,wrokday")
+    with pytest.raises(RuntimeError):
+        index_store.crawl_scopes()

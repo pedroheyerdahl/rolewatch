@@ -663,7 +663,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None
-    crawls = dict.fromkeys(index_store.CRAWL_SCOPES)
+    crawls = dict.fromkeys(index_store.crawl_scopes())
     facts = board_facts_refresh = shadow = embedding = None
     retry_reads, embedded = False, 0
     last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = None
@@ -770,6 +770,7 @@ def main():
     mode = index_cascade.match_mode()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
+    index_store.crawl_scopes()
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()
