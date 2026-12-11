@@ -39,12 +39,13 @@ class Carried(NamedTuple):
 
 
 def _names(names, codes=()):
-    """Whole names in any case, with or without accents, and codes in capitals as written."""
+    """Whole names in any case, with or without accents, and codes in capitals as written, alone or before "-based",
+    which grounding strips as it does from "US-based hires"."""
     alternatives = "|".join(sorted({re.escape(spelled) for name in names for spelled in (name, folded(name))},
                                    key=len, reverse=True))
     pattern = rf"(?<!\w)(?i:{alternatives})(?!\w)"
     if codes:
-        pattern += rf"|(?<![\w-])(?:{'|'.join(sorted(map(re.escape, codes), key=len, reverse=True))})(?![\w-])"
+        pattern += rf"|(?<![\w-])(?:{'|'.join(sorted(map(re.escape, codes), key=len, reverse=True))})(?:(?![\w-])|(?=-\s*(?i:based)\b))"
     return re.compile(pattern)
 
 
