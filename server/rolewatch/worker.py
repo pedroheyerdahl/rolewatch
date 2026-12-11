@@ -23,24 +23,22 @@ from psycopg.types.json import Jsonb
 
 from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store, read_reuse, screening_runs,
                source_discovery, stops, workday_feed)
-from .boards import is_jobgether_repost_board
+from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
 from .criteria import criteria_from, search_setup_error, stage_brief
-from .discovery import discovery_run
-from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
-from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .schedule import latest_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
+from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, claim_posting_facts, connection_pool, db, digest, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
-                    record_absences, record_presence, record_requisition_absences, require_database_schema,
+                    record_absences, record_presence, record_requisition_absences, remember_identities,
+                    require_database_schema,
                     save_employer_pages, save_posting_facts, saved_criteria, saved_employer_pages, saved_posting_facts,
                     search_rule, scheduled_searches, stop_worker_work_on_exit, version_posting, worker_draining, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
@@ -175,10 +173,12 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
         sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
             FROM sources s
-            JOIN job_sources p ON p.source_id=s.id AND p.on_board
+            JOIN job_sources p ON p.source_id=s.id
             JOIN jobs j ON j.id=p.job_id
-            WHERE s.watched AND s.kind IN ('workday','smartrecruiters')
-              AND (j.status='Not applied yet' OR s.kind='workday') AND j.duplicate_of IS NULL"""):
+            WHERE s.watched AND s.kind IN ('workday','smartrecruiters') AND j.duplicate_of IS NULL
+              AND (j.status='Not applied yet' AND p.on_board
+                   -- An application's saved page decides its status even before a sighting links it.
+                   OR s.kind='workday' AND (p.on_board OR j.status=ANY(%s)))""", (list(APPLICATION_STAGES),)):
             if row["status"] == "Not applied yet":
                 known[row["id"]].append(row["url"])
             if row["kind"] == "workday":
@@ -307,31 +307,63 @@ def process_rescreen(run):
                 return
 
 
+def tracked_application_keys(run_id):
+    """Link applications to the watched board of their saved page, so the refresh can confirm when a listing closes.
+
+    Returns each watched board's tracked requisition keys, from the saved link and every requisition the application
+    is known by (a replacement can sit on another board), so title triage never skips them. The index tracks every
+    other application's opening."""
+    with db() as conn:
+        check_run_cancelled(conn, run_id, lock=True)
+        watched, boards = {}, defaultdict(set)
+        for row in conn.execute("SELECT id,kind,url FROM sources WHERE watched"):
+            watched[row["url"]] = row["id"]
+            # Workday keys name the tenant, not the career site, so sites of one tenant share a prefix.
+            boards[posting_key(row["kind"], row["url"], "").casefold()].add(row["id"])
+        keys, links = defaultdict(set), set()
+        for job in conn.execute("SELECT id,url,identity_keys FROM jobs WHERE duplicate_of IS NULL AND status=ANY(%s)",
+                                (list(APPLICATION_STAGES),)).fetchall():
+            known = job["identity_keys"] or ()
+            tracked = {alias.removeprefix("ats:") for alias in known if alias.startswith("ats:")}
+            if lead := ats_lead(job["url"]):
+                tracked.add(posting_key(lead[0]["kind"], lead[0]["url"], lead[1]))
+                # The saved identity keeps the requisition as the URL writes it; the lead's may be cut for routing.
+                if (identity := url_identity_key(job["url"])) and identity not in known:
+                    remember_identities(conn, job["id"], [identity])
+                    tracked.add(identity.removeprefix("ats:"))
+                # Only the saved page's board links the job: the refresh can read that page even when the board
+                # lists it by ID alone, so its absence there is a real closure.
+                if (source_id := watched.get(lead[0]["url"])) is not None:
+                    links.add((job["id"], source_id))
+            for key in tracked:
+                for board, source_ids in boards.items():
+                    if key.casefold().startswith(board):
+                        for source_id in source_ids:
+                            keys[source_id].add(key)
+        if links:
+            conn.cursor().executemany("""INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)
+                                         ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", sorted(links))
+        return keys
+
+
 def process_run(run):
     if run["kind"] == "rescreen":
         process_rescreen(run)
         return
     with stage("collection"):
-        source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
-    mode = index_cascade.match_mode() if run["kind"] == "search" else "off"
-    if mode == "shadow":
-        index_cascade.queue_shadow(run["id"])
-    with stage("preferred_discovery"):
-        search_preferred_companies(run)
-    if run["kind"] == "search":
-        with stage("discovery"):
-            discovery_run(run["id"])
-    else:
-        verify_board_leads(run["id"])
-    if mode == "live":
-        try:
+        source_run(run, tracked_board_keys=tracked_application_keys(run["id"]))
+    with db() as conn:
+        matched = conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s AND step_id='index_match' AND state='ok'",
+                               (run["id"],)).fetchone()
+    try:
+        if not matched:  # A resumed run keeps the matching it already committed.
             with stage("index_match"):
                 index_cascade.live_run(run, board_title_filter)
-        except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
-            with db() as conn:
-                check_run_cancelled(conn, run["id"], lock=True)
-                screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="error",
-                                             error=failure_reason(error))
+    except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
+        with db() as conn:
+            check_run_cancelled(conn, run["id"], lock=True)
+            screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="error",
+                                         error=failure_reason(error))
     with stage("settle_run"):
         run_id = run["id"]
         # Look up the one current assessment by its key. A flat join can scan the workspace once per job.
@@ -471,7 +503,7 @@ def queue_scheduled_run(slot, *, now=None) -> bool:
                 AND (state<>'cancelled' OR cancelled_after_collection)
                 AND COALESCE(scheduled_for,collection_started_at,created_at) >= %s) AS searched_today
         """, (midnight,)).fetchone()["searched_today"]
-        # Public discovery runs once a day. Later slots refresh the watched boards.
+        # The day's first run is a full search. Later slots match again and refresh the watched boards.
         kind = "live" if searched_today else "search"
         queued = conn.execute("""
             INSERT INTO runs (id,kind,created_at,scheduled_for) VALUES (gen_random_uuid(),%s,%s,%s)
@@ -660,12 +692,12 @@ def lease_heartbeat(worker_id):
         thread.join()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):  # noqa: C901
+def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None
     crawls = dict.fromkeys(index_store.crawl_scopes())
-    facts = board_facts_refresh = shadow = embedding = None
+    facts = board_facts_refresh = embedding = None
     retry_reads, embedded = False, 0
     last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = None
     while True:
@@ -731,10 +763,6 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
                 if discovery is not None:
                     discovery.result()
                 discovery = runs.submit(copy_context().run, source_discovery.discovery_tick)
-            if shadows is not None and (shadow is None or shadow.done()):
-                if shadow is not None:
-                    shadow.result()
-                shadow = shadows.submit(copy_context().run, index_cascade.shadow_tick)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
@@ -790,7 +818,6 @@ def main():
     source_discovery_daily_usd()
     extractor_writer_daily_usd()
     workday_feed_enabled()
-    mode = index_cascade.match_mode()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
     index_store.crawl_scopes()
@@ -806,20 +833,17 @@ def main():
                          "ROLEWATCH_ADMIN_SUBJECT on the hosted worker, which emails the admin about stops.")
     index_store.activate_board_facts_reader()
     send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
-    shadow_connections = 2 if mode == "shadow" else 0
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
     with stops.recording():
         try:
-            with (connection_pool(max_size=WORKER_POOL_SIZE + shadow_connections) as connections,
+            with (connection_pool(max_size=WORKER_POOL_SIZE) as connections,
                   bind_connection_pool(connections),
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
-                  (ThreadPoolExecutor(max_workers=1) if mode == "shadow" else nullcontext()) as shadows,
                   stop_worker_work_on_exit()):
                 worker_id = uuid4()
                 with lease_heartbeat(worker_id):
-                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, facts_budget,
-                                shadows=shadows)
+                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, facts_budget)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise

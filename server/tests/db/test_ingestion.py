@@ -2,6 +2,7 @@ from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -12,15 +13,15 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import screening_runs
-from rolewatch import discovery_leads, worker
-from rolewatch.boards import ats_lead, posting_key, workday
+from rolewatch import worker
+from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
     digest, enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
     record_status, review_fingerprint, version_posting,
 )
 
-from tests.search_fixtures import POSTING, verify_discovery_leads
+from tests.search_fixtures import POSTING
 
 
 @pytest.mark.parametrize(("headers", "attempt", "delay"), [
@@ -212,14 +213,12 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
     }
 
 
-@pytest.mark.parametrize(("outcome", "previously_seen", "watched"), [
-    ("open", True, False), ("closed", True, False), ("unavailable", True, False),
-    ("closed", False, False), ("unavailable", False, False), ("closed", False, True),
-    ("mixed_workday", True, False),
-    ("unlinked_workday", True, True),
+@pytest.mark.parametrize(("outcome", "previously_seen"), [
+    ("open", True), ("closed", True), ("unavailable", True), ("closed", False), ("unavailable", False),
+    ("mixed_workday", True), ("unlinked_workday", True), ("unlinked_workday", False),
 ])
-def test_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,  # noqa: C901
-                                                          outcome, previously_seen, watched):
+def test_watched_board_refresh_updates_application_posting_status(search_stack, monkeypatch, conn, profile,  # noqa: C901
+                                                                  outcome, previously_seen):
     from rolewatch import collector
     from rolewatch.store import add_source
 
@@ -245,11 +244,12 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
     for posting in postings:
         job_id, _, _ = ingest_posting(conn, posting, profile, prior)
         job_ids.append(job_id)
-        assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+        # Unapplied jobs a partial read can close by their own page; applications wait for a complete read.
+        if outcome != "mixed_workday":
+            assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     if previously_seen:
         record_presence(conn, digest(board["url"])[:20], job_ids)
-    if watched:
-        add_source(conn, postings[0]["company"], board["kind"], board["url"])
+    add_source(conn, postings[0]["company"], board["kind"], board["url"])
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
     expire_claims(conn)
 
@@ -259,6 +259,9 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
                 return {"total": 1, "jobPostings": [{"bulletFields": ["JR1"]}]}
             return {"jobPostingInfo": {"jobReqId": "JR1", "title": POSTING["title"], "canApply": True,
                                        "location": "Remote", "jobDescription": "<p>Build agents.</p>"}}
+        if payload is not None:  # The listing names only JR2, without a link.
+            return {"total": 1, "jobPostings": [{"bulletFields": ["JR2"]}]}
+        # JR1's page is gone, so the read closes it, though JR2's read timed out.
         if url.endswith("JR1"):
             raise HTTPError(url, 404, "Posting unavailable", None, None)
         raise TimeoutError("Posting timed out")
@@ -274,26 +277,21 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
         return postings if outcome == "open" else []
 
     monkeypatch.setattr(workday, "fetch_json", fetch_workday)
-    monkeypatch.setattr(discovery_leads, "collect", collect)
     monkeypatch.setattr(worker, "collect", collect)
     run_id = enqueue_run(conn, "live")
     worker.process_run(screening_runs.claim_run(conn, uuid4()))
     assert checks == [board["url"]]
-    if not watched:
-        assert client.get("/api/companies").json()["watched"] == []
-        leads = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
-        assert {row["url"]: row["state"] for row in leads} == {
-            posting["url"]: state for posting, state in zip(postings, states, strict=True)
-        }
     run = conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone()
     assert run == ({"state": "partial", "error": "Some sources or assessments failed."}
                    if "board_unavailable" in states else {"state": "complete", "error": None})
     for job_id, state in zip(job_ids, states, strict=True):
         detail = client.get(f"/api/jobs/{job_id}").json()
+        applied = outcome != "mixed_workday"
         assert (detail["status"], detail["posting_status"], detail["has_live_source"]) == (
-            "Submitted", "Closed" if state == "not_listed" else None, previously_seen and state != "not_listed",
+            "Submitted" if applied else "Not applied yet", "Closed" if applied and state == "not_listed" else None,
+            (previously_seen or outcome == "unlinked_workday") and state != "not_listed",
         )
-    if "not_listed" in states:
+    if "not_listed" in states and outcome != "mixed_workday":
         params = {"queue": "applications", "status": "Closed"}
         status_facets = client.get("/api/jobs/metadata", params=params).json()["facets"]["status"]
         assert {"value": "Closed", "count": 1} in status_facets
@@ -301,70 +299,87 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
         assert [(job["id"], job["posting_status"]) for job in jobs] == [(job_ids[0], "Closed")]
 
 
-@pytest.mark.parametrize("same_board", [False, True], ids=["alternate-board", "same-board-repost"])
-def test_tracked_application_waits_for_all_known_listings_to_close(search_stack, monkeypatch, conn, profile, same_board):
-    from rolewatch.collector import PartialBoardRead
+def test_partial_read_keeps_an_application_open_until_every_known_requisition_closes(search_stack, conn, profile):
+    from rolewatch.store import add_source, record_requisition_absences
 
     client, _ = search_stack
-    if same_board:
-        primary, alternate = [
-            {**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
-             "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"}
-            for n in (1, 2)
-        ]
-    else:
-        primary = {**POSTING, "application_url": "https://employer.example/apply/exact"}
-        alternate = {**primary, "key": "ashby:api.ashbyhq.com:alternate:copy",
-                     "url": "https://jobs.ashbyhq.com/alternate/copy", "raw": {"id": "copy"}}
-    primary_board, _ = ats_lead(primary["url"])
-    alternate_board, _ = ats_lead(alternate["url"])
-    prior = enqueue_run(conn, "live")
-    job_id, _, _ = ingest_posting(conn, primary, profile, prior)
-    keys = conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
-    record_presence(conn, digest(primary_board["url"])[:20], [job_id])
-    path = f"/api/jobs/{job_id}"
-    event_id = client.patch(f"{path}/application", json={"status": "Submitted"}).json()["event_id"]
-    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
-    expire_claims(conn)
+    jr1, jr2 = [{**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
+                 "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"} for n in (1, 2)]
+    board, _ = ats_lead(jr1["url"])
+    run = enqueue_run(conn, "live")
+    job_id, _, _ = ingest_posting(conn, jr1, profile, run)
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    # A complete refresh links the repost to the same application.
+    assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
+    source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    record_presence(conn, source["id"], [job_id])
 
-    if same_board:
-        # A complete refresh can link a replacement. A detail-only lookup can then confirm it.
-        assert ingest_posting(conn, alternate, profile, prior, listed_urls={alternate["url"]}) == (
-            job_id, False, "tracked",
-        )
-    alternate_state = "known"
+    # A timed-out read confirmed JR1 closed but never reached JR2.
+    assert record_requisition_absences(conn, source, {"jr1"}) == 0
+    assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] is None
+    assert record_requisition_absences(conn, source, {"jr1", "jr2"}) == 1
+    assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
 
-    def collect(board, *, exact_urls=()):
-        if board["url"] != alternate_board["url"] or (exact_urls and alternate["url"] not in exact_urls):
-            return []
-        if alternate_state == "board_unavailable":
-            error = TimeoutError("Posting timed out")
-            if same_board:
-                raise PartialBoardRead([], error, closed_requisitions={"jr1"})
-            raise error
-        return [alternate] if alternate_state == "known" else []
 
-    monkeypatch.setattr(discovery_leads, "collect", collect)
-    discovery_run = verify_discovery_leads(conn, alternate["url"])
-    assert conn.execute("SELECT job_id,state FROM discovery_leads WHERE run_id=%s", (discovery_run,)).fetchone() == {
-        "job_id": job_id, "state": "known",
-    }
-    if same_board:
-        # Earlier releases saved the replacement in discovery history only.
-        conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", (keys, job_id))
-        alternate["description"] += " Document weekly releases."
-    for alternate_state in ("known", "board_unavailable", "not_listed"):
-        run_id = enqueue_run(conn, "live")
-        worker.process_run(screening_runs.claim_run(conn, uuid4()))
-        states = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
-        assert {row["url"]: row["state"] for row in states} == {
-            primary["url"]: "not_listed", alternate["url"]: alternate_state,
-        }
-        detail = client.get(path).json()
-        assert detail["posting_status"] == ("Closed" if alternate_state == "not_listed" else None)
-        assert (detail["status"], detail["application_event_id"], detail["url"]) == (
-            "Submitted", event_id, primary["url"],
-        )
+def test_a_closed_workday_page_closes_the_application_saved_under_its_exact_requisition(search_stack, conn, profile):
+    from rolewatch.boards import workday
+    from rolewatch.store import add_source, record_requisition_absences
+
+    client, _ = search_stack
+    # JR26-51933 routes as jr26, which another requisition (JR26-55555) shares.
+    saved, sibling = [f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR26-{n}" for n in (51933, 55555)]
+    posting = {**repost_fixture(), "key": "workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr26-51933", "url": saved}
+    job_id, _, _ = ingest_posting(conn, posting, profile, enqueue_run(conn, "live"))
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    board, _ = ats_lead(saved)
+    source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    record_presence(conn, source["id"], [job_id])
+    paths = [urlsplit(url).path for url in (saved, sibling)]
+    exact = [("jr26", path) for path in paths]
+    closed = {workday._detail_path(path) for path in paths}
+
+    # A read that confirmed both pages gone, with another detail read failing, closes the saved one.
+    missing = workday.confirmed_closures(source, exact, closed, closed)
+    assert {"jr26", "jr26-51933", "jr26-55555"} <= missing
+    assert record_requisition_absences(conn, source, missing) == 1
+    assert client.get(f"/api/jobs/{job_id}").json()["posting_status"] == "Closed"
+    # A live page that routes the same way may be the same opening, so nothing it shares closes.
+    assert workday.confirmed_closures(source, exact, {workday._detail_path(paths[1])}, {workday._detail_path(paths[0])}) == set()
+
+
+def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(search_stack, conn, profile):
+    from rolewatch.store import add_source, remember_identities
+
+    client, _ = search_stack
+    jr1, jr2 = [{**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
+                 "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"} for n in (1, 2)]
+    run = enqueue_run(conn, "live")
+    job_id, _, _ = ingest_posting(conn, jr1, profile, run)
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
+    board, _ = ats_lead(jr1["url"])
+    source = add_source(conn, "Repostfixture", board["kind"], board["url"])
+    # Another career site of the same tenant shares its key prefix.
+    sibling, _ = ats_lead("https://repostfixture.wd1.myworkdayjobs.com/en-US/External/job/Engineer_JR1")
+    sibling_source = add_source(conn, "Repostfixture External", sibling["kind"], sibling["url"])
+    conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)", (job_id, source["id"]))
+    # The employer moved the replacement to another watched board.
+    other, _ = ats_lead("https://otherfixture.wd5.myworkdayjobs.com/en-US/Jobs/job/Engineer_JR9")
+    other_source = add_source(conn, "Otherfixture", other["kind"], other["url"])
+    moved = posting_key(other["kind"], other["url"], "JR9")
+    remember_identities(conn, job_id, [ats_identity_key(moved)])
+
+    # Title triage may skip a replacement's detail read, so the refresh must already know it is the application.
+    tracked = worker.tracked_application_keys(run)
+    replacement = ats_identity_key(posting_key(board["kind"], board["url"], "JR2")).removeprefix("ats:")
+    assert replacement in tracked[source["id"]] and replacement in tracked[sibling_source["id"]]
+    # Only the saved page's own site decides the application closed.
+    assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND source_id=%s",
+                        (job_id, sibling_source["id"])).fetchone() is None
+    assert ats_identity_key(moved).removeprefix("ats:") in tracked[other_source["id"]]
+    # Its board can list it by ID alone, which nothing here could read, so it never decides the job closed.
+    assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND source_id=%s",
+                        (job_id, other_source["id"])).fetchone() is None
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
@@ -951,49 +966,37 @@ def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack,
     assert len(set(jobs)) == 2
 
 
-@pytest.mark.parametrize(("kind", "refresh_path"), [("greenhouse", "watch"), ("greenhouse", "verify"), ("teamtailor", "verify")])
-def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkeypatch, kind, refresh_path, conn):
+def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkeypatch, conn):
     from rolewatch.collector import _normalize
     from rolewatch.store import add_source
 
-    tenant = f"replacement{kind}{refresh_path}"
-    if kind == "greenhouse":
-        board_url = f"https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs"
-        posting_urls = [f"https://job-boards.greenhouse.io/{tenant}/jobs/{req}" for req in (82411, 82412)]
-    else:
-        board_url = f"https://{tenant}.teamtailor.com/jobs"
-        posting_urls = [f"{board_url}/{req}-data-engineer" for req in (82411, 82412)]
-    board = add_source(conn, "Replacement Fixture", kind, board_url)
+    board_url = "https://boards-api.greenhouse.io/v1/boards/replacementgreenhouse/jobs"
+    posting_urls = [f"https://job-boards.greenhouse.io/replacementgreenhouse/jobs/{req}" for req in (82411, 82412)]
+    board = add_source(conn, "Replacement Fixture", "greenhouse", board_url)
     original, replacement = [
         _normalize(board, {"id": req, "title": "Data Engineer", "content": repost_fixture()["description"],
                            "absolute_url": url, "applyUrl": url + "/apply",
                            "location": {"name": "Remote Brazil"}, "place_labels": ["Remote Brazil"]})
         for req, url in zip((82411, 82412), posting_urls, strict=True)
     ]
-    monkeypatch.setattr(discovery_leads, "collect", lambda _board, **_kwargs: [original])
-    first_run = verify_discovery_leads(conn, original["url"])
-    job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (first_run,)).fetchone()["job_id"]
-    monkeypatch.setattr(discovery_leads, "collect", lambda _board, **kwargs: [replacement] if
-                        not kwargs.get("exact_urls") or replacement["url"] in kwargs["exact_urls"] else [])
-    if refresh_path == "verify":
-        verify_discovery_leads(conn, replacement["url"])
-    else:
-        refresh = enqueue_run(conn, "live")
-        run = conn.execute("SELECT * FROM runs WHERE id=%s", (refresh,)).fetchone()
-        monkeypatch.setattr(worker, "collect", lambda source: [replacement] if source["id"] == board["id"] else [])
-        worker.process_run(run)
+    listing = [original]
+    monkeypatch.setattr(worker, "collect", lambda source: listing if source["id"] == board["id"] else [])
 
-    verify_discovery_leads(conn, original["url"])
+    def refresh():
+        worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (enqueue_run(conn, "live"),)).fetchone())
+
+    refresh()
+    job_id = conn.execute("SELECT id FROM jobs WHERE url=%s", (original["url"],)).fetchone()["id"]
+    listing = [replacement]
+    refresh()
     visible, = conn.execute("""SELECT j.id,j.url,j.posting->>'application_url' AS apply_url
                                FROM jobs j JOIN job_sources s ON s.job_id=j.id
                                WHERE s.source_id=%s AND s.on_board""", (board["id"],)).fetchall()
-    # Per-requisition verification can confirm each link but cannot infer a replacement.
-    expected_id = posting_id(replacement) if kind == "teamtailor" else job_id
-    assert visible == {"id": expected_id, "url": replacement["url"], "apply_url": replacement["application_url"]}
-    monkeypatch.setattr(discovery_leads, "collect", lambda _board, **_kwargs: [])
-    verify_discovery_leads(conn, replacement["url"])
+    assert visible == {"id": job_id, "url": replacement["url"], "apply_url": replacement["application_url"]}
+    listing = []
+    refresh()
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
-                            (expected_id, board["id"])).fetchone()["on_board"]
+                            (job_id, board["id"])).fetchone()["on_board"]
 
 
 def test_shared_application_link_preserves_copies_with_saved_decisions(conn, profile):
@@ -1367,40 +1370,6 @@ def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack,
     run_id = enqueue_run(conn, "live")
     worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == old["url"]
-
-
-def test_failed_board_lead_batch_preserves_old_listing_until_replacement_is_saved(search_stack, monkeypatch, conn):
-    from rolewatch.store import add_source, profile_data
-
-    board = add_source(conn, "Repostfixture", "teamtailor", "https://repostfixture.teamtailor.com/jobs")
-    old = {**repost_fixture(), "key": "teamtailor:repostfixture:81231",
-           "url": "https://repostfixture.teamtailor.com/jobs/81231-data-engineer", "raw": {"id": "81231"}}
-    replacement = {**old, "key": "teamtailor:repostfixture:81232",
-                   "url": "https://repostfixture.teamtailor.com/jobs/81232-data-engineer", "raw": {"id": "81232"}}
-    other = {**replacement, "key": "teamtailor:repostfixture:81233", "title": "Other",
-             "url": "https://repostfixture.teamtailor.com/jobs/81233-other", "raw": {"id": "81233"}}
-    run_id = enqueue_run(conn, "live")
-    assert version_posting(conn, old, profile_data(conn), run_id)
-    old_id = posting_id(old)
-    record_presence(conn, board["id"], [old_id])
-    leads = [{"url": posting["url"], "requisition": posting["raw"]["id"]}
-             for posting in (other, replacement, old)]
-    original = discovery_leads._record_result
-    calls = 0
-
-    def fail_second(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise RuntimeError("Interrupted")
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(discovery_leads, "BOARD_LEAD_BATCH_SIZE", 1)
-    monkeypatch.setattr(discovery_leads, "_record_result", fail_second)
-    with pytest.raises(RuntimeError, match="Interrupted"):
-        discovery_leads._record_board_results(run_id, board, leads, [other, replacement], failure=None, ats_redirects={})
-    assert conn.execute("SELECT on_board FROM job_sources WHERE source_id=%s AND job_id=%s",
-                        (board["id"], old_id)).fetchone()["on_board"]
 
 
 @pytest.mark.parametrize("previously_closed", [False, True])

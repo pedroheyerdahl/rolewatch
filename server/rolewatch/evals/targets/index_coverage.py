@@ -1,7 +1,7 @@
 """Estimate how much of every posted job the shared index holds, from independent reference samples.
 
 The scoring lives in rolewatch.index_coverage, which the worker runs after every crawl. This target builds a sample by
-hand and scores it the same way, and `--gate` prints whether the latest stored scorecard meets the bar."""
+hand and scores it the same way."""
 import argparse
 import json
 from collections import Counter
@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from ... import index_harvest, store
 from ...boards import ats_lead, career, jsonld
-from ...index_coverage import (AUDIT_ENGINES, UNKNOWN, audit_engines, audit_references, gate, lookup_all, reference,
+from ...index_coverage import (AUDIT_ENGINES, UNKNOWN, audit_engines, audit_references, lookup_all, reference,
                                scorecard, scored, user_finds_references)
 from ...paid_usage import provider_observer
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path, write_json
@@ -253,18 +253,12 @@ def write_sample(sample, destination, cache, *, max_usd, max_calls=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/, or check the gate.")
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"))
-    mode.add_argument("--gate", action="store_true", help="Print whether the latest coverage scorecard meets the bar.")
+    parser = argparse.ArgumentParser(description="Build one index coverage sample under data/evals/.")
+    parser.add_argument("--build", nargs=2, metavar=("SAMPLE", "DIR"), required=True)
     parser.add_argument("--cache", type=Path, default=PRIVATE_EVALS / "index-coverage-cache", metavar="DIR")
     parser.add_argument("--max-usd", default=str(AUDIT_MAX_USD))
     parser.add_argument("--max-calls", type=int)
     args = parser.parse_args(argv)
-    if args.gate:
-        with store.db(control=True) as conn:
-            print(json.dumps(gate(conn), indent=2))
-        return
     sample, destination = args.build
     if sample not in SAMPLES:
         parser.error(f"Choose a sample from {', '.join(SAMPLES)}.")

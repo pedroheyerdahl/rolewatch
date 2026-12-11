@@ -1,7 +1,6 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
 from types import SimpleNamespace
-from urllib.error import HTTPError
 from uuid import uuid4
 
 import httpx
@@ -12,11 +11,10 @@ from psycopg.types.json import Jsonb
 
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
-from rolewatch import api, collector, discovery_leads, screening_runs, store, worker
-from rolewatch.boards import workday
+from rolewatch import api, collector, screening_runs, store, worker
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
 
-from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
+from tests.search_fixtures import POSTING
 
 
 def test_search_requires_model_credentials_and_rejects_retired_run_types(api_client, conn, monkeypatch):
@@ -467,7 +465,7 @@ def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, c
     run_id = enqueue_run(conn, "search")
     add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker, "discovery_run", lambda _: pytest.fail("Discovery started after cancellation"))
+    monkeypatch.setattr(worker.index_cascade, "live_run", lambda *_: pytest.fail("Matching started after cancellation"))
 
     def collect_results(checks, collect, *, check_cancelled):
         check_cancelled()
@@ -804,8 +802,7 @@ def test_watch_company_reuses_the_keyrus_board_for_official_links(api_client):
         assert official.json() == legacy.json()
 
 
-@pytest.mark.parametrize("discovered", [False, True])
-def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch, discovered):
+def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch):
     url = "https://jobs.lever.co/fixture/first"
     board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
     reads = []
@@ -815,16 +812,11 @@ def test_board_fetch_cannot_publish_after_removal(api_client, search_connections
         assert api_client.delete(f"/api/sources/{board['id']}").status_code == 200
         return [collector._normalize(source, {"id": "first", "text": "Data Engineer", "hostedUrl": url})]
 
-    monkeypatch.setattr(discovery_leads if discovered else worker, "collect", collect)
+    monkeypatch.setattr(worker, "collect", collect)
     for _ in range(2):
-        if discovered:
-            run_id = verify_discovery_leads(conn, url)
-            lead = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
-            assert lead == {"state": "unverified", "job_id": None}
-        else:
-            run_id = enqueue_run(conn, "live")
-            worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
-            assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
+        run_id = enqueue_run(conn, "live")
+        worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+        assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
     assert reads == [board["id"]]
     assert api_client.get("/api/companies").json()["watched"] == []
     assert not conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
@@ -842,122 +834,3 @@ def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, a
     assert version_posting(conn, posting, profile, run_id)
     row = api_client.get(f"/api/jobs/{digest(posting['key'])[:24]}").json()
     assert row["posting_url"] == expected
-
-
-def test_a_board_read_failure_only_marks_the_requested_leads(search_stack, monkeypatch, conn):
-    first, second = (f"https://jobs.lever.co/partial-verification/job-{index}" for index in (1, 2))
-    run_id = queue_discovery_leads(conn, first, second)
-
-    def unavailable(_):
-        raise TimeoutError("Temporary connection failure")
-
-    monkeypatch.setattr(discovery_leads, "collect", unavailable)
-    discovery_leads.verify_board_leads(run_id, urls=[first])
-    rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
-    assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
-        first: ("board_unavailable", "temporarily_unavailable"), second: ("pending", None),
-    }
-
-
-@pytest.mark.parametrize("matching_copy", [False, True])
-def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
-        search_connections, monkeypatch, conn, matching_copy):
-    first = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
-    second = first.replace("JR1", "JR2")
-    timeout = False
-    description = " ".join(f"responsibility-{index}" for index in range(30))
-
-    def fetch(url):
-        requisition = url.rsplit("_", 1)[-1]
-        if timeout and requisition == "JR2":
-            raise TimeoutError("posting timed out")
-        title = "Engineer" if matching_copy else f"Engineer {requisition}"
-        return {"jobPostingInfo": {"jobReqId": requisition, "title": title, "canApply": True,
-                                   "jobDescription": description}}
-
-    monkeypatch.setattr(workday, "fetch_json", fetch)
-    initial = verify_discovery_leads(conn, second)
-    job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,)).fetchone()["job_id"]
-    exact = verify_discovery_leads(conn, first)
-    other_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (exact,)).fetchone()["job_id"]
-    assert other_id != job_id
-    timeout = True
-    run_id = verify_discovery_leads(conn, first, second)
-    rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
-    assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
-        first: ("verified", None), second: ("board_unavailable", "temporarily_unavailable"),
-    }
-    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
-    assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job_id,)).fetchone()["url"] == second
-
-
-def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkeypatch, conn):
-    from rolewatch.collector import _normalize
-
-    first = "https://jobs.lever.co/presencefixture/first"
-    sibling = "https://jobs.lever.co/presencefixture/sibling"
-    monkeypatch.setattr(discovery_leads, "collect", lambda source: [
-        _normalize(source, {"id": req, "text": title, "hostedUrl": url})
-        for req, title, url in [("first", "Data Engineer", first), ("sibling", "Support Engineer", sibling)]
-    ])
-    initial = verify_discovery_leads(conn, first, sibling)
-    job = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s AND url=%s", (initial, first)).fetchone()["job_id"]
-
-    verified = verify_discovery_leads(conn, first)
-    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (verified,)).fetchone()["state"] == "verified"
-    live = conn.execute("""SELECT j.url FROM job_sources s JOIN jobs j ON j.id=s.job_id
-                           WHERE s.on_board""").fetchall()
-    assert {row["url"] for row in live} == {first, sibling}
-
-    record_presence(conn, "other-source", [job])
-
-    def unavailable(_):
-        raise OSError("Temporary board outage")
-
-    monkeypatch.setattr(discovery_leads, "collect", unavailable)
-    verify_discovery_leads(conn, first)
-    assert all(r["on_board"] for r in conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)))
-
-    monkeypatch.setattr(discovery_leads, "collect", lambda _: [])
-    removed = verify_discovery_leads(conn, first)
-    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (removed,)).fetchone()["state"] == "not_listed"
-    presences = conn.execute("""SELECT j.url,s.source_id,s.on_board FROM job_sources s JOIN jobs j ON j.id=s.job_id
-        WHERE j.url IN (%s,%s)""", (first, sibling)).fetchall()
-    assert len(presences) == 3
-    assert [r["url"] for r in presences if not r["on_board"]] == [first]
-    assert next(r["on_board"] for r in presences if r["source_id"] == "other-source")
-
-
-def test_discovery_exposes_rate_limits_without_showing_raw_errors(search_stack, monkeypatch, conn):
-    client, _ = search_stack
-    web = "https://resultfixture.com/jobs/engineer"
-    ats = "https://jobs.lever.co/resultfixture/removed"
-    workday_url = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
-
-    def collect(source, **_):
-        if source["kind"] == "workday":
-            raise workday.WorkdayRateLimited(source["url"], 60, attempted=True)
-        return []
-
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _, *, step: {})
-    monkeypatch.setattr(discovery_leads, "collect", collect)
-    run_id = verify_discovery_leads(conn, web, ats, workday_url)
-    result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
-    assert result["phase"] == "partial"
-    assert result["source_failures"] == [{"name": "abb", "category": "rate_limited", "error": None}]
-    assert "link_results" not in result
-    rows = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
-    assert {row["url"]: row["state"] for row in rows} == {
-        web: "unverified", ats: "not_listed", workday_url: "board_unavailable",
-    }
-
-
-def test_discovery_exposes_exa_billing_without_raw_provider_errors(search_stack, monkeypatch, conn, exa_transport):
-    client, _ = search_stack
-    monkeypatch.setenv("EXA_API_KEY", "fixture")
-    exa_transport.error = HTTPError("https://api.exa.ai/contents", 402, "Provider billing details", {}, None)
-    run_id = verify_discovery_leads(conn, "https://resultfixture.com/jobs/engineer")
-
-    run = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
-    assert run["phase"] == "partial"
-    assert run["source_failures"] == [{"name": "Exa page verification", "category": "exa_billing", "error": None}]

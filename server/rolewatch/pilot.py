@@ -1,13 +1,18 @@
 """Rolewatch database migration, invitation, and one-time backfill commands."""
 import argparse
+from collections import Counter, defaultdict
 from decimal import Decimal
 
+from .api import INBOX_FILTER, REVIEW_AD_JOIN
 from .auth import local_workspace_id
-from .index_store import _write_board_facts
+from .boards import ats_identity_key, posting_key, url_identity_key
+from .index_store import WORKSPACE_OPENINGS, _write_board_facts
 from .index_version import read_board_facts
-from .queues import AUTOMATED, CANONICAL_JOB, LOCATION_SCOPE, NOT_BLOCKED, OPEN
+from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
+                     LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED)
 from .screening_runs import mark_inbox_changed, rescreen_postings
-from .store import POLICY, allow_workspace_email, bind_workspace, db, migrate, profile_data
+from .store import (APPLICATION_STAGES, APPLIED_STATUSES, POLICY, allow_workspace_email, bind_workspace, db,
+                    migrate, profile_data, remember_identities)
 
 # Open jobs that automatic screening, under an earlier policy, showed in the inbox or excluded on a rule that has since
 # changed: on location, by the old route or the funnel, on what employer research read, or on a skill the user lacks,
@@ -54,6 +59,103 @@ def rescreen_old_policy(apply):
           + ("" if apply else " Pass --apply to queue them."))
 
 
+# Open-state sightings on boards nobody watches and on web pages. Per-user discovery reread them, and nothing does
+# after the cutover to the index.
+RETIRED_SOURCE = """NOT EXISTS (
+    SELECT FROM sources w WHERE (w.workspace_id,w.id)=(s.workspace_id,s.source_id) AND w.watched)"""
+UNTRACKED_SIGHTING = f"s.on_board AND {RETIRED_SOURCE}"
+HANDOVER_EXAMPLES = 3
+
+
+def remember_replacement_requisitions(conn):
+    """Copy the requisitions discovery verified for each application, closed ones too, into its identity keys.
+
+    Discovery history was the only record of some replacement requisitions, and it is no longer read."""
+    keys = defaultdict(set)
+    for lead in conn.execute("""
+            SELECT a.id AS job_id, l.url, l.board, l.requisition FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+            JOIN jobs a ON a.id=COALESCE(j.duplicate_of, j.id)  -- a merged copy's leads belong to its application
+            WHERE a.status=ANY(%s) AND a.duplicate_of IS NULL AND l.state IN ('verified','known')
+              AND l.board IS NOT NULL AND l.requisition IS NOT NULL""", (list(APPLIED_STATUSES),)):
+        # A lead's requisition may be a routing ID cut for Workday; its job URL keeps the exact one.
+        keys[lead["job_id"]].add(url_identity_key(lead["url"]) or ats_identity_key(
+            posting_key(lead["board"]["kind"], lead["board"]["url"], lead["requisition"])))
+    for job_id, job_keys in keys.items():
+        remember_identities(conn, job_id, sorted(job_keys))
+
+
+def hand_over_postings(apply):
+    """Give the index the posting state of jobs only per-user discovery kept, and report what that changes.
+
+    An application, or a job only discovery kept open, that the index holds (by its posting key, or else as the one
+    opening sharing its identity keys) is linked to that opening, so the crawl decides when it closes. A sighting nothing rereads stops counting as open. Without --apply, the change is rolled back after the report."""
+    # Blocked workspaces too: the command only corrects saved data, and their sightings would outlive an unblock.
+    with db(control=True) as conn:
+        workspaces = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
+    totals = Counter(dict.fromkeys(
+        ("stay", "closed_in_index", "not_linked", "applications_closed", "applications_reopened"), 0))
+    examples = {reason: [] for reason in totals if reason != "stay"}
+    for workspace in workspaces:
+        with bind_workspace(workspace), db() as conn, conn.transaction(force_rollback=not apply):
+            remember_replacement_requisitions(conn)
+            jobs = conn.execute(f"""
+                WITH workspace_jobs AS (
+                    SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key,
+                           ({INBOX_FILTER}) AS shown
+                    {JOBS} {REVIEW_AD_JOIN} WHERE {CANONICAL_JOB} AND ((NOT {INDEX_TRACKED} AND j.status=ANY(%(stages)s)) OR EXISTS (
+                        SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING}))
+                )
+                SELECT j.id, j.shown, m.opening_id, {INDEX_TRACKED} AS linked FROM workspace_jobs j
+                LEFT JOIN ({WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""",
+                {"stages": list(APPLICATION_STAGES)}).fetchall()
+            # The report counts applications whose Closed label the hand-over adds or removes.
+            closed_before = {row["id"] for row in conn.execute(
+                f"SELECT j.id FROM jobs j WHERE j.id=ANY(%s) AND j.status=ANY(%s) AND {POSTING_CLOSED}",
+                ([job["id"] for job in jobs], list(APPLICATION_STAGES)))}
+            conn.cursor().executemany(
+                "INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                # A job a run already linked keeps its link.
+                [(job["id"], job["opening_id"]) for job in jobs if job["opening_id"] is not None and not job["linked"]])
+            # Nothing rereads a retired source, so its last check no longer says the page is there. A check that found
+            # the page gone stays true, and keeps the label the previous release shows after a rollback.
+            conn.execute(f"""UPDATE job_sources s SET on_board=false, last_check_present=NULLIF(s.last_check_present,true)
+                             WHERE {RETIRED_SOURCE} AND (s.on_board OR s.last_check_present)""")
+            shown = {job["id"] for job in jobs if job["shown"]}
+            counts = Counter()
+            for job in conn.execute(f"""
+                SELECT j.id, j.title, j.company, {AWAITING_DECISION} AS awaiting,
+                       {INBOX_CANDIDATE} AS inbox, j.status=ANY(%s) AS applied, {INDEX_TRACKED} AS tracked,
+                       {POSTING_CLOSED} AS closed
+                FROM jobs j WHERE j.id=ANY(%s) ORDER BY j.id""", (list(APPLICATION_STAGES), [job["id"] for job in jobs])):
+                if job["applied"]:
+                    was_closed = job["id"] in closed_before
+                    reason = (None if job["closed"] == was_closed
+                              else "applications_closed" if job["closed"] else "applications_reopened")
+                elif job["awaiting"] and job["id"] in shown:
+                    reason = "stay" if job["inbox"] else "closed_in_index" if job["tracked"] else "not_linked"
+                else:
+                    reason = None
+                if reason:
+                    counts[reason] += 1
+                    if reason != "stay" and len(examples[reason]) < HANDOVER_EXAMPLES:
+                        examples[reason].append(f"{job['title']} at {job['company']} ({workspace})")
+            if apply:
+                mark_inbox_changed(conn)
+            if jobs:
+                print(f"{workspace}: {len(jobs)} jobs" + (" handed over" if apply else "") + "; "
+                      + ", ".join(f"{reason.replace('_', ' ')} {counts[reason]}" for reason in totals))
+            totals.update(counts)
+    print(f"Inbox jobs that stay: {totals['stay']}. Leave the inbox, closed in the index: "
+          f"{totals['closed_in_index']}; not linked to one index opening: {totals['not_linked']}. "
+          f"Applications shown as closed: {totals['applications_closed']}; no longer closed: "
+          f"{totals['applications_reopened']}.")
+    for reason, titles in examples.items():
+        if titles:
+            print(f"Examples, {reason.replace('_', ' ')}: {'; '.join(titles)}")
+    if not apply:
+        print("Nothing changed. Pass --apply to hand them over.")
+
+
 def fill_board_facts(apply):
     """Parse board facts from the saved posting of each open current version that has none: the versions the
     idx-4f rekey (migration 35) left unread. Their saved postings are the full detail reads a fresh fetch would
@@ -95,6 +197,9 @@ def main():
                                    help="Count, or with --apply queue, open jobs shown, or excluded on location, employer "
                                         "research, or a missing skill, under an earlier policy")
     rescreen.add_argument("--apply", action="store_true")
+    handover = commands.add_parser("hand-over-postings",
+                                   help="Report, or with --apply make, the index the owner of discovery jobs' posting state")
+    handover.add_argument("--apply", action="store_true")
     fill = commands.add_parser("fill-board-facts",
                                help="Count, or with --apply fill, open versions' board facts from their saved postings")
     fill.add_argument("--apply", action="store_true")
@@ -104,6 +209,8 @@ def main():
         print(f"Applied {migrate(provision_local=local_workspace_id() is not None)} database migrations")
     elif args.command == "rescreen-old-policy":
         rescreen_old_policy(args.apply)
+    elif args.command == "hand-over-postings":
+        hand_over_postings(args.apply)
     elif args.command == "fill-board-facts":
         fill_board_facts(args.apply)
     else:

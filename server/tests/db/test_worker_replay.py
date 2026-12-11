@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import POSTING, expire_claims, process_next
 
 from rolewatch import screening_runs
-from rolewatch import api, description_facts, discovery_leads, exa_client, graph, store, worker
+from rolewatch import api, description_facts, exa_client, graph, index_match, store, worker
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.config import OPENAI_MODEL
@@ -228,6 +228,7 @@ worker.main()
         assert conn.execute("SELECT id,state FROM runs").fetchone() == {"id": run_id, "state": "complete"}
         assert conn.execute("SELECT name,state FROM run_steps ORDER BY position").fetchall() == [
             {"name": "finished", "state": "ok"}, {"name": "interrupted", "state": "ok"},
+            {"name": "Index matching", "state": "ok"},
         ]
 
 
@@ -543,7 +544,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
-    monkeypatch.setattr(worker, "discovery_run", lambda _: None)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     monkeypatch.setattr(worker, "triage_titles", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
@@ -778,7 +779,7 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
         run, = [run for run in client.get("/api/runs").json() if run["kind"] == kind]
         assert (run["phase"], run["matches"]) == ("partial", 1)
         assert run["error"] == "Some sources or assessments failed."
-        assert run["source_checks"] == int(kind == "search")
+        assert run["source_checks"] == 2 * (kind == "search")  # The watched board and index matching.
         assert run["source_failures"] == [{"name": "Screening follow-up", "stage": "screening",
                                            "category": category, "error": None}]
 
@@ -1036,8 +1037,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)
 
 
-@pytest.mark.parametrize("verify_leads", [False, True], ids=["watched-board", "verified-leads"])
-def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_database, monkeypatch, verify_leads):
+def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_database, monkeypatch):
     from rolewatch.criteria import SearchCriteria
     from tests.search_fixtures import POSTING
 
@@ -1049,30 +1049,18 @@ def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_da
     ]
     with store.db() as conn:
         store.save_profile(conn, {"facts": [], "languages": [], "criteria": criteria})
-        board = store.add_source(conn, "Batch board", "lever", "https://api.lever.co/v0/postings/batch-fixture")
+        store.add_source(conn, "Batch board", "lever", "https://api.lever.co/v0/postings/batch-fixture")
         run_id = store.enqueue_run(conn, "live")
         conn.execute("UPDATE runs SET state='running' WHERE id=%s", (run_id,))
         run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-        leads = []
-        if verify_leads:
-            for index, posting in enumerate(postings):
-                conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
-                                VALUES (%s,%s,%s,'','test',%s,%s,'pending')""",
-                             (run_id, posting["url"], posting["title"], Jsonb(board), str(index)))
-                leads.append({"url": posting["url"], "requisition": str(index)})
 
-    if verify_leads:
-        module = discovery_leads
-        monkeypatch.setattr(module, "BOARD_LEAD_BATCH_SIZE", 1)
-        process = lambda: module._record_board_results(run_id, board, leads, postings, failure=None, ats_redirects={})
-    else:
-        module = worker
-        monkeypatch.setattr(module, "BOARD_WRITE_BATCH_SIZE", 1)
-        monkeypatch.setattr(module, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
-        monkeypatch.setattr(module, "collect_boards", lambda checks, *_args, **_kwargs: [
-            (checks[0][0], 1, postings, None),
-        ])
-        process = lambda: module.source_run(run)
+    module = worker
+    monkeypatch.setattr(module, "BOARD_WRITE_BATCH_SIZE", 1)
+    monkeypatch.setattr(module, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(module, "collect_boards", lambda checks, *_args, **_kwargs: [
+        (checks[0][0], 1, postings, None),
+    ])
+    process = lambda: module.source_run(run)
 
     first_batch, resume = Event(), Event()
     worker_db = module.db

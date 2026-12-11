@@ -17,6 +17,7 @@ STEPS = {
     "index_match": (
         "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
         "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
+        "index_match.CONFIRMED_BOOST",
     ),
     "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
                      "worker.TITLE_TRIAGE_BATCH"),
@@ -59,36 +60,17 @@ STEPS = {
         "employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL", "employer.POSTING_CONTEXT_CHARS",
         "description_facts.HEADQUARTERS_WORDS", "countries.COUNTRY_CODES_BY_NAME",
     ),
-    "discovery_planner": (
-        "discovery.PROMPT", "discovery._FEEDBACK_PROMPT", "discovery.DiscoveryStep", "discovery.PLANNER_MODEL",
-        "discovery.PLANNER_LEAD_LIMIT", "discovery.DISCOVERY_MAX_SEARCHES", "discovery.DISCOVERY_MAX_INSPECTIONS",
-        "discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS", "discovery.DISCOVERY_MAX_STEPS", "discovery.DISCOVERY_MAX_SECONDS",
-        "discovery.DISCOVERY_SEARCHES_PER_STEP", "discovery._FEEDBACK_QUERY_LIMIT",
-    ),
     "search_suggestions": (
-        "discovery._SEARCH_TARGET_PROMPT", "discovery.SearchTargetSuggestions", "discovery.SUGGESTION_MODEL",
+        "resume._SEARCH_TARGET_PROMPT", "resume.SearchTargetSuggestions", "resume.SUGGESTION_MODEL",
     ),
     "eval_judge": (
         "jev.MODEL", "jev.TIMEOUT", "evals.targets.search_suggestions.JUDGE_INSTRUCTIONS",
         "evals.targets.search_suggestions.JUDGE_THRESHOLD",
     ),
-    "discovery_search": ("exa.RESULTS_PER_QUERY", "discovery.DISCOVERY_SEARCHES_PER_STEP"),
-    "page_reader": (
-        "web_postings._PAGE_PROMPT", "web_postings.Openings", "web_postings.OPENAI_MODEL",
-        "web_postings.READER_TURNS", "web_postings.PAGE_TEXT_CHARS", "web_postings.FOLLOW_FETCH_URL_LIMIT",
-    ),
-    "page_fetch": ("discovery_leads.LEADS_PER_BATCH",),
     "audit_search": (
         "index_coverage.AUDIT_COUNTRIES", "index_coverage.AUDIT_FAMILIES",
         "index_coverage.AUDIT_RESULTS_PER_QUERY", "index_coverage.AUDIT_DAYS",
     ),
-    "preferred_selection": (
-        "preferred._PROMPT", "preferred.CompanySelection", "preferred.OPENAI_MODEL",
-        "preferred.INSPECTIONS_PER_COMPANY", "preferred.MAX_COMPANIES_PER_RUN", "preferred.MAX_ATTEMPTS_PER_DAY",
-    ),
-    "preferred_search": ("exa.RESULTS_PER_QUERY",),
-    "preferred_careers": ("exa.CAREER_SUBPAGE_LIMIT", "preferred.INSPECTIONS_PER_COMPANY"),
-    "offer_lookup": ("discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS",),
     "resume_extraction": (
         "resume._RESUME_PROMPT", "resume.ResumeSuggestions", "resume.OPENAI_MODEL", "resume.REASONING_EFFORT",
         "resume.MAX_RESUME_TEXT",

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_match, index_store
-from rolewatch.eligibility import LOCATION_RULES, MODE_SETS, Settings, check, location_keys, search_keys
+from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, confirmed_keys, location_keys,
+                                  search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
 
@@ -29,7 +30,7 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
 
 
 def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
-    monkeypatch.setattr(index_match, "SHADOW_CUTS", (1, 2, 4))
+    monkeypatch.setattr(match_target, "RECALL_CUTS", (1, 2, 4))
     report = {
         "positive": [1, 3], "dismissed": [4],
         "eligible_openings": [1, 2, 5], "ranked_openings": [1, 2, 3, 4, 5],
@@ -77,19 +78,30 @@ def option(**value):
                                                               worksite_countries=["US"], hiring_area=["US"])],
     [option(mode="remote", hiring_area="anywhere")],
     [option(mode="hybrid", hiring_area=["BR"], uncertain=True)],
+    [option(mode="remote")],
+    [option(mode=None, worksites=["Berlin"])],
+    [option(mode="hybrid", worksites=["Wrocław, Poland"])],
+    [option(worksites=["Wrocław, Poland"]), option(mode="onsite", worksites=["Berlin, Germany"], worksite_countries=["DE"])],
+    [option(mode="remote", hiring_area=["US"]), option(mode="hybrid")],
     [],
 ])
 def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
     facts = PostingFacts(work_options=Fact(claims=options),
                          application_requirements=Fact(unread_cause="deferred"))
-    keys = location_keys(facts)
+    keys, confirmed = location_keys(facts), confirmed_keys(facts)
+    # Confirmed keys judge the facts as if the form were read: the index never reads forms.
+    form_read = facts.model_copy(update={"application_requirements": Fact()})
     for modes in MODE_SETS:
-        for residence in (None, "BR", "US", "DE", "IN", "MX", "PT", "JP", "NZ"):
+        for residence in (None, "BR", "US", "DE", "IN", "MX", "PL", "PT", "JP", "NZ"):
             settings = Settings(work_arrangements=list(modes), residence=residence)
             result = check(facts, settings)
             excluded = result.outcome == "excluded" and result.criterion in LOCATION_RULES
             matched = keys is None or bool(set(keys) & set(search_keys(settings)))
             assert matched != excluded, (modes, residence)
+            result = check(form_read, settings)
+            certain = result.outcome == "continue" and not {unknown.criterion for unknown in result.unknowns}.intersection(
+                LOCATION_RULES)
+            assert bool(set(confirmed) & set(search_keys(settings))) == certain, (modes, residence)
 
 
 @pytest.mark.parametrize(("options", "needs_read"), [

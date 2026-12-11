@@ -19,8 +19,9 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
 - Web routes live in `web/app/`. Shared web UI and helpers live in
   `web/components/` and `web/lib/`. API behavior starts in
   `server/rolewatch/api.py`.
-- Collection, discovery, and assessment start in `collector.py`, `discovery.py`,
-  and `graph.py` under `server/rolewatch/`.
+- Collection, the shared job index, matching, and assessment start in
+  `collector.py`, `index_crawl.py`, `index_cascade.py`, and `graph.py` under
+  `server/rolewatch/`.
 - Persistence and recovery start in `server/rolewatch/store.py` and
   `server/rolewatch/worker.py`. Workspace data shares one set of tables with
   composite keys and PostgreSQL row-level security. Use `store.db()` inside

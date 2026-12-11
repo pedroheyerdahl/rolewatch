@@ -4,7 +4,8 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import description_facts, index_coverage, index_crawl, index_dedup, index_store, index_version, job_search_apis, paid_usage, source_http, store
+from rolewatch import (description_facts, index_coverage, index_crawl, index_dedup, index_store, index_version,
+                       job_search_apis, paid_usage, source_http, store)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals import location_bench
@@ -103,17 +104,6 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
                                                            "index_state": "open"}
 
 
-def test_worker_scores_user_finds_after_each_crawl(disposable_database, monkeypatch):
-    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
-    with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
-    index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
-    with store.db(control=True) as conn:
-        card, = conn.execute("SELECT sample,crawl_run_id,scorecard FROM rolewatch_index.coverage_scorecards").fetchall()
-    # With no audit engine keyed and capped, the audit sample is skipped.
-    assert card["sample"] == "user_finds" and card["crawl_run_id"] is not None
-    assert card["scorecard"]["recall"] == {"found": 0, "references": 0, "recall": None}
-
 
 def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
@@ -200,34 +190,6 @@ def test_a_fully_failed_audit_is_not_saved_so_the_next_crawl_retries(disposable_
         assert conn.execute("SELECT 1 FROM rolewatch_index.coverage_scorecards WHERE sample='audit'").fetchone() is None
 
 
-def gate_scorecard(references, recall, kinds=()):
-    return {"recall": {"found": round(references * recall), "references": references, "recall": recall},
-            "recall_by": {"source_kind": {kind: {"references": count, "recall": share} for kind, count, share in kinds}}}
-
-
-def test_the_gate_reads_the_latest_scorecard_and_names_what_failed(disposable_database):
-    good = gate_scorecard(600, 0.97, [("workday", 40, 0.1), ("greenhouse", 300, 0.98)])
-    weak = gate_scorecard(600, 0.97, [("workday", 60, 0.5)])
-
-    def latest(*scorecards, newest_age=0):
-        with store.db(control=True) as conn:
-            conn.execute("DELETE FROM rolewatch_index.coverage_scorecards")
-            for age, scorecard in enumerate(reversed(scorecards)):
-                conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
-                                VALUES ('user_finds',%s,now() - make_interval(hours => %s))""",
-                             (index_store.Jsonb(scorecard), age + newest_age))
-            return index_coverage.gate(conn)
-
-    assert latest()["failures"] == ["no scorecard"]
-    # Workday's 40 references are under the kind minimum, so they do not fail the scorecard.
-    result = latest(weak, good)
-    assert (result["holds"], result["failures"]) == (True, [])
-    assert latest(good, weak)["failures"] == ["workday 50.0% of 60"]
-    # A passing scorecard stops counting once scoring has stopped for longer than two days.
-    assert latest(good, newest_age=49)["holds"] is False
-    assert index_coverage.failures(gate_scorecard(499, 1.0)) == ["only 499 verified openings, need 500"]
-
-
 def test_user_finds_count_only_since_the_first_crawl_and_at_their_latest_find(disposable_database, monkeypatch):
     monkeypatch.setattr(index_coverage, "BOARDS_REGISTERED_AT_FIND", datetime.now(UTC))
     late_board = "https://boards-api.greenhouse.io/v1/boards/latecomer/jobs"
@@ -263,7 +225,7 @@ def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
-    find = index_coverage.reference("user_finds", "https://aggregator.example/1", "Acme", "İş Analisti", "Remote")
+    find = index_coverage.reference("audit", "https://aggregator.example/1", "Acme", "İş Analisti", "Remote")
     with store.db(control=True) as conn:
         assert index_coverage.lookup_all(conn, [find])[0]["matched_by"] == "employer_title"
 

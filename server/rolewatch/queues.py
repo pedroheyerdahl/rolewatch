@@ -15,6 +15,8 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
+# A watched board's refresh or the index crawl keeps a job's posting state. The index owns every job it is linked to.
+INDEX_TRACKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
 ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id) = (j.workspace_id,j.id) AND s.on_board)
     OR EXISTS (
         WITH RECURSIVE lineage(id,state,merged_into) AS (
@@ -28,6 +30,10 @@ ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)
         )
         SELECT FROM lineage WHERE state='open'
     ))"""
+# An application's posting is gone: nothing shows it open, and the index or a source check says it left.
+POSTING_CLOSED = f"""NOT {ON_BOARD}
+    AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
+         AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS TRUE)))"""
 AWAITING_DECISION = "j.status = 'Not applied yet'"
 DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"

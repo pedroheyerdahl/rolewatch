@@ -1,9 +1,13 @@
+import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
+from rolewatch import api, config, paid_usage
 from rolewatch.criteria import criteria_from
-from rolewatch.resume import ResumeImport, merge, preview
+from rolewatch.resume import ResumeImport, SearchTargetSuggestions, merge, preview
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -373,3 +377,48 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models, budget
     if budgeted:
         record.assert_called_once()
         assert record.call_args.kwargs["estimated_dollars"] is None
+
+
+def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeypatch):
+    profile = {
+        "facts": [{"id": "skill-manual-1", "text": "Skill: Python"}],
+        "work_history": [{"title": "Platform Engineer", "company": "Private Company",
+                          "responsibilities": ["Built a production retrieval service."]}],
+        "resume": {"filename": "private.pdf", "target_work": ["Old imported work."]},
+    }
+    wanted = {"titles": ["Applied AI Engineer"], "work": ["Own production retrieval systems."]}
+    calls = []
+    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
+    monkeypatch.setattr(api, "profile_data", lambda _: profile)
+    monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
+
+    def structured_model(model, schema, _prompt, *, timeout, include_raw):
+        assert model == config.OPENAI_MODEL
+        assert schema is SearchTargetSuggestions and timeout == 40 and include_raw
+        return SimpleNamespace(invoke=lambda messages: calls.append(messages) or {"parsed": wanted})
+
+    monkeypatch.setattr("rolewatch.resume.structured_model", structured_model)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    client = TestClient(api.app)
+    direction = "Foco em posições de IA"
+    response = client.post("/api/profile/work-suggestions", json={"prompt": direction})
+    assert response.status_code == 200
+    assert response.json() == wanted
+    content = calls[0][-1][1]
+    assert direction in content
+    payload = json.loads(content)
+    assert payload["direction"] == direction
+    assert payload["skills"] == ["Python"]
+    assert payload["work_history"] == [
+        {"title": "Platform Engineer", "responsibilities": ["Built a production retrieval service."]},
+    ]
+    assert client.get("/api/criteria").json()["titles"] == []
+
+
+def test_search_target_suggestions_require_provider_credentials(monkeypatch):
+
+    monkeypatch.setenv("OPENAI_API_KEY", " ")
+    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(api, "profile_data", lambda _: {})
+    assert TestClient(api.app).post("/api/profile/work-suggestions", json={}).status_code == 503

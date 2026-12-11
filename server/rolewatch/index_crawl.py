@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import psycopg
 from openai import OpenAI
 
 from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
@@ -279,20 +280,28 @@ SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one sele
 
 
 def unread_backlogs(conn, step_digest, limit):
-    """The newest `limit` unread versions by read key, the ones whose board leaves the mode or hiring area undetermined
-    first. Even complete board tags can wrongly exclude an opening, so they go behind missing fields.
+    """The first `limit` unread versions by read key, in three backlogs read in order: the ones a search ranked
+    (demanded), then those whose board leaves the mode or hiring area undetermined, then the board-tagged rest. Even
+    complete board tags can wrongly exclude an opening, so they go behind missing fields.
 
     Reads drop a version out of the unread set as they save, so the next selection continues where this one stopped,
     and a restart costs one window's scan, not the whole index's."""
-    undetermined, board_tagged = {}, {}
+    demanded, undetermined, board_tagged = {}, {}, {}
     for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
         if number >= limit:
             break
         if number % 500 == 0:
             store.check_worker_stopping()
-        target = undetermined if board is None or index_store.needs_description_facts(board) else board_tagged
+        if row["demanded"]:
+            target = demanded
+        elif board is None or index_store.needs_description_facts(board):
+            target = undetermined
+        else:
+            target = board_tagged
         target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
-    return undetermined, {key: candidate for key, candidate in board_tagged.items() if key not in undetermined}
+    undetermined = {key: candidate for key, candidate in undetermined.items() if key not in demanded}
+    return demanded, undetermined, {key: candidate for key, candidate in board_tagged.items()
+                                    if key not in demanded and key not in undetermined}
 
 
 CARRY_PAGE = 500
@@ -496,7 +505,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
         failed = any(status not in (False, "completed") for status in settled)
         submit = room and (select or not jobs or ("completed" in settled and not failed))
-        backlogs, carried, silent = ({}, {}), 0, 0
+        backlogs, carried, silent = ({}, {}, {}), 0, 0
         if submit or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
@@ -518,6 +527,7 @@ def run_index_facts(budget, *, announce=None, select=False):
             if not index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
                 event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
             index_store.prune_location_keys(conn)
+            index_store.prune_read_demand(conn, step_digest)
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
@@ -613,7 +623,7 @@ def run_crawl(run):  # noqa: C901
             index_store.register_feeds(conn)
         if generate and full:
             index_store.check_crawl_claim(conn, run, lock=True)
-            index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("user_finds", "audit")))
+            index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("audit",)))
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
     closure_checks = rolling and run["scope"] == "workday"
     if closure_checks:
@@ -711,10 +721,16 @@ def settle_openings(check_cancelled):
 
 
 def embed_tick():
-    """Embed the open postings that have no embedding, on the worker's own schedule instead of when a crawl ends.
+    """Build any missing search index, then embed the open postings that have no embedding, on the worker's own
+    schedule instead of when a crawl ends.
     Returns how many it embedded, so the worker chains the next pass while embeddings are still catching up."""
     if not model_configured():
         return 0
+    try:
+        index_match.ensure_search_indexes()
+    except psycopg.Error as exc:
+        # Ranking stays exact without the index, only slower. The next pass retries the build.
+        event("index_search_index_failed", level="warn", reason=failure_reason(exc))
     try:
         return index_match.embed_openings(store.check_worker_stopping)
     except CancelledError:

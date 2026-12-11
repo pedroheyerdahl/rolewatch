@@ -1169,7 +1169,7 @@ MAPPINGS = {
     "successfactors": (lambda raw: {}, {}),
     **dict.fromkeys(("jsonld", "strider", "agileengine", "howdy", "icims"), (job_posting, JOB_POSTING)),
     "teamtailor": (lambda raw: job_posting(raw, requirements=False), JOB_POSTING),
-    # `web` pages were verified on an employer site, and `extracted` ones read by a written extractor.
+    # `web` pages were verified on an employer site by earlier releases, and `extracted` ones read by a written extractor.
     **dict.fromkeys(("codelitt", "taleo", "web", "extracted"), (labels, LABELS)),
 }
 

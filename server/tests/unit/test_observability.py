@@ -13,7 +13,7 @@ from psycopg import OperationalError
 import pytest
 from pydantic import ValidationError, create_model
 
-from rolewatch import api, discovery, graph, paid_usage, telemetry
+from rolewatch import api, graph, paid_usage, resume, telemetry
 from rolewatch.store import WorkspaceBlocked
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
@@ -42,7 +42,7 @@ def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys):
     monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [{"id": "skill-python", "text": "Skill: Python"}]})
-    monkeypatch.setattr(discovery, "structured_model", lambda *_args, **_kwargs: model)
+    monkeypatch.setattr(resume, "structured_model", lambda *_args, **_kwargs: model)
 
     response = TestClient(api.app).post("/api/profile/work-suggestions", json={"prompt": "Focus on data engineering"},
                                         headers={"x-request-id": REQUEST_ID})

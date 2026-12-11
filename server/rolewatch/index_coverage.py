@@ -1,8 +1,8 @@
 """Index coverage: how much of every posted job the shared index holds, scored against independent references.
 
-The worker scores recent user finds after every crawl and the keyed audit panel weekly. The gate that retires
-per-user search reads the latest user_finds scorecard. The index_coverage eval target builds and scores the same
-samples by hand."""
+The worker scores the keyed audit panel weekly. The index_coverage eval target builds and scores the same samples by
+hand, plus the finds per-user search made before the index replaced it (read from discovery history until that table
+is dropped)."""
 from collections import defaultdict
 from datetime import datetime, timedelta, UTC
 from itertools import combinations
@@ -24,13 +24,7 @@ USER_FINDS_DAYS = 30
 BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=UTC)
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
-# The coverage gate per-user search retires on: the latest user_finds scorecard meets the bar.
-GATE_MIN_REFERENCES = 500
-GATE_RECALL = 0.95
-GATE_KIND_MIN_REFERENCES = 50
-# Crawls run twice a day, so an older latest scorecard means scoring stopped and says nothing current.
-GATE_MAX_AGE = timedelta(days=2)
-# Weekly by default. user_finds runs after every crawl.
+# Due weekly, checked after each crawl.
 AUDIT_INTERVAL = timedelta(days=7)
 AUDIT_COUNTRIES = ("AT", "AU", "BE", "BR", "CA", "CH", "DE", "ES", "FR", "GB", "IN", "IT", "MX", "NL", "NZ", "PL",
                    "SG", "US", "ZA")
@@ -435,10 +429,8 @@ def audit_references(engines):
 
 
 def after_crawl(run_id):
-    """Score user finds after each crawl, and the audit panel when it is due and an engine is keyed and capped."""
+    """Score the audit panel after a crawl when it is due and an engine is keyed and capped."""
     with store.db(control=True) as conn:
-        references = user_finds_references(conn)
-        index_store.save_coverage_scorecard(conn, "user_finds", score_references(conn, references), run_id)
         last = index_store.last_coverage_scorecard(conn, "audit")
     due = last is None or last["created_at"] <= datetime.now(UTC) - AUDIT_INTERVAL
     if not due or not (engines := audit_engines(scheduled=True)):
@@ -449,27 +441,3 @@ def after_crawl(run_id):
         return  # Nothing was measured, so the next crawl retries.
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
-
-
-def failures(scorecard):
-    """Why a user_finds scorecard misses the coverage bar. An empty list means it holds."""
-    recall = scorecard["recall"]
-    if recall["references"] < GATE_MIN_REFERENCES:
-        return [f"only {recall['references']} verified openings, need {GATE_MIN_REFERENCES}"]
-    failed = [f"total {recall['recall']:.1%}"] if recall["recall"] < GATE_RECALL else []
-    return failed + [f"{kind} {cell['recall']:.1%} of {cell['references']}"
-                     for kind, cell in scorecard["recall_by"]["source_kind"].items()
-                     if cell["references"] >= GATE_KIND_MIN_REFERENCES and cell["recall"] < GATE_RECALL]
-
-
-def gate(conn):
-    """The latest user_finds scorecard and what fails the bar in it."""
-    latest = conn.execute("""SELECT created_at,scorecard FROM rolewatch_index.coverage_scorecards
-                             WHERE sample='user_finds' ORDER BY created_at DESC LIMIT 1""").fetchone()
-    if latest is None:
-        return {"holds": False, "scored_at": None, "failures": ["no scorecard"]}
-    failed = failures(latest["scorecard"])
-    if latest["created_at"] < datetime.now(UTC) - GATE_MAX_AGE:
-        failed.insert(0, f"scored {latest['created_at']:%Y-%m-%d %H:%M} UTC, older than {GATE_MAX_AGE.days} days")
-    return {"holds": not failed, "scored_at": latest["created_at"].isoformat(), "recall": latest["scorecard"]["recall"],
-            "failures": failed}

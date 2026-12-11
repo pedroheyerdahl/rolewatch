@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import ai_steps, countries, exa, exa_client, graph, jev, paid_usage
+from rolewatch import ai_steps, countries, exa_client, graph, jev, paid_usage
 
 
 PACKAGE = Path(ai_steps.__file__).parent
@@ -48,8 +48,7 @@ def test_ai_constants_are_read_from_their_owning_module():
 
 
 @pytest.mark.parametrize("function", [
-    paid_usage.invoke_openai, graph.invoke_screening, exa_client.post, exa.search, exa.career_subpages,
-    exa_client.get_live_pages, jev.evaluate,
+    paid_usage.invoke_openai, graph.invoke_screening, exa_client.post, jev.evaluate,
 ])
 def test_provider_entry_points_require_a_keyword_step(function):
     step = signature(function).parameters["step"]
