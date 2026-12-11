@@ -2609,7 +2609,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     with store.db(control=True) as conn:
         demanded, *rest = index_crawl.unread_backlogs(conn, location, 10)
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
-        assert not set(demanded).intersection(*rest)
+        assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
         assert index_store.prune_read_demand(conn, location) == 1
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]

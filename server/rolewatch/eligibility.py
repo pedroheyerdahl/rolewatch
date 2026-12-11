@@ -478,7 +478,10 @@ def _decided_keys(facts, passes):
     options = facts.work_options.claims
     named = {country for claim in options for country in (
         *(claim.value.hiring_area if isinstance(claim.value.hiring_area, list) else ()),
-        *(claim.value.worksite_countries or ()), *(office_countries(claim.value, options) or ()))}
+        *(claim.value.worksite_countries or ()))}
+    # Offices as the rules read them: a location no source gives a mode is a worksite of the one stated office mode.
+    described, _ = described_options(facts)
+    named |= {country for claim in described for country in office_countries(claim.value, described) or ()}
     named |= {claim.value.country for claim in facts.application_requirements.claims if claim.value.country}
     if ranges := [claim.value.located_utc_range for claim in options if claim.value.located_utc_range]:
         named |= {country for country in COUNTRIES["names"]

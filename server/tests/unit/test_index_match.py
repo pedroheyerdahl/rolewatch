@@ -81,6 +81,7 @@ def option(**value):
     [option(mode="remote")],
     [option(mode=None, worksites=["Berlin"])],
     [option(mode="hybrid", worksites=["Wrocław, Poland"])],
+    [option(worksites=["Wrocław, Poland"]), option(mode="onsite", worksites=["Berlin, Germany"], worksite_countries=["DE"])],
     [option(mode="remote", hiring_area=["US"]), option(mode="hybrid")],
     [],
 ])
