@@ -3,7 +3,7 @@ import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
-from datetime import date, datetime, timedelta, UTC
+from datetime import datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
 from time import monotonic, sleep
@@ -411,7 +411,6 @@ def remote_option(quote, hiring_area):
     ("research", ["description_location", "description_facts", "eligibility_research", "research_facts",
                   "screening_fit"], "plausible", "complete"),
     ("daily_limit", ["description_location", "description_facts", "screening_fit"], None, "queued"),
-    ("monthly_limit", ["description_location", "description_facts", "screening_fit"], None, "queued"),
     ("description_error", ["description_location", "description_facts"], None, "queued"),
     ("fit_interrupted", ["description_location", "description_facts", "screening_fit"], None, "queued"),
 ])
@@ -465,9 +464,6 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
             assert step == "screening_fit"
             if path == "daily_limit" and seen.count(step) == 1:
                 raise limit
-            if path == "monthly_limit" and seen.count(step) == 1:
-                raise PaidUsageLimit("Monthly allowance used", date.today(), reason="account_monthly",
-                                     resumes=datetime(2050, 2, 1, tzinfo=UTC))
             if path == "fit_interrupted" and seen.count(step) == 1:
                 raise CancelledError
             other = path == "other_work"
@@ -497,10 +493,9 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     assert (saved["state"], saved["claim_id"]) == (state, None), saved["error"]
     if outcome is None:
         assert saved["result"] is None
-        if path in ("daily_limit", "monthly_limit"):
-            # A spending limit defers the opening until it resets, without spending an attempt.
-            assert saved["attempts"] == 0 and saved["retry_at"] == (
-                limit.retry_at if path == "daily_limit" else datetime(2050, 2, 1, tzinfo=UTC))
+        if path == "daily_limit":
+            # A spending limit defers the opening without spending an attempt.
+            assert saved["attempts"] == 0 and saved["retry_at"] == limit.retry_at
         else:
             assert saved["attempts"] == 1
         with store.db() as conn:

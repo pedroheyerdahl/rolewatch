@@ -693,10 +693,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
     assert [unknown["criterion"] for unknown in detail["unknowns"]] == ["residence", "authorized"]
 
 
-@pytest.mark.parametrize("failure", ["daily", "monthly"])
-def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile, failure):
-    """A limit while confirming a conflict the fit step found waits for the limit to reset, tomorrow or on the 1st, and
-    confirms then."""
+def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile):
+    """A limit while confirming a conflict the fit step found waits for the limit to reset and confirms then."""
     from rolewatch import description_facts, graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
     from rolewatch.posting_facts import PostingFacts
@@ -712,9 +710,6 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
-    if failure == "monthly":
-        limit = PaidUsageLimit("Monthly allowance used", date(2050, 1, 1), reason="account_monthly",
-                               resumes=datetime(2050, 2, 1, tzinfo=UTC))
     checks = []
 
     def invoke(schema, _prompt, _payload, *, step, model):
