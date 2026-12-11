@@ -560,14 +560,31 @@ backlog runs under the existing daily index facts budget.
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
 and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
-revision hashes the files in `index_version._FACT_READER_FILES`, so any edit to them,
-comments included, starts a full refresh. The API and worker activate the reader
-revision at startup. The worker refreshes
-older verified facts in background batches from saved posting payloads, starting
-with the current versions of open postings. Stale facts stay unread until the
-batch refreshes them. This uses no source requests or paid reads.
+revision hashes the raw contents of each file in [`_FACT_READER_FILES`](../server/rolewatch/index_version.py)
+in list order. A rename preserves the digest if the entry keeps its position and
+the file keeps its bytes. The API and worker activate the revision at startup.
+A changed digest also invalidates the location keys used for matching. Until
+each posting's keys are rebuilt, it passes the location prefilter and loses any
+confirmed-location ranking boost. Each location-key scan rebuilds keys for up
+to 50,000 openings.
+The worker refreshes older verified facts in background batches from saved
+posting payloads, starting with the current versions of open postings. Stale
+facts stay unread until the batch refreshes them. The eligibility check can
+keep a posting during that window if the only evidence of a conflicting
+restriction is in its stale board facts. The refresh uses no source requests
+or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
+
+Keep these inputs out of formatting and comment-only sweeps. Treat a move or split
+as a data migration. Keep every file that supplies reader behavior, including the
+location data, covered by the digest. Compare the reader and location-key revisions
+on both trees and replay the same fixtures to check saved board facts and posting
+version keys. For equivalent behavior, preserve the active revisions or provide a
+migration for existing facts and keys. When saved facts need to change, replay
+affected postings through `index_version.read_board_facts` and check that the
+resulting facts lead to the expected eligibility decisions. Run the
+`posting_facts_board` and `eligibility_check` benchmarks and plan for the refresh.
 
 Verify the migration on a restored backup before deploying. A release that expects
 an older schema refuses to start on this database. Roll back with a forward fix
