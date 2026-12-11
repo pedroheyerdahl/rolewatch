@@ -32,7 +32,7 @@ from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
-                     SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+                     SCREENED_OUT, SKIPPED, STALE_BOARD, TO_REVIEW, VISIBLE)
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
@@ -532,12 +532,18 @@ def job_detail(conn, job_id):
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    {ON_BOARD} AS has_live_source,
-                   EXISTS (SELECT FROM index_job_openings x
-                           JOIN rolewatch_index.posting_presence p ON p.opening_id=x.opening_id AND p.present
-                           WHERE x.job_id=j.id GROUP BY x.opening_id
-                           -- The daily Workday dataset left out every live copy. It stays visible until a read of
-                           -- our own checks it.
-                           HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
+                   (SELECT CASE WHEN bool_and(p.feed_missing_since IS NOT NULL) THEN 'listing' ELSE 'board' END
+                    FROM index_job_openings x
+                    JOIN rolewatch_index.posting_presence p ON p.opening_id=x.opening_id AND p.present
+                    JOIN rolewatch_index.sources s ON s.id=p.source_id
+                    WHERE x.job_id=j.id GROUP BY x.opening_id
+                    -- Every live copy is one the daily Workday dataset left out, or sits on a stale board. The job
+                    -- stays visible, flagged, until a read settles it.
+                    HAVING bool_and(p.feed_missing_since IS NOT NULL OR {STALE_BOARD})
+                    ORDER BY 1 DESC LIMIT 1) AS may_be_closed,
+                   CASE WHEN {POSTING_STATUS} IS NOT NULL THEN (
+                       SELECT max(o.closed_at) FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+                       WHERE x.job_id=j.id) END AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,

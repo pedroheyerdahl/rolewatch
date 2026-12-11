@@ -52,7 +52,10 @@ export type JobDetail = JobRow & {
   hq_source: string | null;
   location_source: string | null;
   has_live_source: boolean;
-  may_be_closed: boolean;
+  /** Why the posting may be closed: the employer's daily listing left it out, or its board went unread. */
+  may_be_closed: 'listing' | 'board' | null;
+  /** When the posting of an application closed, where the index recorded it. */
+  posting_closed_at: string | null;
   has_current_assessment: boolean;
   evidence: Evidence[];
   profile_facts: Fact[];

@@ -627,7 +627,7 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchone()["url"] == BOARD
         with pytest.raises(InsufficientPrivilege), conn.transaction():
-            conn.execute("SELECT source_id FROM rolewatch_index.posting_presence")
+            conn.execute("SELECT last_seen FROM rolewatch_index.posting_presence")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE rolewatch_index.sources SET state='retired'")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
@@ -1866,7 +1866,7 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                         VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}')""")
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('nurse',%s)", (nurse,))
-        assert api.job_detail(conn, "nurse")["may_be_closed"]
+        assert api.job_detail(conn, "nurse")["may_be_closed"] == "listing"
     pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
         "JR26-33311", "Therapist")["url"], "description": "Care for patients.", "jobPostingInfo": {}}}
     checked = []
@@ -1887,6 +1887,20 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
                       ) == [{"n": 0}]
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert not api.job_detail(conn, "nurse")["may_be_closed"]
+        # An application shows when its posting closed.
+        conn.execute("UPDATE jobs SET status='Submitted' WHERE id='nurse'")
+        assert api.job_detail(conn, "nurse")["posting_closed_at"] is not None
+        # A job whose board no read finished for two days may be closed too; one never read in full is not flagged.
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('therapist','Therapist','WVU Medicine','https://example.test/t','v1','{"raw":{}}')""")
+        conn.execute("""INSERT INTO index_job_openings(job_id,opening_id) SELECT 'therapist',id
+                        FROM rolewatch_index.openings WHERE title='Therapist'""")
+        assert api.job_detail(conn, "therapist")["may_be_closed"] is None
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET last_complete_read=now()-interval '3 days',feed_read_at=NULL")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert api.job_detail(conn, "therapist")["may_be_closed"] == "board"
+        assert api.job_detail(conn, "therapist")["posting_closed_at"] is None
 
 
 CAREERS = "https://werkenbij.vanderzee.nl"

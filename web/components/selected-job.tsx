@@ -1,4 +1,4 @@
-import { useLocale, useT, useTranslateText } from './locale-provider';
+import { useFormatLocale, useLocale, useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -314,6 +314,7 @@ function JobPanel({
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const t = useT(jobMessages);
+  const dateLocale = useFormatLocale();
   const text = useTranslateText(jobMessages);
   const { unacted, inReview, canConfirmApplication } = reviewState(job, inInbox);
   const [pending, setPending] = useState<PendingDecision | null>(null);
@@ -357,10 +358,17 @@ function JobPanel({
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unknownSentences = useUnknownSentences(job.unknowns);
   const thingsToConfirm = [
-    ...(job.may_be_closed
+    ...(job.may_be_closed === 'listing'
       ? [
           t(
             "This posting may be closed: the employer's daily job listing no longer shows it. Rolewatch is checking.",
+          ),
+        ]
+      : []),
+    ...(job.may_be_closed === 'board'
+      ? [
+          t(
+            "This posting may be closed: Rolewatch hasn't been able to read the employer's job board for over two days.",
           ),
         ]
       : []),
@@ -530,6 +538,17 @@ function JobPanel({
           stage={job.screening_stage}
           evidence={job.evidence}
         />
+      )}
+      {job.posting_closed_at && (
+        <p className="uncertain">
+          {t('The employer closed this posting on {date}.', {
+            date: new Date(job.posting_closed_at).toLocaleDateString(dateLocale, {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            }),
+          })}
+        </p>
       )}
       {restored?.restored_from === 'skipped' && !job.has_live_source && (
         <p className="uncertain">

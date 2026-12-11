@@ -36,3 +36,9 @@ def migrate(conn, _version):
         conn.execute(sql.SQL("""CREATE POLICY workspace_rows ON {} TO rolewatch_workspace
             USING (workspace_id=current_setting('rolewatch.workspace_id')::uuid)""").format(table))
         conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON {} TO rolewatch_workspace").format(table))
+
+
+def show_closure_signs(conn, _version):
+    """Let a job card say its posting may be closed because the board it sits on went unread: the workspace reads
+    which source each live copy is on."""
+    conn.execute("GRANT SELECT (source_id) ON rolewatch_index.posting_presence TO rolewatch_workspace")
