@@ -165,7 +165,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
     counts what the import would add without writing. With the file's feed_files ID, each saved row group is recorded,
     so an import a deploy stopped resumes after the last one; its counts then cover only the groups it saved."""
-    listed, snapshot, employers = defaultdict(set), {}, {}
+    listed, snapshot, newest, employers = defaultdict(set), {}, {}, {}
     for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "company")):
         for row in rows:
             if (site := row_site(row)) is None:
@@ -174,6 +174,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             listed[board["url"]].update((posting_key("workday", board["url"], requisition.lower()),
                                          url_identity_key(row["url"])))
             snapshot[board["url"]] = min(snapshot.get(board["url"], seen), seen)
+            newest[board["url"]] = max(newest.get(board["url"], seen), seen)
             employers.setdefault(board["url"], _employer(row))
     with db(control=True) as conn:
         known = {row["url"] for row in conn.execute(
@@ -225,7 +226,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
     marks = Counter(new_candidates=0, feed_closed=0, feed_reopened=0, sites_below_drop_guard=0)
     for url, source in sources.items():
         with db(control=True) as conn:
-            marked = index_store.mark_feed_candidates(conn, source["id"], listed[url], snapshot[url])
+            marked = index_store.mark_feed_candidates(conn, source["id"], listed[url], snapshot[url], newest[url])
         marks.update(marked or {"sites_below_drop_guard": 1})
     return {**summary, **totals, **marks,
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
