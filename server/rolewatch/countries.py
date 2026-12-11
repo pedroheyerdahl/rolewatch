@@ -57,9 +57,13 @@ REGION_GROUPS = {"latin america": ("SOUTH_AMERICA", "CENTRAL_AMERICA", "CARIBBEA
                  "north america": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
                  "namer": ("NORTHERN_AMERICA",), "emea": ("EUROPE", "AFRICA", "WESTERN_ASIA"),
                  "apac": ("ASIA", "OCEANIA")}
+# The European Union's member states, which no geographic region matches.
+EUROPEAN_UNION = ["AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT",
+                  "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"]
 REGIONS = {name.casefold(): COUNTRIES["regions"][key]
            for key, name in (EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS).items()} | {
-    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()}
+    name: [code for key in keys for code in COUNTRIES["regions"][key]] for name, keys in REGION_GROUPS.items()} | {
+    "eu": EUROPEAN_UNION, "european union": EUROPEAN_UNION}
 
 
 def region(name):
