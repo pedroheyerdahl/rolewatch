@@ -165,7 +165,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     review,
     search,
     undo,
-  } = useJobActions({ queue, viewKey, browseQueryKey, jobs, cardId, setSelection });
+  } = useJobActions({ queue, viewKey, browseQueryKey, jobs, activeSelection, setSelection });
   const summaryLoaded = !!runSummary;
   const listingRevision = listing?.inbox_revision;
   const lastRevision = useRef<bigint | undefined>(undefined);

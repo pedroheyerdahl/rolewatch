@@ -79,14 +79,14 @@ export function useJobActions({
   viewKey,
   browseQueryKey,
   jobs,
-  cardId,
+  activeSelection,
   setSelection,
 }: {
   queue: keyof typeof JOB_VIEWS;
   viewKey: string;
   browseQueryKey: string[];
   jobs: JobRow[] | null;
-  cardId?: string;
+  activeSelection: JobSelection;
   setSelection: Dispatch<SetStateAction<JobSelection>>;
 }) {
   const queryClient = useQueryClient();
@@ -154,10 +154,9 @@ export function useJobActions({
     );
   }
 
-  async function removeFromQueue(id: string, closeDetails = true) {
-    const rowId = queue === 'review' && cardId ? cardId : id;
+  async function removeFromQueue(id: string) {
+    const rowId = activeSelection?.id === id ? (activeSelection.cardId ?? id) : id;
     await updateBrowseJobs((rows) => rows.filter((row) => row.id !== rowId));
-    if (!closeDetails) return;
     setSelection((current) => (current?.viewKey === viewKey && current.id === id ? null : current));
   }
 
@@ -199,7 +198,7 @@ export function useJobActions({
     );
     const changesQueue = queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
     if (changesQueue) {
-      await removeFromQueue(id, queue === 'review');
+      await removeFromQueue(id);
     } else {
       await updateBrowseJobs((rows) =>
         rows.map((job) => (job.id === id ? { ...job, ...cached } : job)),

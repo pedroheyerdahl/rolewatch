@@ -281,4 +281,8 @@ test('records an interview in Applications and keeps the stage when declined', a
   await chooseOption(stage, 'Technical interview');
   await dialog.getByRole('button', { name: 'Save outcome' }).click();
   await expect(card).toContainText('Declined by you · Technical interview');
+
+  await chooseOption(status, 'Not applied yet');
+  await expect(card).toHaveCount(0);
+  await expect(detail).toHaveCount(0);
 });
