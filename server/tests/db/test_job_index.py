@@ -1301,22 +1301,30 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
 
 def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys):
     boards.rows[BOARD] = [listing(1, title="Data Engineer"), listing(2, title="Product Manager"),
-                          listing(3, title="Nurse"), listing(4, title="Nurse")]
+                          listing(3, title="Nurse"), listing(4, title="Nurse"),
+                          listing(5, title="Analyst", location={"name": "Berlin, Germany"}),
+                          listing(6, title="Analyst", location={"name": "Munich, Germany"})]
     crawl()
     ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
-    nurses = sorted(row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings WHERE title='Nurse'"))
+    nurses, analysts = (sorted(row["id"] for row in index_rows(
+        "SELECT id FROM rolewatch_index.openings WHERE title=%s", title)) for title in ("Nurse", "Analyst"))
     with store.db(control=True) as conn:
         assert index_store.merge_openings(conn, ids["Product Manager"], ids["Data Engineer"], "model", {})
         assert index_store.merge_openings(conn, nurses[1], nurses[0], "model", {})
+        assert index_store.merge_openings(conn, analysts[1], analysts[0], "similarity", {})
+        # Versions saved before board facts existed are placed by the board reader from their payload.
+        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts=NULL")
     pilot.recheck_merges(apply=False)
-    assert "{'kept': 1, 'reversed': 1}" in capsys.readouterr().out
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 2}]
+    assert "{'kept': 1, 'reversed': 2}" in capsys.readouterr().out
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 3}]
     pilot.recheck_merges(apply=True)
     assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
         {"id": nurses[1], "merged_into": nurses[0]}]
-    assert index_rows("SELECT opening_id,other_id,verdict,method FROM rolewatch_index.dedup_decisions") == [
+    assert index_rows("""SELECT opening_id,other_id,verdict,method FROM rolewatch_index.dedup_decisions
+                         ORDER BY opening_id""") == [
         {"opening_id": ids["Product Manager"], "other_id": ids["Data Engineer"], "verdict": "different",
-         "method": "recheck_candidate"}]
+         "method": "recheck_candidate"},
+        {"opening_id": analysts[1], "other_id": analysts[0], "verdict": "different", "method": "recheck_candidate"}]
 
 
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):
