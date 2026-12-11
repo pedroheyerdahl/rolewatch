@@ -1094,20 +1094,13 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     expect(overflow).toBeLessThanOrEqual(0);
   });
   await expect(page.getByText('Open openings', { exact: true })).toBeVisible();
-  const accountOrder = async () =>
-    usage.locator('tbody tr button.pilot-admin-account').allInnerTexts();
+  // The phone layout hides the column headers, so sort through the picker that shares their state.
+  const accountOrder = () => usage.locator('tbody tr button.pilot-admin-account').allInnerTexts();
   const initial = await accountOrder();
-  await usage.getByRole('button', { name: 'Account' }).click();
-  await expect(usage.getByRole('columnheader', { name: 'Account' })).toHaveAttribute(
-    'aria-sort',
-    'ascending',
-  );
+  await chooseOption(page.getByRole('combobox', { name: 'Sort by', exact: true }), 'Account');
   expect(await accountOrder()).toEqual([...initial].sort((a, b) => a.localeCompare(b)));
-  await usage.getByRole('button', { name: 'Account' }).click();
-  await expect(usage.getByRole('columnheader', { name: 'Account' })).toHaveAttribute(
-    'aria-sort',
-    'descending',
-  );
+  await page.getByRole('button', { name: 'Ascending' }).click();
+  expect(await accountOrder()).toEqual([...initial].sort((a, b) => b.localeCompare(a)));
   await expect(
     usage.getByRole('cell', { name: '127 calls $0.70 estimated', exact: true }),
   ).toBeVisible();
