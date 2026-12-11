@@ -902,7 +902,8 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
 
 
 def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_database, monkeypatch):
-    from rolewatch import graph, jev, paid_usage, store
+    from rolewatch import graph, paid_usage, store
+    from rolewatch.evals import jev
 
     monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "1")
     assert paid_usage.reserve_call("jev", Decimal("0.01"))
@@ -910,7 +911,7 @@ def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_databas
     token = graph.screening_call_guard.set(screening_runs.reserve_screening_call)
     try:
         with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
-            jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="early_exclusion")
+            jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
     finally:
         graph.screening_call_guard.reset(token)
     with store.db() as conn:
