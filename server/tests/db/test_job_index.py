@@ -1883,6 +1883,15 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     cook = feed_row("JR26-2", "Cook", snapshot) | {"description": None}
     therapist = feed_row("JR26-33311", "Therapist", snapshot) | {"description": "Treat patients at home."}
     assert workday_feed.import_file(day(3.5, [cook]))["feed_reopened"] == 0
+    # Nor does a row without text reopen it while retention has trimmed its saved text.
+    trim = """UPDATE rolewatch_index.posting_versions v SET posting=CASE WHEN %s THEN posting||'{"trimmed":"excerpt"}'
+              ELSE posting-'trimmed' END FROM rolewatch_index.openings o WHERE o.title='Cook'
+              AND (v.opening_id,v.version)=(o.id,o.current_version)"""
+    with store.db(control=True) as conn:
+        conn.execute(trim, (True,))
+    assert workday_feed.import_file(day(4.5, [cook]))["feed_reopened"] == 0
+    with store.db(control=True) as conn:
+        conn.execute(trim, (False,))
     assert workday_feed.import_file(day(5, [cook, therapist]))["feed_reopened"] == 1
     assert misses() == {"jr26-33311": (True, 0), "jr26-2": (True, 0)}
     assert index_rows("""SELECT v.posting->>'description' AS text FROM rolewatch_index.posting_presence p
