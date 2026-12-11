@@ -119,8 +119,12 @@ def test_the_model_sees_the_named_number_of_description_characters(monkeypatch):
     ("London, UK | Manchester, UK", "Manchester, United Kingdom", True),
     ("Portland, OR, USA", "Portland, ME", False),
     ("Portland, OR, USA", "Portland, Oregon, United States", True),
+    ("Portland, OR", "Portland, United States", True),
+    ("London, United Kingdom", "London, ON, Canada", False),
+    ("London", "London, United Kingdom", True),
 ], ids=["remote and onsite", "other country", "city within country", "one place undisclosed", "one of several cities",
-        "same city name in two states", "one state spelled two ways"])
+        "same city name in two states", "one state spelled two ways", "state within its country",
+        "same city name in two countries", "bare city"])
 def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can_repeat):
     assert index_dedup.candidate(posting(location=first), posting(location=second, sources=(2,))) is can_repeat
 
@@ -130,6 +134,10 @@ def test_work_modes_two_titles_state_can_conflict():
     assert index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer", sources=(2,)))
     assert not index_dedup.candidate(posting(title="Engineer - Portland, OR", location=""),
                                      posting(title="Engineer - Portland, ME", location="", sources=(2,)))
+    assert not index_dedup.candidate(posting(title="Engineer - London, United Kingdom", location=""),
+                                     posting(title="Engineer - London, Canada", location="", sources=(2,)))
+    assert index_dedup.candidate(posting(title="Engineer - Canada and United States", location=""),
+                                 posting(title="Engineer - Canada", location="", sources=(2,)))
 
 
 @pytest.mark.parametrize("title, role, cities, countries", [
@@ -199,7 +207,7 @@ def test_a_crawl_stops_asking_the_model_once_its_calls_are_spent(model, monkeypa
 
 def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkeypatch):
     monkeypatch.setattr(index_dedup, "DEDUP_CANDIDATE_LIMIT", 2)
-    older = [posting(title="Senior Backend Engineer II", description=OTHER_TEAM, sources=(2,)),
+    older = [posting(title="Senior Backend Engineer", description="Bakery shift lead, weekends.", sources=(2,)),
              posting(title="Senior Backend Engineer", description=OTHER_TEAM, sources=(3,)),
              posting(sources=(4,))]
     ranked = index_dedup.ranked_candidates(posting(), older)

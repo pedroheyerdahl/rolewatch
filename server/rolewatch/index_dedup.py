@@ -105,8 +105,10 @@ def _title_parts(title):
             modes.update(piece_modes)
             if code := country_code(where):
                 countries.add(code)
-            elif where:
-                cities |= _site_keys(where)
+            elif site:
+                cities |= _site_keys(site)
+            else:
+                countries.update(areas)  # A list such as `Canada and United States` names countries.
         else:
             role.append(piece)
     # `+` and `#` after a word name a language: C++ and C# are two roles.
@@ -123,23 +125,32 @@ def _work_options(facts):
             if isinstance(claim.get("value"), dict)]
 
 
-# US states and Canadian provinces by code and by name, so `Portland, OR` and `Portland, Oregon` name one place.
-_SUBDIVISIONS = {key: code for subdivisions in COUNTRIES["subdivisions"].values()
+# US states and Canadian provinces by code and by name, with their country, so `Portland, OR` and `Portland, Oregon`
+# name one place.
+_SUBDIVISIONS = {key: (country, code) for country, subdivisions in COUNTRIES["subdivisions"].items()
                  for code, name in subdivisions.items() for key in (code, folded(name))}
 
 
 def _site_keys(site):
-    """A worksite's city key, and the city with its state or province when the site names one, as `portland/or`."""
+    """A worksite's city key, and the city with each qualifier the site states, from country down: `portland/us` and
+    `portland/us/or` for `Portland, OR`, `london/gb` for `London, United Kingdom`. The resolver reads the country, so
+    `Berlin, DE` is Germany and `Wilmington, DE` Delaware. A bare city states none."""
     city, *rest = [part.strip() for part in site.split(",")]
     key = text_key(city)
-    subdivision = next((code for part in rest if (code := _SUBDIVISIONS.get(part) or _SUBDIVISIONS.get(folded(part)))),
-                       None)
-    return {key, f"{key}/{subdivision.casefold()}"} if key and subdivision else {key}
+    countries = located(site, None)[2] if key and rest else []
+    if len(countries) != 1:
+        return {key}
+    country = countries[0]
+    subdivision = next((code for part in rest
+                        if (found := _SUBDIVISIONS.get(part) or _SUBDIVISIONS.get(folded(part))) and found[0] == country
+                        for code in [found[1]]), None)
+    keys = {key, f"{key}/{country.casefold()}"}
+    return keys | {f"{key}/{country.casefold()}/{subdivision.casefold()}"} if subdivision else keys
 
 
 def place_keys(facts, title=""):
-    """The cities and the countries a posting's title and board facts resolve, as keys. A city also keys with its
-    state or province when the site names one. An uncertain work option names no place."""
+    """The cities and the countries a posting's title and board facts resolve, as keys. A city also keys with the
+    country and the state or province the site names. An uncertain work option names no place."""
     _, cities, countries = title_role(title)
     named = set()
     for option in _work_options(facts):
@@ -157,16 +168,18 @@ def stated_modes(facts):
 
 
 def places_agree(first, second):
-    """Places agree when either side names none, the two share a city whose states both sides name do not differ, or
-    one names only countries and they share one. Two named cities that differ are two openings, also in one country,
-    and so are Portland, OR and Portland, ME."""
+    """Places agree when either side names none, the two share a city whose stated country and state do not differ,
+    or one names only countries and they share one. Two named cities that differ are two openings, also in one
+    country, and so are Portland, OR and Portland, ME, or London, United Kingdom and London, Canada."""
     if not (first["cities"] or first["countries"]) or not (second["cities"] or second["countries"]):
         return True
     if first["cities"] and second["cities"]:
-        def states(cities, city):
+        def qualifiers(cities, city):
             return {key for key in cities if key.startswith(city + "/")}
-        return any(not (states(first["cities"], city) and states(second["cities"], city))
-                   or states(first["cities"], city) & states(second["cities"], city)
+        # A bare city agrees with a qualified one, and `Portland, US` with `Portland, OR`: one side's qualifiers are
+        # all the other's.
+        return any((one := qualifiers(first["cities"], city)) <= (other := qualifiers(second["cities"], city))
+                   or other <= one
                    for city in set(first["cities"]) & set(second["cities"]) if "/" not in city)
     return bool(set(first["countries"]) & set(second["countries"]))
 
@@ -347,16 +360,25 @@ def _dedup_batch(pending, check_claim, totals):
             # This opening waits for the next crawl, and the batch's later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
             continue
-        with db(control=True) as conn:
-            index_store.record_dedup_decisions(conn, new, decisions)
-            if into and index_store.merge_openings(conn, new, into, decisions[-1][2]["method"], decisions[-1][2]):
-                merged[new] = into
-                totals["dedup_merged"] += 1
-                # The survivor now carries the merged boards, and may show the merged posting, so later openings are
-                # compared with it as it is now.
-                postings |= _postings(conn, [into])
-            index_store.mark_dedup_checked(conn, [new])
+        check_claim()  # A stop or a lost lease during the model call writes nothing.
+        try:
+            with db(control=True) as conn:
+                index_store.record_dedup_decisions(conn, new, decisions)
+                merges = bool(into) and index_store.merge_openings(conn, new, into, decisions[-1][2]["method"],
+                                                                    decisions[-1][2])
+                index_store.mark_dedup_checked(conn, [new])
+        except Exception as error:
+            # The write rolled back: this opening waits for the next crawl, and later openings are still compared.
+            event("index_dedup_failed", level="warn", reason=failure_reason(error))
+            continue
         totals["dedup_checked"] += 1
+        if merges:
+            merged[new] = into
+            totals["dedup_merged"] += 1
+            # The survivor now carries the merged boards, and may show the merged posting, so later openings are
+            # compared with it as it is now.
+            with db(control=True) as conn:
+                postings |= _postings(conn, [into])
     with db(control=True) as conn:
         index_store.mark_dedup_checked(conn, checked)
     totals["dedup_checked"] += len(checked)

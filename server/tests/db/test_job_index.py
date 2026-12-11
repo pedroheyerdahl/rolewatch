@@ -1316,7 +1316,7 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
     crawl()
     assert index_rows("""SELECT employer_key,role_key,city_keys,country_keys,dedup_checked_at IS NOT NULL AS checked
                          FROM rolewatch_index.openings ORDER BY id""") == [
-        {"employer_key": "acmehealth", "role_key": "data engineer", "city_keys": ["berlin"], "country_keys": ["DE"],
+        {"employer_key": "acmehealth", "role_key": "data engineer", "city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"],
          "checked": True},
         {"employer_key": "acmehealth", "role_key": "nurse", "city_keys": [], "country_keys": [], "checked": True}]
     # A version saved before the board stated work options is placed by the board reader from its payload.
@@ -1325,7 +1325,7 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
         conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL,city_keys='{}',country_keys='{}'")
     index_dedup.sign_openings(lambda: None)
     assert index_rows("SELECT city_keys,country_keys FROM rolewatch_index.openings ORDER BY id")[0] == {
-        "city_keys": ["berlin"], "country_keys": ["DE"]}
+        "city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"]}
     assert index_rows("SELECT key,name,quality FROM rolewatch_index.employers") == [
         {"key": "acmehealth", "name": "ACME Health", "quality": employers.SPELLED}]
     with store.db(control=True) as conn:
