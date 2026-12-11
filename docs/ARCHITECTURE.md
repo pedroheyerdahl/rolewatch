@@ -182,7 +182,8 @@ flowchart LR
 
 The worker claims collection and assessment independently in Postgres. Each
 claim records the worker, a unique claim ID, and a 30-second lease. The worker
-renews its leases every five seconds. Any worker can recover an expired claim.
+renews its leases every five seconds from a heartbeat thread of its own, so a busy loop
+never lets them lapse. Any worker can recover an expired claim.
 Collection resumes from committed run steps. An assessment restarts from its
 saved input and may repeat provider calls. The last assessment attempt starts
 alone in its process. An expired lease on that attempt marks the assessment
