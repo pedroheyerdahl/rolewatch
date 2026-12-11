@@ -1669,6 +1669,15 @@ def unmerge_opening(conn, opening_id):
     """, (opening_id, into_id, merge["posting_keys"])).fetchall()
     conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
                     WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
+    # A workspace job found from a returned posting follows it, so its state is that posting's opening's.
+    conn.execute("""WITH moved AS (
+                        DELETE FROM index_job_openings x USING jobs j
+                        WHERE x.opening_id=%(into)s AND (j.workspace_id,j.id)=(x.workspace_id,x.job_id)
+                          AND j.posting->>'key'=ANY(%(keys)s)
+                        RETURNING x.workspace_id,x.job_id)
+                    INSERT INTO index_job_openings(workspace_id,job_id,opening_id)
+                    SELECT workspace_id,job_id,%(opening)s FROM moved ON CONFLICT DO NOTHING""",
+                 {"into": into_id, "keys": merge["posting_keys"], "opening": opening_id})
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
     held = [row["posting"] for row in conn.execute(
         "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,))]

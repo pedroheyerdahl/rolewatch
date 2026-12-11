@@ -68,10 +68,11 @@ class DedupVerdict(BaseModel):
 # count, so specialties such as (AI/ML) or AR/VR stay part of the role.
 _GENDER = re.compile(r"\(\s*(?:all genders|(?:[mwfhdxn]|div)(?:\s*/\s*(?:[mwfhdxn*]|div)){1,3})\s*\)"
                      r"|(?<!\w)[mwfhdxn](?:\s*/\s*[mwfhdxn*]){1,3}(?!\w)", re.I)
-# A requisition or reference number: any word with four digits or more that is not a year, since `Intern 2027` and
-# `Intern 2026` are two cohorts.
-_REQUISITION = re.compile(r"(?:\b(?:ref|req|job id|id)\b\s*[:#.]?\s*)?\b(?!(?:19|20)\d\d\b)[\w-]*\d{4,}[\w-]*\b",
-                          re.I)
+# A requisition or reference number: a labelled reference, a code that mixes letters and digits such as R01571847 or
+# JR-12345, or a bare number of six digits or more. Bare four- and five-digit numbers stay, since `ISO 27001
+# Auditor` and `ISO 9001 Auditor` are two roles and `Intern 2027` and `Intern 2026` two cohorts.
+_REQUISITION = re.compile(r"\b(?:req(?:uisition)?\s*id|job\s*id|ref|req|id)\b\s*[:#.]?\s*[\w-]*\d[\w-]*"
+                          r"|\b(?=[\w-]*[a-z])(?=[\w-]*\d{4,})[\w-]+\b|\b\d{6,}\b", re.I)
 _ABBREVIATIONS = {"sr": "senior", "snr": "senior", "jr": "junior"}
 
 

@@ -133,8 +133,10 @@ def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can
     ("C# Developer", "c# developer", set(), set()),
     ("Software Engineer (AI/ML)", "software engineer ai ml", set(), set()),
     ("Software Engineer (m/w/div)", "software engineer", set(), set()),
+    ("ISO 27001 Auditor", "iso 27001 auditor", set(), set()),
+    ("Engineer (Req ID: 4412)", "engineer", set(), set()),
 ], ids=["gender tag", "abbreviation and mode", "requisition", "cohort year", "city part", "country part", "unit",
-        "language sign", "specialty", "div gender tag"])
+        "language sign", "specialty", "div gender tag", "standard number", "labelled reference"])
 def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
     assert index_dedup.title_role(title) == (role, cities, countries)
 

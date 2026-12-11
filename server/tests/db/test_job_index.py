@@ -1349,6 +1349,18 @@ def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys
         assert index_store.merge_openings(conn, analysts[1], analysts[0], "similarity", {})
         # Versions saved before board facts existed are placed by the board reader from their payload.
         conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts=NULL")
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        munich_key, = (row["posting_key"] for row in conn.execute(
+            "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s AND posting_key LIKE '%%:6'",
+            (analysts[0],)))
+    # A job found from the Munich posting while it sat in the Berlin opening is linked to that opening.
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('munich','Analyst','Acme','https://example.test/job','v1',%s)""",
+                     (Jsonb({"key": munich_key, "raw": {}}),))
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('munich',%s)", (analysts[0],))
     pilot.recheck_merges(apply=False)
     assert "{'kept': 1, 'reversed': 2}" in capsys.readouterr().out
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 3}]
@@ -1360,6 +1372,7 @@ def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys
         {"opening_id": ids["Product Manager"], "other_id": ids["Data Engineer"], "verdict": "different",
          "method": "recheck_candidate"},
         {"opening_id": analysts[1], "other_id": analysts[0], "verdict": "different", "method": "recheck_candidate"}]
+    assert index_rows("SELECT opening_id FROM index_job_openings WHERE job_id='munich'") == [{"opening_id": analysts[1]}]
 
 
 def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back(boards, capsys):
