@@ -269,7 +269,11 @@ def _normalize_board_rows(source, rows):
 # the raw fields that facts, location, expiry, pay and identity read.
 BODY_FIELDS = ("content", "description", "descriptionHtml", "descriptionPlain", "descriptionBody",
                "descriptionBodyPlain", "opening", "openingPlain", "lists", "additional", "additionalPlain", "jobAd",
-               "jobPostingInfo.jobDescription", "jobPosting.description")
+               "jobPostingInfo.jobDescription", "jobPosting.description",
+               # Oracle's description sections, and the internal copies of two of them that no reader uses.
+               "requisition.ExternalDescriptionStr", "requisition.ExternalResponsibilitiesStr",
+               "requisition.ExternalQualificationsStr", "requisition.CorporateDescriptionStr",
+               "requisition.InternalResponsibilitiesStr", "requisition.InternalQualificationsStr")
 
 
 def without_body(raw: dict) -> dict:

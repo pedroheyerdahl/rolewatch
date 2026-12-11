@@ -52,7 +52,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
-              (44, jsonld_sites.retry_pages))
+              (44, jsonld_sites.retry_pages), (45, index_board_facts.narrow_revision_index))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -121,8 +121,11 @@ def database_url() -> str:
     # and the TCP timeout ends a session left writing results to a client that is gone. Parallel workers share
     # the host's small /dev/shm, and large index scans exhausted it ("could not resize shared memory segment").
     # Keepalives let the server drop an idle session whose container is gone: orphans filled all 100 slots at 18:15 UTC.
+    # The connection check cancels a running query whose container is gone: eight orphaned scans ran for hours and
+    # left 5 GB of temporary files on the database volume.
     return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min "
-                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0 "
+                                      "-c tcp_user_timeout=60s -c client_connection_check_interval=10s "
+                                      "-c max_parallel_workers_per_gather=0 "
                                       "-c tcp_keepalives_idle=60 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3".strip())
 
 
