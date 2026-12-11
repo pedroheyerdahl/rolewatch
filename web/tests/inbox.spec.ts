@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { chooseOption } from './choose-option';
 import {
   browseResponse,
@@ -197,9 +197,8 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
     }),
   );
   await page.route(`**/api/jobs/${alternate.id}`, (route) => route.fulfill({ json: alternate }));
-  await page.route('**/api/jobs/*/application', (route) =>
-    route.fulfill({ json: { event_id: 1 } }),
-  );
+  const submission = Promise.withResolvers<Route>();
+  await page.route('**/api/jobs/*/application', submission.resolve);
   await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await chooseOption(
@@ -212,9 +211,12 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
   );
   // Advancing must not depend on a successful inbox refresh.
   await page.route('**/api/jobs/browse?*', (route) => route.abort());
-  const saved = page.waitForRequest((request) => request.method() === 'PATCH');
   await detail.getByRole('button', { name: 'Mark applied' }).click();
-  expect(new URL((await saved).url()).pathname).toBe('/api/jobs/alternate/application');
+  const save = await submission.promise;
+  expect(save.request().method()).toBe('PATCH');
+  expect(new URL(save.request().url()).pathname).toBe('/api/jobs/alternate/application');
+  await page.getByRole('button', { name: /Data Engineer/ }).click();
+  await save.fulfill({ json: { event_id: 1 } });
   await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
 });
 

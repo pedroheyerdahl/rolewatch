@@ -21,7 +21,12 @@ import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
-import { useJobActions, useJobFilters, type JobSelection } from './use-job-workspace';
+import {
+  selectedCardId,
+  useJobActions,
+  useJobFilters,
+  type JobSelection,
+} from './use-job-workspace';
 
 const JOBS_PER_PAGE = 10;
 const NOTICE_DURATION = 8_000;
@@ -87,7 +92,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const [selection, setSelection] = useState<JobSelection>(null);
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
-  const cardId = activeSelection?.cardId ?? selectedId;
+  const cardId = selectedCardId(activeSelection);
   const jobList = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearchAfterClear = useRef(false);

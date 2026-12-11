@@ -18,6 +18,10 @@ import type { JOB_VIEWS } from './workspace-sidebar';
 
 export type JobSelection = { viewKey: string; id: string; cardId?: string } | null;
 
+export function selectedCardId(selection: JobSelection) {
+  return selection?.cardId ?? selection?.id;
+}
+
 /** The filters in the URL and the API queries built from them. Saved links may carry retired status values. */
 export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   const searchParams = useSearchParams();
@@ -155,9 +159,11 @@ export function useJobActions({
   }
 
   async function removeFromQueue(id: string) {
-    const rowId = activeSelection?.id === id ? (activeSelection.cardId ?? id) : id;
+    const rowId = activeSelection?.id === id ? selectedCardId(activeSelection) : id;
     await updateBrowseJobs((rows) => rows.filter((row) => row.id !== rowId));
-    setSelection((current) => (current?.viewKey === viewKey && current.id === id ? null : current));
+    setSelection((current) =>
+      current?.viewKey === viewKey && selectedCardId(current) === rowId ? null : current,
+    );
   }
 
   /** Saves an application change, then patches the cached job and queue to match. */
@@ -303,7 +309,7 @@ export function useJobActions({
           await updateBrowseJobs((rows) => rows.filter((row) => !matches(row)));
           setSelection((current) =>
             current?.viewKey === viewKey &&
-            jobs?.some((row) => row.id === (current.cardId ?? current.id) && matches(row))
+            jobs?.some((row) => row.id === selectedCardId(current) && matches(row))
               ? null
               : current,
           );
