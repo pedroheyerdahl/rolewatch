@@ -715,7 +715,9 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
 The weekly index coverage audit uses SerpApi or Adzuna. Enable each on the worker
 with its credentials (`SERPAPI_API_KEY` or `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`)
 and its daily call limit (`ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT` or
-`ROLEWATCH_ADZUNA_DAILY_CALL_LIMIT`). Removing a provider’s credentials skips
+`ROLEWATCH_ADZUNA_DAILY_CALL_LIMIT`). A full audit needs 152 calls available
+per provider after accounting for calls already used that UTC day. The worker
+can save a partial scorecard if a provider reaches its limit. Removing a provider’s credentials skips
 that provider. With neither configured, the worker skips the audit.
 
 ### Closure audit
