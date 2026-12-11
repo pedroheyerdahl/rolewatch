@@ -449,12 +449,14 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
-To roll the cutover back, deploy a release built from main before this change
-with migration 46 added: the `ranking_evidence` function in
-`server/rolewatch/migrations/index_match.py` and its `(46, ...)` entry in
-`store.MIGRATIONS`. Migration 46 only adds the `location_keys.confirmed`
-column and the `read_demand` table, which that release ignores, but a release
-that knows only migration 45 refuses to start on the migrated database. Keep
+For a rollback on schema 46, build the pre-cutover release with migration 46
+added. Copy `ranking_evidence` from `server/rolewatch/migrations/index_match.py`
+and its entry in `store.MIGRATIONS`. The migration adds
+`location_keys.confirmed` and `read_demand`, which the old code ignores.
+
+On a later schema, the API and worker refuse to start with that build. Before
+deploying a cutover rollback, verify that the rollback build starts both
+services and completes a search on a restore of the deployed schema. Keep
 `discovery_leads` until the owner releases the rollback requirement. Export the
 table before dropping it if the owner needs its history.
 
