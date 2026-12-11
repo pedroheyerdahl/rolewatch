@@ -33,6 +33,13 @@ dev = [
     "ruff==0.17.6",
     "vulture==2.14",
 ]
+# Only gazetteer/build.py reads these, to regenerate the location data files.
+gazetteer = [
+    "babel==2.19.0",
+    "geonamescache==3.0.2",
+    "pycountry==26.2.16",
+    "tzdata==2026.6",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]
