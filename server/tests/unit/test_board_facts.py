@@ -155,7 +155,8 @@ FULL = {
         "pay": [(Decimal(80), Decimal(100), "USD", "hourly", ["US"])],
     }),
     "oracle": ({"requisition": {
-        "WorkplaceType": "On-site", "PrimaryLocation": "Dublin", "PrimaryLocationCountry": "IE",
+        # A tenant's own name for Oracle's on-site code.
+        "WorkplaceType": "Work From Office", "PrimaryLocation": "Dublin", "PrimaryLocationCountry": "IE",
         "secondaryLocations": [{"Name": "Cork", "CountryCode": "IE"}], "JobSchedule": "Full time",
     }}, {"work_options": [("onsite", ["IE"], ["Dublin, IE", "Cork, IE"])], "employment_types": ["full-time"]}),
     "taleo": ({"place_labels": ["Remote - Portugal"]}, WEB_LOCATION),
@@ -191,6 +192,18 @@ def test_a_smartrecruiters_hybrid_flag_wins_over_an_employer_home_field():
     raw = {"location": {"city": "São Paulo", "country": "br", "remote": False, "hybrid": True, "fullLocation": "São Paulo, Brazil"},
            "customField": [{"fieldLabel": "Role Type", "valueLabel": "Home"}]}
     assert [mode for mode, *_ in summary(board_facts("smartrecruiters", raw, POSTING))["work_options"]] == ["hybrid"]
+
+
+@pytest.mark.parametrize(("workplace", "label", "country", "options"), [
+    # The board's own country code in a label is that country, not a US state: `NL` is not Newfoundland.
+    ("onsite", "Almere, NL", "NL", [("onsite", ["NL"], ["Almere, NL"])]),
+    ("onsite", "Gibsons, BC, CA", "CA", [("onsite", ["CA"], ["Gibsons, BC, CA"])]),
+    # A placeholder workplace states no mode, so it leaves the places in their countries.
+    ("unspecified", "Bangalore, Karnataka, India", "IN", [(None, ["IN"], ["Bangalore, Karnataka, India"])]),
+])
+def test_a_lever_location_reads_beside_its_country_field(workplace, label, country, options):
+    raw = {"workplaceType": workplace, "country": country, "categories": {"location": label}}
+    assert summary(board_facts("lever", raw, POSTING))["work_options"] == options
 
 
 def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
@@ -373,6 +386,14 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # A spaced dash separates a place's pieces as a comma does, in either order.
     ("India - Bengaluru; India - Pune", [(None, ["IN"], ["India - Bengaluru", "India - Pune"])]),
     ("Office - Israel - Tel Aviv", [(None, ["IL"], ["Office - Israel - Tel Aviv"])]),
+    # A place may lead with its state or country, join its pieces with bare hyphens, or put qualifiers after a space.
+    ("Georgia - Atlanta", [(None, ["US"], ["Georgia - Atlanta"])]),
+    ("PA - Pittsburgh", [(None, ["US"], ["PA - Pittsburgh"])]),
+    ("BRA - Bela Cintra - Sao Paulo", [(None, ["BR"], ["BRA - Bela Cintra - Sao Paulo"])]),
+    ("United States-Missouri-Kansas City", [(None, ["US"], ["United States-Missouri-Kansas City"])]),
+    ("Dallas TX USA", [(None, ["US"], ["Dallas TX USA"])]),
+    # A hyphenated city stays whole.
+    ("Vitoria-Gasteiz, Spain", [(None, ["ES"], ["Vitoria-Gasteiz, Spain"])]),
     # It narrows a place and never lists one: a region before a country is that country.
     ("LATAM - Argentina", [(None, ["AR"], ["LATAM - Argentina"])]),
     ("United States | São Paulo, Brazil", [(None, ["US", "BR"], ["São Paulo, Brazil"])]),
@@ -391,7 +412,8 @@ def test_a_location_label_with_a_mode_states_the_option_it_describes(label, opti
     assert {(item.ref, item.quote) for item in facts.work_options.claims} == {("location.name", label)}
 
 
-@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "G&A", "Clinical Development", "Quality"])
+@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "UNAVAILABLE", "G&A", "Clinical Development",
+                                   "Quality"])
 def test_a_placeholder_label_names_no_place(label):
     assert board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.state == "unstated"
     assert board_facts("web", {"place_labels": [label]}, {}).work_options.state == "unstated"

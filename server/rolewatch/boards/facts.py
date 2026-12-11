@@ -349,32 +349,70 @@ def located(where, country):
         bool(country)
 
 
+def qualifier(name):
+    """The countries a name can qualify a city with: a country by name or code, or a US state or Canadian province."""
+    return [country for country in (nation(name), subdivision_country(name), country_named(name),
+                                    name if name in COUNTRIES["names"] else None) if country]
+
+
+def known(name):
+    return folded(name) in CITY_COUNTRIES or bool(qualifier(name))
+
+
+def unjoined(piece):
+    """A piece no name reads, split where it joins names without commas: at hyphens, as `United States-Missouri-Kansas
+    City` and `TX-Houston`, then before trailing qualifiers, as `Dallas TX USA` and `Toronto Canada`."""
+    if known(piece):
+        return [piece]
+    parts = [part.strip() for part in piece.split("-")]
+    # A hyphenated name, such as `Vitoria-Gasteiz`, `Palau-solità` or `AI-Native`, stays whole: the parts must each be
+    # capitalized, begin or end with a qualifier, and name a city or be only qualifiers.
+    if not (all(part[:1].isupper() or part[:1].isdigit() for part in parts)
+            and (qualifier(parts[0]) or qualifier(parts[-1]))
+            and (any(folded(part) in CITY_COUNTRIES for part in parts) or all(map(qualifier, parts)))):
+        parts = [piece]
+    found = []
+    for part in parts:
+        words = part.split()
+        head = next((index for index in range(len(words) - 1, 0, -1)
+                     if known(" ".join(words[:index])) and all(map(qualifier, words[index:]))), None)
+        found += [" ".join(words[:head]), *words[head:]] if head else [part]
+    return found
+
+
 def place_country(pieces):
     """The countries of a place no board field places. The pieces that name countries give them, as in `Brazil,
     Colombia`, except a US state or Canadian province the place is in, as `Georgia` is in `Atlanta, Georgia`.
     Otherwise the last piece after the city that names a US state, a Canadian province, or a country code decides, as
     in `Austin, TX`, `Cambridge, MA USA`, or `São Paulo, BR`, else the most populous city of its name, as for
     `Chicago`."""
+    pieces = [part for piece in pieces for part in unjoined(piece)]
+    # The city comes first, unless the place leads with its country, state or province, as `Georgia - Atlanta` and
+    # `US-TX-San Antonio` do. Then it is the first other piece that names a city, else the first other piece.
+    rest = [index for index, piece in enumerate(pieces) if not qualifier(piece)] if qualifier(pieces[0]) else [0]
+    city = next((index for index in rest if folded(pieces[index]) in CITY_COUNTRIES), rest[0] if rest else 0)
+    others = pieces[:city] + pieces[city + 1:]
     # The countries with a city of this name, most populous first.
-    cities = CITY_COUNTRIES.get(folded(pieces[0]), [])
+    cities = CITY_COUNTRIES.get(folded(pieces[city]), [])
     # A name that is also a US state, as Georgia is, says which only through a city of the place, as `Tbilisi` or
     # `Atlanta` does. Without one the place is in no known country.
     both = [piece for piece in pieces if nation(piece) and subdivision_country(piece)]
     if any(not {nation(piece), subdivision_country(piece)} & {*cities} for piece in both):
         return []
     # A country named before a state or province is a city, as in `Lebanon, NH`.
-    qualified = any(subdivision_country(piece) and not nation(piece) for piece in pieces[1:])
+    qualified = any(subdivision_country(piece) and not nation(piece) for piece in others)
     countries = [] if qualified else [country for piece in pieces if (country := nation(piece))
                                       and (not subdivision_country(piece) or country in cities)]
     if countries:
         return list(dict.fromkeys(countries))
-    for piece in reversed(pieces[1:]):
+    for piece in reversed(others):
         # A piece can hold a state and a country, so its words are read too, the last first.
         for name in [piece, *reversed(piece.split())]:
             # A full name or a US or Canadian state names its country. A bare country code can also be another
             # country's state, as `MG` in `Belo Horizonte, MG` is.
             spelled = [country for country in (nation(name), subdivision_country(name)) if country]
-            found = list(dict.fromkeys([*spelled, *([name] if name in COUNTRIES["names"] else [])]))
+            found = list(dict.fromkeys([*spelled, *([name] if name in COUNTRIES["names"] else []),
+                                        *([alpha3] if (alpha3 := COUNTRIES["alpha3"].get(name)) else [])]))
             if not found:
                 continue
             # The country that has a city of this name decides, else a qualifier that can name only one country, as
