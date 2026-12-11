@@ -554,7 +554,8 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     assert quality["by_field"]["primary_work"]["dropped_quotes"] == 3
     assert quality["agreement"]["duties_and_skills"]["differing"] == ["rule-declined-duty-optional"]
     assert quality["agreement"]["work_options"]["share"] == 1
-    assert quality["tokens_per_posting"] == {"input_tokens": 2000, "output_tokens": 400}
+    # Each posting takes a detail call, and a location call only when its description names a work mode.
+    assert quality["tokens_per_posting"] == {"input_tokens": 1700, "output_tokens": 340}
 
 
 DUTIES = ("Responsibilities\n"
