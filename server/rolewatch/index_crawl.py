@@ -10,7 +10,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal
-from itertools import takewhile
+from itertools import batched, takewhile
 from queue import Full, Queue
 from threading import BoundedSemaphore, Event, Thread
 from time import monotonic
@@ -312,10 +312,9 @@ def carry_reads(step, backlogs, *, save=True):
     drop the carried versions from the backlogs. Returns how many carried."""
     carried = 0
     for backlog in backlogs:
-        keys = list(backlog)
-        for start in range(0, len(keys), CARRY_PAGE):
+        for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
-            page = {key: backlog[key] for key in keys[start:start + CARRY_PAGE]}
+            page = {key: backlog[key] for key in keys}
             with db(control=True) as conn:
                 kept = read_reuse.carry_versions(conn, step, page, save=save)
             for key in kept:
@@ -340,10 +339,9 @@ def settle_silent(backlogs, *, save=True):
     location = ai_steps.digests([step])[step]
     settled, details = 0, {}
     for backlog in backlogs:
-        keys = list(backlog)
-        for start in range(0, len(keys), CARRY_PAGE):
+        for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
-            page = {key: backlog[key] for key in keys[start:start + CARRY_PAGE]}
+            page = {key: backlog[key] for key in keys}
             with db(control=True) as conn:
                 postings = index_store.postings_for_facts(conn, page.values(), active=True, board=True)
             silent = []
