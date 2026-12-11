@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs, api, exa_client, resume, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
-from rolewatch.paid_usage import (MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
+from rolewatch.paid_usage import (MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
 from tests.search_fixtures import POSTING
@@ -785,13 +785,14 @@ def test_monthly_budget_counts_this_months_reported_and_unreported_calls(pilot_c
     assert pilot_client.get("/api/session", headers=headers).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
     month = datetime.now(UTC).date().replace(day=1)
+    since = max(month, MONTHLY_BUDGET_SINCE)
     with store.db(control=True) as conn:
-        # Last month's spend no longer counts.
+        # Spend before this month, or before the monthly budget began, does not count.
         conn.execute("""INSERT INTO rolewatch_control.provider_usage
             (workspace_id,day,provider,calls,estimated_dollars)
             VALUES (%s,%s,'openai',1,%s), (%s,%s,'exa',1,0.20), (%s,%s,'openai',1,5)""",
-                     (workspace, month, MONTHLY_PROVIDER_BUDGET - Decimal("0.25"), workspace, month,
-                      workspace, month - timedelta(days=1)))
+                     (workspace, since, MONTHLY_PROVIDER_BUDGET - Decimal("0.25"), workspace, since,
+                      workspace, since - timedelta(days=1)))
 
     def attempt(provider):
         with store.bind_workspace(workspace):

@@ -6,7 +6,7 @@ from array import array
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, UTC
+from datetime import date, datetime, time, timedelta, UTC
 from decimal import Decimal
 from functools import cached_property, lru_cache
 from hashlib import sha256
@@ -39,6 +39,9 @@ ACCOUNT_SCREENING = "account_screening"
 RUN_RECHECKS = "run_rechecks"
 # Each account's provider spend per calendar month (UTC). Reads saved for every account are billed to the index.
 MONTHLY_PROVIDER_BUDGET = Decimal("2.00")
+# The monthly budget replaced a lifetime one mid-month, after per-user discovery had already spent most accounts' first
+# $2 of December. Spend counts from this day; once January starts it changes nothing and can go.
+MONTHLY_BUDGET_SINCE = date(2026, 12, 11)
 MONTHLY_RESERVATION_PENDING = "account_monthly_pending"
 SHARED_READS_BUDGET = "shared_reads"
 # Index OpenAI work has its own budgets or crawl bounds. Keep metering it in the provider ledger.
@@ -206,10 +209,11 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
             check_claim(conn)
         if limited:
             month = day.replace(day=1)
+            since = max(month, MONTHLY_BUDGET_SINCE)
             totals = conn.execute("""SELECT
                     COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,
                     COALESCE(sum(reserved_dollars),0) AS held
-                FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day>=%s""", (workspace, month)).fetchone()
+                FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day>=%s""", (workspace, since)).fetchone()
             if totals["spent"] + reserved > MONTHLY_PROVIDER_BUDGET:
                 next_month = (month + timedelta(days=32)).replace(day=1)
                 raise PaidUsageLimit(
