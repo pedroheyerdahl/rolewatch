@@ -143,12 +143,14 @@ def merge_case_twins(conn, _version):
         FROM unnest(%s::bigint[],%s::bigint[],%s::text[],%s::bigint[]) AS m(opening_id,twin,posting_key,keeper)
         WHERE v.opening_id=m.opening_id AND v.source_id=m.twin AND v.posting->>'key'=m.posting_key""",
         [[row[field] for row in moved] for field in ("opening_id", "twin", "posting_key", "keeper")])
-    # A live twin sighting the keeper's newer read found gone leaves with the twin, so its opening is settled again.
+    # A live twin sighting that leaves with the twin settles its opening again: the keeper's newer read found it gone,
+    # or the keeper's sighting belongs to another opening (an unmerge returns sightings by exact key).
     settled = [row["opening_id"] for row in conn.execute("""
         SELECT DISTINCT p.opening_id FROM board_twins t
         JOIN rolewatch_index.posting_presence p ON p.source_id=t.id AND p.present
         JOIN rolewatch_index.posting_presence k
-          ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key) AND NOT k.present""")]
+          ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key)
+        WHERE NOT k.present OR k.opening_id<>p.opening_id""")]
     for table in ("posting_presence", "pages_without_posting", "leads"):
         conn.execute(sql.SQL("DELETE FROM rolewatch_index.{} r USING board_twins t WHERE r.source_id=t.id").format(
             sql.Identifier(table)))

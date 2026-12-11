@@ -213,7 +213,9 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     totals["unusable_rows"] += site is not None
                     continue
                 board, requisition, seen = site
-                source = sources[board_identity("workday", board["url"])]
+                # A site whose only source is retired has no source to save to.
+                if (source := sources.get(board_identity("workday", board["url"]))) is None:
+                    continue
                 saved = posting(source, row, requisition)
                 tenant = by_tenant[saved["key"].rpartition(":")[0]]
                 # A site can list a requisition twice, also under two spellings of its URL: the newest row wins.

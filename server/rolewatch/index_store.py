@@ -914,8 +914,7 @@ def save_feed_rows(source, postings, seen_at):
     closure our read commits meanwhile wins over an older sighting. A site retired meanwhile, as a case twin, saves
     nothing: its board's other spelling gets the next file's rows."""
     def save(conn):
-        if not conn.execute("SELECT 1 FROM rolewatch_index.sources WHERE id=%s AND state<>'retired' FOR SHARE",
-                            (source["id"],)).fetchone():
+        if not _lock_unretired(conn, source["id"]):
             return {"seen": 0, "skipped": len(postings), "new_openings": 0, "new_versions": 0, "new_sources": 0}
         held = {row["posting_key"]: row for row in conn.execute("""
             SELECT posting_key,present,last_seen FROM rolewatch_index.posting_presence
@@ -981,10 +980,20 @@ def closure_candidates(conn, *, due, limit):
         LIMIT %s""", (limit,)).fetchall()
 
 
+def _lock_unretired(conn, source_id):
+    """Hold a source against retirement while a save writes to it. Returns False when it is retired already: a retired
+    source is never read again, so a sighting saved to it would keep its opening open for good."""
+    return conn.execute("SELECT 1 FROM rolewatch_index.sources WHERE id=%s AND state<>'retired' FOR SHARE",
+                        (source_id,)).fetchone() is not None
+
+
 def record_closure_checks(source, live, gone):
     """Save what a check of a source's closure candidates found: live maps each candidate key to the posting its page
-    still holds, and gone lists the candidates whose page is gone, which close."""
+    still holds, and gone lists the candidates whose page is gone, which close. A source retired since its candidates
+    were listed saves nothing."""
     def save(conn):
+        if not _lock_unretired(conn, source["id"]):
+            return {}
         present, changed, _, _ = _save_postings(conn, source, list(live.values()))
         conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,
                             check_due_at=NULL

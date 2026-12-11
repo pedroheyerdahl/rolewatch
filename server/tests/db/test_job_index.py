@@ -736,25 +736,31 @@ def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigr
             index_store.register_source(conn, kind, url, "Sixt", "harvest")
         ids = {row["url"]: row["id"] for row in conn.execute("SELECT id,url FROM rolewatch_index.sources")}
         conn.execute("UPDATE rolewatch_index.sources SET last_complete_read=now() WHERE id=%s", (ids[twins[1]],))
-        opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
-                                  VALUES ('{}','Engineer','Sixt','v') RETURNING id""").fetchone()["id"]
+        opening, split = [conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                          VALUES ('{}','Engineer','Sixt','v') RETURNING id""").fetchone()["id"]
+                          for _ in range(2)]
         conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,embedding_key,read_digest)
-                        VALUES (%s,'v',%s,%s,'v','v'),(%s,'v2',%s,%s,'v2','v2')""",
-                     (opening, Jsonb({"key": key(1)}), ids[twins[0]], opening, Jsonb({"key": key(2)}), ids[twins[0]]))
-        # Both read requisition 1; only the older spelling still has requisition 2.
+                        VALUES (%s,'v',%s,%s,'v','v'),(%s,'v2',%s,%s,'v2','v2'),(%s,'v',%s,%s,'v','v')""",
+                     (opening, Jsonb({"key": key(1)}), ids[twins[0]], opening, Jsonb({"key": key(2)}), ids[twins[0]],
+                      split, Jsonb({"key": key(3)}), ids[twins[0]]))
+        # Both read requisitions 1 and 3; only the older spelling still has requisition 2. An unmerge left the older
+        # spelling's requisition 3 on an opening of its own.
         conn.cursor().executemany("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
                                      VALUES (%s,%s,%s,%s)""",
                                   [(ids[twins[0]], key(1), opening, "v"), (ids[twins[1]], key(1), opening, "v"),
-                                   (ids[twins[0]], key(2), opening, "v2")])
+                                   (ids[twins[0]], key(2), opening, "v2"), (ids[twins[0]], key(3), split, "v"),
+                                   (ids[twins[1]], key(3), opening, "v")])
     store.migrate()
+    assert index_rows("SELECT state FROM rolewatch_index.openings WHERE id=%s", split) == [{"state": "closed"}]
     assert index_rows("SELECT url,state FROM rolewatch_index.sources ORDER BY id") == [
         {"url": twins[0], "state": "retired"}, {"url": twins[1], "state": "active"},
         {"url": levers[0], "state": "active"}, {"url": levers[1], "state": "active"}]
     assert index_rows("SELECT source_id,posting_key FROM rolewatch_index.posting_presence ORDER BY 2") == [
-        {"source_id": ids[twins[1]], "posting_key": key(1)}, {"source_id": ids[twins[1]], "posting_key": key(2)}]
+        {"source_id": ids[twins[1]], "posting_key": key(n)} for n in (1, 2, 3)]
     # The moved sighting's version moves with it; the twin keeps the rest.
-    assert index_rows("SELECT version,source_id FROM rolewatch_index.posting_versions ORDER BY 1") == [
-        {"version": "v", "source_id": ids[twins[0]]}, {"version": "v2", "source_id": ids[twins[1]]}]
+    assert index_rows("SELECT version,source_id FROM rolewatch_index.posting_versions ORDER BY 1,2") == [
+        {"version": "v", "source_id": ids[twins[0]]}, {"version": "v", "source_id": ids[twins[0]]},
+        {"version": "v2", "source_id": ids[twins[1]]}]
     with store.db(control=True) as conn:
         assert not index_store.register_source(
             conn, "smartrecruiters", "https://api.smartrecruiters.com/v1/companies/SiXt/postings", "Sixt", "workspace")
