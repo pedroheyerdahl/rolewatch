@@ -186,3 +186,9 @@ Measured on 2026-12-09, read-only, with nothing spent.
 - **No `jobPostingInfo`.** The Dec 9 file has no `jobPostingInfo` object, which is where the Workday facts reader takes remote type, locations, country and time type.
 - **What the file does have.** 46,195 rows carry `raw.remoteType`, and 163,474 have a top-level `workplace_type`.
 - **Still to do.** The full field-by-field table is step 0's remaining item.
+
+### Complement reads after the import (Dec 11)
+
+- **Capacity.** Reading all 9,500 active Workday sites every 12 hours takes about 126k requests a day. Our IPs get about 9k through, so each 12-hour run finished 1 to 9 sites, and only 242 sites had ever been read in full.
+- **Decision (Pedro, Dec 11).** The file covers 5,153 sites and 1.10M jobs. Our Workday run now reads only the 4,347 sites it leaves out (about 23k known jobs, 5.4k listing pages a pass), one site per IP at a time. A listing that changes during every pass is kept as a partial read. Closures on covered sites stay with the file's drops and the on-demand checks. New postings on covered sites since the snapshot wait for the next file.
+- **Stop.** `workday_sites_unread` fires when a site outside the file goes 36 hours without a complete read. It replaces the per-IP `workday_reads_idle` stops.
