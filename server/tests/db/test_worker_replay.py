@@ -135,7 +135,7 @@ def send(_admin, email):
 worker.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
-description_facts.extract = lambda _posting, _step: PostingFacts()
+description_facts.extract = lambda _posting, _step: (PostingFacts(), {})
 with store.db(control=True) as conn:
     conn.execute('INSERT INTO worker_ready VALUES (%s)', (os.getpid(),))
 while True:
@@ -520,7 +520,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         return {**card, "primary_work": "unclear"}, None, 0
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
@@ -696,7 +696,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
     found = PostingFacts(work_options=Fact(claims=[Claim(value=WorkOption(mode="remote", hiring_area=["BR"]),
                                                          source="research", ref=source["url"], quote=quote)]))
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        reads = Mock(side_effect=lambda _posting, _step: PostingFacts())
+        reads = Mock(side_effect=lambda _posting, _step: (PostingFacts(), {}))
         monkeypatch.setattr(description_facts, "extract", reads)
         fit = Mock(side_effect=graph.assess_fit)
         monkeypatch.setattr(graph, "assess_fit", fit)

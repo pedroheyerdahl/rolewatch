@@ -48,7 +48,7 @@ def search_stack(api_client, monkeypatch, search_connections):
         }))
 
     monkeypatch.setattr(graph, "structured_model", review)
-    monkeypatch.setattr(description_facts, "extract", lambda _posting: PostingFacts())
+    monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
     monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, None
 

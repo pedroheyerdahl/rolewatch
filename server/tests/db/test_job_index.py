@@ -23,9 +23,10 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch.migrations import workday_feed as workday_feed_migration
-from rolewatch import (api, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
-                       index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store, worker)
-from rolewatch.ai_steps import digests
+from rolewatch import (api, countries, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
+                       index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
+                       worker)
+from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, workday
 from rolewatch.collector import PartialBoardRead, collect
@@ -2020,10 +2021,24 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(facts_
     crawl_with_facts(12)
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
 
-    monkeypatch.setattr(description_facts, "LOCATION_PROMPT", "location rules have changed")
+    row, = index_rows("SELECT reading_digest,reading FROM rolewatch_index.saved_facts")
+    assert (row["reading_digest"], row["reading"]) == (reading_digest(), {"work_options": []})
+
+    # A change to grounding alone maps the saved reading again instead of buying it again.
+    location_batch.upload = lambda **_: pytest.fail("Bought a read that a saved reading holds")
+    monkeypatch.setattr("rolewatch.countries.REGIONS", {**countries.REGIONS, "eu": ["DE", "FR"]})
     crawl_with_facts(24)
-    index_crawl.run_index_facts(Decimal(1))
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
+    del location_batch.upload
+
+    monkeypatch.setattr(description_facts, "LOCATION_PROMPT", "location rules have changed")
+    crawl_with_facts(36)
+    index_crawl.run_index_facts(Decimal(1))
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 3
+
+
+def reading_digest():
+    return reading_digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
 
 
 def test_index_reads_run_in_several_batches_at_once(facts_boards, location_batch, monkeypatch):
@@ -2108,7 +2123,7 @@ def test_settling_a_batch_commits_only_under_the_lease_it_still_holds(facts_boar
     facts_boards.rows[BOARD] = [listing(1)]
     crawl_with_facts()
     job = index_rows("SELECT * FROM rolewatch_index.description_batches")[0]
-    facts = {key: PostingFacts() for key in job["items"]}
+    facts = {key: (PostingFacts(), {}) for key in job["items"]}
     mine, taken = uuid4(), uuid4()
 
     def lapse(conn):

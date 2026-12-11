@@ -342,7 +342,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkey
     assert employment.quote == 'PART_TIME'
 
     # Each later settings change re-screens from the saved facts, so each description group is read only once.
-    reads = Mock(side_effect=lambda _posting, _step: PostingFacts())
+    reads = Mock(side_effect=lambda _posting, _step: (PostingFacts(), {}))
     monkeypatch.setattr(description_facts, "extract", reads)
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("plausible", "The work matches the brief."), None, 0))
     monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))

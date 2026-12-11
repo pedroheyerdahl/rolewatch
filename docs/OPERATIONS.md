@@ -434,11 +434,11 @@ exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fac
 Keep reports and input files under `data/evals/`.
 
 To roll the cutover back, deploy a release built from main before this change
-with migration 45 added: the `ranking_evidence` function in
-`server/rolewatch/migrations/index_match.py` and its `(45, ...)` entry in
-`store.MIGRATIONS`. Migration 45 only adds the `location_keys.confirmed`
+with migration 46 added: the `ranking_evidence` function in
+`server/rolewatch/migrations/index_match.py` and its `(46, ...)` entry in
+`store.MIGRATIONS`. Migration 46 only adds the `location_keys.confirmed`
 column and the `read_demand` table, which that release ignores, but a release
-that knows only migration 44 refuses to start on the migrated database.
+that knows only migration 45 refuses to start on the migrated database.
 
 ### Hand discovery jobs over to the index
 

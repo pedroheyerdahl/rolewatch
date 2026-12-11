@@ -20,7 +20,7 @@ from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field
 
 from . import application_facts, description_facts, employer
-from .ai_steps import digests
+from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
 from .config import OPENAI_MODEL
 from .countries import COUNTRIES
@@ -92,10 +92,12 @@ def triage_titles(titles, brief):
 
 class FactStore(NamedTuple):
     """Facts a posting-reading step saved, shared by every workspace and the job index. `claim` holds one read while
-    it runs, so a second assessment of the same posting waits for it instead of paying for it again."""
+    it runs, so a second assessment of the same posting waits for it instead of paying for it again. `carry` saves
+    and returns the facts an earlier read of the posting still holds under the step's current digest, if any."""
     load: Callable[[str, str], PostingFacts | None]
-    save: Callable[[str, str, PostingFacts], None]
+    save: Callable[[str, str, PostingFacts, tuple[str, dict] | None], None]
     claim: Callable[[str, str], AbstractContextManager] = lambda _step, _read: nullcontext()
+    carry: Callable[[str, str, dict], PostingFacts | None] = lambda _step, _read, _posting: None
 
 
 @dataclass
@@ -246,23 +248,27 @@ def read_stage(state, runtime, name, read, *, parts=None):
     return Command(update=update, goto="check")
 
 
-def saved_read(runtime, step, read_digest, read):
-    """The facts the step saved for this input, or a new read that is saved for every workspace. Returns the facts
-    and the number of model calls made."""
+def saved_read(runtime, step, read_digest, read, posting=None):
+    """The facts the step saved for this input, or a new read that is saved for every workspace. `read` returns the
+    facts and the model's reading when the step keeps it. A step that reads the posting's text passes the posting, so
+    an earlier read it still holds carries. Returns the facts and the number of model calls made."""
     store = attempt_of(runtime).saved_facts
     step_digest = digests([step])[step]
     if not store:
         reserve_screening_call()
-        return read(), 1
+        return read()[0], 1
     if (saved := store.load(step_digest, read_digest)) is not None:
         return saved, 0
     with store.claim(step_digest, read_digest):
         # Another assessment may have saved this read while this one waited.
         if (saved := store.load(step_digest, read_digest)) is not None:
             return saved, 0
+        if posting is not None and (kept := store.carry(step, read_digest, posting)) is not None:
+            return kept, 0
         reserve_screening_call()
-        facts = read()
-        store.save(step_digest, read_digest, facts)
+        facts, reading = read()
+        store.save(step_digest, read_digest, facts,
+                   None if reading is None else (reading_digests([step])[step], reading))
     return facts, 1
 
 
@@ -289,7 +295,7 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
             return application_facts.application_facts(form), 0, ["application_facts_unavailable"] * (
                 form.state == "read_failed")
         return *saved_read(runtime, application_facts.STEP, application_facts.read_key(form),
-                           lambda: application_facts.application_facts(form)), []
+                           lambda: (application_facts.application_facts(form), None)), []
 
     return read_stage(state, runtime, "application_facts", read)
 
@@ -298,7 +304,7 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
     key = description_facts.read_key(posting)
     return read_stage(state, runtime, "description_facts", lambda step: (*saved_read(
-        runtime, step, key, lambda: description_facts.extract(posting, step)), []),
+        runtime, step, key, lambda: description_facts.extract(posting, step), posting), []),
         parts=tuple(description_facts.STEP_FIELDS.items()))
 
 
@@ -317,7 +323,7 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
             # A search that found no first-party page leaves the facts unstated, or unread when it failed.
             return (unread("research_facts", "read_failed") if problem else PostingFacts()), 0, issues
         facts, calls = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
-                                  lambda: employer.research_facts(posting, sources))
+                                  lambda: (employer.research_facts(posting, sources), None))
         if problem:
             # One search failed, so a needed fact the other search's pages leave unstated stays unread with that cause.
             facts = facts.model_copy(update={name: Fact(unread_cause="read_failed") for name in wanted

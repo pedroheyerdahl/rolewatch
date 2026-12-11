@@ -52,7 +52,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (36, job_index.register_found_boards), (37, index_facts.read_digests),
               (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
-              (44, jsonld_sites.retry_pages), (45, index_match.ranking_evidence))
+              (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -119,8 +119,11 @@ def database_url() -> str:
     # and the TCP timeout ends a session left writing results to a client that is gone. Parallel workers share
     # the host's small /dev/shm, and large index scans exhausted it ("could not resize shared memory segment").
     # Keepalives let the server drop an idle session whose container is gone: orphans filled all 100 slots at 18:15 UTC.
+    # The connection check cancels a running query whose container is gone: eight orphaned scans ran for hours and
+    # left 5 GB of temporary files on the database volume.
     return make_conninfo(url, options=f"{options} -c jit=off -c idle_in_transaction_session_timeout=10min "
-                                      "-c tcp_user_timeout=60s -c max_parallel_workers_per_gather=0 "
+                                      "-c tcp_user_timeout=60s -c client_connection_check_interval=10s "
+                                      "-c max_parallel_workers_per_gather=0 "
                                       "-c tcp_keepalives_idle=60 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3".strip())
 
 
@@ -225,13 +228,24 @@ def claim_posting_facts(step_digest: str, read_digest: str):
         yield
 
 
-def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts, *, conn=None) -> None:
-    """Save the facts under both digests, for every workspace and the job index. A later save replaces the earlier one."""
+ON_CONFLICT = {
+    True: "UPDATE SET facts=EXCLUDED.facts, reading_digest=EXCLUDED.reading_digest, reading=EXCLUDED.reading, "
+          "saved_at=now()",
+    False: "NOTHING",
+}
+
+
+def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
+                       reading: tuple[str, dict] | None = None, *, conn=None, replace=True) -> None:
+    """Save the facts under both digests, for every workspace and the job index, with the reading digest and model
+    reading they were grounded from when the step keeps it. A later save replaces the earlier one, except a save that
+    carries an earlier read, which passes `replace=False`."""
+    reading_digest, reply = reading if reading and reading[1] is not None else (None, None)
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s,%s,%s)
-                        ON CONFLICT (step_digest, read_digest)
-                        DO UPDATE SET facts=EXCLUDED.facts, saved_at=now()""",
-                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json"))))
+        conn.execute(f"""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
+                         VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
+                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json")), reading_digest,
+                      None if reply is None else Jsonb(reply)))
 
 
 def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:

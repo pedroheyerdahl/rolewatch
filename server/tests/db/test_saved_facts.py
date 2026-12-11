@@ -2,7 +2,8 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import store
+from rolewatch import description_facts, read_reuse, store
+from rolewatch.ai_steps import digests
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
 
@@ -49,3 +50,20 @@ def test_saved_employer_pages_are_shared_until_they_are_older_than_the_limit(dis
     assert store.saved_employer_pages("key", 30) is None
     store.save_employer_pages("key", ())
     assert store.saved_employer_pages("key", 30) == ()
+
+
+def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(disposable_database):
+    step = description_facts.LOCATION_STEP
+    current = digests([step])[step]
+    store.save_posting_facts(read_reuse.KEPT[step][0].step_digest, "k" * 64, facts())
+    store.save_posting_facts("9" * 64, "n" * 64, facts())
+    posting = {"title": "A", "description": "Remote role, candidates in Brazil."}
+    postings = {"k" * 64: posting, "n" * 64: posting}
+    # A digest that KEPT doesn't name never carries, and a count saves nothing.
+    with store.db(control=True) as conn:
+        assert read_reuse.carry(conn, step, postings, save=False) == {"k" * 64: facts()}
+    assert store.saved_posting_facts(current, "k" * 64) is None
+    # A read saved after the carry was decided is kept.
+    store.save_posting_facts(current, "k" * 64, facts("Globex"))
+    assert read_reuse.carry_posting(step, "k" * 64, posting) == facts()
+    assert store.saved_posting_facts(current, "k" * 64) == facts("Globex")

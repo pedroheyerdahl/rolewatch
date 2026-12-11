@@ -14,3 +14,17 @@ def migrate(conn, _version):
             PRIMARY KEY (step_digest, read_digest)
         )
     """)
+
+
+def keep_readings(conn, _version):
+    """Keep the model's reading with the facts grounded from it, so a change to grounding alone maps it again."""
+    conn.execute("""
+        ALTER TABLE rolewatch_index.saved_facts ADD COLUMN reading_digest text, ADD COLUMN reading jsonb;
+        CREATE INDEX saved_facts_reading ON rolewatch_index.saved_facts (reading_digest, read_digest)
+            WHERE reading_digest IS NOT NULL;
+        ALTER TABLE rolewatch_index.description_batches ADD COLUMN reading_digest text;
+        COMMENT ON COLUMN rolewatch_index.saved_facts.reading IS
+            'The model''s reply the facts were grounded from, under the step''s digest without its grounding refs '
+            '(ai_steps.reading_digests). Passages the description holds are kept as {"$at": [start, end]} spans '
+            '(description_facts.kept_reading). Null on reads saved before 2026-12-11 and on steps that keep none.';
+    """)
