@@ -837,12 +837,15 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
     listed.remove("3")
     broken.add("2")
     with store.db(control=True) as conn:
-        conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
-                        WHERE posting_key LIKE '%%:2'""", (index_crawl.KNOWN_DETAIL_REFRESH_AGE,))
+        aged = conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                              WHERE posting_key LIKE %s RETURNING detail_read_at""",
+                            (index_crawl.KNOWN_DETAIL_REFRESH_AGE, "%:2")).fetchone()
     detail_reads.clear()
     crawl(60, "slow")
     assert detail_reads == ["2"]
     assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "closed"}
+    assert index_rows("""SELECT detail_read_at FROM rolewatch_index.posting_presence
+                         WHERE posting_key LIKE %s""", "%:2") == [aged]
 
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):

@@ -266,6 +266,8 @@ def main(argv=None):
             roster = list(csv.DictReader(stream))
         if not roster:
             parser.error("The roster has no sources")
+        if len({source["id"] for source in roster}) != len(roster):
+            parser.error("The roster must list each source ID once")
         sample(roster, args.hours, args.output)
     else:
         with args.observations.open(encoding="utf-8") as stream:
