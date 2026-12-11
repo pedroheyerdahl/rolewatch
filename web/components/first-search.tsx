@@ -25,10 +25,14 @@ export function FirstSearch({
   const step = !onboarding.has_evidence ? 0 : !onboarding.brief_saved ? 1 : 2;
   // A first pass that ended early, or that waits on a limit or billing, carries on later.
   const delayed = !matchingBusy(status) && (!!pass?.finished_at || !!status.checking.delay);
+  const { delay: hold, resumes_at: resumesAt } = status.checking;
   const retryAt =
-    status.checking.delay === 'limit' && status.checking.resumes_at
-      ? status.checking.resumes_at
-      : index?.next_refresh_after;
+    (hold === 'limit' || hold === 'monthly') && resumesAt ? resumesAt : index?.next_refresh_after;
+  // A monthly allowance resets on the 1st, so that wait names the day; the others are within a day.
+  const retryFormat = new Intl.DateTimeFormat(
+    locale,
+    hold === 'monthly' ? { dateStyle: 'medium', timeStyle: 'short' } : { timeStyle: 'short' },
+  );
 
   return (
     <section
@@ -81,9 +85,7 @@ export function FirstSearch({
             <p>
               {retryAt
                 ? t('Rolewatch tries again after {time}.', {
-                    time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(
-                      new Date(retryAt),
-                    ),
+                    time: retryFormat.format(new Date(retryAt)),
                   })
                 : t('Rolewatch tries again at the next check.')}
             </p>

@@ -209,6 +209,18 @@ test('a first search that ran out of time says when it tries again', async ({ pa
   };
   await page.reload();
   await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
+  // A spent monthly allowance waits until the 1st, so the guide names the day.
+  const monthStart = '2027-01-01T00:00:00Z';
+  status = { ...status, checking: { count: 3, delay: 'monthly', resumes_at: monthStart } };
+  await page.reload();
+  const day = await page.evaluate(
+    (at) =>
+      new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(
+        new Date(at),
+      ),
+    monthStart,
+  );
+  await expect(checklist.getByText(`Rolewatch tries again after ${day}.`)).toBeVisible();
 });
 
 test('clears an empty inbox and accepts a new search without a route request', async ({ page }) => {

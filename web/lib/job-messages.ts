@@ -357,4 +357,8 @@ export const jobMessages = {
     'Mais {count} vagas serão verificadas às {time}, quando o limite de hoje reiniciar.',
     '{count} vacantes más se revisarán a las {time}, cuando se reinicie el límite de hoy.',
   ],
+  'Your monthly allowance is used up. {count} more jobs get checked on {date}.': [
+    'Sua cota mensal se esgotou. Mais {count} vagas serão verificadas em {date}.',
+    'Tu cuota mensual se agotó. {count} vacantes más se revisarán el {date}.',
+  ],
 } as const satisfies Messages;

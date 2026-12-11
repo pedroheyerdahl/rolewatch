@@ -79,9 +79,16 @@ export function MatchingStatus({ status }: { status: Status }) {
           count: number.format(checking.count),
           time: clock.format(new Date(checking.resumes_at)),
         })
-      : checking.delay === 'billing'
-        ? t('Checking stopped for a moment on our side. We’re on it, and no jobs are lost.')
-        : '';
+      : checking.delay === 'monthly' && checking.resumes_at
+        ? t('Your monthly allowance is used up. {count} more jobs get checked on {date}.', {
+            count: number.format(checking.count),
+            date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
+              new Date(checking.resumes_at),
+            ),
+          })
+        : checking.delay === 'billing'
+          ? t('Checking stopped for a moment on our side. We’re on it, and no jobs are lost.')
+          : '';
 
   return (
     <Popup className="matching-status">

@@ -634,8 +634,12 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert (row["searches"], row["matches"]) == (2, 1)
     assert "Private title" not in str(rows)
     assert pilot_client.get("/api/matching", headers=bob).status_code == 200
-    # The pipeline lists passes of the last two days and any still open; only the admin sees it or cancels one.
+    # The pipeline lists passes of the last two days and every open one, however old; only the admin sees it or
+    # cancels one.
     refresh_index()
+    with store.bind_workspace(workspace_id), store.db() as conn:
+        conn.execute("UPDATE runs SET created_at='2026-01-02' WHERE id=%s", (queued,))
+    monkeypatch.setattr(api, "ADMIN_ROWS", 0)
     pipeline = pilot_client.get("/api/admin/pipeline", headers=alice).json()
     crawl, = pipeline["crawls"]
     assert (crawl["scope"], crawl["state"], crawl["sources"], crawl["read"], crawl["failures"]) == ("boards", "complete", 38, 0, [])

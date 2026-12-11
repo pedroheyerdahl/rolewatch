@@ -18,7 +18,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
+from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs, stops
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
@@ -1090,9 +1090,15 @@ ADMIN_MATCH_RUNS = f"""
                         ARRAY[]::text[]) AS wait_reasons
         FROM assessments a WHERE a.workspace_id=r.workspace_id AND a.run_id=r.id
     ) m
-    WHERE r.kind IN ('search','live','rescreen') AND r.workspace_id<>%s
-      AND (r.created_at>now()-interval '2 days' OR r.state IN ('queued','running','screening','paused'))
-    ORDER BY r.created_at DESC, r.id DESC LIMIT %s
+    WHERE (r.workspace_id, r.id) IN (
+        -- Every open pass stays listed so it can be cancelled; finished ones are recent history.
+        SELECT workspace_id, id FROM runs
+        WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening','paused')
+        UNION (SELECT workspace_id, id FROM runs
+               WHERE kind IN ('search','live','rescreen') AND created_at>now()-interval '2 days'
+               ORDER BY created_at DESC, id DESC LIMIT %s)
+    ) AND r.workspace_id<>%s
+    ORDER BY r.created_at DESC, r.id DESC
 """
 ADMIN_ROWS = 100
 ADMIN_CRAWL_ROWS = 20
@@ -1103,7 +1109,7 @@ def admin_pipeline():
     """The index crawls and every account's matching passes, so the admin sees where each one stands and why."""
     with db(control=True, read_snapshot=True) as conn:
         crawls = conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()
-        runs = conn.execute(ADMIN_MATCH_RUNS, (INDEX_WORKSPACE_ID, ADMIN_ROWS)).fetchall()
+        runs = conn.execute(ADMIN_MATCH_RUNS, (ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
     return {"crawls": crawls, "match_runs": runs}
 
 
@@ -1164,12 +1170,14 @@ MATCHING_STATUS = f"""
     ), pending AS (
         SELECT count(*) AS total,
                count(*) FILTER (WHERE budget_deferred AND retry_at>now()) AS deferred,
-               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at
+               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at,
+               bool_or(budget_deferred AND retry_at>now() AND error='{MONTHLY_BUDGET_ERROR}') AS monthly,
+               count(*) FILTER (WHERE state='running' OR retry_at IS NULL OR retry_at<=now()) AS ready
         FROM assessments WHERE state IN ('queued','running')
     )
     SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
            EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
-           pending.total AS checking, pending.deferred, pending.resumes_at,
+           pending.total AS checking, pending.deferred, pending.resumes_at, pending.monthly, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
                        'total',count(a.version),
                        'checked',count(a.version) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')),
@@ -1194,13 +1202,15 @@ def matching_status():
         refresh = latest_crawl(conn)
         row = conn.execute(MATCHING_STATUS).fetchone()
         onboarding = inbox_onboarding(conn)
-    delay = "billing" if row.pop("billing_blocked") else "limit" if row["deferred"] else None
+    # A limit delays matching only while no remaining check can run now; until then screening carries on.
+    held = row["deferred"] and not row["ready"]
+    delay = "billing" if row.pop("billing_blocked") else ("monthly" if row["monthly"] else "limit") if held else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
         "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
                               "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
-                     "resumes_at": row["resumes_at"] if delay == "limit" else None},
+                     "resumes_at": row["resumes_at"] if delay in ("limit", "monthly") else None},
         "latest_pass": row["latest_pass"], "new_since_visit": row["new_since_visit"],
         "inbox_revision": row["inbox_revision"],
     }

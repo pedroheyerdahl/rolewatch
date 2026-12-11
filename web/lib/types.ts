@@ -95,7 +95,11 @@ export type MatchingStatus = {
     open_jobs: number | null;
     sources: number | null;
   } | null;
-  checking: { count: number; delay: 'billing' | 'limit' | null; resumes_at: string | null };
+  checking: {
+    count: number;
+    delay: 'billing' | 'limit' | 'monthly' | null;
+    resumes_at: string | null;
+  };
   latest_pass: {
     started_at: string;
     finished_at: string | null;

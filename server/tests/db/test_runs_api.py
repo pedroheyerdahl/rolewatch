@@ -36,6 +36,8 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
 
     waiting = api_client.get("/api/matching").json()
     assert waiting["checking"]["count"] == 1 and waiting["checking"]["delay"] == "limit"
+    conn.execute("UPDATE assessments SET error='account_monthly'")
+    assert api_client.get("/api/matching").json()["checking"]["delay"] == "monthly"
     assert (waiting["latest_pass"]["total"], waiting["latest_pass"]["checked"]) == (1, 0)
     screening_runs.record_run_progress(conn, run_id)
     assert api_client.get("/api/matching").json()["inbox_revision"] == waiting["inbox_revision"]
@@ -139,7 +141,8 @@ def test_worker_recovery_preserves_applicable_budget_waits(workspace_database, p
         ).fetchall()
 
     checking = TestClient(api.app).get("/api/matching").json()["checking"]
-    assert checking["delay"] == "limit" and checking["count"] == 3
+    # A check from a past day can run again at once, so it does not wait on a limit.
+    assert checking["delay"] == ("limit" if used_today else None) and checking["count"] == 3
     worker.maintenance_tick()
     with store.db() as conn:
         assert conn.execute(

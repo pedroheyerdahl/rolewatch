@@ -35,7 +35,7 @@ def cancel_search(run_id):
 def match_runs():
     """Every account's matching passes as the admin pipeline lists them, newest first."""
     with store.db(control=True) as conn:
-        return conn.execute(api.ADMIN_MATCH_RUNS, (INDEX_WORKSPACE_ID, api.ADMIN_ROWS)).fetchall()
+        return conn.execute(api.ADMIN_MATCH_RUNS, (api.ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
 
 
 def run_issues(conn, run_id):
