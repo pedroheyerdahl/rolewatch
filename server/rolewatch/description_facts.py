@@ -252,7 +252,9 @@ of how the person in this role will work. Skip company-wide policies, perks, and
 in the same posting. "We offer hybrid work options" and "Roles can be remote, hybrid, or office" offer no mode
 for this role. A role introduction can name an office and praise the employer's flexible or hybrid model in the
 same sentence. That states a worksite and a company policy. Report hybrid only when the quote assigns this hire
-a hybrid arrangement, such as a schedule or permission to work away from that office. Occasional remote-work
+a hybrid arrangement, such as a schedule or permission to work away from that office. Hybrid that describes the
+role's mix of duties or skills, as in "a hybrid, high-ownership role" spanning engineering and analysis, states no
+mode. Occasional remote-work
 benefits and temporary on-site onboarding offer no separate mode. A posting that names worksites and never
 offers remote work has no remote option.
 The quote must state the mode in words such as remote, hybrid, or on-site, and must never be a pay line, a pay

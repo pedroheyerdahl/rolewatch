@@ -199,6 +199,8 @@ def test_a_smartrecruiters_hybrid_flag_wins_over_an_employer_home_field():
     ("onsite", "Almere, NL", "NL", [("onsite", ["NL"], ["Almere, NL"])]),
     # A placeholder workplace states no mode, so it leaves the places in their countries.
     ("unspecified", "Bangalore, Karnataka, India", "IN", [(None, ["IN"], ["Bangalore, Karnataka, India"])]),
+    # A region numbered into hiring groups is the region, which holds the board's country.
+    ("remote", "LatAm 2", "CO", [("remote", REGIONS["latam"], [])]),
 ])
 def test_a_lever_location_reads_beside_its_country_field(workplace, label, country, options):
     raw = {"workplaceType": workplace, "country": country, "categories": {"location": label}}
