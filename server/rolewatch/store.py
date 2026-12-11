@@ -824,7 +824,9 @@ def check_run_cancelled(conn, run_id, *, lock=False):
     claim_id = _run_claim.get()
     if claim_id is not None and workspace_blocked(conn, lock=lock):
         raise WorkspaceBlocked
-    row = "SELECT state,claim_id,lease_expires_at FROM runs WHERE id=%s" + (" FOR UPDATE" if lock else "")
+    # A key share lock makes cancellation and recovery, which lock the row for update, wait for this transaction,
+    # while the heartbeat can still renew the lease of a run whose batch outlasts it.
+    row = "SELECT state,claim_id,lease_expires_at FROM runs WHERE id=%s" + (" FOR KEY SHARE" if lock else "")
     run = conn.execute(f"""SELECT state,claim_id,lease_expires_at>clock_timestamp() AS lease_valid
                           FROM ({row}) r""", (run_id,)).fetchone()
     if claim_id is not None:

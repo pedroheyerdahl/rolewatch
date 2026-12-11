@@ -184,8 +184,10 @@ never lets them lapse. Any worker can recover an expired claim.
 Collection resumes from committed run steps. An assessment restarts from its
 saved input and may repeat provider calls. The last assessment attempt starts
 alone in its process. An expired lease on that attempt marks the assessment
-failed and settles the run. Writes verify the claim under a row lock so a
-replacement worker can resume while an expired worker unwinds.
+failed and settles the run. Writes verify the claim under a key share lock on
+the run, so cancellation and recovery wait for them while the heartbeat can still
+renew the lease of a batch slower than the lease, and a replacement worker can
+resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
 per workspace, and screen up to twelve assessments concurrently. The collection

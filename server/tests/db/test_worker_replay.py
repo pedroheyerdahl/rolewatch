@@ -41,17 +41,19 @@ def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_da
     assert scheduled.count(worker.index_store.refresh_board_facts) == 1
 
 
-def test_lease_heartbeat_renews_a_run_while_the_worker_loop_is_busy(workspace_database, monkeypatch):
+def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database, monkeypatch):
     with store.db() as conn:
         store.enqueue_run(conn, "live")
     owner = uuid4()
     with store.db(control=True) as conn:
-        screening_runs.claim_run(conn, owner)
+        claim = screening_runs.claim_run(conn, owner)
         conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
     monkeypatch.setattr(worker, "SCHEDULE_CHECK_SECONDS", 0.05)
 
-    with worker.lease_heartbeat(owner):
-        sleep(0.5)
+    # A write batch holds its run's row for longer than the lease.
+    with (worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
+        store.check_run_cancelled(writing, claim["id"], lock=True)
+        sleep(1.5)
 
     with store.db(control=True) as conn:
         left = conn.execute("SELECT lease_expires_at-now() AS left FROM runs").fetchone()["left"]
