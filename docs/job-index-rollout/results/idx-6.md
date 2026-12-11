@@ -1,10 +1,8 @@
 # idx-6 cutover
 
-The pull request makes the index the only way runs find openings and removes
-per-user discovery. The build-step-1 gates did not hold on 2026-12-09, so it is
-held: it must not merge until they pass. Until then main keeps per-user
-discovery, the matching shadow, and the coverage checks running to collect the
-evidence.
+The cutover was held on December 9 while per-user discovery and shadow matching
+continued to collect evidence. The table includes the December 11 rechecks before
+[the cutover merged](https://github.com/pedroheyerdahl/rolewatch/pull/414).
 
 ## Gates on 2026-12-09
 

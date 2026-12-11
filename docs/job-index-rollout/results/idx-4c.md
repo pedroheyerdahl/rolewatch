@@ -86,7 +86,7 @@ In a paired spot check on 12 restored postings, Luna's default `medium` effort a
 
 Cache reads averaged 3,613 input tokens per posting for `medium`, 1,988 for `low`, and 2,186 for `none`. At those observed cache rates, the restored reread projected to $54.27 for `low` and $44.69 for `none`, both above the $35 weekly budget. These estimates reflect both reasoning effort and cache conditions.
 
-Compare `medium`, `low`, and `none` on the 6c scorecard and a representative set of labeled index postings, with the full description, prompt, and schema fixed. Report missed and unsupported facts, with particular attention to work modes, hiring areas, and required time zones. Record input tokens read from and written to the cache, and split output tokens into reasoning and other output. Use the same expected production cache conditions to price each setting, then report cost per read and compare the projected reread cost with the rollout budget. [6c scorecard](../../ai-workflow-rollout/results/6c.md)
+Compare `medium`, `low`, and `none` on the 6c scorecard and a representative set of labeled index postings, with the full description, prompt, and schema fixed. Report missed and unsupported facts, with particular attention to work modes, hiring areas, and required time zones. Record input tokens read from and written to the cache, and split output tokens into reasoning and other output. Use the same expected production cache conditions to price each setting, then report cost per read and compare the projected reread cost with the rollout budget. [6c scorecard](https://github.com/pedroheyerdahl/rolewatch/blob/8b842797a0c745e6bb2670507da4e3657894bffd/docs/ai-workflow-rollout/results/6c.md)
 
 ## Running the backlog
 

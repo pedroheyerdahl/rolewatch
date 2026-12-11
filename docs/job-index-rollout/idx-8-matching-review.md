@@ -11,13 +11,13 @@
 
 ## Goal
 
-Decide from live index matching how many candidates each first run screens, report whether each deferred matching item has met its condition, including learned ranking, and retire this folder. idx-7 settled the crawl cadence and the index budgets.
+Decide from live index matching how many candidates each first run screens, report whether each deferred matching item has met its condition, including learned ranking, and retire this folder. idx-7 recorded the provisional crawl cadence and index budgets.
 
 ## Read first
 
-- idx-5's `index_match` target, the idx-2b scorecards since cutover, and the index workspace's ledger.
-- `MATCH_CANDIDATES` from idx-5.
-- [Matching design](matching-design.md), its deferred items in particular, and idx-7's pull request.
+- The [matching backtest and current screening cap](../OPERATIONS.md#index-matching), post-cutover `index_coverage` scorecards, and the index workspace’s spend ledger.
+- The [shadow backtest](results/idx-5.md) and [cutover measurements](results/idx-6.md) for the pre-cutover baseline.
+- The [deferred matching items and their conditions](matching-design.md#deferred-with-the-condition-that-brings-each-back) and the [cadence and budget measurements](results/idx-7.md) from [idx-7](https://github.com/pedroheyerdahl/rolewatch/pull/405).
 
 ## Build
 

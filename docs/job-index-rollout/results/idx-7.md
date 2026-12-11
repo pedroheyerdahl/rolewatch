@@ -6,7 +6,7 @@ On December 9, Pedro approved merging idx-7 with provisional settings.
 
 | Decision | Setting | Follow-up |
 | --- | --- | --- |
-| Scheduled crawls | 05:00 and 17:00 UTC | Use the hourly sample to revisit cadence by source kind. Forem stopped after HTTP 429. The current Workday adapter meets managed challenges, so its cadence needs evidence from [idx-4g](../idx-4g-workday-daily-dataset.md). |
+| Scheduled crawls | 05:00 and 17:00 UTC | Use the hourly sample to revisit cadence by source kind. Forem stopped after HTTP 429. The current Workday adapter meets managed challenges, so its cadence needs evidence from [the Workday file and gap-reader measurements](idx-4g.md). |
 | Source discovery | $1.50/day | Use the completed budget curve and the yield from added sources to revisit this cap. |
 | Description facts | $15/day | Revisit the ongoing cap with settled Responses Batch usage and two weekday crawl days across both scopes. |
 | Temporary facts backlog cap | $60/day on the production worker | Restore `INDEX_FACTS_DAILY_USD=15` after the one-time backlog clears. |
