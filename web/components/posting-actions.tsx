@@ -5,24 +5,29 @@ import { jobMessages } from '../lib/job-messages';
 import type { JobDetail } from '../lib/types';
 import { useT } from './locale-provider';
 import { WorkspaceIcon } from './workspace-icon';
+import { WorkspaceSelect } from './workspace-select';
 import { ErrorAlert } from './workflow-feedback';
 
 export function PostingActions({
   job,
+  inReview,
   canConfirmApplication,
   quietLink,
   busy,
   submitting,
   onMarkApplied,
+  onSelectPosting,
   beforePosting,
   children,
 }: {
   job: JobDetail;
+  inReview: boolean;
   canConfirmApplication: boolean;
   quietLink: boolean;
   busy: boolean;
   submitting: boolean;
-  onMarkApplied?: () => void;
+  onMarkApplied: () => void;
+  onSelectPosting: (id: string) => void;
   beforePosting: ReactNode;
   children: ReactNode;
 }) {
@@ -72,6 +77,22 @@ export function PostingActions({
         aria-label={t('Application actions')}
       >
         {beforePosting}
+        {inReview && !!job.alternate_postings?.length && (
+          <WorkspaceSelect
+            className="job-status-field"
+            label={t('Job posting')}
+            value={job.id}
+            disabled={busy}
+            onChange={onSelectPosting}
+            options={[
+              { value: job.id, label: t('{title} (selected)', { title: job.title }) },
+              ...job.alternate_postings.map((posting, index) => ({
+                value: posting.id,
+                label: `${posting.title} (${posting.location || t('alternate {number}', { number: index + 1 })})`,
+              })),
+            ]}
+          />
+        )}
         {job.posting_url && (
           <a
             ref={postingLink}
@@ -88,7 +109,7 @@ export function PostingActions({
             <span className="sr-only">{t(' (opens in a new tab)')}</span>
           </a>
         )}
-        {onMarkApplied && !askIfApplied && (
+        {inReview && !askIfApplied && (
           <button
             className="quiet"
             disabled={busy}

@@ -477,11 +477,13 @@ function JobPanel({
       )}
       <PostingActions
         job={job}
+        inReview={inReview}
         canConfirmApplication={canConfirmApplication}
         quietLink={canRestore || applicationView}
         busy={busy}
         submitting={pendingAction === 'application'}
-        onMarkApplied={inReview ? () => onApplication(job, SUBMITTED) : undefined}
+        onMarkApplied={() => onApplication(job, SUBMITTED)}
+        onSelectPosting={onSelectPosting}
         beforePosting={
           <>
             {applicationView && statusPicker}
@@ -498,22 +500,6 @@ function JobPanel({
                   {t('Restore with reason')}
                 </button>
               </>
-            )}
-            {inReview && !!job.alternate_postings?.length && (
-              <WorkspaceSelect
-                className="job-status-field"
-                label={t('Job posting')}
-                value={job.id}
-                disabled={busy}
-                onChange={onSelectPosting}
-                options={[
-                  { value: job.id, label: t('{title} (selected)', { title: job.title }) },
-                  ...job.alternate_postings.map((posting, index) => ({
-                    value: posting.id,
-                    label: `${posting.title} (${posting.location || t('alternate {number}', { number: index + 1 })})`,
-                  })),
-                ]}
-              />
             )}
           </>
         }

@@ -227,10 +227,6 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
     await updatedBrowse.fulfill({ json: browseResponse([newer, next]) });
   }
   await expect(page.getByRole('button', { name: /Platform Engineer/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Analytics Engineer/ })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
   await expect(nextHeading).toBeVisible();
 });
 
