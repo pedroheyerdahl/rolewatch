@@ -139,7 +139,8 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
         return detail(conn, job_id)
 
     detail = api.job_detail
-    monkeypatch.setattr(api, 'connection_pool', lambda: pool)
+    # Requests share the one-connection pool. The guest preview pool stays real.
+    monkeypatch.setattr(api, 'connection_pool', lambda **guests: store.connection_pool(**guests) if guests else pool)
     monkeypatch.setattr(api, 'job_detail', observe_role)
     with TestClient(api.app) as client:
         for _ in range(6):

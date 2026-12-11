@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 
 from . import ai_steps, description_facts, index_store, index_version, store
 from .countries import COUNTRIES, folded, spellings
+from .graph import FactStore
 from .posting_facts import PostingFacts
 
 
@@ -176,6 +177,10 @@ def carry_posting(step, read_digest, posting) -> PostingFacts | None:
     """The facts an earlier read of one posting still holds at the step's current digest, saved, or None."""
     with store.db(control=True) as conn:
         return carry(conn, step, {read_digest: posting}).get(read_digest)
+
+
+# The saved fact reads every screening shares, for the worker and for a signed-out preview.
+SAVED_FACTS = FactStore(store.saved_posting_facts, store.save_posting_facts, store.claim_posting_facts, carry_posting)
 
 
 def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str, PostingFacts]:

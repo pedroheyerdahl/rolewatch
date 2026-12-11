@@ -17,12 +17,11 @@ from . import graph, index_match, read_reuse, resume, screening_runs
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
 from .criteria import SearchCriteria, Term, WorkStatement, criteria_from, stage_brief
-from .graph import FactStore, ScreeningAttempt
+from .graph import ScreeningAttempt
 from .paid_usage import PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
 from .telemetry import event, failure_reason
-from .store import (bind_workspace, claim_posting_facts, db, normalize_screening_posting, profile_data, save_posting_facts,
-                    save_profile, saved_posting_facts, screening_envelope)
+from .store import (bind_workspace, db, normalize_screening_posting, profile_data, save_profile, screening_envelope)
 
 BUDGET = "guest_preview"
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
@@ -98,7 +97,7 @@ def _card(posting, result):
 
 def _screen(envelope):
     attempt = ScreeningAttempt(
-        saved_facts=FactStore(saved_posting_facts, save_posting_facts, claim_posting_facts, read_reuse.carry_posting),
+        saved_facts=read_reuse.SAVED_FACTS,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:

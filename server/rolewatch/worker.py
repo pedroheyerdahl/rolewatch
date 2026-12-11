@@ -28,7 +28,7 @@ from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_w
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
 from .criteria import criteria_from, stage_brief
-from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
+from .graph import ScreeningAttempt, build_graph, screening_call_guard, triage_titles
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
@@ -37,8 +37,7 @@ from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, Workspac
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
-                    save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts,
-                    refresh_due_workspaces, stop_worker_work_on_exit, version_posting, worker_draining)
+                    save_employer_pages, saved_employer_pages, refresh_due_workspaces, stop_worker_work_on_exit, version_posting, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
@@ -426,8 +425,7 @@ def assess(task, graph):
         partial(screening_runs.reserve_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=FactStore(saved_posting_facts, save_posting_facts, claim_posting_facts,
-                                                     read_reuse.carry_posting),
+                               saved_facts=read_reuse.SAVED_FACTS,
                                research=partial(employer.research, pages=EMPLOYER_PAGES))
     try:
         with db() as conn:
