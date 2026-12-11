@@ -5,10 +5,11 @@ import signal
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
+from threading import Event, Thread
 from heapq import nsmallest
 from itertools import batched
 from uuid import uuid4
@@ -47,11 +48,11 @@ CONCURRENT_RUNS = 6
 # Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, and the two facts
 # jobs.
 BACKGROUND_TASKS = 7 + len(index_store.CRAWL_SCOPES)
-# Each run and background task holds a connection, plus one spare. Each assessment holds its fact-read claim's
+# Each run and background task holds a connection, plus the lease heartbeat's and one spare. Each assessment holds its fact-read claim's
 # connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
 # known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
 # embedding pass saves at once.
-WORKER_POOL_SIZE = (CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
+WORKER_POOL_SIZE = (CONCURRENT_RUNS + BACKGROUND_TASKS + 2 + 2 * index_crawl.INDEX_WRITERS
                     + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
 # platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
@@ -635,6 +636,29 @@ def deliver_emails(admin):
     deliver_first_matches_email()
 
 
+@contextmanager
+def lease_heartbeat(worker_id):
+    """Renew this worker's leases on a thread of its own, so a busy loop or a heavy read never lets them lapse."""
+    stopped = Event()
+
+    def beat():
+        while not stopped.wait(SCHEDULE_CHECK_SECONDS):
+            try:
+                with db(control=True) as conn:
+                    screening_runs.renew_leases(conn, worker_id)
+                    index_store.renew_crawl_lease(conn, worker_id)
+            except DatabaseError:
+                event("lease_renewal_failed", level="warn", reason="database_error")
+
+    thread = Thread(target=copy_context().run, args=(beat,), name="lease-heartbeat", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()
+
+
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, *, shadows=None):  # noqa: C901
     active_runs = set()
     active_assessments = set()
@@ -651,12 +675,6 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
             if saved or time.monotonic() - draining_since >= DRAIN_SECONDS:
                 event("worker_drained", outcome="saved" if saved else "timed_out")
                 return
-            # Leases outlast a drain only if renewed, or the next worker takes over a run still saving its reads.
-            if (period := schedule_check_period()) != last_tick:
-                with db(control=True) as conn:
-                    screening_runs.renew_leases(conn, worker_id)
-                    index_store.renew_crawl_lease(conn, worker_id)
-                last_tick = period
             time.sleep(1)
             continue
         for active in (active_runs, active_assessments):
@@ -670,9 +688,6 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget, 
             maintenance = None
         period = schedule_check_period()
         if period != last_tick:
-            with db(control=True) as conn:
-                screening_runs.renew_leases(conn, worker_id)
-                index_store.renew_crawl_lease(conn, worker_id)
             if maintenance is None:
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
             if board_facts_refresh is None or board_facts_refresh.done():
@@ -776,7 +791,10 @@ def main():
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
                   (ThreadPoolExecutor(max_workers=1) if mode == "shadow" else nullcontext()) as shadows,
                   stop_worker_work_on_exit()):
-                worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails, facts_budget, shadows=shadows)
+                worker_id = uuid4()
+                with lease_heartbeat(worker_id):
+                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, facts_budget,
+                                shadows=shadows)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise
