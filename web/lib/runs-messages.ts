@@ -32,6 +32,7 @@ export const runsMessages = {
     'Limite diário de triagem atingido',
     'Límite diario de filtrado alcanzado',
   ],
+  'Monthly allowance used up': ['Cota mensal esgotada', 'Cuota mensual agotada'],
   'Monthly allowance used up. Screening resumes on the 1st': [
     'Cota mensal esgotada. A triagem volta no dia 1º',
     'Cuota mensual agotada. El filtrado se reanuda el día 1',

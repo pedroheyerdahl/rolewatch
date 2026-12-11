@@ -744,7 +744,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
 @pytest.mark.parametrize(("kind", "category"), [
     ("search", "exa_billing"), ("search", "account_monthly"), ("rescreen", "exa_billing"),
 ])
-def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(saves_queue_no_search, 
+def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queue_no_search, 
     workspace_database, monkeypatch, exa_transport, kind, category,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
@@ -760,15 +760,23 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(save
             }).status_code == 200
             assert process_next(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
+        resumes = datetime(2050, 2, 1, tzinfo=UTC)
         if category == "account_monthly":
-            reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", None, reason=category))
+            reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", datetime.now(UTC).date(),
+                                                      reason=category, resumes=resumes))
             monkeypatch.setattr(exa_client, "reserve_call", reserve)
         else:
             exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
         assert process_next(pool)
         if category == "account_monthly":
+            # A spent monthly budget waits for next month instead of publishing without research.
             reserve.assert_called_once()
             assert not exa_transport.requests
+            with store.db() as conn:
+                waiting = conn.execute("""SELECT state,budget_deferred,retry_at FROM assessments
+                                          ORDER BY version DESC LIMIT 1""").fetchone()
+            assert waiting == {"state": "queued", "budget_deferred": True, "retry_at": resumes}
+            return
 
         run, = [run for run in client.get("/api/runs").json() if run["kind"] == kind]
         assert (run["phase"], run["matches"]) == ("partial", 1)

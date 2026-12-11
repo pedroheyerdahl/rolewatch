@@ -114,7 +114,8 @@ export function RunProgress({
   let hasBoardLimit = false;
   for (const { category, stage } of run.source_failures) {
     if (category === 'account_monthly') {
-      notices.add(budgetLabels.account_monthly);
+      // A recorded stop: only a deferred assessment (screening_resumes_at) waits for the 1st.
+      notices.add('Monthly allowance used up');
       continue;
     }
     if (category === 'exa_billing' || category === 'openai_billing') {
