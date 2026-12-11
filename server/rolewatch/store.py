@@ -568,7 +568,7 @@ def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, openi
             FROM jobs j JOIN job_sources s ON s.job_id=j.id
             WHERE j.duplicate_of IS NULL AND s.source_id=ANY(%s)
               AND j.employer_key=%s""",
-            (redirect_sources, employer_key(posting["company"]))).fetchall())
+            (redirect_sources, posting_employer_key(posting))).fetchall())
     blocked_web_id = False
     if web_id and rows:
         publisher = (posting.get("raw") or {}).get("publisher")
@@ -723,12 +723,23 @@ def employer_suppression(conn, posting: dict) -> str | None:
     # Refresh native applications without rescreening. History imports keep their original data.
     if existing and existing["status"] != "Not applied yet":
         return "tracked"
-    return "excluded" if employer_blocked(conn, posting.get("company")) else None
+    return "excluded" if employer_blocked(conn, [posting_employer_key(posting)]) else None
 
 
-def employer_blocked(conn, employer: str) -> bool:
-    return bool((key := employer_key(employer)) and conn.execute(
-        "SELECT 1 FROM employer_exclusions WHERE key=%s", (key,)).fetchone())
+def posting_employer_key(posting: dict) -> str:
+    """The registry key of a posting's employer: the one an index posting carries, whatever name it shows."""
+    return posting.get("employer_key") or employer_key(posting.get("company"))
+
+
+def employer_keys(conn, name: str) -> list[str]:
+    """The registry keys a typed or shown employer name stands for: its own key, and the key of each employer the
+    registry shows by that name, such as a board's own name for its employer."""
+    return sorted({employer_key(name), *(row["key"] for row in conn.execute(
+        "SELECT key FROM rolewatch_index.employers WHERE name=%s", (name,)))} - {""})
+
+
+def employer_blocked(conn, keys: list[str]) -> bool:
+    return bool(conn.execute("SELECT 1 FROM employer_exclusions WHERE key=ANY(%s)", (keys,)).fetchone())
 
 
 def _schema_version(conn) -> int:
@@ -833,8 +844,9 @@ def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
                if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
     if "company" in content:
-        # A better spelling of the same employer is no new content.
-        content["company"] = employer_key(content["company"])
+        # A better name for the same employer is no new content.
+        content["company"] = posting_employer_key(content)
+        content.pop("employer_key", None)
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})
@@ -948,8 +960,9 @@ def normalize_screening_posting(posting):
 
 
 def screening_posting(posting, *, conn=None):
-    # Raw ATS representations include display markup and volatile fetch metadata.
-    material = {key: value for key, value in posting.items() if key != "raw"}
+    # Raw ATS representations include display markup and volatile fetch metadata. The employer key only finds the job's
+    # employer, which its company already names.
+    material = {key: value for key, value in posting.items() if key not in ("raw", "employer_key")}
     return with_board_facts(material, posting, conn=conn)
 
 
@@ -984,7 +997,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
         conn.execute("""UPDATE jobs SET title=%s,company=%s,employer_key=%s,url=%s,posting=%s,review_fingerprint=%s
                       WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)
                         AND NOT (posting @> '{"tracker_import":true}')""",
-                     (posting["title"], posting["company"], employer_key(posting["company"]), posting["url"],
+                     (posting["title"], posting["company"], posting_employer_key(posting), posting["url"],
                       Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
         return False
     envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
@@ -1069,7 +1082,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                          AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",
-        (job_id, posting["title"], posting["company"], employer_key(posting["company"]), posting["url"], version,
+        (job_id, posting["title"], posting["company"], posting_employer_key(posting), posting["url"], version,
          Jsonb(posting), fingerprint),
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)

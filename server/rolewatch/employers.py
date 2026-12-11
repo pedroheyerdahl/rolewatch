@@ -1,9 +1,9 @@
 """The employer registry: one key per employer however its boards spell it, and the name it is shown by.
 
-A board names its employer in its own way: a slug in its URL (`cvshealth`), a name field in its payload (`CVS Health`),
-a legal name (`Rime GmbH`). The key drops case, punctuation and legal suffixes, so all of these meet. Each key keeps the
-best name any posting gave it, so the index, the inbox and blocked companies show and match one employer. A name fix
-changes only the registry, never a stored posting, so it creates no posting version and cannot split an opening."""
+A board names its employer in its own way: a slug in its URL (`cvshealth`), a company field (`CVS Health`), a legal name
+(`CVS Health Corp.`). The key drops case, punctuation and legal suffixes, so all of these meet. Each key keeps the best
+name any posting gave it, so the index and the inbox show one name and blocked companies match every spelling. A name
+fix changes only the registry, never a stored posting, so it creates no posting version and cannot split an opening."""
 import re
 
 from cleanco import basename
@@ -65,19 +65,23 @@ def spelling(text, key):
 def name_claim(posting, board_name):
     """The registry key, name and quality a posting gives its employer, or None when it names none.
 
-    board_name is the account its source is listed under. A posting whose company is that account is named by a slug:
-    its key stays the slug's, so all of the account's postings share it, and its description may spell the name."""
-    if name := stated_name(posting.get("raw") or {}):
-        return employer_key(name), name, STATED
+    The key comes from the posting's company, so a board's own label for itself (`LinkedIn Job Wrapping` on Artefact's
+    board) never joins another employer. A name the payload states is the best name for that key. board_name is the
+    account the posting's source is listed under: a company that is only that account is a slug, whose spelling a
+    description may show."""
     company = " ".join((posting.get("company") or "").split())
+    stated = stated_name(posting.get("raw") or {})
     if not company or company == UNDISCLOSED_EMPLOYER:
+        company = stated
+    if not (key := employer_key(company)):
         return None
+    if stated:
+        return key, stated, STATED
     if board_name and employer_brand(company) == employer_brand(board_name):
-        key = employer_key(company)
         if spelled := spelling(posting.get("description"), employer_brand(company)):
             return key, spelled, SPELLED
         return key, company, SLUG
-    return employer_key(company), company, STATED
+    return key, company, STATED
 
 
 def to_spell(conn, claims, per_key=3):

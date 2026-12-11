@@ -1267,8 +1267,9 @@ def match_postings(conn, refs, *, lock=False):
     ids, versions = zip(*refs)
     return conn.execute(f"""
         SELECT o.id,v.version,v.posting || jsonb_build_object(
-                   -- Workspaces show the employer by its registry name, whichever board's spelling the posting has.
-                   'company',COALESCE(e.name,v.posting->>'company'),
+                   -- Workspaces show the employer by its registry name, whichever board's spelling the posting has,
+                   -- and find it by its key.
+                   'company',COALESCE(e.name,v.posting->>'company'),'employer_key',o.employer_key,
                    '{index_version.INDEX_BOARD_VERSION}',CASE WHEN board.facts IS NOT NULL THEN v.version END,
                    'board_facts',board.facts) AS posting,ARRAY(
             SELECT key FROM unnest(o.identity_keys) AS key
@@ -1696,12 +1697,14 @@ def dedup_merges(conn):
 
 def unsigned_openings(conn, after, limit):
     """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
-    company and any employer name the payload states, the account its source is listed under, and the work options."""
+    company, location and any employer name the payload states, the account its source is listed under, and the work
+    options."""
     return conn.execute("""
         SELECT o.id,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
-               jsonb_build_object('title',v.posting->'title','company',v.posting->'company','raw',jsonb_strip_nulls(
-                   jsonb_build_object('company_name',v.posting#>'{raw,company_name}','company',v.posting#>'{raw,company}')
-               )) AS posting
+               jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
+                                  'location',v.posting->'location','raw',jsonb_strip_nulls(jsonb_build_object(
+                                      'company_name',v.posting#>'{raw,company_name}','company',v.posting#>'{raw,company}'
+                                  ))) AS posting
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         JOIN rolewatch_index.sources s ON s.id=v.source_id

@@ -52,16 +52,23 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
         alias = api.block_company(api.BlockCompanyRequest(name='Straße Labs', blocked=True))['name']
         with store.db() as conn:
             assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-            assert store.employer_blocked(conn, company)
+            assert store.employer_blocked(conn, [employer_key(company)])
         api.block_company(api.BlockCompanyRequest(name=alias, blocked=False))
         with store.db() as conn:
             assert conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-            assert not store.employer_blocked(conn, company)
-        # Another spelling of the employer, with its legal form, blocks it too.
+            assert not store.employer_blocked(conn, [employer_key(company)])
+        # Another spelling of the employer, with its legal form, blocks it too, and so does the name the inbox shows.
         api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=True))
         with store.db() as conn:
-            assert store.employer_blocked(conn, company)
+            assert store.employer_blocked(conn, [employer_key(company)])
             assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
+        api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=False))
+        with store.db(control=True) as conn:
+            conn.execute("INSERT INTO rolewatch_index.employers VALUES ('strasselabs','Strasse Laboratories',2)")
+        api.block_company(api.BlockCompanyRequest(name='Strasse Laboratories', blocked=True))
+        with store.db() as conn:
+            assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
+        assert api.companies()['blocked'] == ['Strasse Laboratories']
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])

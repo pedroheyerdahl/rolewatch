@@ -148,14 +148,16 @@ def test_every_spelling_of_an_employer_shares_one_key(name, key):
 
 @pytest.mark.parametrize("fields, board, claim", [
     ({"company": "cvshealth", "raw": {"company_name": "CVS Health"}}, "cvshealth", ("cvshealth", "CVS Health", 2)),
-    ({"company": "x", "raw": {"company": {"name": "Rime GmbH"}}}, "x", ("rime", "Rime GmbH", 2)),
+    ({"company": "artefactlinkedin", "raw": {"company_name": "LinkedIn Job Wrapping"}}, "artefactlinkedin",
+     ("artefactlinkedin", "LinkedIn Job Wrapping", 2)),
+    ({"company": "Not disclosed", "raw": {"company": {"name": "Rime GmbH"}}}, "feed", ("rime", "Rime GmbH", 2)),
     ({"company": "cvshealth", "description": "Join CVS  Health today. cvshealth.com"}, "cvshealth",
      ("cvshealth", "CVS  Health", 1)),
     ({"company": "cvshealth", "description": "Apply at cvshealth.com"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
     ({"company": "Acme Corp"}, "acme-careers", ("acme", "Acme Corp", 2)),
     ({"company": "Not disclosed"}, "feed", None),
-], ids=["stated name", "stated object", "spelled in description", "slug", "company differs from account",
-        "undisclosed"])
+], ids=["stated name", "a board's own label keeps the slug's key", "stated object without company",
+        "spelled in description", "slug", "company differs from account", "undisclosed"])
 def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, claim):
     assert employers.name_claim(fields, board) == claim
 

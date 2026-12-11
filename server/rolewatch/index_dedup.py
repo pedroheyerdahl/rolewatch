@@ -106,17 +106,38 @@ def _work_options(facts):
             if isinstance(claim.get("value"), dict)]
 
 
-def place_keys(facts, title=""):
-    """The cities and the countries a posting's board facts and title resolve, as keys. A title's uncertain work
-    option names no place of its own."""
+def _label_places(location):
+    """The cities and countries a location label names, piece by piece: its first part as a city unless it names a
+    country, its last part as a country. A board whose facts name no place still tells Berlin from Munich."""
+    cities, countries = set(), set()
+    for piece in re.split(r"[|;]", location or ""):
+        _, where = label_part(piece)
+        parts = [part.strip() for part in (where or "").split(",") if part.strip()]
+        if not parts or text_key(where) == "not disclosed":  # The posting placeholder for an unknown place.
+            continue
+        if code := country_code(parts[0]):
+            countries.add(code)
+            continue
+        cities.add(text_key(parts[0]))
+        if len(parts) > 1 and (code := country_code(parts[-1])):
+            countries.add(code)
+    return cities, countries
+
+
+def place_keys(facts, title="", location=""):
+    """The cities and the countries a posting's title and board facts resolve, as keys, or its location label's when
+    the facts name none. An uncertain work option names no place."""
     _, cities, countries = title_role(title)
+    named = set()
     for option in _work_options(facts):
         if option.get("uncertain"):
             continue
         area = option.get("hiring_area")
+        named.update(text_key(site.split(",")[0]) for site in option.get("worksites") or [])
         countries.update([*(option.get("worksite_countries") or []), *(area if isinstance(area, list) else [])])
-        cities.update(text_key(site.split(",")[0]) for site in option.get("worksites") or [])
-    return sorted(cities - {""}), sorted(countries)
+    if not named and not countries:
+        named, countries = _label_places(location)
+    return sorted((cities | named) - {""}), sorted(countries)
 
 
 def stated_modes(facts):
@@ -219,7 +240,7 @@ def ranked_candidates(new, older):
 
 def comparable(posting, facts, sources=()):
     """The fields dedup compares, from a posting, its board facts and the sources that list it."""
-    cities, countries = place_keys(facts, posting.get("title"))
+    cities, countries = place_keys(facts, posting.get("title"), posting.get("location"))
     return {"title": posting.get("title") or "", "company": posting.get("company") or "",
             "location": posting.get("location") or "", "description": posting.get("description") or "",
             "role": role_key(posting.get("title")), "modes": stated_modes(facts), "cities": cities,
@@ -248,7 +269,8 @@ def sign_openings(check_claim):
             index_store.sign_openings(conn, [
                 {"id": opening_id, "employer_key": claims[opening_id][0] if claims[opening_id] else None,
                  "role_key": role_key(row["posting"]["title"]),
-                 **dict(zip(("cities", "countries"), place_keys(row["board_facts"], row["posting"]["title"])))}
+                 **dict(zip(("cities", "countries"), place_keys(row["board_facts"], row["posting"]["title"],
+                                                                row["posting"]["location"])))}
                 for opening_id, row in rows.items()])
         signed += len(rows)
 

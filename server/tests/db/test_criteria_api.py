@@ -86,7 +86,7 @@ def test_watch_company_from_job(conn, api_client, supported_board):
         manual = api_client.post("/api/companies/watch", json={**company, "url": url})
         assert manual.status_code == 409, manual.text
         assert manual.json() == blocked.json()
-    assert api_client.get("/api/companies").json() == {"watched": [], "blocked": ["fixture"]}
+    assert api_client.get("/api/companies").json() == {"watched": [], "blocked": ["Fixture"]}
     assert api_client.get("/api/criteria").json()["preferred_employers"] == ["Existing"]
 
     assert api_client.put("/api/companies/block", json={**company, "blocked": False}).status_code == 200
