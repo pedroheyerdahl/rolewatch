@@ -65,6 +65,17 @@ def shared_reads_daily_usd() -> Decimal:
     return budget
 
 
+def guest_preview_daily_usd() -> Decimal:
+    """The daily dollar budget every signed-out preview shares."""
+    try:
+        budget = Decimal(os.getenv("GUEST_PREVIEW_DAILY_USD", "15") or "15")
+    except InvalidOperation:
+        budget = Decimal(-1)
+    if not budget.is_finite() or budget < 0:
+        raise RuntimeError("Set GUEST_PREVIEW_DAILY_USD to a nonnegative dollar amount")
+    return budget
+
+
 def extractor_writer_daily_usd() -> Decimal:
     try:
         budget = Decimal(os.getenv("EXTRACTOR_WRITER_DAILY_USD", "0") or "0")

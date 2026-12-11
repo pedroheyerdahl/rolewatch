@@ -373,8 +373,8 @@ export function GuestPreview({
             )}
           </p>
           <ol className="guest-matches" role="list">
-            {matches.map((match) => (
-              <li key={`${match.company}:${match.title}`}>
+            {matches.map((match, index) => (
+              <li key={index}>
                 <h2>
                   <button
                     type="button"

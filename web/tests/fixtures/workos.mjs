@@ -58,7 +58,6 @@ const guestMatches = [
     location: 'Remote',
     salary: 'R$ 18,000 a month',
     work_location: { arrangement: 'remote', places: ['Brazil'] },
-    posted_at: null,
     needs_review: false,
   },
   {
@@ -67,7 +66,6 @@ const guestMatches = [
     location: 'Remote',
     salary: null,
     work_location: null,
-    posted_at: null,
     needs_review: true,
   },
 ];

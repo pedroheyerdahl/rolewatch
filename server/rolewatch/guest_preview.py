@@ -3,12 +3,10 @@ answers for a day so signing up carries them into the new account.
 
 Guest work is billed to the index workspace under one daily budget for every guest. Fact reads stay shared, as for
 any account."""
-import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -16,7 +14,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import graph, index_match, read_reuse, resume, screening_runs
-from .config import INDEX_WORKSPACE_ID
+from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
 from .criteria import SearchCriteria, Term, WorkStatement, criteria_from, stage_brief
 from .graph import FactStore, ScreeningAttempt
@@ -30,19 +28,13 @@ BUDGET = "guest_preview"
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
 SCREENED = 5
 SHOWN = 3
+# Guests screen this many openings at once. Each holds a connection while a fact read runs and takes another to save
+# it, and the preview keeps one more. The pool stays small because every pool shares the database's connections.
+PARALLEL = 2
+POOL_SIZE = 2 * PARALLEL + 1
 SUGGESTED_TITLES = 5
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
-
-
-def daily_usd():
-    try:
-        budget = Decimal(os.getenv("GUEST_PREVIEW_DAILY_USD", "15") or "15")
-    except InvalidOperation:
-        budget = Decimal(-1)
-    if not budget.is_finite() or budget < 0:
-        raise RuntimeError("Set GUEST_PREVIEW_DAILY_USD to a nonnegative dollar amount")
-    return budget
 
 
 class Answers(BaseModel):
@@ -61,7 +53,7 @@ class Answers(BaseModel):
 
 @contextmanager
 def guest_spend():
-    with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(BUDGET, daily_usd()):
+    with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(BUDGET, guest_preview_daily_usd()):
         yield
 
 
@@ -100,7 +92,7 @@ def _card(posting, result):
     return {"title": posting["title"], "company": posting["company"], "location": posting.get("location") or None,
             # The page names the mode in the visitor's language. Places stay as screening found them.
             "work_location": found and {"arrangement": found["arrangement"], "places": found["places"]},
-            "salary": salary or None, "posted_at": posting.get("posted_at"),
+            "salary": salary or None,
             "needs_review": result["outcome"] == "needs_review" or result.get("location_scope") == "unknown"}
 
 
@@ -128,7 +120,7 @@ def _screen_best(criteria, profile):
         with db(control=True) as conn:
             envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
                          for row in evidence["postings"]]
-        with ThreadPoolExecutor(max_workers=SCREENED) as pool:
+        with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
             results = list(pool.map(lambda envelope: copy_context().run(_screen, envelope), envelopes))
     return envelopes, results
 

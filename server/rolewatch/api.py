@@ -50,12 +50,14 @@ async def lifespan(app):
         workos_config()
     require_database_schema(local=local is not None)
     activate_board_facts_reader()
-    with connection_pool() as pool, stops.recording():
-        app.state.connection_pool = pool
+    # Signed-out previews screen on a pool of their own, so a burst of guests can't hold signed-in requests.
+    with (connection_pool() as pool, connection_pool(max_size=guest_preview.POOL_SIZE) as guests,
+          stops.recording()):
+        app.state.connection_pool, app.state.guest_pool = pool, guests
         try:
             yield
         finally:
-            app.state.connection_pool = None
+            app.state.connection_pool = app.state.guest_pool = None
 
 
 async def use_connection_pool(request: Request):
@@ -1500,7 +1502,8 @@ async def create_resume_preview(request: Request):
 
 @app.post("/internal/guest-preview/resume")
 async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
-    preview_id, titles = await _read_resume(request, guest_preview.read_resume, x_preview_id)
+    with bind_connection_pool(request.app.state.guest_pool):
+        preview_id, titles = await _read_resume(request, guest_preview.read_resume, x_preview_id)
     return {"preview_id": preview_id, "titles": titles}
 
 
@@ -1511,8 +1514,8 @@ class GuestPreviewRequest(BaseModel):
 
 
 @app.post("/internal/guest-preview")
-def guest_matches(request: GuestPreviewRequest):
-    with stage("guest_preview"):
+def guest_matches(request: GuestPreviewRequest, http: Request):
+    with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
         preview_id, matches = guest_preview.preview(request.answers, request.preview_id)
     if matches is None:
         return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)

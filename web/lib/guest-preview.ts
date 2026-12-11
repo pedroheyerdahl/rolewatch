@@ -11,7 +11,6 @@ export type GuestMatch = {
   location: string | null;
   work_location: { arrangement: 'remote' | 'hybrid' | 'onsite'; places: string[] } | null;
   salary: string | null;
-  posted_at: string | null;
   needs_review: boolean;
 };
 
