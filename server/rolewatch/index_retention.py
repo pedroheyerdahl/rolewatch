@@ -18,16 +18,18 @@ the openings merged into it, and the posting texts the location benchmark's labe
 import argparse
 import json
 import os
+from pathlib import Path
 from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
 from . import index_dedup, index_match, index_store, store
-from .evals.location_bench import LABELS
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
 SAMPLE = "retention"
+# The location benchmark's committed labels. Its panel is rebuilt from the postings they name, so those stay.
+LABELS = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "location_bench_labels.json"
 CHECK_SECONDS = 3600
 RUN_INTERVAL = timedelta(days=1)
 EXCERPT_DAYS = 14
