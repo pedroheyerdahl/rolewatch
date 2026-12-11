@@ -1104,13 +1104,18 @@ ADMIN_ROWS = 100
 ADMIN_CRAWL_ROWS = 20
 
 
-@app.get("/api/admin/pipeline", dependencies=[Depends(require_admin)])
-def admin_pipeline():
-    """The index crawls and every account's matching passes, so the admin sees where each one stands and why."""
-    with db(control=True, read_snapshot=True) as conn:
-        crawls = conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()
-        runs = conn.execute(ADMIN_MATCH_RUNS, (ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
-    return {"crawls": crawls, "match_runs": runs}
+@app.get("/api/admin/crawls", dependencies=[Depends(require_admin)])
+def admin_crawls():
+    """The latest index crawls, so the admin sees how far each got and why sources failed."""
+    with db(control=True) as conn:
+        return {"crawls": conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()}
+
+
+@app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)])
+def admin_match_passes():
+    """Every account's matching passes, so the admin sees where each one stands and why."""
+    with db(control=True) as conn:
+        return {"match_runs": conn.execute(ADMIN_MATCH_RUNS, (ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()}
 
 
 @app.post("/api/admin/workspaces/{workspace_id}/runs/{run_id}/cancel", dependencies=[Depends(require_admin)])

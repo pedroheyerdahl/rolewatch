@@ -644,13 +644,14 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("UPDATE runs SET created_at='2026-01-02' WHERE id=%s", (queued,))
     monkeypatch.setattr(api, "ADMIN_ROWS", 0)
-    pipeline = pilot_client.get("/api/admin/pipeline", headers=alice).json()
-    crawl, = pipeline["crawls"]
+    crawl, = pilot_client.get("/api/admin/crawls", headers=alice).json()["crawls"]
     assert (crawl["scope"], crawl["state"], crawl["sources"], crawl["read"], crawl["failures"]) == ("boards", "complete", 38, 0, [])
-    run, = [run for run in pipeline["match_runs"] if run["workspace_id"] == str(workspace_id)]
+    passes = pilot_client.get("/api/admin/match-passes", headers=alice).json()["match_runs"]
+    run, = [run for run in passes if run["workspace_id"] == str(workspace_id)]
     assert (run["id"], run["state"], run["email"], run["total"]) == (str(queued), "queued", "bob-updated@example.test", 0)
     cancel = f"/api/admin/workspaces/{workspace_id}/runs/{queued}/cancel"
-    assert pilot_client.get("/api/admin/pipeline", headers=bob).status_code == 403
+    for listing in ("/api/admin/crawls", "/api/admin/match-passes"):
+        assert pilot_client.get(listing, headers=bob).status_code == 403
     assert pilot_client.post(cancel, headers=bob).status_code == 403
     assert pilot_client.post(cancel, headers=alice).status_code == 200
     assert pilot_client.post(f"/api/admin/workspaces/{workspace_id}/runs/{first}/cancel", headers=alice).status_code == 409

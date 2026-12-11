@@ -6,9 +6,7 @@ import { useLocale, useT } from './locale-provider';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from '../lib/api-client';
-import { workspaceMessages } from '../lib/workspace-messages';
-import { AdminFeedbackLink } from './admin-feedback';
-import { AdminPipeline } from './admin-pipeline';
+import { AdminHeader } from './admin-header';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { WorkspaceSelect } from './workspace-select';
@@ -235,7 +233,6 @@ function InviteUser({
 
 export function PilotAdmin() {
   const t = useT(adminMessages);
-  const workspaceText = useT(workspaceMessages);
   const locale = useLocale();
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const dateTime = new Intl.DateTimeFormat(locale, {
@@ -388,16 +385,14 @@ export function PilotAdmin() {
   ];
 
   return (
-    <section className="pilot-admin" aria-labelledby="pilot-admin-title">
-      <header className="app-toolbar pilot-admin-toolbar">
-        <h1 id="pilot-admin-title">{workspaceText('Admin')}</h1>
+    <section className="pilot-admin" aria-label={t('Overview')}>
+      <AdminHeader>
         {data && (
           <button ref={inviteButton} type="button" onClick={() => setInviteEmail('')}>
             {t('Invite user')}
           </button>
         )}
-      </header>
-      <AdminFeedbackLink />
+      </AdminHeader>
       {inviteEmail !== null && (
         <InviteUser
           initialEmail={inviteEmail}
@@ -462,7 +457,6 @@ export function PilotAdmin() {
               <dd>{number.format(data.index.new_on_last_crawl)}</dd>
             </div>
           </dl>
-          <AdminPipeline />
           {decline.isSuccess && (
             <p className="pilot-admin-feedback" role="status">
               {t('Request declined.')}

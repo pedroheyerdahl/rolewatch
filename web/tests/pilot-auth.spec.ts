@@ -369,7 +369,7 @@ test('signed-out visitors can retry feedback from Contact and admins receive it 
     'page',
   );
   await page.keyboard.press('Escape');
-  await page.getByRole('link', { name: 'Back to Admin' }).click();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page.getByRole('link', { name: 'User feedback 0', exact: true })).toBeVisible();
 });
 
@@ -395,9 +395,9 @@ test('feedback distinguishes a failed refresh from an empty inbox', async ({ pag
   const emptyMessage = page.getByText('No messages yet.', { exact: true });
   await expect(emptyMessage).toHaveCount(0);
 
-  await page.getByRole('link', { name: 'Back to Admin' }).click();
-  const feedbackLink = page.getByRole('link', { name: 'User feedback', exact: true });
-  await expect(feedbackLink).toBeVisible();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(page).toHaveURL('/admin');
+  const feedbackLink = page.getByRole('link', { name: /^User feedback/ });
   unavailable = false;
   await feedbackLink.click();
   await expect(emptyMessage).toBeVisible();
@@ -1075,7 +1075,7 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
     issues: [],
   };
   let cancelled = 0;
-  await page.route('**/api/admin/pipeline', (route) =>
+  await page.route('**/api/admin/crawls', (route) =>
     route.fulfill({
       json: {
         crawls: [
@@ -1098,9 +1098,11 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
             failures: [{ error: 'MovingListing', sources: 2 }],
           },
         ],
-        match_runs: [pass],
       },
     }),
+  );
+  await page.route('**/api/admin/match-passes', (route) =>
+    route.fulfill({ json: { match_runs: [pass] } }),
   );
   await page.route('**/api/admin/workspaces/other/runs/pass-1/cancel', (route) => {
     cancelled++;
@@ -1109,11 +1111,15 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   });
   await signIn(page);
   await page.goto('/admin');
+  await expect(page.getByRole('table', { name: 'Index crawls' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Index crawls', exact: true }).click();
+  await expect(page).toHaveURL('/admin/crawls');
   const crawls = page.getByRole('table', { name: 'Index crawls' });
   await expect(crawls.getByRole('rowheader', { name: 'Workday' })).toBeVisible();
   await expect(crawls.getByText('120 left unread')).toBeVisible();
   await crawls.getByRole('button', { name: 'Details' }).click();
   await expect(crawls.getByText('2 sources: MovingListing')).toBeVisible();
+  await page.getByRole('link', { name: 'Matching passes', exact: true }).click();
   const passes = page.getByRole('table', { name: 'Matching passes' });
   await expect(passes.getByText('12 of 40')).toBeVisible();
   await passes.getByRole('button', { name: 'Details' }).click();

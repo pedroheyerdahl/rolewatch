@@ -482,9 +482,10 @@ schedule again.
 
 Users no longer see runs: the inbox shows one matching status line
 (`GET /api/matching`), and `/runs`, Run search, the run banners and the pause
-switch are gone, with their `/api/runs` endpoints. The admin panel lists index
-crawls and every account's matching passes from the last two days
-(`GET /api/admin/pipeline`) and can cancel a stuck pass. A run paused for
+switch are gone, with their `/api/runs` endpoints. Admin has an Index crawls
+tab (`GET /api/admin/crawls`) and a Matching passes tab listing every
+account's passes from the last two days (`GET /api/admin/match-passes`), where
+a stuck pass can be cancelled. A run paused for
 provider billing resumes at the next index refresh. Migration 49 removes the
 saved `matches_paused` key, so an account that had paused is matched again
 unless it is dormant.

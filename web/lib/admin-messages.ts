@@ -6,7 +6,8 @@ export const adminMessages = {
   'User feedback': ['Feedback de usuários', 'Comentarios de usuarios'],
   '1 new': ['1 nova', '1 nuevo'],
   '{count} new': ['{count} novas', '{count} nuevos'],
-  'Back to Admin': ['Voltar para Administração', 'Volver a Administración'],
+  Overview: ['Visão geral', 'Resumen'],
+  'Admin sections': ['Seções da administração', 'Secciones de administración'],
   'Couldn’t load product feedback.': [
     'Não foi possível carregar o feedback.',
     'No se pudieron cargar los comentarios.',
