@@ -464,7 +464,7 @@ JOB_QUEUE_COUNTS = f"""
 
 
 @app.get("/api/jobs/metadata")
-def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
+def jobs_metadata(scope: Literal["filtered", "queues"],
                   params: dict = Depends(job_filters)):
     with db() as conn:
         if scope == "queues":
@@ -474,12 +474,6 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
                 FROM ({JOB_QUEUE_COUNTS}) queue_counts
             """).fetchone()
 
-        # Retire combined metadata with the unflagged browse response for pre-#131 tabs.
-        count_column = (
-            "(SELECT count(DISTINCT group_key) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total"
-            if scope == "filtered"
-            else f"(SELECT to_jsonb(queue_counts) FROM ({JOB_QUEUE_COUNTS}) queue_counts) AS totals"
-        )
         rows = conn.execute(f"""
         WITH {job_choices(params)}, counts AS (
             -- Each facet counts the jobs that pass the other two filters.
@@ -491,7 +485,7 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
             ) options
             GROUP BY facet, value
         )
-        SELECT {count_column},
+        SELECT (SELECT count(DISTINCT group_key) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total,
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
         """, params).fetchone()
@@ -725,8 +719,6 @@ def update_posting_click(job_id: str, request: PostingClickRequest):
     return {"saved": True}
 
 
-# Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.
-@app.put("/api/jobs/{job_id}/application")
 @app.patch("/api/jobs/{job_id}/application")
 def application(job_id: str, request: ApplicationRequest):
     stage = request.model_dump(include={"closed_at_stage"}, exclude_unset=True)
