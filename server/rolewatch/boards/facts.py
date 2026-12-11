@@ -44,6 +44,8 @@ _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# Brackets, whose list belongs to the place before them, as in `United States (Austin, TX; Seattle, WA; NYC)`.
+_BRACKETS = re.compile(r"\([^()]*\)")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
 PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 _COMMA = re.compile(",")
@@ -256,7 +258,8 @@ def trimmed(value):
 def label_parts(label):
     """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
     `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
-    `Austin, TX`."""
+    `Austin, TX`. A list inside brackets is one part's places, so its separators read as commas."""
+    label = _BRACKETS.sub(lambda brackets: _ENTRY_SEPARATOR.sub(",", brackets[0]), label)
     for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
         for side in own_mode_pieces(part, _OR):
             yield from map(label_part, own_mode_pieces(side, _COMMA))
