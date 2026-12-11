@@ -1053,7 +1053,8 @@ def admin_workspaces(request: Request):
     }
 
 
-# Recent index crawls, newest first, with what each read so far. A running crawl has no summary yet.
+# The newest index crawls, with what each read so far. A running crawl has no summary yet. The limit applies
+# before the steps are added up, since a boards crawl has a step per source.
 ADMIN_CRAWLS = """
     SELECT r.id, r.scope, r.state, r.slot, r.started_at, r.finished_at, r.source_ids IS NOT NULL AS subset,
            (r.summary->>'sources')::int AS sources, (r.summary->>'failed_sources')::int AS failed_sources,
@@ -1063,14 +1064,14 @@ ADMIN_CRAWLS = """
             FROM (SELECT left(split_part(COALESCE(s.error, s.state), E'\n', 1), 160) AS error, count(*) AS n
                   FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id AND s.state<>'complete'
                   GROUP BY 1 ORDER BY n DESC LIMIT 5) top) AS failures
-    FROM rolewatch_index.crawl_runs r
+    FROM (SELECT * FROM rolewatch_index.crawl_runs ORDER BY slot DESC, id DESC LIMIT %s) r
     CROSS JOIN LATERAL (
         SELECT count(*) AS read, count(*) FILTER (WHERE s.state<>'complete') AS failed,
                COALESCE(sum(s.seen),0)::bigint AS seen, COALESCE(sum(s.new_openings),0)::bigint AS new_openings,
                COALESCE(sum(s.closed),0)::bigint AS closed
         FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id
     ) steps
-    ORDER BY r.slot DESC, r.id DESC LIMIT %s
+    ORDER BY r.slot DESC, r.id DESC
 """
 # Each account's matching passes of the last two days and any still open, newest first.
 ADMIN_MATCH_RUNS = f"""
@@ -1094,13 +1095,14 @@ ADMIN_MATCH_RUNS = f"""
     ORDER BY r.created_at DESC, r.id DESC LIMIT %s
 """
 ADMIN_ROWS = 100
+ADMIN_CRAWL_ROWS = 20
 
 
 @app.get("/api/admin/pipeline", dependencies=[Depends(require_admin)])
 def admin_pipeline():
     """The index crawls and every account's matching passes, so the admin sees where each one stands and why."""
     with db(control=True, read_snapshot=True) as conn:
-        crawls = conn.execute(ADMIN_CRAWLS, (ADMIN_ROWS,)).fetchall()
+        crawls = conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()
         runs = conn.execute(ADMIN_MATCH_RUNS, (INDEX_WORKSPACE_ID, ADMIN_ROWS)).fetchall()
     return {"crawls": crawls, "match_runs": runs}
 
