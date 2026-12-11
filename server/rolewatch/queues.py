@@ -34,9 +34,6 @@ ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)
 POSTING_CLOSED = f"""NOT {ON_BOARD}
     AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
          AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS TRUE)))"""
-# A board whose last full read, ours or the daily dataset's, is two days old: most of its jobs there are gone by then.
-# A board never read in full is not stale: its reads never finished, and its jobs are mostly live.
-STALE_BOARD = "GREATEST(s.last_complete_read,s.feed_read_at) < now()-interval '48 hours'"
 AWAITING_DECISION = "j.status = 'Not applied yet'"
 DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"

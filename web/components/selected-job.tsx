@@ -360,13 +360,9 @@ function JobPanel({
   const thingsToConfirm = [
     ...(job.may_be_closed
       ? [
-          job.may_be_closed === 'listing'
-            ? t(
-                "This posting may be closed: the employer's daily job listing no longer shows it. Rolewatch is checking.",
-              )
-            : t(
-                "This posting may be closed: Rolewatch hasn't been able to read the employer's job board for over two days.",
-              ),
+          t(
+            "This posting may be closed: the employer's daily job listing no longer shows it. Rolewatch is checking.",
+          ),
         ]
       : []),
     ...job.uncertainties,
