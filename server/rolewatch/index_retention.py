@@ -220,8 +220,8 @@ def _delete_openings(conn, apply, totals, bench):
                     WHERE p.opening_id=ANY(%(ids)s)) AS bytes""", {"ids": ids}).fetchone()
         if apply and ids:
             _delete_facts(conn, facts)
-            for table, column in (("location_keys", "opening_id"), ("read_demand", "opening_id"),
-                                  ("opening_merges", "opening_id"), ("opening_merges", "into_id"),
+            # The facts pass already drops location keys and read demand of openings no longer open.
+            for table, column in (("opening_merges", "opening_id"), ("opening_merges", "into_id"),
                                   ("posting_presence", "opening_id"), ("posting_versions", "opening_id")):
                 conn.execute(f"DELETE FROM rolewatch_index.{table} WHERE {column}=ANY(%s)", (ids,))
             # Merged openings go first: each names the opening it went into.
