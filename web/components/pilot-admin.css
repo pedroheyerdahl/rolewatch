@@ -238,6 +238,9 @@
 .pilot-admin-account:hover {
   text-decoration: underline;
 }
+.pilot-admin-sort-control {
+  display: none;
+}
 .pilot-admin-sort {
   display: inline;
   padding: 0;
@@ -275,6 +278,11 @@ th[aria-sort='descending'] .pilot-admin-sort::after {
   margin-top: 16px;
 }
 @container (max-width:880px) {
+  .pilot-admin-sort-control {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+  }
   .pilot-admin > section.panel {
     padding: 16px;
   }

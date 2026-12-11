@@ -534,6 +534,26 @@ export function PilotAdmin() {
                 { value: 'blocked', label: t('Blocked') },
               ]}
             />
+            <div className="pilot-admin-sort-control">
+              <WorkspaceSelect
+                label={t('Sort by')}
+                value={sort?.key ?? ''}
+                onChange={(key) => setSort({ key: key as SortKey, desc: key !== 'account' })}
+                options={[
+                  ...(sort ? [] : [{ value: '', label: t('Default') }]),
+                  ...columns.map(([value, label]) => ({ value, label })),
+                ]}
+              />
+              {sort && (
+                <button
+                  type="button"
+                  aria-label={t(sort.desc ? 'Descending' : 'Ascending')}
+                  onClick={() => setSort({ ...sort, desc: !sort.desc })}
+                >
+                  {sort.desc ? '▼' : '▲'}
+                </button>
+              )}
+            </div>
             <p role="status">
               {t(rows.length === 1 ? '{count} workspace' : '{count} workspaces', {
                 count: number.format(rows.length),
