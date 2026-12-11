@@ -238,7 +238,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             error = error or next(iter(unresolved.values()), None)
         postings = list({**reused, **{posting["key"]: posting for posting in _normalize_board_rows(source, rows)}}.values())
         if error:
-            closed = workday.confirmed_closures(source, exact, targets, closed_targets) if closed_targets else ()
+            # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
+            closed = (workday.confirmed_closures(source, exact, targets, closed_targets)
+                      if closed_targets and listing_error is None else ())
             if not postings and not closed:
                 raise error
             raise PartialBoardRead(postings, error, closed_requisitions=closed)

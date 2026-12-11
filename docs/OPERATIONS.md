@@ -591,9 +591,9 @@ the crawl and screening). The claim is a lease the worker renews each minute; a 
 reach the database to release it, lets it lapse after 10 minutes. A worker renews, releases and finishes the file only while
 its lease is still the current one, and stops its import when another worker has taken the lease over. A deploy stops that process and releases the claim. The next worker resumes after the last
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
-`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. For a posting our own
-reads saved, a row only refreshes its sighting, since our detail reads own its text. A sighting older than our own
-last read changes nothing, and a file never reopens a closed posting.
+`workday_feed`. A posting is identified by its requisition, as our own detail read keys it. A newer row also
+replaces the text of a posting our own reads saved, since scheduled Workday reads leave the sites the file covers. A
+sighting older than our own last read changes nothing, and a file never reopens a closed posting.
 
 A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
 (`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would

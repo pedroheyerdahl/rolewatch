@@ -146,7 +146,7 @@ def watch():
         "workday_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active'
             AND NOT coalesce(feed_read_at>now()-%(covers)s,false)
             AND greatest(coalesce(last_complete_read,created_at),feed_read_at+%(covers)s)<now()-interval '36 hours')""",
-                                 {"covers": index_store.FEED_COVERS}),
+                                 {"covers": index_store.feed_covers()}),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours

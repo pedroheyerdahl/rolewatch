@@ -243,13 +243,19 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     # A listing whose total changes during every pass is still read for the pages it names, but only as a partial
     # read, so nothing it may have skipped closes.
     rows.append({"externalPath": "/job/NY/Agent-Engineer_JR9999"})
-    monkeypatch.setattr(workday, "fetch_json", lambda url, payload=None: (
-        {**fetch(url, payload), "total": len(rows) - 1} if payload is not None and payload["offset"] == 0
-        else fetch(url, payload)))
+
+    def moving(url, payload=None):
+        if payload is None and url.endswith("JR1234"):
+            raise HTTPError(url, 404, "Posting unavailable", None, None)
+        return {**fetch(url, payload), "total": len(rows) - 1} if payload and payload["offset"] == 0 else fetch(url, payload)
+
+    monkeypatch.setattr(workday, "fetch_json", moving)
     listings = []
     with pytest.raises(collector.PartialBoardRead) as partial:
-        collector.collect(board, skip_titles=lambda _titles, *, complete: listings.append(complete) or set())
-    assert len(partial.value.postings) == len(requisitions) + 1 and not partial.value.closed_requisitions
+        collector.collect(board, known_urls=[public],
+                          skip_titles=lambda _titles, *, complete: listings.append(complete) or set())
+    # Even the saved page that is gone closes nothing, as the listing may have missed its live alternate.
+    assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_requisitions
     assert listings == [False]  # Title triage keeps its decisions on titles the listing may have skipped.
 
 

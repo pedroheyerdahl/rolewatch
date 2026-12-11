@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_name, is_jobgether_repost_board,
                      validate_source)
 from .boards.common import host_of, public_url
+from .config import workday_feed_enabled
 from . import description_facts, index_version
 from .posting_facts import PostingFacts
 from .queues import APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, SKIPPED
@@ -62,6 +63,12 @@ LEAD_RETENTION = timedelta(days=30)
 # A file is imported up to a day after its snapshot, so two days would hand every covered site back to our reads
 # whenever one import ran late. The feed's own watchdog reports a late file at 48 hours.
 FEED_COVERS = timedelta(days=3)
+
+
+def feed_covers():
+    """How long the daily file covers a site it read: FEED_COVERS while the file is imported, and none once it is
+    turned off, so turning it off hands every site back to our reads at once."""
+    return FEED_COVERS if workday_feed_enabled() else timedelta(0)
 # A listed page without a posting is checked again on its refresh turn. One unchecked this long is no longer listed.
 PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
@@ -374,7 +381,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
                  a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
-          "covered": FEED_COVERS}).fetchall()
+          "covered": feed_covers()}).fetchall()
 
 
 def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=None):
@@ -878,29 +885,20 @@ def save_feed_rows(source, postings, seen_at):
     """Save a daily dataset's rows for one site as sightings of the site's own postings. Returns the counts.
 
     seen_at maps each posting key to when the dataset saw it. A sighting older than what our own reads last saw of a
-    posting changes nothing, and a closed posting stays closed: only our own reads close and reopen postings. A posting our own reads saved only gets the sighting: our detail reads own its content, and the
-    dataset's text differs from theirs in formatting, so saving it would version the posting back and forth. The rows
-    save in one transaction, again if it deadlocked, and lock the postings they compare against, so a closure our read
-    commits meanwhile wins over an older sighting."""
+    posting changes nothing, and a closed posting stays closed: only our own reads close and reopen postings. A newer
+    row also replaces the content of a posting our own reads saved, since scheduled reads leave the sites the dataset
+    covers. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
+    closure our read commits meanwhile wins over an older sighting."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT posting_key,present,last_seen,opening_id,NOT feed_owned AS ours
-            FROM rolewatch_index.posting_presence WHERE source_id=%s AND posting_key=ANY(%s)
-            ORDER BY posting_key FOR UPDATE""", (source["id"], [posting["key"] for posting in postings]))}
-        fresh, unchanged = [], {}
-        for posting in postings:
-            row = held.get(posting["key"])
-            if row is None:
-                fresh.append(posting)
-            elif row["present"] and seen_at[posting["key"]] > row["last_seen"]:
-                if row["ours"]:
-                    unchanged[posting["key"]] = row["opening_id"]
-                else:
-                    fresh.append(posting)
-        _seen_again(conn, source["id"], unchanged, seen_at)
+            SELECT posting_key,present,last_seen FROM rolewatch_index.posting_presence
+            WHERE source_id=%s AND posting_key=ANY(%s) ORDER BY posting_key FOR UPDATE""",
+            (source["id"], [posting["key"] for posting in postings]))}
+        fresh = [posting for posting in postings if (row := held.get(posting["key"])) is None
+                 or (row["present"] and seen_at[posting["key"]] > row["last_seen"])]
         present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
         _refresh_openings(conn, sorted(changed))
-        return {"seen": len(unchanged) + len(present), "skipped": len(postings) - len(unchanged) - len(fresh), **counts}
+        return {"seen": len(present), "skipped": len(postings) - len(fresh), **counts}
 
     return _write(save)[0]
 
