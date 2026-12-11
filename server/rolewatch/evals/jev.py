@@ -1,12 +1,14 @@
 """Ask Jev through Vercel AI Gateway. Only the evaluation judge uses it."""
 import json
+import os
 from decimal import Decimal
 from math import isfinite
 from time import monotonic
 
-from .config import JEV_MODEL as MODEL
-from .paid_usage import observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
-from .source_http import build_request, read_response
+from ..paid_usage import observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
+from ..source_http import build_request, read_response
+
+MODEL = "typesafe-ai/jev-1.14.0"
 
 # Standard text context and USD per million input tokens. Output tokens are free.
 # https://vercel.com/ai-gateway/models/typesafe-ai/jev-1.14.0
@@ -15,7 +17,11 @@ JEV_INPUT_PRICING = {"typesafe-ai/jev-1.14.0": (32_768, Decimal("0.042"))}
 TIMEOUT = 10
 
 
-def evaluate(state, questions, key, *, step):
+def api_key():
+    return os.getenv("AI_GATEWAY_API_KEY", "").strip()
+
+
+def evaluate(state, questions, *, step):
     payload = {
         "model": MODEL,
         "state": json.dumps(state, ensure_ascii=False),
@@ -30,7 +36,7 @@ def evaluate(state, questions, key, *, step):
 
     def invoke():
         request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload)
-        request.add_unredirected_header("Authorization", f"Bearer {key}")
+        request.add_unredirected_header("Authorization", f"Bearer {api_key()}")
         started = monotonic()
         if maximum_cost is None:
             raise ValueError(f"No provider reservation pricing for {payload['model']}")

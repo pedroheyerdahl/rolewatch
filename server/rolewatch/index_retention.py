@@ -1,0 +1,308 @@
+"""Index retention: trim what closed openings no longer need, in steps, so closed data levels off instead of growing.
+
+    python -m rolewatch.index_retention           # dry run: what each step would remove, and its bytes
+    python -m rolewatch.index_retention --apply   # remove it
+
+The worker runs it daily and saves each run's counts as a scorecard. It removes only when
+ROLEWATCH_INDEX_RETENTION=on; until then each daily run is a dry run.
+
+Steps, by how long an opening has been closed:
+- any time: search embeddings no open opening's current posting uses (matching reads only open openings);
+- 14 days: versions no source shows, saved description reads no kept posting shares, and each remaining posting's raw
+  board data, board facts and description beyond the excerpt dedup compares;
+- 30 days (the end of dedup's window for closed openings): the excerpt, leaving a small record;
+- 90 days: the opening, the openings merged into it, and every row that names them.
+
+Never trimmed: an opening a workspace job links to or matches (applications, decisions and the decision set), with
+the openings merged into it, and the posting texts the location benchmark's labels name."""
+import argparse
+import json
+import os
+from pathlib import Path
+from concurrent.futures import CancelledError
+from datetime import datetime, timedelta, UTC
+from time import monotonic
+
+from . import index_dedup, index_match, index_store, store
+from .store import bind_connection_pool, connection_pool, db
+from .telemetry import event, failure_reason
+
+SAMPLE = "retention"
+# The location benchmark's committed labels. Its panel is rebuilt from the postings they name, so those stay.
+LABELS = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "location_bench_labels.json"
+CHECK_SECONDS = 3600
+RUN_INTERVAL = timedelta(days=1)
+EXCERPT_DAYS = 14
+RECORD_DAYS = index_dedup.DEDUP_CLOSED_DAYS
+DELETE_DAYS = 90
+BATCH = 500
+EMBEDDING_BATCH = 5000
+_next_check = 0.0
+
+# Families: a surviving opening and the openings merged into it, which hold only versions no source shows.
+FAMILY = """WITH RECURSIVE family(root,id) AS (
+    SELECT id,id FROM rolewatch_index.openings WHERE id=ANY(%(roots)s)
+    UNION ALL SELECT f.root,o.id FROM family f JOIN rolewatch_index.openings o ON o.merged_into=f.id
+)"""
+UNLABELED = "NOT coalesce(v.read_digest=ANY(%(bench)s),false)"
+# A version a source or the closed opening still shows. The rest are older versions and merged openings' leftovers.
+SHOWN = """(EXISTS (SELECT FROM rolewatch_index.posting_presence p WHERE (p.opening_id,p.version)=(v.opening_id,v.version))
+    OR EXISTS (SELECT FROM rolewatch_index.openings o
+               WHERE (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='closed'))"""
+# A trimmed posting keeps what a closed job's card and dedup read. A posting read again under the same version gets
+# its full text back (index_store.upsert_posting).
+EXCERPT = """(v.posting - 'raw' - 'location_evidence' - 'source_facts'
+    || jsonb_build_object('description',left(v.posting->>'description',%(chars)s),'trimmed','excerpt'))"""
+# Past dedup's window, the record step takes over from the excerpt step.
+UNTIL_RECORD = f"""EXISTS (SELECT FROM rolewatch_index.openings r
+    WHERE r.id=f.root AND r.closed_at>=now()-make_interval(days=>{RECORD_DAYS}))"""
+RECORD = """(v.posting - 'raw' - 'location_evidence' - 'source_facts' - 'description'
+    || jsonb_build_object('trimmed','record'))"""
+
+
+class IndexNotReady(RuntimeError):
+    pass
+
+
+def enabled():
+    return os.environ.get("ROLEWATCH_INDEX_RETENTION", "off") == "on"
+
+
+def bench_digests():
+    """The posting texts the location benchmark's labels name: its panel is rebuilt from them."""
+    return sorted({case["text_digest"] for case in json.loads(LABELS.read_text(encoding="utf-8"))["cases"]})
+
+
+def _pin(conn):
+    """Save the surviving openings of every family a workspace job links to or matches, by link, posting key or
+    identity keys, the way the decision set finds them."""
+    conn.execute("DROP TABLE IF EXISTS pg_temp.retention_pinned")
+    conn.execute("""
+        CREATE TEMP TABLE retention_pinned AS
+        WITH RECURSIVE pinned(id) AS (
+            SELECT opening_id FROM index_job_openings
+            UNION SELECT p.opening_id FROM jobs j
+                  JOIN rolewatch_index.posting_presence p ON p.posting_key=j.posting->>'key'
+            UNION SELECT o.id FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
+        ), lineage(id,merged_into) AS (
+            SELECT o.id,o.merged_into FROM rolewatch_index.openings o JOIN pinned USING (id)
+            UNION SELECT o.id,o.merged_into FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
+        )
+        SELECT DISTINCT id FROM lineage WHERE merged_into IS NULL""")
+    conn.execute("ALTER TABLE retention_pinned ADD PRIMARY KEY (id)")
+
+
+def _closed_roots(conn, days, after, until=None):
+    """The next batch of unpinned openings closed at least `days` ago and, with `until`, less than `until` days ago,
+    by ID after `after`. Each opening is in one step's range, so the dry run's counts add up and no step trims what
+    a later one removes anyway."""
+    return [row["id"] for row in conn.execute("""
+        SELECT o.id FROM rolewatch_index.openings o
+        WHERE o.state='closed' AND o.closed_at<now()-make_interval(days=>%(days)s) AND o.id>%(after)s
+          AND (%(until)s::int IS NULL OR o.closed_at>=now()-make_interval(days=>%(until)s))
+          AND NOT EXISTS (SELECT FROM retention_pinned p WHERE p.id=o.id)
+        ORDER BY o.id LIMIT %(batch)s""", {"days": days, "until": until, "after": after, "batch": BATCH})]
+
+
+def _add(totals, step, row):
+    total = totals.setdefault(step, {"rows": 0, "bytes": 0})
+    total["rows"] += int(row["rows"] or 0)
+    total["bytes"] += int(row["bytes"] or 0)
+
+
+def _drop_embeddings(conn, apply, totals, _bench):
+    after = ""
+    while True:
+        row = conn.execute(f"""
+            WITH batch AS (SELECT text_digest,model,embedding FROM rolewatch_index.embeddings
+                           WHERE text_digest>%(after)s ORDER BY text_digest LIMIT {EMBEDDING_BATCH}),
+            unused AS (SELECT * FROM batch b WHERE NOT EXISTS (
+                SELECT FROM rolewatch_index.posting_versions v
+                JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='open'
+                WHERE v.embedding_key=b.text_digest))
+            SELECT (SELECT max(text_digest) FROM batch) AS last,count(*) AS rows,
+                   coalesce(sum(pg_column_size(embedding)),0) AS bytes,array_agg(text_digest) AS digests
+            FROM unused""", {"after": after}).fetchone()
+        if row["last"] is None:
+            return
+        if apply and row["rows"]:
+            conn.execute("DELETE FROM rolewatch_index.embeddings WHERE text_digest=ANY(%s)", (row["digests"],))
+        _add(totals, "embeddings", row)
+        after = row["last"]
+        yield
+
+
+def _unshared_facts(conn, args):
+    """The saved description reads of the batch's families that no kept posting shares: a saved read is shared by
+    every posting with the same text."""
+    return conn.execute(f"""{FAMILY}, digests AS (
+            SELECT DISTINCT v.read_digest FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            WHERE {UNLABELED})
+        SELECT count(*) AS rows,coalesce(sum(pg_column_size(s.*)),0) AS bytes,
+               array_agg(s.step_digest) AS steps,array_agg(s.read_digest) AS reads
+        FROM digests d JOIN rolewatch_index.saved_facts s ON s.read_digest=d.read_digest
+        WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.posting_versions v
+            JOIN rolewatch_index.openings o ON o.id=v.opening_id
+            WHERE v.read_digest=d.read_digest AND o.id<>ALL(%(roots)s)
+              AND (o.state='open' OR o.state='closed' AND (o.closed_at>=now()-make_interval(days=>{EXCERPT_DAYS})
+                   OR EXISTS (SELECT FROM retention_pinned p WHERE p.id=o.id))))""", args).fetchone()
+
+
+def _delete_facts(conn, facts):
+    if facts["rows"]:
+        conn.execute("""DELETE FROM rolewatch_index.saved_facts s USING unnest(%s::text[],%s::text[]) d(step,read)
+                        WHERE (s.step_digest,s.read_digest)=(d.step,d.read)""", (facts["steps"], facts["reads"]))
+
+
+def _trim_excerpts(conn, apply, totals, bench):
+    after = 0
+    while roots := _closed_roots(conn, EXCERPT_DAYS, after, DELETE_DAYS):
+        args = {"roots": roots, "bench": bench, "chars": index_dedup.DEDUP_DESCRIPTION_CHARS}
+        old = conn.execute(f"""{FAMILY}
+            SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.*)),0) AS bytes,
+                   array_agg(v.opening_id) AS ids,array_agg(v.version) AS versions
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            WHERE {UNLABELED}
+              AND NOT {SHOWN}""",
+                           args).fetchone()
+        facts = _unshared_facts(conn, args)
+        text = conn.execute(f"""{FAMILY}
+            SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.posting)-pg_column_size({EXCERPT})
+                                                + coalesce(pg_column_size(v.board_facts),0)),0) AS bytes
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            WHERE NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD} AND {SHOWN}""", args).fetchone()
+        if apply:
+            conn.execute("""DELETE FROM rolewatch_index.posting_versions v USING unnest(%s::bigint[],%s::text[]) d(id,version)
+                            WHERE (v.opening_id,v.version)=(d.id,d.version)""", (old["ids"], old["versions"]))
+            _delete_facts(conn, facts)
+            conn.execute(f"""{FAMILY}
+                -- Without a revision, a parser change doesn't parse trimmed postings again (refresh_board_facts).
+                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT},board_facts=NULL,board_facts_revision=NULL
+                FROM family f WHERE v.opening_id=f.id AND NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD}""",
+                         args)
+        _add(totals, "versions", old)
+        _add(totals, "saved_facts", facts)
+        _add(totals, "excerpts", text)
+        after = roots[-1]
+        yield
+
+
+def _trim_records(conn, apply, totals, bench):
+    after = 0
+    while roots := _closed_roots(conn, RECORD_DAYS, after, DELETE_DAYS):
+        args = {"roots": roots, "bench": bench}
+        text = conn.execute(f"""{FAMILY}
+            SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.posting)-pg_column_size({RECORD})
+                                                + coalesce(pg_column_size(v.board_facts),0)),0) AS bytes
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            WHERE v.posting->>'trimmed' IS DISTINCT FROM 'record' AND {UNLABELED}""", args).fetchone()
+        if apply and text["rows"]:
+            conn.execute(f"""{FAMILY}
+                UPDATE rolewatch_index.posting_versions v SET posting={RECORD},board_facts=NULL,board_facts_revision=NULL
+                FROM family f WHERE v.opening_id=f.id AND v.posting->>'trimmed' IS DISTINCT FROM 'record'
+                  AND {UNLABELED}""", args)
+        _add(totals, "records", text)
+        after = roots[-1]
+        yield
+
+
+def _delete_openings(conn, apply, totals, bench):
+    after = 0
+    while roots := _closed_roots(conn, DELETE_DAYS, after):
+        # A family holding a labeled text stays whole.
+        ids = [row["id"] for row in conn.execute(f"""{FAMILY}
+            SELECT f.id FROM family f WHERE NOT EXISTS (
+                SELECT FROM family g JOIN rolewatch_index.posting_versions v ON v.opening_id=g.id
+                WHERE g.root=f.root AND NOT {UNLABELED})""", {"roots": roots, "bench": bench})]
+        # A family the 14-day step never saw (retention turned on late) still leaves no saved read behind.
+        facts = _unshared_facts(conn, {"roots": ids, "bench": bench})
+        size = conn.execute("""
+            SELECT (SELECT count(*) FROM rolewatch_index.openings WHERE id=ANY(%(ids)s)) AS rows,
+                   (SELECT coalesce(sum(pg_column_size(o.*)),0) FROM rolewatch_index.openings o WHERE o.id=ANY(%(ids)s))
+                 + (SELECT coalesce(sum(pg_column_size(v.*)),0) FROM rolewatch_index.posting_versions v
+                    WHERE v.opening_id=ANY(%(ids)s))
+                 + (SELECT coalesce(sum(pg_column_size(p.*)),0) FROM rolewatch_index.posting_presence p
+                    WHERE p.opening_id=ANY(%(ids)s)) AS bytes""", {"ids": ids}).fetchone()
+        if apply and ids:
+            _delete_facts(conn, facts)
+            # The facts pass already drops location keys and read demand of openings no longer open.
+            for table, column in (("opening_merges", "opening_id"), ("opening_merges", "into_id"),
+                                  ("posting_presence", "opening_id"), ("posting_versions", "opening_id")):
+                conn.execute(f"DELETE FROM rolewatch_index.{table} WHERE {column}=ANY(%s)", (ids,))
+            # Merged openings go first: each names the opening it went into.
+            conn.execute("DELETE FROM rolewatch_index.openings WHERE id=ANY(%s) AND merged_into IS NOT NULL", (ids,))
+            conn.execute("DELETE FROM rolewatch_index.openings WHERE id=ANY(%s)", (ids,))
+        _add(totals, "saved_facts", facts)
+        _add(totals, "openings", size)
+        after = roots[-1]
+        yield
+
+
+STEPS = (_drop_embeddings, _trim_excerpts, _trim_records, _delete_openings)
+
+
+def trim(check_stopping, *, apply):
+    """Run every step, committing each batch, so locks stay short and a stopping worker loses one batch. Returns each
+    step's rows and bytes, removed or, in a dry run, due."""
+    bench = bench_digests()
+    totals = {}
+    # Without it, keeping a shared saved read scans every version. While another process builds it, the worker retries
+    # the next hour (one that never builds shows as index_retention_overdue).
+    index_match.ensure_search_indexes()
+    with db(control=True) as conn:
+        if not conn.execute("""SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+                               WHERE c.relname='posting_versions_read_digest' AND i.indisvalid""").fetchone():
+            raise IndexNotReady("The posting_versions_read_digest index is not built yet.")
+    started = monotonic()
+    with db(control=True) as conn:
+        conn.execute("SET statement_timeout = '5min'")
+        try:
+            _pin(conn)
+            conn.commit()
+            for step in STEPS:
+                for _ in step(conn, apply, totals, bench):
+                    conn.commit()
+                    check_stopping()
+        finally:
+            conn.rollback()
+            conn.execute("DROP TABLE IF EXISTS pg_temp.retention_pinned")
+            conn.execute("RESET statement_timeout")
+    return {"applied": apply, "seconds": round(monotonic() - started), "steps": totals}
+
+
+def retention_tick():
+    """Run retention when the last run is a day old. The worker calls this every few seconds, so it checks hourly, and
+    a run a stopping worker cut short runs again on the next worker."""
+    global _next_check
+    if monotonic() < _next_check:
+        return
+    _next_check = monotonic() + CHECK_SECONDS
+    try:
+        with db(control=True) as conn:
+            last = index_store.last_coverage_scorecard(conn, SAMPLE)
+        if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
+            return
+        card = trim(store.check_worker_stopping, apply=enabled())
+        with db(control=True) as conn:
+            index_store.save_coverage_scorecard(conn, SAMPLE, card)
+    except (CancelledError, IndexNotReady):
+        return
+    except Exception as exc:
+        # A failed run must not stop the worker. The next hourly check retries it.
+        event("index_retention_failed", level="error", reason=failure_reason(exc))
+        return
+    event("index_retention_saved", applied=card["applied"], seconds=card["seconds"], **{
+        f"{step}_rows": total["rows"] for step, total in card["steps"].items()})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Print what index retention removes from closed openings, step by step.")
+    parser.add_argument("--apply", action="store_true", help="Remove it. Without this, nothing changes.")
+    args = parser.parse_args(argv)
+    with connection_pool() as pool, bind_connection_pool(pool):
+        print(json.dumps(trim(lambda: None, apply=args.apply), indent=2))
+
+
+if __name__ == "__main__":
+    main()

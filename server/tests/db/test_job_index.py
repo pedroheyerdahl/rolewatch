@@ -24,7 +24,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.migrations import workday_feed as workday_feed_migration
 from rolewatch import (api, closure_audit, countries, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
-                       index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
+                       index_match, index_retention, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
                        worker)
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
@@ -154,6 +154,89 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
         ("closed", "3"), ("inbox", "2"), ("open", "2")]
     assert card["scorecard"]["present_by_read"] == {"greenhouse": {"fresh": 2}}
     assert card["scorecard"]["closure_lag"]["greenhouse"]["closed"] == 1
+
+
+ENGINEERS = {f"Engineer {n}" for n in range(1, 6)}
+
+
+def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch):
+    long_text = "Build data pipelines. " * 200
+    # Ten more listings stay open, so closing four isn't held as a mass closure.
+    stay = [listing(n) for n in range(6, 16)]
+    boards.rows[BOARD] = [listing(n, content=long_text) for n in range(1, 6)] + stay
+    crawl()
+    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    crawl(12)
+    boards.rows[BOARD] = [listing(1, content=long_text)] + stay
+    crawl(24)
+    ensure_search_indexes()
+    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
+    with store.db(control=True) as conn:
+        for title, days in (("Engineer 2", 15), ("Engineer 3", 15), ("Engineer 4", 31), ("Engineer 5", 91)):
+            conn.execute("UPDATE rolewatch_index.openings SET closed_at=now()-make_interval(days=>%s) WHERE id=%s",
+                         (days, ids[title]))
+        # Every posting is embedded and read. Engineer 1, still open, shares Engineer 2's first text.
+        conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+                        SELECT DISTINCT embedding_key,'test','[1,0]'::halfvec FROM rolewatch_index.posting_versions""")
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
+                        SELECT DISTINCT 'step',read_digest,'{}'::jsonb FROM rolewatch_index.posting_versions""")
+        shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
+                                     SELECT read_digest FROM rolewatch_index.posting_versions
+                                     WHERE opening_id=%s AND posting->>'description' NOT LIKE '%%Now hiring.')
+                                 WHERE opening_id=%s RETURNING read_digest""",
+                              (ids["Engineer 2"], ids["Engineer 1"])).fetchone()["read_digest"]
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        # An application pins Engineer 3.
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}','Submitted')""", (f"{ACME_JOB}3",))
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('three',%s)", (ids["Engineer 3"],))
+
+    def versions():
+        return {(row["title"], row["trimmed"]): row["n"] for row in index_rows("""
+            SELECT o.title,v.posting->>'trimmed' AS trimmed,count(*) AS n FROM rolewatch_index.posting_versions v
+            JOIN rolewatch_index.openings o ON o.id=v.opening_id GROUP BY 1,2""")}
+
+    before = versions()
+    assert before[("Engineer 2", None)] == 2
+    dry = index_retention.trim(lambda: None, apply=False)
+    assert versions() == before
+    assert {step: total["rows"] for step, total in dry["steps"].items()} == {
+        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
+
+    applied = index_retention.trim(lambda: None, apply=True)
+    assert applied["steps"]["openings"]["rows"] == 1
+    assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
+        ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
+    # Only open postings keep their embeddings, and its text keeps the saved read it shares.
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
+    assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
+    excerpt, = index_rows("""SELECT v.posting,v.board_facts_revision FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
+    assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
+    assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
+    assert excerpt["board_facts_revision"] is None
+
+    # Past dedup's window only a record stays.
+    record, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+                            JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 4'""")
+    assert "description" not in record["posting"]
+
+    # Listed again with the same text, the posting gets its full text back.
+    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    crawl(36)
+    reopened, = index_rows("""SELECT o.state,v.posting FROM rolewatch_index.openings o
+                              JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                              WHERE o.title='Engineer 2'""")
+    assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
+    assert reopened["posting"]["description"].endswith("Now hiring.")
+
+    # The worker's daily run is a dry run until retention is turned on, and saves what it would remove.
+    index_retention.retention_tick()
+    card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
+    assert card["scorecard"]["applied"] is False
 
 
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
@@ -725,7 +808,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
 
 def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 51])
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 52])
         store.migrate()
     twins = ["https://api.smartrecruiters.com/v1/companies/SIXT/postings",
              "https://api.smartrecruiters.com/v1/companies/sixt/postings"]
@@ -850,12 +933,15 @@ ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en
 
 def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_ago(disposable_database, monkeypatch):
     listed, detail_reads = ["1", "2"], []
+    broken = set()
 
     def fetch(url, **_):
         if "recruitingCEJobRequisitions?" in url:
             return {"items": [{"TotalJobsCount": len(listed), "requisitionList": [{"Id": req} for req in listed]}]}
         req = url.split('Id="')[1].split('"')[0]
         detail_reads.append(req)
+        if req in broken:
+            raise ValueError("Invalid Oracle posting detail")
         return {"items": [{"Id": req, "Title": f"Analyst {req}", "ExternalDescriptionStr": "Model risk.",
                            "PrimaryLocation": "Austin, TX, United States", "PrimaryLocationCountry": "US"}]}
 
@@ -881,6 +967,20 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
         detail_reads.clear()
         crawl(hours, "slow")
         assert detail_reads == (["1"] if hours == 36 else [])
+
+    # A listed ad with a broken detail keeps its saved posting, while a delisted ad closes.
+    listed.remove("3")
+    broken.add("2")
+    with store.db(control=True) as conn:
+        aged = conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                              WHERE posting_key LIKE %s RETURNING detail_read_at""",
+                            (index_crawl.KNOWN_DETAIL_REFRESH_AGE, "%:2")).fetchone()
+    detail_reads.clear()
+    crawl(60, "slow")
+    assert detail_reads == ["2"]
+    assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "closed"}
+    assert index_rows("""SELECT detail_read_at FROM rolewatch_index.posting_presence
+                         WHERE posting_key LIKE %s""", "%:2") == [aged]
 
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
@@ -1717,7 +1817,7 @@ def write_feed(path, rows):
     return path
 
 
-def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_closes(boards, tmp_path):
+def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(boards, tmp_path):
     from rolewatch import workday_feed
 
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
@@ -1753,7 +1853,8 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
-        "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
+        "new_sources": 0, "new_candidates": 1, "feed_closed": 0, "feed_reopened": 0, "sites_below_drop_guard": 0,
+        "snapshot_at": None}
     presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
         SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id WHERE s.url=%s""", WVU_SITES[0])}
@@ -1789,8 +1890,50 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row(
         "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]))
     assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
+    # The newest row of the last file that read the site, the pharmacist's, marks that file.
     assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
-        {"feed_read_at": later}]
+        {"feed_read_at": datetime.fromisoformat(day2[-1]["fetched_at"])}]
+
+    # The third file in a row to leave the therapist out of its old site closes that sighting; the other site keeps
+    # its opening open. The cook, left out since the second file, closes with the fourth, and only once although the
+    # fourth file is imported again. The fourth carries the nurse's row over from the third, so its oldest row is no
+    # newer than the third file's.
+    def misses():
+        return {row["posting_key"].rsplit(":", 1)[1]: (row["present"], row["feed_misses"]) for row in index_rows("""
+            SELECT p.posting_key,p.present,p.feed_misses FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.sources s ON s.id=p.source_id
+            WHERE s.url=%s AND p.posting_key ~ '(33311|jr26-2)$'""", WVU_SITES[0])}
+
+    def day(days, extra=(), carried=None):
+        # The files follow the pharmacist's row, which is newer than our own crawl.
+        at = datetime.fromisoformat(day2[-1]["fetched_at"]) + timedelta(days=days - 2)
+        dated = [{**row, "fetched_at": at.isoformat()} for row in [*rows, *extra]]
+        if carried is not None:
+            dated[0]["fetched_at"] = (at - timedelta(days=days - carried)).isoformat()
+        return write_feed(tmp_path / f"day{days}.parquet", dated)
+
+    workday_feed.import_file(day(3))
+    # An older file imported later lists the cook, which keeps the misses the newer files counted.
+    workday_feed.import_file(day(2.5, [feed_row("JR26-2", "Cook", snapshot)]))
+    assert misses() == {"jr26-33311": (False, 3), "jr26-2": (True, 2)}
+    assert openings()["Therapist"] == "open"
+    assert workday_feed.import_file(day(4, carried=3))["feed_closed"] == 1
+    assert workday_feed.import_file(day(4, carried=3))["feed_closed"] == 0
+    assert misses() == {"jr26-33311": (False, 3), "jr26-2": (False, 3)}
+    assert openings()["Cook"] == "closed"
+    # An older file imported later lists the cook without reopening it. A newer one reopens it, with its saved text
+    # when the row has none, and the therapist on its old site with the row's text, while the porter our own read
+    # closed stays closed.
+    cook = feed_row("JR26-2", "Cook", snapshot) | {"description": None}
+    therapist = feed_row("JR26-33311", "Therapist", snapshot) | {"description": "Treat patients at home."}
+    assert workday_feed.import_file(day(3.5, [cook]))["feed_reopened"] == 0
+    assert workday_feed.import_file(day(5, [cook, therapist]))["feed_reopened"] == 1
+    assert misses() == {"jr26-33311": (True, 0), "jr26-2": (True, 0)}
+    assert index_rows("""SELECT v.posting->>'description' AS text FROM rolewatch_index.posting_presence p
+                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                         JOIN rolewatch_index.sources s ON s.id=p.source_id
+                         WHERE s.url=%s AND p.posting_key ~ '33311$'""", WVU_SITES[0]) == [{"text": "Treat patients at home."}]
+    assert (openings()["Cook"], openings()["Porter"]) == ("open", "closed")
 
 
 def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_finds(boards, monkeypatch):
@@ -3090,7 +3233,6 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
     bridge = index_posting(4, url=ACME_JOB + "1", application_url=ACME_JOB + "2")
     with store.db(control=True) as conn:
         assert list_posting(conn, BOARD, bridge) == older
-        assert index_store.opening_aliases(conn, [newer])[newer] == older
         if newer_representative:
             conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
                 SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s

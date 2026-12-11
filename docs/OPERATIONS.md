@@ -605,7 +605,7 @@ service and run `DROP ROLE agent_ro`.
 ## Job index crawls
 
 A board is one source however its links spell it: Greenhouse, Ashby, SmartRecruiters and Workday ignore the letter
-case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`, migration 51, which merged the
+case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`, migration 52, which merged the
 1,392 boards registered twice by case and retired the second spelling; deploy it while no Workday file import runs, as
 `feed_files.finished_at` shows, since an import from the previous release could still save to a retired spelling). Lever's IDs are case-sensitive.
 
@@ -706,6 +706,30 @@ ops/prod-sql.sh "SELECT created_at, scorecard->'cells' AS cells FROM rolewatch_i
 To check a phase's effect without waiting a week, run `python -m rolewatch.closure_audit` from a shell with the
 worker's environment. It prints a scorecard and saves nothing.
 
+### Index retention
+
+Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
+only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
+opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
+board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`). At 30
+days, the end of dedup's window, the excerpt goes and a small record stays (`'record'`). At 90 days the opening, the
+openings merged into it, and every row naming them are deleted. Never trimmed: an opening a workspace job links to or
+matches by posting key or identity keys, with its merged openings, and the postings the location benchmark's labels
+name (the worker image carries the labels for this). A posting read again under the same version gets its full text
+back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
+the embedding pass builds; retention waits for it.
+
+The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
+with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
+the counts add up. Stops: `index_retention_failed` (urgent), retried
+the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
+prints a dry run from a shell with the worker's environment; `--apply` removes.
+
+```sh
+ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
+  WHERE sample='retention' ORDER BY created_at DESC LIMIT 1"
+```
+
 ### Workday daily file
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
@@ -717,20 +741,22 @@ its lease is still the current one, and stops its import when another worker has
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
 `workday_feed`. A posting is identified by its requisition, as our own detail read keys it. A newer row also
 replaces the text of a posting our own reads saved, since scheduled Workday reads leave the sites the file covers. A
-sighting older than our own last read changes nothing, and a file never reopens a closed posting.
+sighting older than the index's last sighting changes nothing, and a file never reopens a posting our own reads closed.
 
-A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
-(`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would
+A present posting its site's rows leave out becomes a closure candidate (`posting_presence.feed_missing_since`), unless
+our reads saw it after the file's snapshot. Each file that reads the site and leaves it out counts a miss
+(`feed_misses`, once per file even when an import resumes), and the third in a row closes it. A newer file that lists
+it reopens it, keeping its saved text when the row has none; any sighting resets the count. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
-any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
+any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked or closed, a candidate stays visible, and its job
 card shows "may be closed". A board we fail to read flags nothing: until a read says otherwise, its jobs count as
 open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
 it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
 days; `workday_sites_unread` (checked whether the file is on or off) when a site outside the file goes 36 hours, three slots, without a complete read, whatever stalled it: a blocked IP, the paused Workday scope or failing reads. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
-open until our reads check them.
+open until our reads check them. Postings the file closed stay closed until our reads or a file see them again.
 
 To count what a file would add, or import one by hand:
 

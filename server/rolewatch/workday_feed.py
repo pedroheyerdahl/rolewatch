@@ -6,8 +6,9 @@ results, so a row carries only the fields Workday's listing gives: title, requis
 time type and start date. Its description comes from the posting's page. Stapply's derived columns (country,
 workplace type, remote flag) never become board facts, because Rolewatch reads where a job hires itself.
 
-A file never closes a posting. A present posting a site's rows leave out becomes a closure candidate, which our own
-Workday reads check when a workspace needs it (see index_crawl.check_closure_candidates)."""
+A present posting a site's rows leave out becomes a closure candidate, which our own Workday reads check when a
+workspace needs it (see index_crawl.check_closure_candidates). The third file in a row to leave it out closes it, and a
+later file that lists it reopens it."""
 import argparse
 import contextlib
 import hashlib
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
@@ -60,7 +61,8 @@ def _held(conn, claim, sql, *args):
     if row is None:
         raise ClaimLost
     claim["started_at"] = row["started_at"]
-STALE_AFTER = timedelta(hours=48)
+
+
 FEED_LOCK = 111941
 _checked_at = None  # When this worker last checked the manifest.
 # Postings per save transaction. A new opening holds an advisory lock per key until commit, and PostgreSQL's shared
@@ -165,12 +167,12 @@ def _sources(conn, boards):
 
 
 def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
-    """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
+    """Save a file's rows under their sites, then count a miss for what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
     counts what the import would add without writing. With the file's feed_files ID, each saved row group is recorded,
     so an import a deploy stopped resumes after the last one; its counts then cover only the groups it saved."""
-    listed, snapshot, boards = defaultdict(set), {}, {}
+    listed, snapshot, newest, boards = defaultdict(set), {}, {}, {}
     for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "company")):
         for row in rows:
             if (site := row_site(row)) is None:
@@ -179,6 +181,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             key = board_identity("workday", board["url"])
             listed[key].update((posting_key("workday", board["url"], requisition.lower()), url_identity_key(row["url"])))
             snapshot[key] = min(snapshot.get(key, seen), seen)
+            newest[key] = max(newest.get(key, seen), seen)
             boards.setdefault(key, (board["url"], _employer(row)))
     with db(control=True) as conn:
         known = _known(conn, listed)
@@ -232,13 +235,12 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     # Progress never goes back, should an import still running past its lease's takeover save late.
                     conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=GREATEST(saved_groups,%s) WHERE id=%s",
                                  (group + 1, file_id))
-    candidates = unread = 0
+    marks = Counter(new_candidates=0, feed_closed=0, feed_reopened=0, sites_below_drop_guard=0)
     for site, source in sources.items():
         with db(control=True) as conn:
-            marked = index_store.mark_feed_candidates(conn, source["id"], listed[site], snapshot[site])
-        candidates += marked or 0
-        unread += marked is None
-    return {**summary, **totals, "new_candidates": candidates, "sites_below_drop_guard": unread,
+            marked = index_store.mark_feed_candidates(conn, source["id"], listed[site], snapshot[site], newest[site])
+        marks.update(marked or {"sites_below_drop_guard": 1})
+    return {**summary, **totals, **marks,
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 

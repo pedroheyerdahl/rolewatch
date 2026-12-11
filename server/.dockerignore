@@ -3,3 +3,4 @@ __pycache__
 **/__pycache__
 .pytest_cache
 tests
+!tests/fixtures/location_bench_labels.json

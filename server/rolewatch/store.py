@@ -55,7 +55,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
               (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
-              (51, job_index.merge_case_twins))
+              (51, workday_feed.count_misses), (52, job_index.merge_case_twins))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -715,14 +715,13 @@ def profile_data(conn, *, lock=False) -> dict:
     return conn.execute(PROFILE_DATA + (" FOR UPDATE" if lock else "")).fetchone()["data"]
 
 
-COMPLETED_SEARCH = """EXISTS (
-    SELECT FROM runs r WHERE kind='search' AND finished_at IS NOT NULL
-    AND (state='complete' OR (state='partial' AND EXISTS (
-        SELECT FROM run_steps s WHERE s.run_id=r.id AND s.state IN ('ok','partial')
+USEFUL_FINISHED_SEARCH = """r.finished_at IS NOT NULL
+    AND (r.state='complete' OR (r.state='partial' AND EXISTS (
+        SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id) AND s.state IN ('ok','partial')
             -- Runs from before the index kept planner steps that may never have searched.
             AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
-    )))
-)"""
+    )))"""
+COMPLETED_SEARCH = f"EXISTS (SELECT FROM runs r WHERE r.kind='search' AND {USEFUL_FINISHED_SEARCH})"
 
 
 def inbox_onboarding(conn):
