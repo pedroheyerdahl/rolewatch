@@ -78,8 +78,9 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
 
     assert main(args) == 0
     first = json.loads(report.read_text())
-    assert first["cost"]["live_calls"] == 7
-    assert set(first["cost"]["by_step"]) == {"discovery_planner", "discovery_search", "description_facts", "description_location",
+    # The posting names no work mode, so its location read asks no model.
+    assert first["cost"]["live_calls"] == 6
+    assert set(first["cost"]["by_step"]) == {"discovery_planner", "discovery_search", "description_facts",
                                              "eligibility_research", "screening_fit"}
     # No source states where the opening hires, so it is visible but not counted as eligible.
     assert first["quality"]["yield"] == {"searches_used": 1, "inspections_used": 0, "verified_openings": 1,
