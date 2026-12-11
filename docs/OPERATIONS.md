@@ -94,6 +94,18 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 
 Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try. Migration 37 fills the stored key for existing versions in one `UPDATE` of `posting_versions` (a few minutes on production; crawl writes to that table wait for it).
 
+#### Index location backlog
+
+Run from the server environment against the target database to count location
+reads due, estimate their cost, and check how many earlier reads can be reused.
+With a zero budget, the command reports prospective reuse and skips provider
+calls. It still refreshes location keys and crawl coverage in the database, so
+use a restore when inspecting the backlog without changing production.
+
+```sh
+INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog
+```
+
 ### Pilot access and usage
 
 Verified accounts can sign up by default. To require an invitation, set
