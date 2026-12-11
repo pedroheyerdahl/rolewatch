@@ -1190,6 +1190,8 @@ MATCHING_STATUS = f"""
                        'matches',count(a.version) FILTER (WHERE {MATCH}))
             FROM latest LEFT JOIN assessments a ON a.run_id=latest.id
             GROUP BY latest.created_at,latest.finished_at) AS latest_pass,
+           (SELECT max(finished_at) FROM runs WHERE kind IN ('search','live') AND state<>'cancelled')
+               AS updated_at,
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*
     FROM pending CROSS JOIN (
@@ -1217,7 +1219,7 @@ def matching_status():
                               "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
                      "resumes_at": {"limit": row["resumes_at"], "monthly": row["monthly_resumes_at"]}.get(delay)},
-        "latest_pass": row["latest_pass"], "new_since_visit": row["new_since_visit"],
+        "latest_pass": row["latest_pass"], "updated_at": row["updated_at"], "new_since_visit": row["new_since_visit"],
         "inbox_revision": row["inbox_revision"],
     }
 

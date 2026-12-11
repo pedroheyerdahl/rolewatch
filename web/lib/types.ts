@@ -107,6 +107,8 @@ export type MatchingStatus = {
     checked: number;
     matches: number;
   } | null;
+  /** When the last pass that was not cancelled finished, even while a newer one is still checking. */
+  updated_at: string | null;
   new_since_visit: number;
   inbox_revision: string;
 };

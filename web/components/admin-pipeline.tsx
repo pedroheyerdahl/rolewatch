@@ -205,11 +205,11 @@ export function AdminPipeline() {
             </thead>
             <tbody>
               {data.match_runs.map((run) => {
-                const id = `match-${run.id}`;
+                const id = `match-${run.workspace_id}-${run.id}`;
                 const active = ACTIVE_RUN_STATES.includes(run.state);
                 const detailed = active || !!run.error || run.issues.length > 0;
                 return (
-                  <Fragment key={run.id}>
+                  <Fragment key={id}>
                     <tr>
                       <th scope="row">{run.email ?? run.workspace_id}</th>
                       <td data-label={t('Kind')}>{t(KINDS[run.kind])}</td>
@@ -262,7 +262,10 @@ export function AdminPipeline() {
                               type="button"
                               disabled={cancel.isPending}
                               aria-busy={
-                                (cancel.isPending && cancel.variables?.id === run.id) || undefined
+                                (cancel.isPending &&
+                                  cancel.variables?.id === run.id &&
+                                  cancel.variables.workspace_id === run.workspace_id) ||
+                                undefined
                               }
                               onClick={() => cancel.mutate(run)}
                             >

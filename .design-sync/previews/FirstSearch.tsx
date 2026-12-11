@@ -8,6 +8,7 @@ const status: Status = {
   index: { refreshed_at: '2026-12-11T05:40:00Z', next_refresh_after: '2026-12-11T17:00:00Z', open_jobs: 1_120_000, sources: 9800 },
   checking: { count: 0, delay: null, resumes_at: null },
   latest_pass: null,
+  updated_at: null,
   new_since_visit: 0,
   inbox_revision: '0',
 };

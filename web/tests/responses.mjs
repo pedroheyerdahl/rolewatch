@@ -36,6 +36,7 @@ export const matchingStatus = (busy, inboxRevision = '0') => ({
     checked: busy ? 0 : 1,
     matches: busy ? 0 : 1,
   },
+  updated_at: busy ? null : '2026-11-24T12:05:00Z',
   new_since_visit: 0,
   inbox_revision: inboxRevision,
 });

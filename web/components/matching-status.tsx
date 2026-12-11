@@ -27,7 +27,7 @@ export function MatchingStatus({ status }: { status: Status }) {
   const first = !status.onboarding.search_completed;
   if (!pass && !busy) return null;
 
-  const updatedAt = pass?.finished_at ?? null;
+  const updatedAt = status.updated_at;
   const ago = (() => {
     if (!updatedAt) return '';
     const minutes = Math.round((now - Date.parse(updatedAt)) / MINUTE);

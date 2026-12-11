@@ -66,6 +66,11 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     status = api_client.get("/api/matching").json()
     assert (status["new_since_visit"], status["checking"]["count"]) == (1, 0)
     assert (status["latest_pass"]["checked"], status["latest_pass"]["matches"]) == (1, 1)
+    # A newer pass still checking keeps the time of the last one that finished.
+    newer = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET created_at=now()+interval '2 seconds' WHERE id=%s", (newer,))
+    later = api_client.get("/api/matching").json()
+    assert later["latest_pass"]["finished_at"] is None and later["updated_at"] == status["updated_at"] is not None
 
 
 def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
