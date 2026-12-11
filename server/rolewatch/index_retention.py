@@ -22,7 +22,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import index_dedup, index_store, store
+from . import index_dedup, index_match, index_store, store
 from .evals.location_bench import LABELS
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
@@ -56,6 +56,10 @@ UNTIL_RECORD = f"""EXISTS (SELECT FROM rolewatch_index.openings r
     WHERE r.id=f.root AND r.closed_at>=now()-make_interval(days=>{RECORD_DAYS}))"""
 RECORD = """(v.posting - 'raw' - 'location_evidence' - 'source_facts' - 'description'
     || jsonb_build_object('trimmed','record'))"""
+
+
+class IndexNotReady(RuntimeError):
+    pass
 
 
 def enabled():
@@ -241,11 +245,13 @@ def trim(check_stopping, *, apply):
     step's rows and bytes, removed or, in a dry run, due."""
     bench = bench_digests()
     totals = {}
+    # Without it, keeping a shared saved read scans every version. While another process builds it, the worker retries
+    # the next hour (one that never builds shows as index_retention_overdue).
+    index_match.ensure_search_indexes()
     with db(control=True) as conn:
-        # Without it, keeping a shared saved read scans every version (index_match.ensure_search_indexes builds it).
         if not conn.execute("""SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
                                WHERE c.relname='posting_versions_read_digest' AND i.indisvalid""").fetchone():
-            raise RuntimeError("The posting_versions_read_digest index is not built yet.")
+            raise IndexNotReady("The posting_versions_read_digest index is not built yet.")
     started = monotonic()
     with db(control=True) as conn:
         conn.execute("SET statement_timeout = '5min'")
@@ -278,7 +284,7 @@ def retention_tick():
         card = trim(store.check_worker_stopping, apply=enabled())
         with db(control=True) as conn:
             index_store.save_coverage_scorecard(conn, SAMPLE, card)
-    except CancelledError:
+    except (CancelledError, IndexNotReady):
         return
     except Exception as exc:
         # A failed run must not stop the worker. The next hourly check retries it.
