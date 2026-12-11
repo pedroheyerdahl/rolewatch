@@ -554,7 +554,8 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     assert quality["by_field"]["primary_work"]["dropped_quotes"] == 3
     assert quality["agreement"]["duties_and_skills"]["differing"] == ["rule-declined-duty-optional"]
     assert quality["agreement"]["work_options"]["share"] == 1
-    assert quality["tokens_per_posting"] == {"input_tokens": 2000, "output_tokens": 400}
+    # Each posting takes a detail call, and a location call only when its description names a work mode.
+    assert quality["tokens_per_posting"] == {"input_tokens": 1700, "output_tokens": 340}
 
 
 DUTIES = ("Responsibilities\n"
@@ -753,3 +754,38 @@ def test_a_posting_language_is_the_one_holding_three_quarters_of_the_words(portu
     en = section("We are looking for a data engineer to build ingestion pipelines and deliver data at scale, "
                  "with a focus on reliability and governance across the whole platform.")
     assert description_facts.posting_language(" ".join([pt] * portuguese + [en] * english)) == language
+
+
+@pytest.mark.parametrize(("text", "silent"), [
+    ("Own the warehouse and its batch pipelines.", True),
+    ("Tjänsten utförs på distans.", False),  # A Swedish mode word.
+    ("We are remotely hiring.", False),
+    ("Our onsiteless brand.", True),  # A word that only contains a mode word.
+])
+def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(monkeypatch, text, silent):
+    monkeypatch.setattr(description_facts, "invoke_openai_responses", lambda *_a, **_k: pytest.fail("Called the model"))
+    assert description_facts.location_silent({"description": text}) is silent
+    if silent:
+        facts, _ = description_facts.read({"title": "Engineer", "description": text}, description_facts.LOCATION_STEP)
+        assert facts.work_options.state == "unstated"
+
+
+def test_the_location_read_sees_the_opening_and_the_passages_around_mode_and_place_words():
+    filler = [f"Duty {number}: keep the pipelines that feed the warehouse healthy." for number in range(40)]
+    description = "\n".join([
+        "About us: we build data tools.", *filler[:30], "Benefits:", "Free lunch.", "Gym.",
+        "A hybrid schedule, 3 days in our Lisbon office.", "Dental plan.", "Pension.", "Snacks.",
+        *filler[30:], "Candidates must reside in Portugal.", "Equal opportunity employer."])
+    passages = description_facts.location_passages(description)
+    opening = description[:description_facts.LOCATION_HEAD_CHARS]
+    assert passages.startswith(opening)
+    assert passages[len(opening):].split("\n\n")[1:] == [
+        "Benefits:\nFree lunch.\nGym.\nA hybrid schedule, 3 days in our Lisbon office.\nDental plan.\nPension.",
+        "Candidates must reside in Portugal.\nEqual opportunity employer."]
+    # A short description is read whole.
+    assert description_facts.location_passages("Remote within Brazil.") == "Remote within Brazil."
+    # The opening ends with the line it cuts, and a place line keeps the line that finishes it.
+    edge = "x" * (description_facts.LOCATION_HEAD_CHARS - 3)
+    passages = description_facts.location_passages(f"{edge}\nRemote role.\n{chr(10).join(filler)}\nYou must reside in:\n"
+                                                    "Brazil.\nDental plan.")
+    assert passages.split("\n\n") == [f"{edge}\nRemote role.", "You must reside in:\nBrazil."]

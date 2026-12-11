@@ -40,7 +40,7 @@ from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INV
                     db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria, search_rule,
-                    _normalize_invite_email, _pilot_at_capacity)
+                    SCHEMA_LOCK, _normalize_invite_email, _pilot_at_capacity)
 
 
 @asynccontextmanager
@@ -1145,6 +1145,7 @@ class WorkspaceBlockRequest(BaseModel):
 @app.patch("/api/admin/workspaces/{workspace_id}", dependencies=[Depends(require_admin)])
 def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, request: Request):
     with db(control=True) as conn:
+        conn.execute(SCHEMA_LOCK)  # Signups take seats under the same lock.
         row = conn.execute("""SELECT auth_subject,blocked_at FROM rolewatch_control.workspaces
             WHERE id=%s FOR UPDATE""", (workspace_id,)).fetchone()
         if row is None:
@@ -1152,6 +1153,9 @@ def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, r
         if row["auth_subject"] == request.state.auth_subject:
             raise HTTPException(409, "You cannot block your own workspace.")
         if change.blocked != (row["blocked_at"] is not None):
+            # A blocked workspace released its seat, so unblocking takes one back.
+            if not change.blocked and _pilot_at_capacity(conn, open_signup_cap()):
+                raise HTTPException(409, "The pilot is full. Free a seat or raise the signup limit to unblock this workspace.")
             conn.execute("""UPDATE rolewatch_control.workspaces SET blocked_at=CASE WHEN %s THEN now() END
                 WHERE id=%s""", (change.blocked, workspace_id))
             conn.execute("""INSERT INTO rolewatch_control.workspace_admin_actions

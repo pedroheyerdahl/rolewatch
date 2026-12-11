@@ -7,7 +7,7 @@ won.
 """
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 
 from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, folded, subdivision_country
@@ -22,6 +22,10 @@ EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contrac
 _MODE_TERMS = {
     **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in posting_facts.MODE_WORDS.items() for word in words},
     "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
+    "hybridwork": "hybrid", "hybridworking": "hybrid",
+    # Oracle tenants' own names for its on-site and remote codes (ORA_ON_SITE, ORA_REMOTE).
+    "workfromoffice": "onsite", "onsitewithflexibility": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
+    "remoteworkrw": "remote",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
 # and has one way to match, so a long label from a board costs linear time.
@@ -55,7 +59,7 @@ _EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", 
 # lowercase `or` joins, since `OR` is Oregon.
 _AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
-_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
+_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed", "unavailable"})
 # A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
 # some boards list departments such as `Clinical Development` or `Quality` beside the job's real locations.
 _FUNCTION_WORDS = frozenset({
@@ -173,10 +177,11 @@ class Mode:
 
 
 def mode(ref, value, fallback=None):
-    """The mode a field states. An absent field states none, a field that is not text fails the fact, and text no
-    term reads, such as `Hybrid/Remote`, is a mode of None, which keeps the posting's places out of known countries.
-    The fallback, such as a remote flag, stands in for an absent or unread field."""
-    if value is None or value == "":
+    """The mode a field states. An absent field states none, and so does a placeholder such as Lever's `unspecified`.
+    A field that is not text fails the fact, and text no term reads, such as `Hybrid/Remote` or `Flexible`, is a mode
+    of None, which keeps the posting's places out of known countries. The fallback, such as a remote flag, stands in
+    for an absent or unread field."""
+    if value is None or value == "" or isinstance(value, str) and re.sub(r"[^a-z]", "", value.casefold()) in _NO_PLACE:
         return fallback
     if not isinstance(value, str):
         raise Malformed(ref)
@@ -219,7 +224,9 @@ def place(ref, label, country=None, mode_field=None):
 def composed(*parts, country=None, mode_field=None):
     """A location the board publishes only as separate fields, such as a city, a region, and a country. Each part is
     a raw field with its ref, and the location cites every part it joins. `country` is a raw field with its ref."""
-    fields = [(ref, plain(value)) for ref, value in parts if isinstance(value, str) and plain(value)]
+    # A part the board fills in for no value, such as iCIMS's `UNAVAILABLE` region, is no part of the place.
+    fields = [(ref, plain(value)) for ref, value in parts if isinstance(value, str) and plain(value)
+              and not no_place(plain(value))]
     label = ", ".join(dict.fromkeys(value for _, value in fields))
     return Place(label, tuple(fields), *country_of_field(country), mode_field) if label else None
 
@@ -342,32 +349,73 @@ def located(where, country):
         bool(country)
 
 
+def qualifier(name):
+    """The countries a name can qualify a city with: a country by name or code, or a US state or Canadian province."""
+    return list(dict.fromkeys(country for country in (nation(name), subdivision_country(name),
+                                                      name if name in COUNTRIES["names"] else None,
+                                                      country_named(name)) if country))
+
+
+def known(name):
+    return folded(name) in CITY_COUNTRIES or bool(qualifier(name))
+
+
+def unjoined(piece):
+    """A piece no name reads, split where it joins names without commas: before a qualifier in brackets, as
+    `Stavanger (Norway)`, at hyphens, as `United States-Missouri-Kansas City` and `TX-Houston`, then before trailing
+    qualifiers, as `Dallas TX USA` and `Toronto Canada`."""
+    if known(piece):
+        return [piece]
+    if (inside := re.fullmatch(r"(?P<head>[^()]+?)\s*\((?P<qualifier>[^()]+)\)", piece)) and qualifier(inside["qualifier"]):
+        return [*unjoined(inside["head"]), inside["qualifier"].strip()]
+    parts = [part.strip() for part in piece.split("-")]
+    # A hyphenated name, such as `Vitoria-Gasteiz`, `Palau-solità` or `AI-Native`, stays whole: the parts must each be
+    # capitalized, begin or end with a qualifier, and name a city or be only qualifiers.
+    if not (all(part[:1].isupper() or part[:1].isdigit() for part in parts)
+            and (qualifier(parts[0]) or qualifier(parts[-1]))
+            and (any(folded(part) in CITY_COUNTRIES for part in parts) or all(map(qualifier, parts)))):
+        parts = [piece]
+    found = []
+    for part in parts:
+        words = part.split()
+        head = next((index for index in range(len(words) - 1, 0, -1)
+                     if known(" ".join(words[:index])) and all(map(qualifier, words[index:]))), None)
+        found += [" ".join(words[:head]), *words[head:]] if head else [part]
+    return found
+
+
 def place_country(pieces):
     """The countries of a place no board field places. The pieces that name countries give them, as in `Brazil,
     Colombia`, except a US state or Canadian province the place is in, as `Georgia` is in `Atlanta, Georgia`.
     Otherwise the last piece after the city that names a US state, a Canadian province, or a country code decides, as
     in `Austin, TX`, `Cambridge, MA USA`, or `São Paulo, BR`, else the most populous city of its name, as for
     `Chicago`."""
+    pieces = [part for piece in pieces for part in unjoined(piece)]
+    # The city comes first, unless the place leads with its country, state or province, as `Georgia - Atlanta` and
+    # `US-TX-San Antonio` do. Then it is the first other piece that names a city, else the first other piece.
+    rest = [index for index, piece in enumerate(pieces) if not qualifier(piece)] if qualifier(pieces[0]) else [0]
+    city = next((index for index in rest if folded(pieces[index]) in CITY_COUNTRIES), rest[0] if rest else 0)
+    others = pieces[:city] + pieces[city + 1:]
     # The countries with a city of this name, most populous first.
-    cities = CITY_COUNTRIES.get(folded(pieces[0]), [])
+    cities = CITY_COUNTRIES.get(folded(pieces[city]), [])
     # A name that is also a US state, as Georgia is, says which only through a city of the place, as `Tbilisi` or
     # `Atlanta` does. Without one the place is in no known country.
     both = [piece for piece in pieces if nation(piece) and subdivision_country(piece)]
     if any(not {nation(piece), subdivision_country(piece)} & {*cities} for piece in both):
         return []
     # A country named before a state or province is a city, as in `Lebanon, NH`.
-    qualified = any(subdivision_country(piece) and not nation(piece) for piece in pieces[1:])
+    qualified = any(subdivision_country(piece) and not nation(piece) for piece in others)
     countries = [] if qualified else [country for piece in pieces if (country := nation(piece))
                                       and (not subdivision_country(piece) or country in cities)]
     if countries:
         return list(dict.fromkeys(countries))
-    for piece in reversed(pieces[1:]):
+    for piece in reversed(others):
         # A piece can hold a state and a country, so its words are read too, the last first.
         for name in [piece, *reversed(piece.split())]:
             # A full name or a US or Canadian state names its country. A bare country code can also be another
             # country's state, as `MG` in `Belo Horizonte, MG` is.
             spelled = [country for country in (nation(name), subdivision_country(name)) if country]
-            found = list(dict.fromkeys([*spelled, *([name] if name in COUNTRIES["names"] else [])]))
+            found = qualifier(name)
             if not found:
                 continue
             # The country that has a city of this name decides, else a qualifier that can name only one country, as
@@ -414,7 +462,9 @@ def entries(location, labelled):
                 entry.sites.append(where)
                 entry.unplaced = True
                 continue
-            if location.country:
+            # A piece that is the board's own country, even as a code, agrees with it: `DE` in `München, DE` is Germany
+            # there, not Delaware.
+            if location.country and location.country not in {code(piece.strip()) for piece in PLACE_PIECE.split(where)}:
                 own, _, own_reached, _ = located(where, None)
                 if {*own, *own_reached} - {"anywhere", location.country} and location.country not in own:
                     entry.sites.append(where)
@@ -971,9 +1021,13 @@ def jobtech_(raw):
     """JobStream states one workplace address. Its employment labels are Swedish, so the description step reads them."""
     def location():
         address = child(raw, "workplace_address")
-        return composed(*(source(address, key, "workplace_address")
-                          for key in ("city" if address.get("city") else "municipality", "region", "country")),
-                        country=source(address, "country", "workplace_address"))
+        found = composed(*(source(address, key, "workplace_address")
+                           for key in ("city" if address.get("city") else "municipality", "region", "country")),
+                         country=source(address, "country", "workplace_address"))
+        # JobStream names countries in Swedish. Its own, which nearly every ad names, is Sweden; another stays unplaced.
+        if found and address.get("country") == "Sverige":
+            found = replace(found, country="SE", country_field=("workplace_address.country", "Sverige"))
+        return found
 
     return {"work_options": lambda: work_options([location()])}
 

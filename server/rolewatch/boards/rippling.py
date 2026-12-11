@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlencode, urlsplit
 
 from .. import source_http
-from .common import SITE_SLUG, Adapter, format_description, match_opening, opening_path, pages, range_pay, url_parts
+from .common import SITE_SLUG, Adapter, ListedRow, format_description, match_opening, opening_path, pages, range_pay, url_parts
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _BOARD = re.compile(rf"/platform/api/ats/v1/board/({SITE_SLUG})/jobs/?")
@@ -23,11 +23,11 @@ def _targets(source, exact, *, exact_only):
         opening = openings.setdefault(row["id"], {"id": row["id"], "locations": []})
         opening["locations"] += [item for item in row.get("locations") or []
                                  if isinstance(item, dict) and item not in opening["locations"]]
-    return [row for req, row in openings.items() if not exact_only or req in exact]
+    return [ListedRow(req, row) for req, row in openings.items() if not exact_only or req in exact]
 
 
-def _detail(source, row):
-    req = row["id"]
+def _detail(source, target):
+    req, row = target.requisition, target.row
     # The listing just named this opening, so a missing detail is a failed read, not a closure.
     job = source_http.fetch_json(f"{source['url']}/{req}")
     description = job.get("description") if isinstance(job, dict) else None

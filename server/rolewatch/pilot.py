@@ -160,25 +160,30 @@ def fill_board_facts(apply):
     idx-4f rekey (migration 35) left unread. Their saved postings are the full detail reads a fresh fetch would
     give the same version (same raw fields as versions read since), so a parse settles them now instead of at their
     next detail refresh. Without --apply, only counts them."""
-    after, filled, unread = 0, 0, 0
-    while True:
+    # One scan finds them; each batch then reads its postings by key, so the run never rescans the versions table.
+    with db(control=True) as conn:
+        openings = [row["id"] for row in conn.execute("""
+            SELECT o.id FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            WHERE o.state='open' AND v.board_facts_revision IS NULL ORDER BY o.id""")]
+    if not apply:
+        print(f"Open versions without board facts: {len(openings)}. Nothing changed. Pass --apply to fill them.")
+        return
+    filled = 0
+    for start in range(0, len(openings), 1000):
         with db(control=True) as conn:
             rows = conn.execute("""
                 SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
                 FROM rolewatch_index.openings o
                 JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                 JOIN rolewatch_index.sources s ON s.id=v.source_id
-                WHERE o.state='open' AND o.id>%s AND v.board_facts_revision IS NULL
-                ORDER BY o.id LIMIT 1000""", (after,)).fetchall()
-            if not rows:
-                break
-            after, unread = rows[-1]["opening_id"], unread + len(rows)
-            if apply:
+                WHERE o.id=ANY(%s) AND o.state='open' AND v.board_facts_revision IS NULL""",
+                (openings[start:start + 1000],)).fetchall()
+            if rows:
                 filled += len(_write_board_facts(conn, {
                     (row["opening_id"], row["version"]): read_board_facts(row["kind"], row["posting"]) for row in rows
                 }, first_read=True))
-    print(f"Open versions without board facts: {unread}. Filled: {filled}." if apply else
-          f"Open versions without board facts: {unread}. Nothing changed. Pass --apply to fill them.")
+    print(f"Open versions without board facts: {len(openings)}. Filled: {filled}.")
 
 
 def main():

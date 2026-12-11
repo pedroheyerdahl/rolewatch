@@ -427,12 +427,12 @@ def pool_order(conn, settings, vectors, excluded, depth, counts):
     """Yield the pool's openings in match order: ranked best first, then, only once ranking has read the whole
     embedded pool, the openings without an embedding. `counts["embedded"]` holds how many were ranked."""
     params = _pool_params(conn, settings, excluded=excluded)
-    order = []
+    counts["embedded"] = 0
     for opening, _ in boosted(conn, vectors, params, depth):
-        order.append(opening)
-        counts["embedded"] = len(order)
+        counts["embedded"] += 1
         yield opening
-    yield from unranked(conn, settings, [*excluded, *order])
+    # Ranking reads only embedded openings, so none of them can be unranked.
+    yield from unranked(conn, settings, excluded)
 
 
 def ann_index_name(model):

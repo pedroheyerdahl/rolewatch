@@ -1,5 +1,6 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
 import contextlib
+import os
 from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, UTC
@@ -38,6 +39,15 @@ CRAWL_SLOTS = ("05:00", "17:00")
 # read every posting's page, often minutes to half an hour each, roll in a run of their own that hands over to the next
 # slot's, and so does Workday, which paces its reads per egress IP.
 CRAWL_SCOPES = ("boards", "slow", "workday")
+
+
+def crawl_scopes():
+    """The scopes this worker crawls: all of them, or the comma-separated ROLEWATCH_CRAWL_SCOPES (to pause one)."""
+    scopes = tuple(scope.strip() for scope in os.getenv("ROLEWATCH_CRAWL_SCOPES", ",".join(CRAWL_SCOPES)).split(",")
+                   if scope.strip())
+    if not set(scopes) <= set(CRAWL_SCOPES):
+        raise RuntimeError(f"ROLEWATCH_CRAWL_SCOPES must list scopes from {', '.join(CRAWL_SCOPES)}")
+    return scopes
 SLOW_KINDS = ("icims", "oracle", "taleo", "jsonld", "teamtailor", "breezy")
 # A harvest whose process stopped this long ago is taken over by the next worker.
 HARVEST_STALE_AFTER = timedelta(hours=1)
@@ -813,7 +823,7 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     versions = {posting["key"]: index_version.posting_version(kind, posting) for posting in postings
                 if fetched is None or posting["key"] in fetched}
     seen_again = _seen_versions(conn, source, {posting["key"]: posting for posting in postings}, versions)
-    _seen_again(conn, source["id"], seen_again, seen_at)
+    _seen_again(conn, source["id"], seen_again, seen_at, fetched)
     saved = set()
     for posting in postings:
         # Every ad registers its board, also an unchanged one whose link a newer adapter now reads.
@@ -845,19 +855,21 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     return present, present - (set(seen_again.values()) - saved - shown_elsewhere), leads, counts
 
 
-def _seen_again(conn, source_id, seen_keys, seen_at=None):
+def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None):
     """Refresh the sightings of a source's postings already saved at their version.
     seen_at maps a key to when a daily dataset saw it; a key it lacks was seen by our own read now. A sighting settles
-    a closure candidate."""
+    a closure candidate. Our read takes a dataset's posting over only when it read the details itself, as fetched
+    names them like in _save_postings: one that reused the saved posting leaves its content to the dataset."""
     keys = sorted(seen_keys)
     times = [seen_at.get(key) if seen_at else None for key in keys]
+    read = [at is None and (fetched is None or key in fetched) for key, at in zip(keys, times, strict=True)]
     conn.execute("""UPDATE rolewatch_index.posting_presence p
                     SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,s.at),
                         read_first_seen=COALESCE(p.read_first_seen,CASE WHEN s.at IS NULL THEN now() END),
-                        feed_owned=p.feed_owned AND s.at IS NOT NULL
-                    FROM unnest(%s::text[],%s::timestamptz[]) AS s(key,at)
-                    WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, source_id))
+                        feed_owned=p.feed_owned AND NOT s.read
+                    FROM unnest(%s::text[],%s::timestamptz[],%s::boolean[]) AS s(key,at,read)
+                    WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, read, source_id))
 
 
 def save_feed_rows(source, postings, seen_at):
@@ -1443,15 +1455,22 @@ def save_input_tokens(conn, step_digest, counts):
                               [(step_digest, key, tokens) for key, tokens in counts.items()])
 
 
-def postings_for_facts(conn, refs, *, active=False):
+def postings_for_facts(conn, refs, *, active=False, board=False):
+    """Each version's posting, keyed by (opening ID, version). With `board`, the posting holds only its title and
+    description, beside its current board facts under "board_facts", None when not read yet."""
     opening_ids, versions = zip(*refs)
-    return {(row["opening_id"], row["version"]): row["posting"] for row in conn.execute("""
-        SELECT v.opening_id,v.version,v.posting
-        FROM unnest(%s::bigint[],%s::text[]) ids(opening_id,version)
+    columns = (f"jsonb_build_object('title',v.posting->'title','description',v.posting->'description') AS posting,"
+               f"{index_version.CURRENT_BOARD_FACTS} AS board_facts" if board else "v.posting")
+    rows = conn.execute(f"""
+        SELECT v.opening_id,v.version,{columns}
+        FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) ids(opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
         JOIN rolewatch_index.openings o ON o.id=v.opening_id
-        WHERE NOT %s OR (o.current_version=v.version AND o.state='open')
-    """, (list(opening_ids), list(versions), active))}
+        WHERE NOT %(active)s OR (o.current_version=v.version AND o.state='open')
+    """, {"ids": list(opening_ids), "versions": list(versions), "active": active,
+          "board_revision": index_version.BOARD_FACTS_REVISION})
+    return {(row["opening_id"], row["version"]): row["posting"] | ({"board_facts": row["board_facts"]} if board else {})
+            for row in rows}
 
 
 def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):

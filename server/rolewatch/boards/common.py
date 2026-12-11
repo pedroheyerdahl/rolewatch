@@ -1,7 +1,7 @@
 """Shared board adapter configuration, URL matching, and posting fields."""
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
@@ -140,6 +140,14 @@ def employment_terms(label):
 
 
 @dataclass(frozen=True)
+class ListedRow:
+    """A listing row as a detail target. It compares and hashes by its requisition, so a crawl can look up the postings
+    it holds, while the detail read keeps the row's own data."""
+    requisition: str
+    row: dict = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True)
 class Adapter:
     route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str]]
     opening: tuple[str, str, str | None] | None = None
@@ -157,7 +165,7 @@ class Adapter:
     detail_targets: Callable | None = None
     fetch_detail: Callable | None = None
     # Maps a detail target to its requisition, so a crawl can reuse details it already holds.
-    target_requisition: Callable = lambda _source, target: target
+    target_requisition: Callable = lambda _source, target: target.requisition if isinstance(target, ListedRow) else target
     # Caps details read for requisitions the crawl does not hold, so a large site is read over several crawls.
     new_detail_limit: int | None = None
     # A held posting this returns True for is read again instead of reused.
@@ -275,25 +283,44 @@ def exact_routes(source, adapter, urls, *, strict):
         yield lead[2], path
 
 
-def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
-    offset, seen = 0, set()
+LISTING_PASSES = 3
+
+
+def pages(fetch, rows_key, total_key, identity, *, first_page_total=False, page_size=None):
+    """Every row of a paginated listing, from one pass over it that saw no change.
+
+    A listing can change while it is read: a row added pushes others onto later pages, and a row removed pulls
+    others onto pages already read, which a pass would miss and a crawl would then close. A pass that repeats a row,
+    sees the total change, or ends away from the total starts over, up to LISTING_PASSES times. A board that reports
+    its total only on the first page (first_page_total) is read on to a page shorter than page_size, since added
+    rows can push others past that total."""
+    for _ in range(LISTING_PASSES):
+        if (rows := _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size)) is not None:
+            return rows
+    raise ValueError("ATS pagination stopped before the listing was complete")
+
+
+def _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size):
+    """The rows of one pass over a listing, or None if the listing changed during it."""
+    offset, seen, read, total = 0, set(), [], None
     while True:
         payload = fetch(offset)
         if not isinstance(payload, dict):
             raise ValueError("Invalid paginated ATS response")
         rows = payload.get(rows_key)
-        if offset == 0 or not first_page_total:
-            total = payload.get(total_key)
-        if not isinstance(rows, list) or not isinstance(total, int) or not all(isinstance(row, dict) for row in rows):
+        reported = total if first_page_total and offset else payload.get(total_key)
+        if not isinstance(rows, list) or not isinstance(reported, int) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid paginated ATS response")
         keys = {identity(row) for row in rows}
-        if (not rows and offset < total) or (keys and keys <= seen):
-            raise ValueError("ATS pagination stopped before the listing was complete")
-        seen.update(keys)
-        yield from rows
+        if total not in (None, reported) or keys & seen:
+            return None
+        total = reported
+        seen |= keys
+        read += rows
         offset += len(rows)
-        if offset >= total:
-            return
+        # A pass past the total missed nothing it would close, but rows moved, so it starts over.
+        if not rows or offset > total or offset == total and not (first_page_total and len(rows) == page_size):
+            return read if offset == total else None
 
 
 def employer_brand(name):

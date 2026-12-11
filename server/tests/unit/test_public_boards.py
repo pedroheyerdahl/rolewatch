@@ -288,6 +288,7 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
                         b'<h2>Requirements</h2><div><p>Build production pipelines.</p></div></div><p>Footer</p>')
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key
+    assert collector.collect(board, known_postings={key: opening}, refresh=lambda _key: False) == [opening]
     assert opening["description"] == "Requirements\nBuild production pipelines."
     assert opening["location"] == "United States | Brazil" and opening["workplace"] == "remote"
     assert opening["location_evidence"] == "Brazil"
@@ -339,6 +340,10 @@ def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missi
         assert {key: lead[key] for key in ("kind", "url")} == board
         assert posting["key"] == posting_key(case["kind"], case["board"], req)
         assert posting["title"] and posting["description"]
+    # The next crawl reuses the openings it holds instead of reading them again.
+    again = collector.collect({**board, "name": "Employer"}, known_postings={posting["key"]: posting for posting in postings},
+                              refresh=lambda _key: False)
+    assert again == postings
     lead, closed = ats_lead(case["closed"])
     assert lead["url"] == board["url"]
     assert closed not in {ats_lead(posting["url"])[1] for posting in postings}
@@ -409,7 +414,37 @@ def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monk
 
 def test_incomplete_listing_is_an_error():
     with pytest.raises(ValueError, match="pagination"):
-        list(pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"]))
+        pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"])
+
+
+@pytest.mark.parametrize("first_page_total", [False, True], ids=["total-per-page", "total-on-first-page"])
+@pytest.mark.parametrize("change", ["added-before", "added-after", "removed"])
+def test_a_listing_that_changes_while_read_is_read_again(change, first_page_total):
+    # Rows change after the first page: the pass that saw it starts over, and the next pass reads every live row.
+    board, calls = list("ABCDEF"), []
+
+    def fetch(offset):
+        if len(calls) == 1:
+            {"added-before": lambda: board.insert(0, "N"), "added-after": lambda: board.insert(4, "N"),
+             "removed": lambda: board.remove("A")}[change]()
+        calls.append(offset)
+        total = len(board) if offset == 0 or not first_page_total else 0
+        return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": total}
+
+    rows = pages(fetch, "content", "total", lambda row: row["id"], first_page_total=first_page_total, page_size=2)
+    assert [row["id"] for row in rows] == board
+
+    # A listing that keeps changing fails, so no read closes a row it skipped.
+    def busy(offset):
+        board.insert(0, f"N{offset}-{len(board)}")
+        return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": len(board)}
+
+    with pytest.raises(ValueError, match="pagination"):
+        pages(busy, "content", "total", lambda row: row["id"], first_page_total=first_page_total, page_size=2)
+    # Nor does a pass read on without end past a total reported once.
+    endless = lambda offset: {"content": [{"id": offset}, {"id": offset + 1}], "total": 4 if offset == 0 else 0}
+    with pytest.raises(ValueError, match="pagination"):
+        pages(endless, "content", "total", lambda row: row["id"], first_page_total=True, page_size=2)
 
 
 def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):

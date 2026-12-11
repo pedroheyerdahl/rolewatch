@@ -37,6 +37,15 @@ LOCATION_EFFORT = "low"
 LOCATION_OUTPUT_LIMIT = 1280
 LOCATION_ENDPOINT = "/v1/responses"
 LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
+# The location read sees the description's opening, which sets the role's context, and after it only the passages that
+# can carry a work option: each sentence or line with a mode word and the ones around it, the nearest heading above
+# it, and the lines naming where or from where the role is worked. Grounding still checks quotes against the whole
+# description. On the location benchmark this kept every fact at 38% less cost per read (2026-12-11).
+LOCATION_HEAD_CHARS = 800
+LOCATION_CONTEXT = 2
+LOCATION_PASSAGE_WORDS = ("time zone", "timezone", "time zones", "located", "location", "locations", "based in",
+                          "based out", "anywhere", "worldwide", "globally", "countries", "country", "region",
+                          "relocate", "relocation")
 # PostgreSQL text and jsonb cannot hold NUL, and a quote kept unverified (an uncertain work option) is saved as written.
 Quote = Annotated[str, Field(min_length=1, max_length=800), AfterValidator(lambda text: text.replace("\x00", ""))]
 # Places copied from the quote, or one anywhere word such as "worldwide". Code checks each is in the quote and maps them.
@@ -382,6 +391,81 @@ def location_format():
     return {"format": {"type": "json_schema", **schema}}
 
 
+def _words(words):
+    return re.compile(rf"(?<!\w)(?:{'|'.join(sorted(map(re.escape, words), key=len, reverse=True))})(?!\w)", re.I)
+
+
+MODE_TEXT = _words({word for words in posting_facts.MODE_WORDS.values() for word in words})
+_PLACE_TEXT = _words(AREA_WORDS + LOCATION_PASSAGE_WORDS)
+# Words of a requirement that names who may apply from where: residence, work authorization or citizenship.
+RESIDENCE_TEXT = _words(REQUIREMENT_WORDS["residency"] + REQUIREMENT_WORDS["work_authorization"]
+                        + REQUIREMENT_WORDS["citizenship"])
+_HEADING = re.compile(r"^\s*[\w&/ ,()-]{2,60}:?\s*$")
+
+
+def location_silent(posting):
+    """Whether the description names no work mode. Grounding keeps a work option only where its quote states the mode
+    in MODE_WORDS, so the location read of such a description can state no fact, and no model is asked."""
+    return MODE_TEXT.search(posting["description"]) is None
+
+
+def needs_detail_read(board: PostingFacts, description: str) -> bool:
+    """Whether the board offers remote work with no hiring area and the description, read for location only when it
+    names a work mode, states who may apply from where, as in "must be authorized to work in the US". The detail read
+    turns that line into an application requirement that limits where the role hires."""
+    remote = [claim.value for claim in board.work_options.claims if claim.value.mode == "remote"]
+    return bool(remote) and not any(option.hiring_area for option in remote) and \
+        RESIDENCE_TEXT.search(description) is not None
+
+
+def silent_location_facts() -> PostingFacts:
+    """The location facts of a silent description: no work option stated."""
+    return ground(LocationReading(work_options=[]), "")[0]
+
+
+def _segments(text):
+    """(start, end) of each line, with a long line split into sentences."""
+    segments, position = [], 0
+    for line in text.split("\n"):
+        start, position = position, position + len(line) + 1
+        if len(line) <= 400:
+            segments.append((start, start + len(line)))
+            continue
+        at = start
+        for match in re.finditer(r"(?<=[.!?])\s+", line):
+            segments.append((at, start + match.start()))
+            at = start + match.end()
+        segments.append((at, start + len(line)))
+    return segments
+
+
+def location_passages(description):
+    """The description as the location read sees it: the opening, through the end of the line or sentence that crosses
+    LOCATION_HEAD_CHARS, then the passages around its mode and place words, each run of adjacent lines kept whole and
+    the runs separated by a blank line. A place line keeps the line after it, which may finish it ("reside in:")."""
+    every = _segments(description)
+    head_end = next((end for start, end in every if end >= LOCATION_HEAD_CHARS), len(description))
+    segments, kept = [(start, end) for start, end in every if start >= head_end], set()
+    for index, (start, end) in enumerate(segments):
+        if MODE_TEXT.search(description[start:end]):
+            kept.update(range(index - LOCATION_CONTEXT, index + LOCATION_CONTEXT + 1))
+            kept.update(next(([above] for above in range(index - 1, max(-1, index - 25), -1)
+                              if description[segments[above][0]:segments[above][1]].strip()
+                              and _HEADING.match(description[segments[above][0]:segments[above][1]])), []))
+        elif _PLACE_TEXT.search(description[start:end]):
+            kept.update((index, index + 1))
+    runs, last = [], None
+    for index in sorted(index for index in kept if 0 <= index < len(segments)):
+        start, end = segments[index]
+        if description[start:end].strip():
+            if last is not None and index == last + 1:
+                runs[-1][1] = end
+            else:
+                runs.append([start, end])
+            last = index
+    return "\n\n".join([description[:head_end], *(description[start:end] for start, end in runs)])
+
+
 def location_request(posting):
     """The Responses request of the location step, whose prompt the provider caches across postings."""
     return {
@@ -390,7 +474,9 @@ def location_request(posting):
             {"role": "developer", "content": [{
                 "type": "input_text", "text": LOCATION_PROMPT, "prompt_cache_breakpoint": {"mode": "explicit"},
             }]},
-            {"role": "user", "content": json.dumps(payload(posting), ensure_ascii=False)},
+            {"role": "user", "content": json.dumps({"title": posting["title"],
+                                                    "description": location_passages(posting["description"])},
+                                                   ensure_ascii=False)},
         ],
         "text": location_format(),
         "reasoning": {"effort": LOCATION_EFFORT},
@@ -417,6 +503,8 @@ def reply(posting, step) -> BaseModel:
 
 def read(posting, step) -> tuple[PostingFacts, Counter]:
     """The grounded facts, and the quotes dropped per field. A failed call raises."""
+    if step == LOCATION_STEP and location_silent(posting):
+        return silent_location_facts(), Counter()
     return ground(reply(posting, step), posting["description"])
 
 
@@ -427,7 +515,8 @@ def read_key(posting):
 
 def extract(posting, step) -> tuple[PostingFacts, dict]:
     """Read the facts the description states, and the reading they were grounded from, which the read keeps so a
-    change to grounding alone can map it again. A failed call raises, so the caller can retry it."""
+    change to grounding alone can map it again. A failed call raises, so the caller can retry it. Callers skip a
+    silent location read before buying one (see location_silent)."""
     reading = reply(posting, step)
     facts, dropped = ground(reading, posting["description"])
     if dropped:
