@@ -141,10 +141,12 @@ def watch():
         "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
             AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
         # Workday runs read the sites the daily dataset leaves out, each at least daily, so one unread for three slots
-        # means the reads stalled, whether its IP is blocked, the Workday scope is paused or reads keep failing.
+        # since it was added or the dataset stopped covering it means the reads stalled, whether its IP is blocked, the
+        # Workday scope is paused or reads keep failing.
         "workday_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active'
-            AND coalesce(last_complete_read,created_at)<now()-interval '36 hours'
-            AND NOT coalesce(feed_read_at>now()-%s,false))""", (index_store.FEED_COVERS,)),
+            AND NOT coalesce(feed_read_at>now()-%(covers)s,false)
+            AND greatest(coalesce(last_complete_read,created_at),feed_read_at+%(covers)s)<now()-interval '36 hours')""",
+                                 {"covers": index_store.FEED_COVERS}),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
@@ -159,8 +161,8 @@ def watch():
                 WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
                   AND spent_dollars+reserved_dollars>0)""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
     if workday_feed_enabled():
-        # The dataset publishes a file a day. Its closure candidates that a workspace needs must be checked within two
-        # days, and a Workday site we used to read that it leaves out must be read within a week, so neither queue stalls silently.
+        # The dataset publishes a file a day, and its closure candidates that a workspace needs must be checked within
+        # two days, so neither the file nor the checks stall silently.
         checks["workday_feed_stale"] = ("""NOT EXISTS (SELECT FROM rolewatch_index.feed_files
             WHERE finished_at>now()-interval '48 hours')""", ())
         checks["workday_checks_overdue"] = ("""EXISTS (SELECT FROM rolewatch_index.posting_presence

@@ -241,7 +241,8 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
         targets.update(_detail_path(path) for requisition, path in saved if requisition in unlinked)
         if check_cancelled := _check_cancelled.get():
             check_cancelled()
-        skipped = skip_titles(candidates.values()) if skip_titles else set()
+        # A moving listing's titles are not all of the board's, so they keep the board's other saved decisions.
+        skipped = skip_titles(candidates.values(), complete=moving is None) if skip_titles else set()
         parts, site = urlsplit(board), board.split("/")[-2]
         for path, title in candidates.items():
             if title not in skipped:

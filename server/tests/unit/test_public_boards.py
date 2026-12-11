@@ -246,9 +246,11 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     monkeypatch.setattr(workday, "fetch_json", lambda url, payload=None: (
         {**fetch(url, payload), "total": len(rows) - 1} if payload is not None and payload["offset"] == 0
         else fetch(url, payload)))
+    listings = []
     with pytest.raises(collector.PartialBoardRead) as partial:
-        collector.collect(board)
+        collector.collect(board, skip_titles=lambda _titles, *, complete: listings.append(complete) or set())
     assert len(partial.value.postings) == len(requisitions) + 1 and not partial.value.closed_requisitions
+    assert listings == [False]  # Title triage keeps its decisions on titles the listing may have skipped.
 
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
@@ -753,7 +755,7 @@ def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_know
     monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 2, "jobPostings": rows})
     known = {ADAPTERS["workday"].posting_key("workday", board, "jr1")}
     targets = workday._workday_targets({"url": board}, (), exact_only=False,
-                                       skip_titles=lambda titles: set(titles), known_keys=known)
+                                       skip_titles=lambda titles, complete: set(titles), known_keys=known)
     assert targets == ["/job/Remote/Known_JR1"]
 
 
