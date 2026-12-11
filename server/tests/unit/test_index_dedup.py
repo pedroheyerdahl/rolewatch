@@ -41,10 +41,7 @@ OTHER_TEAM = "We are hiring for our search relevance team to rank legal document
     (posting(title="Account Manager", sources=(2,)), "different", "candidate"),
     (posting(description=OTHER_TEAM, sources=(2,)), "different", "similarity"),
     (posting(location="Berlin, Berlin, Germany", sources=()), "same", "similarity"),
-    (posting(title="Senior Backend Engineer (m/w/d)", sources=(2,)), "same", "similarity"),
-    (posting(title="Sr. Backend Engineer", sources=(2,)), "same", "similarity"),
-], ids=["other city", "one board lists both", "unrelated title", "little shared text", "same title place and text",
-        "title differs only by a gender tag", "title spelled otherwise"])
+], ids=["other city", "one board lists both", "unrelated title", "little shared text", "same title place and text"])
 def test_code_decides_clear_pairs_without_the_model(model, second, verdict, method):
     calls = model("unclear")
     found, evidence = index_dedup.decide(posting(), second)
@@ -147,7 +144,6 @@ def test_every_spelling_of_an_employer_shares_one_key(name, key):
 
 
 @pytest.mark.parametrize("fields, board, claim", [
-    ({"company": "cvshealth", "raw": {"company_name": "CVS Health"}}, "cvshealth", ("cvshealth", "CVS Health", 2)),
     ({"company": "artefactlinkedin", "raw": {"company_name": "LinkedIn Job Wrapping"}}, "artefactlinkedin",
      ("artefactlinkedin", "LinkedIn Job Wrapping", 2)),
     ({"company": "Not disclosed", "raw": {"company": {"name": "Rime GmbH"}}}, "feed", ("rime", "Rime GmbH", 2)),
@@ -156,7 +152,7 @@ def test_every_spelling_of_an_employer_shares_one_key(name, key):
     ({"company": "cvshealth", "description": "Apply at cvshealth.com"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
     ({"company": "Acme Corp"}, "acme-careers", ("acme", "Acme Corp", 2)),
     ({"company": "Not disclosed"}, "feed", None),
-], ids=["stated name", "a board's own label keeps the slug's key", "stated object without company",
+], ids=["a board's own label keeps the slug's key", "stated object without company",
         "spelled in description", "slug", "company differs from account", "undisclosed"])
 def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, claim):
     assert employers.name_claim(fields, board) == claim

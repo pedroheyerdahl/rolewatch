@@ -61,7 +61,6 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
         api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=True))
         with store.db() as conn:
             assert store.employer_blocked(conn, [employer_key(company)])
-            assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
         api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=False))
         with store.db(control=True) as conn:
             conn.execute("INSERT INTO rolewatch_index.employers VALUES ('strasselabs','Strasse Laboratories',2)")

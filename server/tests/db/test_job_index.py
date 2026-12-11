@@ -23,8 +23,8 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch import (api, countries, description_facts, employers, index_cascade, index_crawl, index_dedup,
-                       index_facts_batch, index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
-                       worker)
+                       index_facts_batch, index_match, index_store, index_version, paid_usage, pilot, screening_runs,
+                       source_http, store, worker)
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, workday
