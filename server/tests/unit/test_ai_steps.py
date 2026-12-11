@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import ai_steps, exa, exa_client, graph, jev, paid_usage
+from rolewatch import ai_steps, countries, exa, exa_client, graph, jev, paid_usage
 
 
 PACKAGE = Path(ai_steps.__file__).parent
@@ -54,3 +54,15 @@ def test_ai_constants_are_read_from_their_owning_module():
 def test_provider_entry_points_require_a_keyword_step(function):
     step = signature(function).parameters["step"]
     assert step.kind is Parameter.KEYWORD_ONLY and step.default is Parameter.empty
+
+
+def test_a_grounding_change_keeps_the_reading_digest_and_a_reply_change_does_not(monkeypatch):
+    step = "description_location"
+    assert ai_steps.GROUNDING_REFS.issubset(ref for refs in ai_steps.STEPS.values() for ref in refs)
+    before = ai_steps.digests([step])[step], ai_steps.reading_digests([step])[step]
+    monkeypatch.setattr("rolewatch.countries.REGIONS", {**countries.REGIONS, "eu": ["DE", "FR"]})
+    grounded = ai_steps.digests([step])[step], ai_steps.reading_digests([step])[step]
+    assert grounded[0] != before[0] and grounded[1] == before[1]
+    monkeypatch.setattr("rolewatch.description_facts.LOCATION_PROMPT", "Another prompt")
+    replied = ai_steps.digests([step])[step], ai_steps.reading_digests([step])[step]
+    assert replied[0] != grounded[0] and replied[1] != grounded[1]

@@ -21,7 +21,7 @@ from uuid import uuid4
 from openai import OpenAI
 
 from . import (ai_steps, description_facts, extracted, index_coverage, index_dedup, index_facts_batch, index_match,
-               index_store, index_version, paid_usage, source_http, store)
+               index_store, index_version, paid_usage, read_reuse, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
 from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
@@ -289,6 +289,28 @@ def unread_backlogs(conn, step_digest, limit):
     return undetermined, {key: candidate for key, candidate in board_tagged.items() if key not in undetermined}
 
 
+CARRY_PAGE = 500
+
+
+def carry_reads(step, backlogs, *, save=True):
+    """Carry earlier reads that the step's current digest still holds to the backlogs' versions, a page at a time, and
+    drop the carried versions from the backlogs. Returns how many carried."""
+    carried = 0
+    for backlog in backlogs:
+        keys = list(backlog)
+        for start in range(0, len(keys), CARRY_PAGE):
+            store.check_worker_stopping()
+            page = {key: backlog[key] for key in keys[start:start + CARRY_PAGE]}
+            with db(control=True) as conn:
+                kept = read_reuse.carry_versions(conn, step, page, save=save)
+            for key in kept:
+                del backlog[key]
+            carried += len(kept)
+    if carried:
+        event("index_location_reads_carried", reads=carried, saved=save)
+    return carried
+
+
 def coverage_counts(conn, step_digest):
     """Count the open index's description coverage by source kind. A saved read that no longer parses is silent."""
     counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
@@ -392,13 +414,16 @@ def run_index_facts(budget, *, announce=None, select=False):
         # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
         failed = any(status not in (False, "completed") for status in settled)
         submit = room and (select or not jobs or ("completed" in settled and not failed))
-        backlogs = ({}, {})
+        backlogs, carried = ({}, {}), 0
         if submit or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
                 # The backlog report counts them all.
                 backlogs = unread_backlogs(conn, step_digest, math.inf if announce else
                                            SCAN_WINDOW + sum(len(job["items"]) for job, done in zip(jobs, settled, strict=True) if not done))
+            # Earlier reads that still hold cost nothing, so they carry before any read is bought. A zero-budget report
+            # only counts them.
+            carried = carry_reads(step, backlogs, save=not (announce and budget <= 0))
         if submit and any(backlogs) and submit_reads(client, step_digest, backlogs, announce) is RETRY:
             return RETRY
         with db(control=True) as conn:
@@ -422,7 +447,8 @@ def run_index_facts(budget, *, announce=None, select=False):
                 index_store.record_crawl_facts(conn, crawl["id"], report)
         if announce:
             count = sum(map(len, backlogs))
-            announce(f"{count:,} location reads due. Estimated full cost "
+            announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
+                     f"{count:,} location reads due. Estimated full cost "
                      f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
         return report
 

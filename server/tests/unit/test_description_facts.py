@@ -87,7 +87,8 @@ def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, s
         monkeypatch.setattr(description_facts, "invoke_openai", lambda *_, **__: pytest.fail("Called Chat Completions"))
     else:
         monkeypatch.setattr(description_facts, "invoke_openai", reply)
-    facts = description_facts.extract(POSTING, step)
+    facts, reading = description_facts.extract(POSTING, step)
+    assert description_facts.saved_reading(step, reading, POSTING["description"])
     assert {getattr(facts, name).state for name in type(facts).model_fields} == {"unstated"}
 
 

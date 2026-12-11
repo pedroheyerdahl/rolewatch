@@ -16,7 +16,10 @@ from rolewatch import api, screening_runs, stops, store, worker
 
 @pytest.fixture
 def slot():
-    return datetime.now(UTC).replace(hour=8, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    """The next 08:00 UTC, so the slot a day earlier is always before a schedule the test saves now."""
+    now = datetime.now(UTC)
+    today = now.replace(hour=8, minute=0, second=0, microsecond=0)
+    return today if today > now else today + timedelta(days=1)
 
 
 @pytest.fixture

@@ -321,6 +321,46 @@ STEP_FIELDS = {step: tuple(field for name in groups for field in GROUPS[name].fi
                for step, groups in ((LOCATION_STEP, LOCATION_GROUPS), (STEP, DETAIL_GROUPS))}
 LocationReading = create_model("DescriptionLocation", work_options=(list[EvidenceFirst], ...))
 DetailReading = create_model("DescriptionDetails", **{name: (GROUPS[name].output, ...) for name in DETAIL_GROUPS})
+READINGS = {LOCATION_STEP: LocationReading, STEP: DetailReading}
+# A saved reading keeps a passage the description holds word for word as its span, since every re-grounding loads the
+# description anyway. That makes a saved reading a fraction of the size of the facts grounded from it.
+SPAN = "$at"
+SPAN_CHARS = 24
+
+
+def kept_reading(reading: BaseModel, description: str):
+    """The reading as saved: each long string the description holds as {"$at": [start, end]}. None when a string holds
+    a NUL, which Postgres cannot store; grounding drops such a string, so the facts save alone."""
+    def keep(value):
+        if isinstance(value, dict):
+            return {name: keep(item) for name, item in value.items()}
+        if isinstance(value, list):
+            return [keep(item) for item in value]
+        if isinstance(value, str) and len(value) >= SPAN_CHARS and (start := description.find(value)) >= 0:
+            return {SPAN: [start, start + len(value)]}
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError
+        return value
+
+    try:
+        return keep(reading.model_dump(mode="json"))
+    except ValueError:
+        return None
+
+
+def saved_reading(step, kept, description) -> BaseModel:
+    """The reading a saved one was kept from, given the same description."""
+    def restore(value):
+        if isinstance(value, dict):
+            if value.keys() == {SPAN}:
+                start, end = value[SPAN]
+                return description[start:end]
+            return {name: restore(item) for name, item in value.items()}
+        if isinstance(value, list):
+            return [restore(item) for item in value]
+        return value
+
+    return READINGS[step].model_validate(restore(kept))
 
 
 def prompt(groups):
@@ -362,8 +402,8 @@ def location_request(posting):
     }
 
 
-def read(posting, step) -> tuple[PostingFacts, Counter]:
-    """The grounded facts, and the quotes dropped per field. A failed call raises."""
+def reply(posting, step) -> BaseModel:
+    """The model's reading of the posting. A failed call raises."""
     if step == LOCATION_STEP:
         parsed = invoke_openai_responses(location_request(posting), step=step)
         reading = LocationReading.model_validate(parsed) if parsed is not None else None
@@ -372,7 +412,12 @@ def read(posting, step) -> tuple[PostingFacts, Counter]:
         reading = invoke_openai(model, DETAIL_PROMPT, payload(posting), step=step)
     if reading is None:
         raise ValueError("The description facts reply has no parsed output")
-    return ground(reading, posting["description"])
+    return reading
+
+
+def read(posting, step) -> tuple[PostingFacts, Counter]:
+    """The grounded facts, and the quotes dropped per field. A failed call raises."""
+    return ground(reply(posting, step), posting["description"])
 
 
 def read_key(posting):
@@ -380,12 +425,14 @@ def read_key(posting):
     return digest([posting["title"], posting["description"]])
 
 
-def extract(posting, step) -> PostingFacts:
-    """Read the facts the description states. A failed call raises, so the caller can retry it."""
-    facts, dropped = read(posting, step)
+def extract(posting, step) -> tuple[PostingFacts, dict]:
+    """Read the facts the description states, and the reading they were grounded from, which the read keeps so a
+    change to grounding alone can map it again. A failed call raises, so the caller can retry it."""
+    reading = reply(posting, step)
+    facts, dropped = ground(reading, posting["description"])
     if dropped:
         event("description_quotes_dropped", level="warn", step=step, quote_not_found_count=sum(dropped.values()))
-    return facts
+    return facts, kept_reading(reading, posting["description"])
 
 
 def in_quote(words, quote):
