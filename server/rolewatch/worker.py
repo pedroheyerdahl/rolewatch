@@ -41,10 +41,14 @@ from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, Workspac
                     refresh_due_workspaces, stop_worker_work_on_exit, version_posting, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
+
+def periodic_jobs():
+    return (workday_feed.feed_tick, index_harvest.harvest_tick, closure_audit.audit_tick, source_discovery.discovery_tick)
+
+
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
-# the embedding pass and the two facts jobs.
-BACKGROUND_TASKS = 9 + len(index_store.CRAWL_SCOPES)
+# Maintenance, email delivery, embeddings and the two facts jobs each reserve one more slot.
+BACKGROUND_TASKS = len(periodic_jobs()) + len(index_store.CRAWL_SCOPES) + 5
 # Each run and background task holds a connection, plus the lease heartbeat's and one spare. Each assessment holds its fact-read claim's
 # connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
 # known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
@@ -479,7 +483,7 @@ def maintain_workspace():
           assessment_inputs_retired=assessment_inputs_retired)
 
 
-def schedule_check_period() -> int:
+def maintenance_tick_period() -> int:
     # Align polling with wall-clock boundaries so a new slot gets the first look.
     return int(datetime.now(UTC).timestamp()) // SCHEDULE_CHECK_SECONDS
 
@@ -675,7 +679,8 @@ def lease_heartbeat(worker_id):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = workday_file = harvest = closure_audit_run = discovery = final_attempt = draining_since = None
+    maintenance = email_delivery = final_attempt = draining_since = None
+    periodic = dict.fromkeys(periodic_jobs())
     crawls = dict.fromkeys(index_store.crawl_scopes())
     facts = board_facts_refresh = embedding = None
     retry_reads, embedded = False, 0
@@ -699,7 +704,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
         if maintenance is not None and maintenance.done():
             maintenance.result()
             maintenance = None
-        period = schedule_check_period()
+        period = maintenance_tick_period()
         if period != last_tick:
             if maintenance is None:
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
@@ -731,22 +736,11 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if embedded or embedding_hour != last_embedding_hour:
                     embedding = runs.submit(copy_context().run, index_crawl.embed_tick)
                     last_embedding_hour = embedding_hour
-            if workday_file is None or workday_file.done():
-                if workday_file is not None:
-                    workday_file.result()
-                workday_file = runs.submit(copy_context().run, workday_feed.feed_tick)
-            if harvest is None or harvest.done():
-                if harvest is not None:
-                    harvest.result()
-                harvest = runs.submit(copy_context().run, index_harvest.harvest_tick)
-            if closure_audit_run is None or closure_audit_run.done():
-                if closure_audit_run is not None:
-                    closure_audit_run.result()
-                closure_audit_run = runs.submit(copy_context().run, closure_audit.audit_tick)
-            if discovery is None or discovery.done():
-                if discovery is not None:
-                    discovery.result()
-                discovery = runs.submit(copy_context().run, source_discovery.discovery_tick)
+            for job, future in periodic.items():
+                if future is None or future.done():
+                    if future is not None:
+                        future.result()
+                    periodic[job] = runs.submit(copy_context().run, job)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:
