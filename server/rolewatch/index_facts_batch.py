@@ -3,6 +3,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
+from hashlib import sha256
 from itertools import islice
 from time import monotonic
 
@@ -76,6 +77,7 @@ def submit(client, step_digest, backlogs, claim_id):
     paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
     # One request reads a description for every posting in the batch that has it, as reposts under other titles do.
+    # Keyed by the description's digest, so the batch never holds a second copy of every text.
     readers = {}
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
     minimum = minimum_cost()
@@ -91,10 +93,11 @@ def submit(client, step_digest, backlogs, claim_id):
                 counted = index_store.counted_input_tokens(conn, step_digest, keys)
             ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
             # Only the first posting of a description not yet in the batch is counted. The others follow its read.
+            texts = {key: sha256(posting["description"].encode()).digest() for key, _, posting in ready}
             firsts = {}
             for key, _, posting in ready:
-                if posting["description"] not in readers:
-                    firsts.setdefault(posting["description"], (key, posting))
+                if texts[key] not in readers:
+                    firsts.setdefault(texts[key], (key, posting))
             uncounted = [(key, posting) for key, posting in firsts.values() if key not in counted]
             if uncounted:
                 counts = dict(zip((key for key, _ in uncounted),
@@ -105,7 +108,7 @@ def submit(client, step_digest, backlogs, claim_id):
                 counted |= counts
             full = False
             for key, ref, posting in ready:
-                if (reader := readers.get(posting["description"])) is not None:
+                if (reader := readers.get(texts[key])) is not None:
                     items[key] = [*ref, "0", reader]
                     continue
                 if counted.get(key) is None:
@@ -118,7 +121,7 @@ def submit(client, step_digest, backlogs, claim_id):
                 content.extend(line)
                 maximum += cost
                 items[key] = [*ref, str(cost)]
-                readers[posting["description"]] = key
+                readers[texts[key]] = key
                 requests += 1
                 if requests == MAX_REQUESTS:
                     full = True

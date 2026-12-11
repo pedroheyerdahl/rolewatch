@@ -1429,11 +1429,13 @@ def save_input_tokens(conn, step_digest, counts):
 
 
 def postings_for_facts(conn, refs, *, active=False, board=False):
-    """Each version's posting, keyed by (opening ID, version). With `board`, the posting also holds its current board
-    facts under "board_facts", None when not read yet."""
+    """Each version's posting, keyed by (opening ID, version). With `board`, the posting holds only its title and
+    description, beside its current board facts under "board_facts", None when not read yet."""
     opening_ids, versions = zip(*refs)
+    columns = (f"jsonb_build_object('title',v.posting->'title','description',v.posting->'description') AS posting,"
+               f"{index_version.CURRENT_BOARD_FACTS} AS board_facts" if board else "v.posting")
     rows = conn.execute(f"""
-        SELECT v.opening_id,v.version,v.posting{f",{index_version.CURRENT_BOARD_FACTS} AS board_facts" if board else ""}
+        SELECT v.opening_id,v.version,{columns}
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) ids(opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
         JOIN rolewatch_index.openings o ON o.id=v.opening_id
