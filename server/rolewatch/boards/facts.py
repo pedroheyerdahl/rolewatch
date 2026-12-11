@@ -263,11 +263,26 @@ def trimmed(value):
 def label_parts(label):
     """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
     `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
-    `Austin, TX`. A list inside brackets is one part's places, so its separators read as commas."""
-    label = _BRACKETS.sub(lambda brackets: _ENTRY_SEPARATOR.sub(",", brackets[0]), label)
-    for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
+    `Austin, TX`. A list inside brackets names one part per place, each under the text around the brackets, so
+    `Remote (Austin, TX; Toronto, ON)` reads as `Austin, TX, Remote` and `Toronto, ON, Remote`."""
+    for part in filter(str.strip, _entries(label)):
         for side in own_mode_pieces(part, _OR):
             yield from map(label_part, own_mode_pieces(side, _COMMA))
+
+
+def _entries(label):
+    """The entries of a label, split at separators outside brackets, with a bracketed list spread over its places."""
+    hidden = _BRACKETS.sub(lambda brackets: brackets[0].replace(";", "\0").replace("|", "\1").replace("•", "\2")
+                           .replace("\n", "\3"), label)
+    for entry in _ENTRY_SEPARATOR.split(hidden):
+        entry = entry.translate({0: ";", 1: "|", 2: "•", 3: "\n"})
+        listed = next((brackets for brackets in _BRACKETS.finditer(entry) if _ENTRY_SEPARATOR.search(brackets[0])), None)
+        if listed is None:
+            yield entry
+            continue
+        around = " ".join(f"{entry[:listed.start()]} {entry[listed.end():]}".split()).replace(" ,", ",").strip(" ,-–—")
+        for place in filter(str.strip, _ENTRY_SEPARATOR.split(listed[0][1:-1])):
+            yield f"{place.strip()}, {around}" if around else place
 
 
 def own_mode_pieces(text, separator):

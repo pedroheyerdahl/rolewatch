@@ -72,8 +72,11 @@ def ranking_evidence(conn, _version):
     """)
 
 
-def drop_board_read(conn, _version):
+def board_facts_at_read(conn, _version):
     conn.execute("""
         -- Board facts are code, so keys always see the running reader's facts; the keys revision covers that reader.
-        ALTER TABLE rolewatch_index.location_keys DROP COLUMN board_read;
+        -- board_read stays until no running release reads it: the release before this one still filters on it.
+        ALTER TABLE rolewatch_index.location_keys ALTER COLUMN board_read SET DEFAULT true;
+        -- A screening queued without a version reads the version its posting key now shows.
+        GRANT SELECT (version) ON rolewatch_index.posting_presence TO rolewatch_workspace;
     """)

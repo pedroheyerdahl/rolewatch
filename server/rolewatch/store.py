@@ -54,7 +54,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
-              (49, continuous_matching.drop_pause), (50, index_match.drop_board_read))
+              (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -956,17 +956,23 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
     if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
         if board is None or reread:
-            # The posting's key finds the version's row by primary key. A version moved to another opening by a merge
-            # is found by its current reader's facts; until the refresh reaches it, the screening retries.
+            # The posting's key finds the version's row by primary key, and a version moved to another opening by a
+            # merge is found by its current reader's facts. A snapshot queued without a version, or whose version is
+            # gone, reads the version the key now shows. A key that finds nothing retries until the refresh reaches it.
             row = conn.execute(f"""
-                SELECT {index_version.BOARD_FACTS_COLUMNS} FROM rolewatch_index.posting_presence p
-                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
-                WHERE p.posting_key=%(key)s
-                UNION ALL
-                SELECT {index_version.BOARD_FACTS_COLUMNS} FROM rolewatch_index.posting_versions v
-                WHERE v.board_facts_revision=%(board_revision)s AND v.version=%(version)s
-                LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
-                             "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
+                SELECT * FROM (
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank FROM rolewatch_index.posting_presence p
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
+                    WHERE p.posting_key=%(key)s
+                    UNION ALL
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.posting_versions v
+                    WHERE v.board_facts_revision=%(board_revision)s AND v.version=%(version)s
+                    UNION ALL
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 2 FROM rolewatch_index.posting_presence p
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                    WHERE p.posting_key=%(key)s) found
+                ORDER BY rank LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
+                                           "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
             if row is None:
                 raise LookupError(f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
             board = index_version.board_facts_of(row)
