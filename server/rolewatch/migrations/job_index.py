@@ -102,7 +102,8 @@ def merge_case_twins(conn, _version):
 
     The keeper is an active twin over a paused one, then the twin the Workday file reads, else the one read in full
     last, so a board keeps its scheduled reader. A sighting only a twin has moves to
-    the keeper; one both have is already the keeper's. The twin keeps its versions and crawl history, retired.
+    the keeper with its versions, so merging or unmerging its opening later still finds them by source; one both
+    have is already the keeper's. The twin keeps its other versions and crawl history, retired.
 
     The twins retire first: their row locks hold every save to them until this commits, and the save then finds them
     retired and drops itself, so no sighting lands on a retired twin after its sightings are cleared. A Workday file
@@ -127,7 +128,7 @@ def merge_case_twins(conn, _version):
     conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',read_started_at='infinity',updated_at=now()
                     FROM board_twins t WHERE s.id=t.id""")
     # Each statement runs under the deploy's statement timeout, so each stays its own.
-    conn.execute("""
+    moved = conn.execute("""
         UPDATE rolewatch_index.posting_presence p SET source_id=moved.keeper
         FROM (SELECT DISTINCT ON (t.keeper, lower(p.posting_key)) p.source_id, p.posting_key, t.keeper
               FROM board_twins t JOIN rolewatch_index.posting_presence p ON p.source_id=t.id
@@ -135,7 +136,13 @@ def merge_case_twins(conn, _version):
                 ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key)
               WHERE k.source_id IS NULL
               ORDER BY t.keeper, lower(p.posting_key), p.present DESC, p.last_seen DESC) moved
-        WHERE (p.source_id,p.posting_key)=(moved.source_id,moved.posting_key)""")
+        WHERE (p.source_id,p.posting_key)=(moved.source_id,moved.posting_key)
+        RETURNING p.opening_id, moved.source_id AS twin, p.posting_key, moved.keeper""").fetchall()
+    conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET source_id=m.keeper
+        FROM unnest(%s::bigint[],%s::bigint[],%s::text[],%s::bigint[]) AS m(opening_id,twin,posting_key,keeper)
+        WHERE v.opening_id=m.opening_id AND v.source_id=m.twin AND v.posting->>'key'=m.posting_key""",
+        [[row[field] for row in moved] for field in ("opening_id", "twin", "posting_key", "keeper")])
     # A live twin sighting the keeper's newer read found gone leaves with the twin, so its opening is settled again.
     settled = [row["opening_id"] for row in conn.execute("""
         SELECT DISTINCT p.opening_id FROM board_twins t
