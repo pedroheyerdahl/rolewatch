@@ -922,7 +922,9 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at):
     new = [row["posting_key"] for row in missing if row["feed_missing_since"] is None]
     conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s
                     WHERE source_id=%s AND posting_key=ANY(%s)""", (snapshot_at, source_id, new))
-    conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=%s WHERE id=%s", (snapshot_at, source_id))
+    # An older file imported by hand never moves coverage back.
+    conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=GREATEST(feed_read_at,%s) WHERE id=%s",
+                 (snapshot_at, source_id))
     return len(new)
 
 
