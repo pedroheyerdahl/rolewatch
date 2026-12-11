@@ -665,7 +665,9 @@ postings the board lists now (`live`), postings a complete read no longer lists 
 could not read in full (`unknown`). `wrong_share` is the gone share of the open samples, and the live share of the
 closed sample. `misses` lists the wrong ones; `present_by_read` counts present postings per kind and bucket (only
 `fresh` boards close by their reads), and `closure_lag` gives the hours between the last sighting and the closure.
-The audit changes no posting. It runs again on a new worker when a deploy stops it.
+The audit changes no posting. It runs again on a new worker when a deploy stops it. Stops: `closure_audit_failed`
+(urgent) when an audit fails, retried the next hour; `closure_audit_overdue` when the last scorecard is over eight days
+old.
 
 ```sh
 ops/prod-sql.sh "SELECT created_at, scorecard->'cells' AS cells FROM rolewatch_index.coverage_scorecards

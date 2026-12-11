@@ -403,6 +403,9 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         # A slow site has gone three days without a complete read.
         conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,created_at)
                         VALUES ('icims','https://careers-x.icims.com/jobs','X','harvest',now()-interval '4 days')""")
+        # The last closure audit is nine days old.
+        conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
+                        VALUES ('closures','{}',now()-interval '9 days')""")
     # With every opening read, quiet reads are healthy.
     stops.watch()
     with store.db(control=True) as conn:
@@ -424,6 +427,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
     assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
+    assert "(closure_audit_overdue)" in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
