@@ -1133,15 +1133,6 @@ def needs_description_facts(facts: PostingFacts) -> bool:
     return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
 
 
-def needs_detail_read(board: PostingFacts | None, description: str) -> bool:
-    """Whether the board offers remote work with no hiring area and the description, read for location only when it
-    names a work mode, states who may apply from where, as in "must be authorized to work in the US". The detail read
-    turns that line into an application requirement that limits where the role hires."""
-    remote = [claim.value for claim in board.work_options.claims if claim.value.mode == "remote"] if board else []
-    return bool(remote) and not any(option.hiring_area for option in remote) and \
-        description_facts.RESIDENCE_TEXT.search(description) is not None
-
-
 # Match description_facts.read_key, including the separator between the JSON strings.
 FACT_READ_DIGEST = """encode(sha256(convert_to(
     json_build_array(v.posting->>'title', {})::text,'UTF8')), 'hex')"""

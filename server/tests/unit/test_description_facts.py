@@ -766,9 +766,8 @@ def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(m
     monkeypatch.setattr(description_facts, "invoke_openai_responses", lambda *_a, **_k: pytest.fail("Called the model"))
     assert description_facts.location_silent({"description": text}) is silent
     if silent:
-        facts, reading = description_facts.extract({"title": "Engineer", "description": text},
-                                                    description_facts.LOCATION_STEP)
-        assert (facts.work_options.state, reading) == ("unstated", None)
+        facts, _ = description_facts.read({"title": "Engineer", "description": text}, description_facts.LOCATION_STEP)
+        assert facts.work_options.state == "unstated"
 
 
 def test_the_location_read_sees_the_opening_and_the_passages_around_mode_and_place_words():

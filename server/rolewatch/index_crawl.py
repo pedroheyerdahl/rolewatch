@@ -338,7 +338,7 @@ def settle_silent(backlogs, *, save=True):
                     continue
                 del backlog[key]
                 board = PostingFacts.model_validate(posting["board_facts"]) if posting["board_facts"] else None
-                if index_store.needs_detail_read(board, posting["description"]):
+                if description_facts.needs_detail_read(board, posting["description"]):
                     if len(details) < DETAIL_READS_PER_SELECTION:
                         details[key] = posting
                 else:

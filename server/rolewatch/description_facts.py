@@ -403,6 +403,15 @@ def location_silent(posting):
     return MODE_TEXT.search(posting["description"]) is None
 
 
+def needs_detail_read(board: PostingFacts | None, description: str) -> bool:
+    """Whether the board offers remote work with no hiring area and the description, read for location only when it
+    names a work mode, states who may apply from where, as in "must be authorized to work in the US". The detail read
+    turns that line into an application requirement that limits where the role hires."""
+    remote = [claim.value for claim in board.work_options.claims if claim.value.mode == "remote"] if board else []
+    return bool(remote) and not any(option.hiring_area for option in remote) and \
+        RESIDENCE_TEXT.search(description) is not None
+
+
 def silent_location_facts() -> PostingFacts:
     """The location facts of a silent description: no work option stated."""
     return ground(LocationReading(work_options=[]), "")[0]
@@ -496,12 +505,10 @@ def read_key(posting):
     return digest([posting["title"], posting["description"]])
 
 
-def extract(posting, step) -> tuple[PostingFacts, dict | None]:
+def extract(posting, step) -> tuple[PostingFacts, dict]:
     """Read the facts the description states, and the reading they were grounded from, which the read keeps so a
-    change to grounding alone can map it again. A failed call raises, so the caller can retry it."""
-    if step == LOCATION_STEP and location_silent(posting):
-        # No model reads a silent description, so there is no reading to ground again when MODE_WORDS grows.
-        return silent_location_facts(), None
+    change to grounding alone can map it again. A failed call raises, so the caller can retry it. Callers skip a
+    silent location read before buying one (see location_silent)."""
     reading = reply(posting, step)
     facts, dropped = ground(reading, posting["description"])
     if dropped:
