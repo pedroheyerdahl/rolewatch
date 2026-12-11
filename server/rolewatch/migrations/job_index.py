@@ -103,6 +103,8 @@ def merge_case_twins(conn, _version):
     The keeper is the twin the Workday file reads, else the one read in full last. A sighting only a twin has moves to
     the keeper; one both have is already the keeper's. The twin keeps its versions and crawl history, retired."""
     kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
+    # The worker keeps saving these boards during the deploy, so wait out a save's row locks, not only the usual 5 s.
+    conn.execute("SET LOCAL lock_timeout = '45s'")
     conn.execute("""
         CREATE TEMP TABLE board_twins ON COMMIT DROP AS
         SELECT id, keeper FROM (

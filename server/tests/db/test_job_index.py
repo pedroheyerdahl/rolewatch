@@ -1715,7 +1715,8 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
         index_store._refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
         versions = conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"]
 
-    rows = [feed_row("JR26-51933", "Nurse", snapshot),
+    # The file spells the registered site in lower case, which Workday ignores, so its rows save under that site.
+    rows = [feed_row("JR26-51933", "Nurse", snapshot, site="wvuh"),
             # The engineer's URL adds a revision its requisition lacks. The therapist moved to the tenant's other site.
             feed_row("R-2729682", "Engineer", snapshot, url_requisition="R-2729682-1"),
             feed_row("JR26-33311", "Therapist", snapshot, site="Careers"),

@@ -149,18 +149,22 @@ def _employer(row):
     return (row.get("company") or "").partition(" (")[0].strip() or urlsplit(row["url"]).hostname.split(".")[0]
 
 
-def _known(conn, urls):
-    """The index source of each site URL the index knows, however the URL spells the site."""
-    sources = {board_identity("workday", row["url"]): dict(row) for row in conn.execute("""
+def _site(url):
+    """A site's identity: Workday ignores the case of a site's name, so a file may spell one site several ways."""
+    return board_identity("workday", url)
+
+
+def _known(conn, sites):
+    """The index source of each site the index knows, by its identity."""
+    return {_site(row["url"]): dict(row) for row in conn.execute("""
         SELECT id,kind,url,employer AS name FROM rolewatch_index.sources
-        WHERE kind='workday' AND state<>'retired' AND lower(url)=ANY(%s)""",
-        ([board_identity("workday", url) for url in urls],))}
-    return {url: sources[board_identity("workday", url)] for url in urls if board_identity("workday", url) in sources}
+        WHERE kind='workday' AND state<>'retired' AND lower(url)=ANY(%s)""", (list(sites),))}
 
 
 def _sources(conn, boards):
-    """The index source of each site board, registering the sites the index lacks."""
-    for url, name in boards.items():
+    """The index source of each site, by its identity, registering the sites the index lacks. boards maps each site
+    to its URL as the file first spelled it and its employer."""
+    for url, name in boards.values():
         index_store.register_source(conn, "workday", url, name, "workday_feed")
     return _known(conn, boards)
 
@@ -171,16 +175,16 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
     counts what the import would add without writing. With the file's feed_files ID, each saved row group is recorded,
     so an import a deploy stopped resumes after the last one; its counts then cover only the groups it saved."""
-    listed, snapshot, employers = defaultdict(set), {}, {}
+    listed, snapshot, boards = defaultdict(set), {}, {}
     for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "company")):
         for row in rows:
             if (site := row_site(row)) is None:
                 continue
             board, requisition, seen = site
-            listed[board["url"]].update((posting_key("workday", board["url"], requisition.lower()),
-                                         url_identity_key(row["url"])))
-            snapshot[board["url"]] = min(snapshot.get(board["url"], seen), seen)
-            employers.setdefault(board["url"], _employer(row))
+            key = _site(board["url"])
+            listed[key].update((posting_key("workday", board["url"], requisition.lower()), url_identity_key(row["url"])))
+            snapshot[key] = min(snapshot.get(key, seen), seen)
+            boards.setdefault(key, (board["url"], _employer(row)))
     with db(control=True) as conn:
         known = _known(conn, listed)
     summary = {"sites": len(listed), "new_sites": len(set(listed) - known.keys()),
@@ -188,7 +192,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
     if dry_run:
         return summary
     with db(control=True) as conn:
-        sources = _sources(conn, {url: employers[url] for url in listed})
+        sources = _sources(conn, boards)
         saved_groups = conn.execute("SELECT saved_groups FROM rolewatch_index.feed_files WHERE id=%s",
                                     (file_id,)).fetchone()["saved_groups"] if file_id else 0
     totals = defaultdict(int)
@@ -213,7 +217,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     totals["unusable_rows"] += site is not None
                     continue
                 board, requisition, seen = site
-                source = sources[board["url"]]
+                source = sources[_site(board["url"])]
                 saved = posting(source, row, requisition)
                 tenant = by_tenant[saved["key"].rpartition(":")[0]]
                 tenant.setdefault(source["id"], (source, []))[1].append((saved, seen))
@@ -228,9 +232,9 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=GREATEST(saved_groups,%s) WHERE id=%s",
                                  (group + 1, file_id))
     candidates = unread = 0
-    for url, source in sources.items():
+    for site, source in sources.items():
         with db(control=True) as conn:
-            marked = index_store.mark_feed_candidates(conn, source["id"], listed[url], snapshot[url])
+            marked = index_store.mark_feed_candidates(conn, source["id"], listed[site], snapshot[site])
         candidates += marked or 0
         unread += marked is None
     return {**summary, **totals, "new_candidates": candidates, "sites_below_drop_guard": unread,
