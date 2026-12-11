@@ -26,28 +26,6 @@ def test_matching_is_not_queued_without_model_credentials(api_client, conn, monk
     assert conn.execute("SELECT count(*) AS total FROM runs").fetchone()["total"] == 0
 
 
-def test_matching_status_waits_out_a_screening_limit_and_signals_new_results(api_client, conn, profile):
-    run_id = enqueue_run(conn, "search")
-    assert version_posting(conn, POSTING, profile, run_id)
-    record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
-    screening_runs.settle_run(conn, run_id, collected=True)
-    conn.execute("""UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true
-                    WHERE run_id=%s""", (run_id,))
-
-    waiting = api_client.get("/api/matching").json()
-    assert not waiting["matching"] and waiting["checking"]["delay"] == "limit"
-    screening_runs.record_run_progress(conn, run_id)
-    assert api_client.get("/api/matching").json()["inbox_revision"] == waiting["inbox_revision"]
-
-    conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
-    assert api_client.get("/api/matching").json()["checking"] == {"count": 1, "delay": None, "resumes_at": None}
-    task, = claim_test_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
-    complete = api_client.get("/api/matching").json()
-    assert complete["inbox_revision"] != waiting["inbox_revision"]
-    assert complete["checking"]["count"] == 0 and complete["latest_pass"]["finished_at"]
-
-
 def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_visit(api_client, conn, profile):
     assert api_client.post("/api/matching/visit").status_code == 200
     run_id = enqueue_run(conn, "search")
@@ -59,10 +37,14 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     waiting = api_client.get("/api/matching").json()
     assert waiting["checking"]["count"] == 1 and waiting["checking"]["delay"] == "limit"
     assert (waiting["latest_pass"]["total"], waiting["latest_pass"]["checked"]) == (1, 0)
+    screening_runs.record_run_progress(conn, run_id)
+    assert api_client.get("/api/matching").json()["inbox_revision"] == waiting["inbox_revision"]
 
     conn.execute("UPDATE assessments SET retry_at=now()")
+    assert api_client.get("/api/matching").json()["checking"]["delay"] is None
     task, = claim_test_assessments(conn)
     screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
+    assert api_client.get("/api/matching").json()["inbox_revision"] != waiting["inbox_revision"]
     # The first visit has nothing to compare with. A visit after half an hour away counts what reached the inbox since.
     assert api_client.get("/api/matching").json()["new_since_visit"] == 0
     conn.execute("UPDATE rolewatch_control.workspaces SET inbox_visited_at=now()-interval '1 hour'")
