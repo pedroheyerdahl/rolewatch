@@ -150,8 +150,10 @@ def connect(conninfo=None, **kwargs):
         try:
             return psycopg.connect(database_url() if conninfo is None else conninfo, **kwargs)
         except psycopg.OperationalError as exc:
-            # A refused connection carries no SQLSTATE, only the server's message.
-            if "too many clients" not in str(exc) or monotonic() >= deadline:
+            # A refused connection carries no SQLSTATE, only the server's message. A role without the superuser
+            # attribute is refused earlier, once only the reserved slots are left.
+            if not any(full in str(exc) for full in ("too many clients", "remaining connection slots are reserved")) \
+                    or monotonic() >= deadline:
                 raise
             sleep(1)
 

@@ -1076,7 +1076,8 @@ def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
     def connect(*_, **__):
         attempts.append(1)
         if len(attempts) < 3:
-            raise psycopg.OperationalError("FATAL:  sorry, too many clients already")
+            raise psycopg.OperationalError("FATAL:  remaining connection slots are reserved for roles with SUPERUSER"
+                                           if len(attempts) == 1 else "FATAL:  sorry, too many clients already")
         return "connection"
 
     monkeypatch.setattr(psycopg, "connect", connect)
