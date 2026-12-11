@@ -283,8 +283,11 @@ applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback
 image available predates the guard.
 
-After a policy change is live, preview the open jobs shown under an earlier
-policy or excluded for location, employer research, or a missing skill. Each
+After a policy change is live, preview open jobs whose current assessment
+completed under an earlier policy and showed the job or excluded it for
+location, employer research, or a missing skill. The preview skips user-reviewed
+results and jobs with a restore override. It also skips jobs whose current
+assessment failed, even if an earlier result is still visible. Each job queued
 gets a new assessment even when its posting and profile are unchanged. The
 current result stays visible until the new assessment finishes.
 
