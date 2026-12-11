@@ -382,7 +382,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         WITH active AS (
             SELECT s.*, count(*) OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)')) AS host_sources
             FROM rolewatch_index.sources s
-            WHERE s.state='active' OR (s.state='paused' AND s.consecutive_failures>=%(failures)s
+            WHERE s.state='active' OR (s.state='paused' AND s.kind<>'extracted' AND s.consecutive_failures>=%(failures)s
                                        AND s.updated_at<now()-%(retry)s)
         )
         SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
@@ -649,7 +649,9 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 
 def _pause(conn, source_id, reason="mass_closure_held"):
-    conn.execute("UPDATE rolewatch_index.sources SET state='paused',updated_at=now() WHERE id=%s", (source_id,))
+    # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
+    conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now() WHERE id=%s",
+                 (source_id,))
     event("index_source_paused", level="warn", reason=reason)
 
 
@@ -1005,13 +1007,12 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                   step["closed"], error, duration_ms, write_ms))
 
 
-def _completed(conn, source_id, through, seen, *, held=False):
-    """Record a complete read. One that a source paused for repeated failures completes resumes it, unless its
-    closures were held for review."""
+def _completed(conn, source_id, through, seen):
+    """Record a complete read. One that a source paused for repeated failures completes resumes it; a source paused
+    for review has no failures counted, so it stays paused."""
     conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=0,last_complete_read=%s,last_yield=%s,
-                        state=CASE WHEN state='paused' AND consecutive_failures>=%s AND NOT %s THEN 'active'
-                                   ELSE state END,
-                        updated_at=now() WHERE id=%s""", (through, seen, SOURCE_FAILURE_LIMIT, held, source_id))
+                        state=CASE WHEN state='paused' AND consecutive_failures>=%s THEN 'active' ELSE state END,
+                        updated_at=now() WHERE id=%s""", (through, seen, SOURCE_FAILURE_LIMIT, source_id))
 
 
 def _write(save):
@@ -1091,7 +1092,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
         if complete:
-            _completed(conn, source["id"], datetime.now(UTC), seen, held=held)
+            _completed(conn, source["id"], datetime.now(UTC), seen)
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
         if stopped:
