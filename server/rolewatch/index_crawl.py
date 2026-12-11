@@ -37,9 +37,14 @@ CRAWL_CONCURRENCY = 32
 # Requests in flight on a platform host (index_store.PLATFORM_HOST_SOURCES): a shared ATS API, such as Greenhouse's,
 # that serves every tenant from one endpoint. At two, a platform's thousands of boards read two at a time.
 PLATFORM_HOST_CONCURRENCY = 8
-WORKDAY_LANE_CONCURRENCY = 4
+# Workday reads per proxy IP at once. The IP's pacing sets how many requests it sends whatever the reads, so more reads
+# only interleave their pages: a site's listing then takes several times longer to read, long enough for the employer
+# to add or remove jobs midway, and a listing that keeps moving is read in vain.
+WORKDAY_LANE_CONCURRENCY = 1
 # Employer site reads and generation have their own bounded lane.
 EXTRACTOR_LANE_CONCURRENCY = 4
+# Closure checks per proxy IP at once. Each reads one page, so they interleave without harm.
+CLOSURE_CHECK_CONCURRENCY = 4
 # Closure candidates a rolling Workday run checks at most before its sites (those due), and after them if it reads them
 # all before the next slot (the others), so neither delays its site reads by more than a share of a day's capacity.
 CLOSURE_CHECKS_PER_RUN = 2000
@@ -693,7 +698,7 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
         return index_store.record_closure_checks(source, live, gone) if live or gone else {}
 
     source_http.stop_reads.set(stop_when)
-    with ThreadPoolExecutor(max_workers=WORKDAY_LANE_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
+    with ThreadPoolExecutor(max_workers=CLOSURE_CHECK_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
         context = workday.request_context(check_cancelled, max_wait=None)
         for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
             totals.update(result)

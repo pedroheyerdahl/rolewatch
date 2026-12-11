@@ -427,7 +427,7 @@ def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads
 
 
 def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over_at_the_next_slot(boards, monkeypatch):
-    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(3)]
+    sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(4)]
     with store.db(control=True) as conn:
         for number, url in enumerate(sites):
             index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
@@ -435,6 +435,8 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
         # Site 1 was never read in full, site 2 was read before site 0.
         conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
                             WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
+        # The daily dataset read site 3, so the Workday runs leave it out.
+        conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=now() WHERE url=%s", (sites[3],))
     ids = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     due, reads, hand_over_after = [SLOT], [], [1]
     boards.rows[BOARD] = [listing(1)]
@@ -450,7 +452,6 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
 
     monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
     monkeypatch.setattr(index_crawl, "read_source", read)
-    monkeypatch.setattr(index_crawl, "WORKDAY_LANE_CONCURRENCY", 1)
     monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # One lane, so the reads go in queue order.
 
     index_crawl.crawl_tick(uuid4(), "workday")

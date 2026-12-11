@@ -14,7 +14,6 @@ import psycopg
 from . import index_facts_batch, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
-from .source_http import egress_lane
 from .schedule import CATCH_UP, slots
 from .store import PENDING_INVITE_REQUEST, database_url, db, scheduled_searches
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
@@ -141,6 +140,11 @@ def watch():
         # site with no complete read for three days, more than enough slots to reach every one.
         "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
             AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
+        # Workday runs read the sites the daily dataset leaves out, each at least daily, so one unread for three slots
+        # means the reads stalled, whether its IP is blocked, the Workday scope is paused or reads keep failing.
+        "workday_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active'
+            AND coalesce(last_complete_read,created_at)<now()-interval '36 hours'
+            AND NOT coalesce(feed_read_at>now()-%s,false))""", (index_store.FEED_COVERS,)),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
@@ -161,18 +165,12 @@ def watch():
             WHERE finished_at>now()-interval '48 hours')""", ())
         checks["workday_checks_overdue"] = ("""EXISTS (SELECT FROM rolewatch_index.posting_presence
             WHERE present AND feed_missing_since IS NOT NULL AND check_due_at<now()-interval '2 days')""", ())
-        # Sites never read in full are the coverage backlog the scorecard reports, not a stalled queue.
-        checks["workday_sites_unread"] = ("""EXISTS (SELECT FROM rolewatch_index.sources
-            WHERE kind='workday' AND state='active' AND last_complete_read<now()-interval '7 days'
-              AND coalesce(feed_read_at<now()-interval '2 days',true))""", ())
     if source_discovery_daily_usd() and now.hour >= 6:
         checks["source_discovery_idle"] = ("NOT EXISTS (SELECT FROM rolewatch_index.harvests WHERE crawl=%s)",
                                            (f"{source_discovery.DAY_PREFIX}{now.date().isoformat()}",))
     with db(control=True) as conn:
         unmet = [name for name, (query, params) in checks.items()
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
-        unmet += [f"workday_reads_idle proxy {lane}" if lane is not None else "workday_reads_idle"
-                  for lane in _idle_workday_lanes(conn)]
         dropped = _dropped_search_slots(conn, now)
     for name in unmet:
         record("watchdog", name)
@@ -187,20 +185,6 @@ def _dropped_search_slots(conn, now):
     return [(schedule["workspace_id"], slot) for schedule in scheduled_searches(conn)
             for slot in slots(now - CATCH_UP, schedule["rule"], within=timedelta(days=2))
             if slot not in schedule["queued_slots"]]
-
-
-def _idle_workday_lanes(conn):
-    """The egress IPs (None: no proxy) none of whose active Workday sites completed a read in 14 hours.
-
-    A Workday run ends at every slot even when its IPs rest the whole time, and each host keeps its IP, so one stalled
-    IP strands its sites while the others keep reading. 14 hours leaves room for an IP that read all its sites early in
-    one slot to start again in the next, 12 hours later."""
-    read = {}
-    for row in conn.execute("""SELECT url, coalesce(last_complete_read>now()-interval '14 hours',false) AS recent
-                               FROM rolewatch_index.sources WHERE kind='workday' AND state='active'"""):
-        lane = egress_lane(row["url"])
-        read[lane] = read.get(lane, False) or row["recent"]
-    return [lane for lane, recent in read.items() if not recent]
 
 
 def deliver_alerts(admin_subject, *, now=None):

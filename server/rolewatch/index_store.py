@@ -58,7 +58,7 @@ SITE_REJECTION_DAYS = timedelta(days=180)
 LISTED_LEAD_WINDOW = timedelta(days=7)
 # Leads unseen this long are deleted. Source discovery reads the current ones.
 LEAD_RETENTION = timedelta(days=30)
-# A daily dataset file covers a site it read for this long, so our own reads go to the sites it left out first.
+# A daily dataset file covers a site it read for this long, so scheduled Workday runs read only the sites it left out.
 FEED_COVERS = timedelta(days=2)
 # A listed page without a posting is checked again on its refresh turn. One unchecked this long is no longer listed.
 PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
@@ -350,8 +350,10 @@ def claim_extractor_generation(conn, source_id, revision):
 
 def crawl_sources(conn, run, *, generate_extractors=False):
     """The run's active sources it has not finished, the least recently read in full first. A scheduled run reads its
-    scope's kinds: Workday, the slow sites or every other board. A source is on a platform host when that host lists
-    at least PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads as a full crawl would."""
+    scope's kinds: Workday, the slow sites or every other board. A scheduled Workday run leaves out the sites the daily
+    dataset covers, as our Workday capacity is a small share of what reading them all would take. A source is on a
+    platform host when that host lists at least PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads
+    as a full crawl would."""
     return conn.execute("""
         WITH active AS (
             SELECT s.*, count(*) OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)')) AS host_sources
@@ -363,12 +365,10 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
           AND CASE WHEN %(ids)s::bigint[] IS NULL
                    THEN CASE WHEN a.kind='workday' THEN 'workday' WHEN a.kind=ANY(%(slow)s) THEN 'slow' ELSE 'boards'
-                        END=%(scope)s
+                        END=%(scope)s AND NOT coalesce(a.feed_read_at>now()-%(covered)s,false)
                    ELSE a.id=ANY(%(ids)s) END
           AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
         ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
-                 -- The daily dataset reads a covered Workday site, so the sites it leaves out go first.
-                 coalesce(a.feed_read_at>now()-%(covered)s,false),
                  a.last_complete_read NULLS FIRST, a.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
