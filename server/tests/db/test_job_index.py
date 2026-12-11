@@ -1257,21 +1257,37 @@ def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream
     assert step["state"] == "error"
 
 
-def test_a_failure_paused_change_feed_resumes_only_once_its_whole_read_finishes(jobstream):
+def test_a_failure_paused_change_feed_resumes_only_once_its_whole_read_finishes(jobstream, monkeypatch):
+    from rolewatch.boards import jobtech
+
     crawl()
-    jobstream.window = OSError("Stream unavailable")
+    jobstream.window = []
+    windows, fetch = [], source_http.fetch_json
+
+    def second_window_fails(url, **options):
+        if url.startswith(jobtech.FEED):
+            windows.append(url)
+            if len(windows) == 2:
+                raise OSError("Stream unavailable")
+        return fetch(url, **options)
+
+    monkeypatch.setattr(source_http, "fetch_json", second_window_fails)
     with store.db(control=True) as conn:
-        conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s,
-                            updated_at=now()-%s WHERE kind='jobtech'""",
+        conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s,updated_at=now()-%s,
+                            last_complete_read=now()-interval '3 hours' WHERE kind='jobtech'""",
                      (index_store.SOURCE_FAILURE_LIMIT, index_store.PAUSED_RETRY + timedelta(hours=1)))
+    before = feed_source()["last_complete_read"]
     crawl(12)
-    assert feed_source()["state"] == "paused"
+    # Its first window moved the cursor, but the read failed, so it stays paused for the next weekly retry.
+    assert feed_source()["last_complete_read"] > before
+    assert {key: feed_source()[key] for key in ("state", "consecutive_failures")} == {
+        "state": "paused", "consecutive_failures": index_store.SOURCE_FAILURE_LIMIT + 1}
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.sources SET updated_at=now()-%s WHERE kind='jobtech'",
                      (index_store.PAUSED_RETRY + timedelta(hours=1),))
-    jobstream.window = []
     crawl(24)
-    assert feed_source()["state"] == "active" and feed_source()["consecutive_failures"] == 0
+    assert {key: feed_source()[key] for key in ("state", "consecutive_failures")} == {
+        "state": "active", "consecutive_failures": 0}
 
 
 def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved(jobstream, monkeypatch):
