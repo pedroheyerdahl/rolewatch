@@ -20,8 +20,8 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store, read_reuse, screening_runs,
-               source_discovery, stops, workday_feed)
+from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_harvest, index_match, index_store,
+               read_reuse, screening_runs, source_discovery, stops, workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
@@ -42,9 +42,9 @@ from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, Workspac
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, and the two facts
-# jobs.
-BACKGROUND_TASKS = 7 + len(index_store.CRAWL_SCOPES)
+# Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
+# the embedding pass and the two facts jobs.
+BACKGROUND_TASKS = 9 + len(index_store.CRAWL_SCOPES)
 # Each run and background task holds a connection, plus the lease heartbeat's and one spare. Each assessment holds its fact-read claim's
 # connection while a cold read borrows a second, so it counts twice. Add the boards and slow sites crawls' writers and
 # known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
@@ -675,7 +675,7 @@ def lease_heartbeat(worker_id):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = workday_file = harvest = discovery = final_attempt = draining_since = None
+    maintenance = email_delivery = workday_file = harvest = closure_audit_run = discovery = final_attempt = draining_since = None
     crawls = dict.fromkeys(index_store.crawl_scopes())
     facts = board_facts_refresh = embedding = None
     retry_reads, embedded = False, 0
@@ -739,6 +739,10 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if harvest is not None:
                     harvest.result()
                 harvest = runs.submit(copy_context().run, index_harvest.harvest_tick)
+            if closure_audit_run is None or closure_audit_run.done():
+                if closure_audit_run is not None:
+                    closure_audit_run.result()
+                closure_audit_run = runs.submit(copy_context().run, closure_audit.audit_tick)
             if discovery is None or discovery.done():
                 if discovery is not None:
                     discovery.result()

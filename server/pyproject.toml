@@ -19,7 +19,7 @@ dependencies = [
   "pyjwt[crypto]>=2.12,<3",
   "protego>=0.4,<1",
   "beautifulsoup4>=4.13,<5",
-  "pyarrow>=18,<25",
+  "pyarrow>=18,<27",
   "rapidfuzz>=3.14,<4",
   "cleanco>=2.3,<3",
 ]
@@ -31,7 +31,7 @@ dev = [
     "pytest-cov>=7,<8",
     "pytest-xdist>=3,<4",
     "deptry==0.23.0",
-    "import-linter==2.3",
+    "import-linter==2.17",
     "ruff==0.17.6",
     "vulture==2.14",
 ]
