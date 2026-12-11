@@ -4,9 +4,7 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from rolewatch import discovery, discovery_leads, paid_usage, preferred, worker
-from rolewatch.criteria import criteria_from
-from rolewatch.web_postings import LivePage
+from rolewatch import paid_usage, worker
 
 
 URL = "https://acme.com/jobs/42"
@@ -71,45 +69,3 @@ def test_title_triage_payload(stub_db, monkeypatch, capture_payload):
     capture_payload(lambda: worker.source_run({"id": "run"}), "title_triage",
                     {"search_brief": {**WORK, "titles": ["data engineer", "Platform Engineer"]},
                      "titles": {0: "Data Engineer"}})
-
-
-def test_preferred_search_payload(stub_db, monkeypatch, capture_payload):
-    stub_db(preferred)
-    monkeypatch.setattr(preferred, "lead_suppression", lambda *_: False)
-    monkeypatch.setattr(preferred, "reserve_preferred_discovery", lambda *_: True)
-    hit = {"url": URL, "title": "Data Engineer"}
-    monkeypatch.setattr(preferred.exa, "search", lambda *_args, **_kwargs: [hit])
-    capture_payload(lambda: preferred.search_companies({"id": "run"}), "preferred_selection",
-                    {"company": "Acme", "search_brief": WORK, "results": [{"id": 1, **hit}]})
-
-
-def test_discovery_planner_payload(stub_db, monkeypatch, capture_payload):
-    stub_db(discovery)
-    monkeypatch.setattr(discovery_leads, "remaining_inspections", lambda *_: 4)
-    capture_payload(lambda: discovery.run_search_agent("run"), "discovery_planner", {
-        "brief": {
-            **WORK, "avoid_required_duties": ["on-call"], "target_levels": ["senior"],
-            "employer_locations": ["Canada", "Europe"], "employment_types": ["contract"],
-            "excluded_posting_languages": ["de"], "exclude_local_payroll": True,
-            "work_arrangements": ["remote"], "residence_country": "Brazil",
-        },
-        "searches_left": discovery.DISCOVERY_MAX_SEARCHES, "inspections_left": 4,
-        "jobgether_lookups_left": discovery.DISCOVERY_MAX_JOBGETHER_LOOKUPS,
-        "jobgether_offers": [], "previous_searches": [], "lead_states": [], "leads": [],
-    })
-
-
-@pytest.mark.parametrize("company", [None, "Acme"])
-def test_page_reader_payload(company, stub_db, monkeypatch, profile, capture_payload):
-    stub_db(discovery_leads)
-    monkeypatch.setattr(discovery_leads.screening_runs, "save_run_step", Mock())
-    text = "Build data pipelines."
-    monkeypatch.setattr(discovery_leads, "_read_web_pages", lambda *_: ({URL: LivePage(URL, text, "Data Engineer")}, None))
-    step = {"payload": {"company": company} if company else {}}
-    brief = {**WORK, "residence": "BR"}
-    if company:
-        brief["preferred_employer"] = company
-    capture_payload(lambda: discovery_leads._verify_web_leads(
-        "run", criteria_from(profile), [{"url": URL, "query": "search"}], None, 1, None,
-        step, [], None, preferred=bool(company),
-    ), "page_reader", {"brief": brief, "pages": [{"url": URL, "text": text, "title": "Data Engineer", "links": []}]})

@@ -14,21 +14,21 @@ For hosted WorkOS setup and pilot invites, see [the operations guide](OPERATIONS
 
 ## Search and review jobs
 
-Rolewatch searches for jobs you can do from your country of residence. Select remote, hybrid, on-site, or any combination in Search preferences. Leave the choices empty to search across arrangements. Select any target levels to guide discovery and break ties in Recommended. Openings at other or unclear levels can still appear. Pay preferences are optional. Rolewatch compares published base pay in your selected currency with your minimum. Verified openings with unclear eligibility or incomparable pay can still appear in the inbox.
+Rolewatch searches for jobs you can do from your country of residence. Select remote, hybrid, on-site, or any combination in Search preferences. Leave the choices empty to search across arrangements. Select any target levels to break ties in Recommended. Openings at other or unclear levels can still appear. Pay preferences are optional. Rolewatch compares published base pay in your selected currency with your minimum. Verified openings with unclear eligibility or incomparable pay can still appear in the inbox.
 
 1. Start with **Find your first roles** in the Job inbox or open **Settings → Profile**. With `OPENAI_API_KEY` set, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
-2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence and target responsibilities before your first search. Add preferred employers if you want some queries focused on them. Use the company controls on the same page to watch boards or block employers.
+2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence and target responsibilities before your first search. Add preferred employers so source discovery finds and reads their careers pages. Use the company controls on the same page to watch boards or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Open **Search runs** from the sidebar to see results and source issues. The first full search of the day checks broad public discovery sources. Later scheduled refreshes check watched boards and can also search for openings at preferred employers when OpenAI and Exa are configured.
+Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Open **Search runs** from the sidebar to see results and source issues. Every search and scheduled refresh checks your watched boards and matches openings from the shared job index. Preferred employers without a source in the index go to source discovery, and the crawl then reads the sources it finds like any other.
 
 ### Model assessment and discovery
 
-Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. The models and discovery budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
+Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` and a positive `SOURCE_DISCOVERY_DAILY_USD` in `.env` to let source discovery look for new boards and careers sites, including preferred employers' pages. Discovery stays off while that budget is empty. Screening research needs only `EXA_API_KEY`. The models and budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
 
-Rolewatch searches broadly even when you list preferred employers. The agent can search an employer’s website for individual postings after finding its careers page. Rolewatch checks supported ATS postings against the employer’s board and follows links from public web leads. Custom postings need quoted job evidence and a link path from the employer’s homepage or a careers index on the same host. Verified openings can appear when pay, eligibility, or the apply link is unknown.
+Rolewatch matches the whole job index even when you list preferred employers; preferring an employer only makes source discovery look up its careers page first. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 
-When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. During a full search, the AI planner can also see short excerpts from jobs you recently applied to or skipped, along with recognized skip categories. Provider calls can incur charges.
+When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. Provider calls can incur charges.
 
 ## Replay saved assessments
 
@@ -270,12 +270,12 @@ Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
 directory for each comparison. Keep the browser, viewport, and font
 environment the same across captures.
 
-### Worker and discovery checks
+### Worker and matching checks
 
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
 that verifies assessment restart, review acceptance, and application history.
 
-For discovery changes, run `tests/db/test_discovery.py` and try a representative
+For matching changes, run `tests/db/test_job_index.py` and try a representative
 search in a disposable workspace. When checking a screening decision, compare
 the explanation with the posting evidence. Verify that openings stay visible
 when eligibility or pay is unknown and that exclusions cite evidence of a conflict.

@@ -19,12 +19,6 @@ LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 STAGE_FIELDS = {
     "index_match": ("titles", "skills"),
     "title_triage": ("titles", "skills", "avoid"),
-    "preferred_search": ("titles", "skills", "avoid"),
-    "discovery_planner": (
-        "titles", "skills", "avoid", "avoid_required_duties", "target_levels", "employer_locations",
-        "employment_types", "excluded_posting_languages", "exclude_local_payroll", "work_arrangements", "residence",
-    ),
-    "page_reader": ("titles", "skills", "avoid", "residence"),
     # The fit step judges the work and the profile. `check` applies every other setting in code.
     "fit": ("titles", "skills", "avoid", "avoid_required_duties", "languages", "missing_skills"),
 }

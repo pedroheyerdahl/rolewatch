@@ -452,10 +452,10 @@ export const settingsMessages = {
     'Añade tareas que rechazarías incluso como parte de un puesto deseado, como turnos de guardia.',
   ],
   'Preferred employers': ['Empresas preferidas', 'Empresas preferidas'],
-  'Give companies extra attention in discovery. Use Save search preferences to apply these changes.':
+  "Rolewatch looks for each company's careers page and, when it finds one it can read, reads it with its other job sources. Use Save search preferences to apply these changes.":
     [
-      'Dê atenção especial a empresas na descoberta. Use Salvar preferências de busca para aplicar as alterações.',
-      'Da atención adicional a empresas durante la búsqueda. Usa Guardar preferencias de búsqueda para aplicar estos cambios.',
+      'O Rolewatch procura a página de carreiras de cada empresa e, quando encontra uma que consegue ler, passa a lê-la com as outras fontes de vagas. Use Salvar preferências de busca para aplicar as alterações.',
+      'Rolewatch busca la página de empleo de cada empresa y, cuando encuentra una que puede leer, la lee junto con las demás fuentes de ofertas. Usa Guardar preferencias de búsqueda para aplicar estos cambios.',
     ],
   'Remove {value} from {label}': ['Remover {value} de {label}', 'Eliminar {value} de {label}'],
   'Add {label}': ['Adicionar {label}', 'Añadir {label}'],

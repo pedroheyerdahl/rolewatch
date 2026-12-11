@@ -1,4 +1,4 @@
-"""Exa search and live page retrieval."""
+"""Exa search."""
 import json
 import math
 from contextlib import suppress
@@ -10,22 +10,12 @@ from .config import exa_api_key
 from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
 from .source_http import ResponseTooLarge, build_request, read_response
 from .telemetry import stage, event
-from .boards.common import host_of, public_url
-from .web_postings import LivePage, PageRedirect
 
 
 class ExaError(RuntimeError):
     def __init__(self, message: str, *, stop=False):
         super().__init__(message)
         self.stop = stop
-
-
-class ContentsError(ExaError, OSError):
-    """The contents provider could not complete the request."""
-
-
-class ContentsResponseTooLarge(ContentsError):
-    """A contents response exceeded the maximum size."""
 
 
 def post(endpoint, payload, error_type=ExaError, *, step):
@@ -36,10 +26,6 @@ def post(endpoint, payload, error_type=ExaError, *, step):
         base = Decimal("0.004") if payload.get("type") in ("lite", "instant") else Decimal("0.007")
         summaries = results if payload.get("contents", {}).get("summary") else 0
         maximum_cost = base + Decimal("0.001") * (max(0, results - 10) + summaries)
-    elif endpoint == "contents":
-        pages = len(payload["urls"]) * (1 + payload.get("subpages", 0))
-        views = sum(bool(payload.get(kind)) for kind in ("text", "highlights", "summary"))
-        maximum_cost = Decimal("0.001") * pages * max(1, views)
     else:
         raise ValueError("No provider reservation pricing for this Exa request")
     observer = provider_observer.get()
@@ -87,13 +73,10 @@ def post(endpoint, payload, error_type=ExaError, *, step):
 
 
 def _read_body(request, endpoint, error_type, *, step):
-    # Contents batches include full page excerpts and link metadata.
-    response_limit = 4_000_000 if endpoint == "contents" else 2_000_000
     body = None
     try:
-        # Contents callers handle capped responses by retrying smaller batches.
         with stage("exa_request", provider="exa", step=step), suppress(ResponseTooLarge):
-            body = read_response(request, timeout=25, max_bytes=response_limit)
+            body = read_response(request, timeout=25, max_bytes=2_000_000)
     except HTTPError as error:
         event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
         raise error_type(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
@@ -101,8 +84,7 @@ def _read_body(request, endpoint, error_type, *, step):
     except (OSError, ValueError) as error:
         raise error_type(f"Exa did not return a readable {endpoint} response.") from error
     if body is None:
-        size_error = ContentsResponseTooLarge if endpoint == "contents" else error_type
-        raise size_error("Exa response exceeded the size limit.")
+        raise error_type("Exa response exceeded the size limit.")
     return body
 
 
@@ -114,45 +96,3 @@ def _parse_result(body, endpoint, error_type):
     if not isinstance(result, dict) or not isinstance(result.get("results"), list):
         raise error_type("Exa did not return a result list.")
     return result
-
-
-def get_live_pages(urls: list[str], *, step) -> dict[str, LivePage | PageRedirect | None]:
-    """Return fresh pages, cross-host leads, or None for HTTP 404/410."""
-    payload = {"urls": urls, "text": {"maxCharacters": 50000}, "maxAgeHours": 0,
-               "livecrawlTimeout": 15000, "extras": {"links": 100, "richLinks": 100}}
-    result = post("contents", payload, ContentsError, step=step)
-    statuses = result.get("statuses")
-    if not isinstance(statuses, list):
-        raise ContentsError("Exa did not return per-page statuses.")
-    successes = {item.get("id") for item in statuses if isinstance(item, dict) and isinstance(item.get("id"), str)
-                 and item.get("status") == "success"}
-    pages = {item["id"]: None for item in statuses if isinstance(item, dict)
-             and item.get("id") in urls and item.get("id") not in successes
-             and item.get("status") == "error" and isinstance(item.get("error"), dict)
-             and item["error"].get("httpStatusCode") in (404, 410)}
-    for item in result["results"]:
-        if not isinstance(item, dict):
-            continue
-        original = item.get("id") if item.get("id") in urls else item.get("url")
-        if original not in urls or original not in successes:
-            continue
-        fetched = public_url(item.get("url"))
-        if not fetched:
-            continue
-        if host_of(fetched) != host_of(original):
-            # A different host is a new lead. Its text cannot stand in for the requested page.
-            pages[original] = PageRedirect(fetched)
-            continue
-        text, title = item.get("text"), item.get("title")
-        if not isinstance(text, str) or not text.strip():
-            continue
-        extras = item.get("extras")
-        rich_links = extras.get("richLinks") if isinstance(extras, dict) else None
-        links = []
-        for link in rich_links[:100] if isinstance(rich_links, list) else ():
-            if isinstance(link, dict) and (href := public_url(link.get("url"))):
-                anchor = link.get("anchor")
-                if isinstance(anchor, str) and (label := anchor.strip()):
-                    links.append((label[:300], href))
-        pages[original] = LivePage(fetched, text[:60_000], title[:300] if isinstance(title, str) else "", tuple(links))
-    return pages

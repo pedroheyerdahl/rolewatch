@@ -55,12 +55,12 @@ The gate figures, the final shadow comparison, the screening scorecard on index 
 
 **After merge**
 
-- None.
+- Re-record the matching recording: `python -m rolewatch.evals --affected` prints the `model-regression.yml` command (the confirmed lift is part of the matching digest).
 
 **At deploy**
 
 - Remove the environment variables the pull request lists as no longer read.
-- The rollback is redeploying the previous release. For that reason `discovery_leads` is dropped by a separate migration in the next pull request with this prefix, once the owner confirms the rollback is no longer needed. Export the table first if its history is wanted.
+- The rollback is redeploying the previous release, built with migration 46 added so it starts on the migrated database (see the operations guide, Index matching). For that reason `discovery_leads` is dropped by a separate migration in the next pull request with this prefix, once the owner confirms the rollback is no longer needed. Export the table first if its history is wanted.
 
 ## Stop and report if
 

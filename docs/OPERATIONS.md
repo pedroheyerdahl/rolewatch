@@ -11,7 +11,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
-| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
+| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES`, the comma-separated crawl scopes this worker runs (`boards`, `slow`, `workday`). Unset runs all three. Set it to pause a scope, for example `boards` while its big boards freeze the worker. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
@@ -399,32 +399,81 @@ ends, and the next check retries any open postings still missing embeddings.
 
 Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
-### Index matching shadow run
+Ranking reads an HNSW index on the embeddings and an index from an embedded
+text to its posting versions. Before each embedding pass the worker builds
+either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
+one an interrupted build left invalid. The first build over the hosted index
+takes tens of minutes and a few GB of disk. It logs
+`index_search_index_building` and `index_search_index_built`, or
+`index_search_index_failed`, after which the next pass retries. Ranking gives
+the same order without the indexes, only slower. A new embedding model gets its
+own HNSW index on the next pass.
 
-Run migration 31 with `python -m rolewatch.pilot migrate`. Set
-`INDEX_MATCH_MODE=shadow` on the worker to queue rank and eligibility comparisons
-for full searches. The worker defaults to `off`; use it to pause comparisons.
-Shadow uses the Search Brief query embedding and checks through 5,000 eligible
-openings. Title triage, screening, and inbox publication belong to live mode.
+### Index matching
 
-From the repository root, export the shadow scorecard or run the offline backtest:
+Every run matches the shared index after it refreshes the watched boards.
+`MATCH_CANDIDATES` (default 2,000) sets how many best-ranked openings that pass
+the saved settings a run keeps, and `INDEX_TITLE_TRIAGE=0` sends new candidates
+straight to screening. Only candidates without a current assessment cost money.
+
+From the repository root, run the offline backtest against a local restore:
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --shadow-report "$PWD/data/evals/idx-5-shadow.json" --days 14
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match   --backtest "$PWD/data/evals/idx-5-backtest.json"
+uv run --locked --python 3.12 --directory server python -m rolewatch.evals.targets.index_match \
+  --backtest "$PWD/data/evals/index-backtest.json" --recorded-queries PRIVATE_REPLAY_DIR
 ```
 
-Run the backtest against a local restore. Pass `--recorded-queries` with a
-private shared provider-reply directory to replay exact query embeddings. The
-restore must hold the production posting embeddings for the matching model.
-The backtest reports missing embedding evidence and still checks each labeled
-opening. Pass `--decisions` with a private owner `decisions.json` to report that
-panel separately. Both commands accept `--labels` with a private JSON array of
-objects containing `workspace` and `opening_id`.
-
+`--recorded-queries` names a private shared provider-reply directory that
+replays exact query embeddings; without it the backtest only checks labels and
+reports no ranking recall. The restore must hold the production posting
+embeddings for the matching model. The backtest reports missing embedding
+evidence and still checks each labeled opening. Pass `--decisions` with a
+private owner `decisions.json` to report that panel separately, and `--labels`
+with a private JSON array of objects containing `workspace` and `opening_id`.
 The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
+
+To roll the cutover back, deploy a release built from main before this change
+with migration 46 added: the `ranking_evidence` function in
+`server/rolewatch/migrations/index_match.py` and its `(46, ...)` entry in
+`store.MIGRATIONS`. Migration 46 only adds the `location_keys.confirmed`
+column and the `read_demand` table, which that release ignores, but a release
+that knows only migration 45 refuses to start on the migrated database.
+
+### Hand discovery jobs over to the index
+
+Before the cutover, per-user discovery kept jobs it found on boards nobody
+watches, and on web pages, open by reading them again. Nothing reads those
+sightings after the cutover. Once the release that removes per-user discovery
+is deployed, report what handing them to the index changes:
+
+```sh
+python -m rolewatch.pilot hand-over-postings
+```
+
+The report counts inbox jobs that stay open, jobs that leave the inbox because
+the index has their opening closed, jobs that leave because the index does not
+hold them under one opening, and applications whose Closed label the hand-over adds or removes, with examples. It
+changes nothing. It first copies each application's requisitions that discovery
+verified into the job's identity keys, since discovery history is no longer read.
+With the owner's approval, run it again with `--apply` outside
+crawl windows, then again once the next boards crawl and the Workday and
+slow-site runs that follow it have finished. Those runs publish between slots,
+and each rerun links any application whose opening they published since the
+last; linking is idempotent, so a further rerun is safe. Each
+application, and each job only those sightings kept open, that the index holds
+(by posting key, or as the one opening sharing its identity keys) is linked to
+that opening, and the untracked sightings stop counting as open. Applications
+are linked even when nothing sights them any more, because matching skips jobs
+the user already decided on. Checks that found a page gone are kept. Rolling
+the release back does not undo the hand-over, and rerunning `--apply` does not
+either. The previous release keeps an inbox job open only while its linked
+opening is open. It labels an application Closed only when a kept check found the
+page gone and no other source still shows it, and it ignores the index for that
+label, so an application the index closed shows no label there. An application
+whose cleared sighting was on a web page stays closed even when a later search
+finds the job again.
 
 ### Versioned index board facts
 

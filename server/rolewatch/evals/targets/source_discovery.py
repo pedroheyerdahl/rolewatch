@@ -4,16 +4,29 @@ A case is one budget over a frozen snapshot: the registry and recent rejections,
 from, and the bench references the index missed. Each case runs a day of discovery live in its own database, reads every
 source it added in one normal crawl, and scores the openings that crawl saved against the references, as the bench does."""
 import json
+import os
+from contextlib import contextmanager
 from decimal import Decimal
+from ipaddress import ip_address
+from threading import BoundedSemaphore, Lock
+from uuid import uuid4
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from ... import config, index_crawl, index_store, source_discovery, store
 from ...index_coverage import lookup_all
 from ..scorecard import completed
-from .discovery_run import disposable_database
 
 HAS_IMPACT_GATE = False
 # The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
 STEPS = ("source_discovery_planner", "source_discovery_search", "index_dedup", "index_embedding")
+_MIGRATION_LOCK = Lock()
+# Each case holds its admin session and a pool of up to _POOL_CONNECTIONS, and the CLI runs up to 24 cases at once. Cap
+# the databases open together so they fit PostgreSQL's default 100 connections.
+_POOL_CONNECTIONS = 8
+_OPEN_DATABASES = BoundedSemaphore(100 // (_POOL_CONNECTIONS + 1))
 
 
 def cases(args):
@@ -22,11 +35,45 @@ def cases(args):
                          "budget's reservations, so every arm pays for its own searches.")
     if not (config.model_configured() and config.exa_configured()):
         raise ValueError("Set OPENAI_API_KEY and EXA_API_KEY.")
+    if not os.environ.get("ROLEWATCH_EVAL_DB_URL"):
+        raise ValueError("Set ROLEWATCH_EVAL_DB_URL to a local PostgreSQL server that can create databases.")
     snapshot = json.loads(args.dataset.read_text(encoding="utf-8"))
     for budget in snapshot["budgets"]:
         yield {"id": f"budget-{budget}", "group": "budget", "split": "test", "expected": {},
                "input": {"budget_usd": str(budget), "snapshot": snapshot}, "steps": STEPS,
                "providers": ("openai", "exa")}
+
+
+@contextmanager
+def disposable_database():
+    with _OPEN_DATABASES:
+        yield from _disposable_database()
+
+
+def _disposable_database():
+    admin_url = os.environ["ROLEWATCH_EVAL_DB_URL"]
+    database_name = f"rolewatch_eval_{uuid4().hex}"
+    name = sql.Identifier(database_name)
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        if (address := admin.info.hostaddr) and not ip_address(address).is_loopback:
+            raise ValueError("Source discovery requires a dedicated local PostgreSQL server.")
+        # Baseline migration can grant a cluster-wide role even in a temporary database.
+        if admin.execute("""SELECT 1 FROM pg_roles
+            WHERE rolname='rolewatch_workspace' AND NOT pg_has_role(session_user, oid, 'SET')
+        """).fetchone():
+            raise ValueError("Source discovery cannot grant access to an existing workspace role. "
+                             "Use a dedicated local PostgreSQL server.")
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
+        try:
+            url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")
+            with (store.connection_pool(max_size=_POOL_CONNECTIONS, conninfo=url) as pool,
+                  store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
+                # Migrations can create the workspace role shared by every database on this server.
+                with _MIGRATION_LOCK:
+                    store.migrate(provision_local=True)
+                yield
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
 
 
 def _seed(conn, snapshot):
@@ -37,7 +84,7 @@ def _seed(conn, snapshot):
     conn.cursor().executemany("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl,rejected_at)
                                  VALUES (%(url)s,%(kind)s,%(reason)s,'snapshot',%(rejected_at)s)
                                  ON CONFLICT DO NOTHING""", snapshot["rejections"])
-    index_store.save_coverage_scorecard(conn, "user_finds", {"misses": snapshot["misses"]})
+    index_store.save_coverage_scorecard(conn, "audit", {"misses": snapshot["misses"]})
 
 
 def _crawl(source_ids):

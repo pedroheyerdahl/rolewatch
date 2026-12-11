@@ -1,41 +1,42 @@
 # Rolewatch architecture
 
-Rolewatch uses an AI agent to find openings beyond the boards it already watches.
-A separate LangGraph workflow assesses verified openings against the candidate’s
+Rolewatch reads job sources into one shared index and matches each workspace's
+search against it. A separate LangGraph workflow assesses matched openings against the candidate’s
 experience and search preferences. [AI workflows](AI_WORKFLOWS.md) holds each
 model step’s contract, its tooling, and the benchmark a change to it must pass.
 
 ## Collection and assessment
 
-Full searches combine watched-board refreshes with agent-led discovery. Both
-paths feed the same verification and screening workflow.
+A run refreshes the workspace's watched boards and then matches the shared job
+index. Both paths feed the same screening workflow.
 
-An explicit search request or a due schedule slot creates a run. The scheduler
-checks slots independently of collection. A due slot creates one run, which
-stays queued until a collection slot opens for its workspace. Older scheduled
-starts have priority over other queued runs. Collection that already started
-can resume after interruption.
+An explicit search request or a due schedule slot creates a run. The day's first
+scheduled run is a full search, and later slots match again and refresh the
+watched boards. The scheduler checks slots independently of collection. A due
+slot creates one run, which stays queued until a collection slot opens for its
+workspace. Older scheduled starts have priority over other queued runs.
+Collection that already started can resume after interruption.
 
-### Adaptive discovery
+### The shared job index
 
-The [discovery agent](../server/rolewatch/discovery.py) starts from the Search
-Brief, which describes the work the candidate wants. Each step sees earlier
-queries, their results, and each lead’s status. The model chooses the next
-queries across hiring boards and the open web, or narrows a search to an employer
-site it has already found. It can also select leads to inspect and request
-employer postings for Jobgether offers. Jobgether republishes other employers’
-jobs, so its offers are leads and the employer’s own posting is the opening. The worker runs independent Exa searches
-in parallel within a per-run budget. Full searches also check Hacker News Jobs.
-[Discovery limits](../server/rolewatch/config.py)
+One [crawl](../server/rolewatch/index_crawl.py) reads every registered source
+into `rolewatch_index` for all workspaces: boards in the two daily slots, slow
+sites and Workday in rolling runs that carry unread sites into the next run. Sources are ATS
+boards, employer careers sites with job markup, Workday tenants, and public
+employment-service feeds. Harvests and the [source discovery
+agent](../server/rolewatch/source_discovery.py) add sources. Discovery looks
+for sources, never for jobs, because a source it adds is read on every crawl
+after. It first looks up preferred employers that no registered source names and
+employers the coverage audit missed, then searches the open web within a daily
+budget. A preferred company saved in Settings is read with the other sources once
+that lookup finds a careers site Rolewatch can read.
 
-Later queries can cite recent application and skip decisions to refine discovery.
-A resumed run reuses the feedback saved with its discovery progress. If a
-feedback step yields no usable query, the worker continues from the Search Brief.
-A planner refusal or invalid reply is recorded as an empty step and the worker
-continues planning within the run's limits. If the planner never returns a
-valid reply, the discovery step records a failure. The worker saves a normal
-stop before finalizing discovery so a resumed run can finish without planning again.
-The Search Brief and posting evidence govern screening.
+The crawl keeps one opening per job across boards and feeds, a version for each
+content change, and closes an opening only after a complete read no longer
+lists it or its detail page is confirmed gone. Aggregator ads are leads that point at the employer's own posting.
+Each new version gets board facts from its fields, an embedding, and, on an
+hourly schedule within a daily budget, a Batch location read of its
+description. Every saved read serves all workspaces.
 
 ### Shared job index
 
@@ -45,34 +46,29 @@ The worker crawls registered job boards, employer sites and national change feed
 and refreshes postings, and our own paced Workday reads cover the sites it misses and check the postings it drops
 before they count as closed. Only our own reads close a posting.
 
-### Index matching in shadow
+### Index matching
 
-The worker can compare a completed full search with candidates drawn from the
-shared job index. It first leaves out postings whose saved location keys rule
-out the search's work modes and residence, ranks the rest against the Search
-Brief, applies eligibility to ranked pages of board and saved description
-facts, and stops at the candidate limit. The index's facts scan saves those
-keys once per posting version by running the location rules over its facts. Board claims the description can contradict stay provisional until the
-relevant description read completes. A posting with missing facts can
-continue.
+The [match step](../server/rolewatch/index_cascade.py) first leaves out
+postings whose saved location keys rule out the search's work modes and
+residence, ranks the rest against the Search Brief (openings whose facts
+confirm the search rank a little ahead of equally close ones), checks ranked pages against the saved settings using
+the index's saved facts, and keeps the `MATCH_CANDIDATES` best-ranked openings
+that continue. The index's facts scan saves those keys once per posting
+version by running the location rules over its facts. Unknown facts never
+exclude at this step. Ranked openings still unread go to the front of the
+location reads. Each run evaluates the
+same free stages over the whole index. Only candidates without a current
+assessment go through title triage and screening, so a repeat run pays only for
+openings that newly entered the set, candidates whose posting or profile
+changed, and assessments due a retry. A matched opening becomes a workspace job
+linked to its index opening, and the index decides when it closes.
 
-A single background worker takes shadow searches after their normal results
-have settled. It uses the board title filter and screening funnel, records
-screened versions per workspace, and charges paid calls to the index. Shadow
-records stay separate from the inbox, assessment queue, and search history.
+### Watched boards
 
-### Source verification
-
-The worker confirms that a lead is an active opening before it enters screening.
-It refreshes watched boards and groups exact requisitions across discovery paths
-into one verification pass per board.
-
-For custom web leads, the page reader checks the cited job text and follows
-employer careers links and redirects to verify the exact opening. Full searches
-and scheduled board updates rotate through preferred companies and reuse verified
-careers links. Board watches come from explicit user actions. The
-tracked-application refresh rechecks postings with a supported ATS URL or a
-previously verified ATS board origin.
+Users still add boards to watch. A run reads them in full, groups exact
+requisitions across boards, and refreshes applications listed on a watched
+board so the inbox can confirm when a listing closes. An application found
+through the index closes when its index opening closes.
 
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
@@ -129,7 +125,7 @@ opening awaiting a decision, changes to the posting, profile, search
 preferences, or policy can queue a new assessment. Switching models alone
 preserves assessments and title decisions whose inputs still match. A full search can
 also recheck open inbox jobs assessed automatically under an older policy,
-even if discovery does not find those jobs again. The inbox labels and
+even if matching does not return those jobs again. The inbox labels and
 keeps the previous result visible while a recheck is pending, failed, or
 cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
@@ -172,8 +168,9 @@ flowchart LR
     DB <--> Worker
     Worker --> Resend
     Worker --> OpenAI
-    Sources[Employer boards and careers sites] --> Worker
-    Worker <--> Discovery[Discovery agent]
+    Sources[Boards, careers sites and feeds] --> Worker
+    Worker <--> Index[(Shared job index)]
+    Worker <--> Discovery[Source discovery]
     Discovery <--> Search[Exa search]
     Worker <--> Graph[LangGraph assessment]
 ```

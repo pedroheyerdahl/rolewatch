@@ -89,7 +89,6 @@ def test_store_and_background_import_boundaries():
 import sys
 import rolewatch.store
 assert 'rolewatch.collector' not in sys.modules
-assert 'rolewatch.web_postings' not in sys.modules
 assert 'openai' not in sys.modules
 import rolewatch.jev
 assert 'fastapi' not in sys.modules
