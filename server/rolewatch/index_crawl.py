@@ -66,9 +66,11 @@ _known_reads = BoundedSemaphore(4)
 
 
 def _record_fetched(outcomes, postings, known):
-    """Add the keys of the postings a read fetched, rather than reused from known, to outcomes["fetched"]."""
+    """Record fetched posting keys across attempts and return the count for this attempt."""
     reused = {id(posting) for posting in known.values()}
-    outcomes.setdefault("fetched", set()).update(posting["key"] for posting in postings if id(posting) not in reused)
+    fetched = {posting["key"] for posting in postings if id(posting) not in reused}
+    outcomes.setdefault("fetched", set()).update(fetched)
+    return len(fetched)
 
 
 def read_extractor(source, outcomes):
@@ -128,16 +130,12 @@ def read_source(source, *, outcomes):
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
-    def count_reads(postings):
-        outcomes["detail_reads"] = sum(known.get(posting["key"]) is not posting for posting in postings)
-        _record_fetched(outcomes, postings, known)
-
     try:
         postings = collect(source, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
     except PartialBoardRead as failure:
-        count_reads(failure.postings)
+        outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
-    count_reads(postings)
+    outcomes["detail_reads"] = _record_fetched(outcomes, postings, known)
     return postings
 
 

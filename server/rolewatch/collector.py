@@ -146,11 +146,13 @@ def _pages_to_read(source, adapter, targets, history, outcomes):
     # Deduplicate targets, since distinct Workday pages can share a requisition.
     keys = {target: posting_key(source["kind"], source["url"], str(adapter.target_requisition(source, target)).lower())
             for target in dict.fromkeys(targets)}
-    listed = set(keys.values())
-    # Reserve part of the budget for the oldest retries. Untried pages get the rest.
     pages = history.pages if history else {}
-    retrying = [key for key, retry in pages.items() if retry and key in listed]
-    retrying = set(retrying if limit is None else retrying[:max(1, limit // RETRY_SHARE)])
+    retrying = set()
+    if limit is not None and pages:
+        # Reserve part of the budget for the oldest listed retries.
+        listed = set(keys.values())
+        retries = (key for key, retry in pages.items() if retry and key in listed)
+        retrying.update(islice(retries, max(1, limit // RETRY_SHARE)))
     reused = {}
     for target, key in keys.items():
         retry = pages.get(key, False)

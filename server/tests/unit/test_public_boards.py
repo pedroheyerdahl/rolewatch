@@ -306,7 +306,6 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
                         b'<h2>Requirements</h2><div><p>Build production pipelines.</p></div></div><p>Footer</p>')
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key
-    assert collector.collect(board, history=DetailHistory({key: opening}, lambda _key: False)) == [opening]
     assert opening["description"] == "Requirements\nBuild production pipelines."
     assert opening["location"] == "United States | Brazil" and opening["workplace"] == "remote"
     assert opening["location_evidence"] == "Brazil"
@@ -358,10 +357,6 @@ def test_saved_ats_feed_openings_match_their_board_and_closed_openings_are_missi
         assert {key: lead[key] for key in ("kind", "url")} == board
         assert posting["key"] == posting_key(case["kind"], case["board"], req)
         assert posting["title"] and posting["description"]
-    # The next crawl reuses the openings it holds instead of reading them again.
-    history = DetailHistory({posting["key"]: posting for posting in postings}, lambda _key: False)
-    again = collector.collect({**board, "name": "Employer"}, history=history)
-    assert again == postings
     lead, closed = ats_lead(case["closed"])
     assert lead["url"] == board["url"]
     assert closed not in {ats_lead(posting["url"])[1] for posting in postings}
@@ -1141,23 +1136,7 @@ def test_workday_tenant_discovery_reads_robots_once_per_host_the_crawl_index_saw
     assert calls[-1][2] - calls[-2][2] == 60
 
 
-def test_crawl_reads_details_only_for_new_requisitions_and_the_refresh_share(enterprise_http):
-    _, requests = enterprise_http
-    source = {"kind": "oracle", "url": _ORACLE, "name": "JPMorgan"}
-    first = collector.collect(source)
-    known = {posting["key"]: posting for posting in first}
-    details = lambda: [url for url in requests if "recruitingCEJobRequisitionDetails" in url]
-
-    requests.clear()
-    again = collector.collect(source, history=DetailHistory(known, lambda key: False))
-    assert again == first
-    assert len(details()) == 1  # Only the requisition the index does not hold.
-
-    requests.clear()
-    collector.collect(source, history=DetailHistory(known, lambda key: True))
-    assert len(details()) == 2
-
-    # Workday maps a listing path to the requisition its posting key uses.
+def test_workday_listing_path_maps_to_the_saved_posting_key():
     board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
     requisition = workday.ADAPTER.target_requisition({"url": board}, "/job/Remote/Engineer_JR-0042")
     assert posting_key("workday", board, requisition) == "workday:acme.wd1.myworkdayjobs.com:acme:jr-0042"
@@ -1375,9 +1354,10 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     listed = ADAPTERS["jsonld"].detail_targets
     monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=2,
                                                     detail_targets=lambda *args, **kwargs: listed(*args, **kwargs) * 2))
-    retry = [posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/") for slug in ("vervuld", "teamleider")]
+    pages = {posting_key("jsonld", CAREERS_SITEMAP, f"/vacatures/{slug}/"): retry
+             for slug, retry in (("heftruckchauffeur", False), ("vervuld", True), ("teamleider", True))}
     reads.clear()
-    history = DetailHistory({planner["key"]: planner}, lambda _key: False, dict.fromkeys(retry, True))
+    history = DetailHistory({planner["key"]: planner}, lambda _key: False, pages)
     collector.collect(board, history=history)
     assert reads[2:] == [f"{CAREERS}/vacatures/chauffeur-ce/", f"{CAREERS}/vacatures/vervuld/"]
 

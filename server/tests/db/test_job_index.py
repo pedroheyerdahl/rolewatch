@@ -798,12 +798,15 @@ ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en
 
 def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_ago(disposable_database, monkeypatch):
     listed, detail_reads = ["1", "2"], []
+    broken = set()
 
     def fetch(url, **_):
         if "recruitingCEJobRequisitions?" in url:
             return {"items": [{"TotalJobsCount": len(listed), "requisitionList": [{"Id": req} for req in listed]}]}
         req = url.split('Id="')[1].split('"')[0]
         detail_reads.append(req)
+        if req in broken:
+            raise ValueError("Invalid Oracle posting detail")
         return {"items": [{"Id": req, "Title": f"Analyst {req}", "ExternalDescriptionStr": "Model risk.",
                            "PrimaryLocation": "Austin, TX, United States", "PrimaryLocationCountry": "US"}]}
 
@@ -829,6 +832,17 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
         detail_reads.clear()
         crawl(hours, "slow")
         assert detail_reads == (["1"] if hours == 36 else [])
+
+    # A listed ad with a broken detail keeps its saved posting, while a delisted ad closes.
+    listed.remove("3")
+    broken.add("2")
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                        WHERE posting_key LIKE '%%:2'""", (index_crawl.KNOWN_DETAIL_REFRESH_AGE,))
+    detail_reads.clear()
+    crawl(60, "slow")
+    assert detail_reads == ["2"]
+    assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "closed"}
 
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
