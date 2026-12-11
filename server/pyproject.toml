@@ -29,7 +29,7 @@ dev = [
     "pytest-cov>=7,<8",
     "pytest-xdist>=3,<4",
     "deptry==0.23.0",
-    "import-linter==2.3",
+    "import-linter==2.17",
     "ruff==0.17.6",
     "vulture==2.14",
 ]
