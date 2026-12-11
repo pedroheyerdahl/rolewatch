@@ -3,8 +3,8 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...content_hash import digest
 from ...paid_usage import provider_observer
-from ...store import digest
 
 
 def read_panel(path):

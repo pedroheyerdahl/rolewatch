@@ -12,7 +12,8 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import api, collector, screening_runs, store, worker
-from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
+from rolewatch.content_hash import digest
+from rolewatch.store import add_source, enqueue_run, profile_data, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .boards.facts import board_facts, board_inputs
+from .content_hash import digest
 from .posting_facts import BOARD_FIELDS, PostingFacts, unread_facts
 
 EMBEDDING_TEXT_CHARS = 2000
@@ -38,8 +39,6 @@ def embedding_key(posting):
 
 
 def posting_version(kind, posting):
-    from .store import digest
-
     # Display fields such as workplace and salary can change when an adapter interprets the same source fields.
     material = {key: posting.get(key) for key in POSTING_VERSION_FIELDS}
     return digest([material, board_inputs(kind, posting.get("raw"))])

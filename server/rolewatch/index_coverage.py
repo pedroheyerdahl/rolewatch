@@ -11,6 +11,7 @@ from statistics import median
 from . import index_store, job_search_apis, posting_facts, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
+from .content_hash import digest
 from .countries import COUNTRIES, country_code
 from .index_dedup import places
 from .paid_usage import PaidUsageLimit
@@ -61,7 +62,7 @@ def reference_keys(ref):
     names, or one with no place when it names none, so references that share any place pair."""
     keys = store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
     employer, title = ref["employer"].casefold(), ref["title"].casefold()
-    return keys, ["et:" + store.digest([employer, title, place])
+    return keys, ["et:" + digest([employer, title, place])
                   for place in sorted(_reference_places(ref["location"])) or [""]]
 
 

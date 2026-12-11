@@ -15,9 +15,10 @@ from tests.search_fixtures import claim_test_assessments, expire_claims, process
 from rolewatch import screening_runs
 from rolewatch import worker
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
+from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
-    digest, enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
+    enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
     record_status, review_fingerprint, version_posting,
 )
 

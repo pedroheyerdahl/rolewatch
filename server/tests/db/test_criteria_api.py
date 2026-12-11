@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import api, description_facts, graph, screening_runs, worker
+from rolewatch.content_hash import digest
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.criteria import SearchCriteria
@@ -307,7 +308,7 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
 
 
 def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
-    from rolewatch.store import digest, enqueue_run, record_presence, version_posting
+    from rolewatch.store import enqueue_run, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
