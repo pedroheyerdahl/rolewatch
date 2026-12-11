@@ -54,7 +54,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
-              (49, continuous_matching.drop_pause))
+              (49, continuous_matching.drop_pause), (50, index_match.drop_board_read))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -955,13 +955,22 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
     """Load an index posting's facts or read the board payload for a workspace posting."""
     if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
-        if (board is None or reread) and (version := posting[index_version.INDEX_BOARD_VERSION]):
-            row = conn.execute(f"""SELECT board_facts FROM rolewatch_index.posting_versions v
-                                   WHERE version=%(version)s AND {index_version.CURRENT_BOARD_REVISION} LIMIT 1""",
-                               {"version": version, "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
-            board = row["board_facts"] if row else None
-        facts = PostingFacts.model_validate(board) if board is not None else index_version.UNREAD_BOARD_FACTS
-        return {**posting, "board_facts": facts.model_dump(mode="json")}
+        if board is None or reread:
+            # The posting's key finds the version's row by primary key. A version moved to another opening by a merge
+            # is found by its current reader's facts; until the refresh reaches it, the screening retries.
+            row = conn.execute(f"""
+                SELECT {index_version.BOARD_FACTS_COLUMNS} FROM rolewatch_index.posting_presence p
+                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
+                WHERE p.posting_key=%(key)s
+                UNION ALL
+                SELECT {index_version.BOARD_FACTS_COLUMNS} FROM rolewatch_index.posting_versions v
+                WHERE v.board_facts_revision=%(board_revision)s AND v.version=%(version)s
+                LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
+                             "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
+            if row is None:
+                raise LookupError(f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
+            board = index_version.board_facts_of(row)
+        return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
     if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
@@ -1049,7 +1058,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
         for index, previous in enumerate(saved_assessments):
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            old_posting = with_board_facts(old_posting, conn=conn)
+            try:
+                old_posting = with_board_facts(old_posting, conn=conn)
+            except LookupError:  # A version the index no longer holds cannot rebuild the old assessment's context.
+                continue
             previous_policy = previous["input"].get("policy")
             same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
             previous_result = previous["result"] or {}

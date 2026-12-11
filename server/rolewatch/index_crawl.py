@@ -351,8 +351,6 @@ def settle_silent(backlogs, *, save=True):
                 if (posting := postings.get(ref)) is None or not description_facts.location_silent(posting):
                     continue
                 del backlog[key]
-                if posting["board_facts"] is None:  # Settled once its board facts are read, which decide the detail read.
-                    continue
                 if description_facts.needs_detail_read(PostingFacts.model_validate(posting["board_facts"]),
                                                        posting["description"]):
                     if len(details) < DETAIL_READS_PER_SELECTION:

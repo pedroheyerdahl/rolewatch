@@ -538,8 +538,7 @@ It deletes duplicate history rows only when the new version key matches a kept
 row and no opening, posting presence, or pending batch references the duplicate.
 The migration logs the deleted row count and posting bytes. PostgreSQL can reuse
 that space after vacuuming.
-Board facts on existing versions stay unread until the crawler reads each posting
-in full. Reused details and failed reads keep the last verified state. The location
+Reused details and failed reads keep the last verified state. The location
 backlog runs under the existing daily index facts budget.
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
@@ -548,8 +547,10 @@ revision hashes the files in `index_version._FACT_READER_FILES`, so any edit to 
 comments included, starts a full refresh. The API and worker activate the reader
 revision at startup. The worker refreshes
 older verified facts in background batches from saved posting payloads, starting
-with the current versions of open postings. Stale facts stay unread until the
-batch refreshes them. This uses no source requests or paid reads.
+with the current versions of open postings. Until the batch reaches a version,
+matching and screening read its board facts from the saved payload with the
+running reader, so a reader change never leaves a posting without its board
+location. The refresh only saves that work. It uses no source requests or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
 

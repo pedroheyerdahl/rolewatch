@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .boards.facts import board_facts, board_inputs
-from .posting_facts import BOARD_FIELDS, PostingFacts, unread_facts
+from .posting_facts import PostingFacts
 
 EMBEDDING_TEXT_CHARS = 2000
 EMBEDDING_INPUT_BYTES = 8000
@@ -20,9 +20,12 @@ _FACT_READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py",
                       "city_countries.json")
 BOARD_FACTS_REVISION = sha256(b"".join(sha256((Path(__file__).parent / path).read_bytes()).digest()
                                       for path in _FACT_READER_FILES)).hexdigest()
-CURRENT_BOARD_REVISION = "v.board_facts_revision=%(board_revision)s"
-CURRENT_BOARD_FACTS = f"CASE WHEN {CURRENT_BOARD_REVISION} THEN v.board_facts END"
-UNREAD_BOARD_FACTS = unread_facts(BOARD_FIELDS, "deferred")
+# A version's board facts as the running reader states them (see board_facts_of): the saved ones when this reader
+# wrote them, else the version's posting and source kind to read them from. Reads `v`, a posting_versions row.
+_STALE_BOARD = "v.board_facts_revision IS DISTINCT FROM %(board_revision)s"
+BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT ({_STALE_BOARD}) THEN v.board_facts END AS board_facts,
+    CASE WHEN {_STALE_BOARD} THEN v.posting END AS board_posting,
+    CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
 
 
 def posting_text(posting, chars):
@@ -51,6 +54,14 @@ def saved_facts(value):
         return PostingFacts.model_validate(value)
     except ValidationError:
         return None
+
+
+def board_facts_of(row):
+    """The board facts of a row selected with BOARD_FACTS_COLUMNS. Board facts are code, so a reader change never
+    leaves a version unread: until the refresh saves the new reader's facts, they are read here from the version."""
+    if row["board_posting"] is None:
+        return row["board_facts"]
+    return read_board_facts(row["board_kind"], row["board_posting"])
 
 
 def read_board_facts(kind, posting):
