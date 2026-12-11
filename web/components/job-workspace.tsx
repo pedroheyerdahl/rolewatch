@@ -13,7 +13,7 @@ import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
 import type { JobBrowse, JobFacetName } from '../lib/types';
 import { jobStatusLabel } from '../lib/job-status';
-import { matchingBusy, useInboxVisit, useMatchingStatus } from '../lib/matching';
+import { matchingBusy, matchingQuery, useInboxVisit } from '../lib/matching';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import { SelectedJob } from './selected-job';
@@ -107,8 +107,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   // The inbox and Screened out change as matching finishes, so they follow its revision.
   const followsMatching = queue === 'review' || queue === 'screened_out';
   useInboxVisit(inInbox);
-  const matchingQuery = useMatchingStatus({ enabled: followsMatching });
-  const matching = followsMatching ? matchingQuery.data : undefined;
+  // The workspace shell polls the status; this view only reads it.
+  const statusQuery = useQuery({ ...matchingQuery, enabled: followsMatching });
+  const matching = followsMatching ? statusQuery.data : undefined;
   const inboxRevision = matching?.inbox_revision;
   const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
   const browseQuery = useQuery(
@@ -171,7 +172,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     lastRevision.current = revision;
   }, [inboxRevision, listingRevision, refreshJobs]);
 
-  const visibleQueries = [browseQuery, metadataQuery, ...(followsMatching ? [matchingQuery] : [])];
+  const visibleQueries = [browseQuery, metadataQuery, ...(followsMatching ? [statusQuery] : [])];
   const queryError = visibleQueries.find((query) => query.error)?.error?.message;
 
   function clearSelection() {
@@ -241,7 +242,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const matchingNow = !!matching && matchingBusy(matching);
   const emptyInboxTitle = matchingNow
     ? t('No jobs to review yet')
-    : emptyInbox && matchingQuery.isSuccess
+    : emptyInbox && statusQuery.isSuccess
       ? t('You’re all caught up')
       : t('No jobs to review');
 
