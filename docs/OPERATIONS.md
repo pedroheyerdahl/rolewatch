@@ -445,11 +445,11 @@ each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan rebuilds keys for up
 to 50,000 openings.
 The worker refreshes older verified facts in background batches from saved
-posting payloads, starting with the current versions of open postings. Stale
-facts stay unread until the batch refreshes them. The eligibility check can
-keep a posting during that window if the only evidence of a conflicting
-restriction is in its stale board facts. The refresh uses no source requests
-or paid reads.
+posting payloads, starting with the current versions of open postings. Until the
+batch reaches a version, matching and screening read its board facts from the
+saved payload with the running reader, so a reader change never leaves a posting
+without its board location. The refresh only saves that work. It uses no source
+requests or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
 

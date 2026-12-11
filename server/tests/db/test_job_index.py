@@ -202,7 +202,8 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     opening_id = opening["id"]
     with store.db(control=True) as conn:
         row, _, _ = next(index_store.match_facts(conn, [opening_id], ()))
-        ref = {index_version.INDEX_BOARD_VERSION: row["version"]}
+        ref = {index_version.INDEX_BOARD_VERSION: row["version"], "key": conn.execute(
+            "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
     old_revision = index_version.BOARD_FACTS_REVISION
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts_revision='zzz' WHERE version=%s",
@@ -217,14 +218,22 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     monkeypatch.setattr(api, "local_workspace_id", lambda: LOCAL_WORKSPACE_ID)
     with TestClient(api.app):
         reader.assert_not_called()
-    with store.db(control=True) as conn:
-        assert next(index_store.match_facts(conn, [opening_id], ()))[1].employer.state == "unread"
+    with store.db(control=True) as conn:  # Until the refresh saves them, the new reader reads the saved payload.
+        assert next(index_store.match_facts(conn, [opening_id], ()))[1] == replacement
+        assert reader.call_args.args[2]["description"] == "Build streaming pipelines."
+        matched = index_store.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
+        assert matched[index_version.INDEX_BOARD_VERSION] == row["version"]
+        assert PostingFacts.model_validate(matched["board_facts"]) == replacement
+        assert PostingFacts.model_validate(store.with_board_facts(ref, conn=conn)["board_facts"]) == replacement
+        # A screening queued with no version reads the version its key now shows.
+        unversioned = {**ref, index_version.INDEX_BOARD_VERSION: None}
+        assert PostingFacts.model_validate(store.with_board_facts(unversioned, conn=conn)["board_facts"]) == replacement
     with monkeypatch.context() as older_worker:
         older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
         assert index_store.refresh_board_facts() == 0
+    reader.reset_mock()
     assert index_store.refresh_board_facts() == 3
     assert boards.reads == reads_before and reader.call_count == 3
-    assert reader.call_args_list[0].args[2]["description"] == "Build streaming pipelines."
     with store.db(control=True) as conn:
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
         assert newer["version"] == row["version"] and board == replacement
@@ -376,13 +385,12 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
         conn.execute("""INSERT INTO rolewatch_index.location_keys
-                            (opening_id,version,revision,board_read,read_digests,reads_saved,keys,confirmed)
-                        SELECT o.id,o.current_version,%s,v.board_facts_revision IS NOT DISTINCT FROM %s,'{}','{}',NULL,%s
+                            (opening_id,version,revision,read_digests,reads_saved,keys,confirmed)
+                        SELECT o.id,o.current_version,%s,'{}','{}',NULL,%s
                         FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                         WHERE o.id=ANY(%s)""",
-                     (index_match.location_keys_revision(), index_version.BOARD_FACTS_REVISION,
-                      search_keys(Settings()), list(confirmed)))
+                     (index_match.location_keys_revision(), search_keys(Settings()), list(confirmed)))
         boosted = sorted(((opening, score + index_match.CONFIRMED_BOOST * (opening in confirmed))
                           for opening, score in exact), key=lambda row: (-row[1], row[0]))
         assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == boosted[:10]
@@ -715,7 +723,7 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
     ]
 
 
-def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrated_database, monkeypatch):
+def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 35])
         store.migrate()
@@ -769,8 +777,9 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         row, board, saved = next(index_store.match_facts(conn, [opening], [location]))
         version = row["version"]
         assert version != "current" and location in saved
-        assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
-        assert board.work_options.state == "unread"
+        # A version saved before board facts existed is read from its payload until the fill saves its facts.
+        assert board.work_options.state == "stated"
+        assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
         assert index_match.rank(conn, {}, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
         items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
@@ -2353,7 +2362,7 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(facts_boa
 
     monkeypatch.setattr(description_facts, "extract", extract)
     crawl()
-    with store.db(control=True) as conn:  # A silent posting whose board facts are not read yet waits for them.
+    with store.db(control=True) as conn:  # A reader change leaves a silent posting's board facts to read from its payload.
         conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts_revision='stale'
                         WHERE posting->>'title'='Engineer 1'""")
     assert not index_crawl.poll_index_facts(Decimal(1), select=True)
@@ -2365,10 +2374,10 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(facts_boa
     assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail)) == 1
     location_batch.terminal = True
     summary = index_crawl.run_index_facts(Decimal(1))
-    assert summary["unread_share"] == 0.25  # Engineer 1 still waits for its board facts.
+    assert summary["unread_share"] == 0
     claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
         "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s ORDER BY facts::text", detail)]
-    assert sorted(map(len, claims)) == [0, 1, 1]
+    assert sorted(map(len, claims)) == [0, 0, 1, 1]
 
 
 def test_index_location_batch_leaves_screening_call_capacity(facts_boards, location_batch, monkeypatch):
@@ -2902,6 +2911,9 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         {"state": "complete", "outcome": "strong"},
     ]
     run()
+    with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}','"gone"')
+                        WHERE input->'posting' ? 'index_board_version'""")
     profile["criteria"]["target_levels"] = ["senior"]
     run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
