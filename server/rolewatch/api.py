@@ -1165,19 +1165,25 @@ MATCHING_STATUS = f"""
         SELECT previous_inbox_visit_at AS previous FROM rolewatch_control.workspaces
         WHERE id=current_setting('rolewatch.workspace_id')::uuid
     ), latest AS (
-        SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live')
+        -- A cancelled pass checked nothing, so the status follows the pass before it.
+        SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live') AND state<>'cancelled'
         ORDER BY created_at DESC, id DESC LIMIT 1
+    ), paused AS (
+        SELECT id FROM runs WHERE state='paused'
     ), pending AS (
         SELECT count(*) AS total,
                count(*) FILTER (WHERE budget_deferred AND retry_at>now()) AS deferred,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at,
-               bool_or(budget_deferred AND retry_at>now() AND error='{MONTHLY_BUDGET_ERROR}') AS monthly,
-               count(*) FILTER (WHERE state='running' OR retry_at IS NULL OR retry_at<=now()) AS ready
+               min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()
+                                           AND error='{MONTHLY_BUDGET_ERROR}') AS monthly_resumes_at,
+               -- Checks that can run now; a paused run's checks wait for its billing to recover.
+               count(*) FILTER (WHERE (state='running' OR retry_at IS NULL OR retry_at<=now())
+                                  AND run_id NOT IN (SELECT id FROM paused)) AS ready
         FROM assessments WHERE state IN ('queued','running')
     )
     SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
            EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
-           pending.total AS checking, pending.deferred, pending.resumes_at, pending.monthly, pending.ready,
+           pending.total AS checking, pending.deferred, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
                        'total',count(a.version),
                        'checked',count(a.version) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')),
@@ -1202,15 +1208,15 @@ def matching_status():
         refresh = latest_crawl(conn)
         row = conn.execute(MATCHING_STATUS).fetchone()
         onboarding = inbox_onboarding(conn)
-    # A limit delays matching only while no remaining check can run now; until then screening carries on.
-    held = row["deferred"] and not row["ready"]
-    delay = "billing" if row.pop("billing_blocked") else ("monthly" if row["monthly"] else "limit") if held else None
+    # A billing pause or a limit delays matching only while no other check can run now; until then screening carries on.
+    delay = None if row["ready"] else "billing" if row["billing_blocked"] else (
+        "monthly" if row["monthly_resumes_at"] else "limit") if row["deferred"] else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
         "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
                               "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
-                     "resumes_at": row["resumes_at"] if delay in ("limit", "monthly") else None},
+                     "resumes_at": {"limit": row["resumes_at"], "monthly": row["monthly_resumes_at"]}.get(delay)},
         "latest_pass": row["latest_pass"], "new_since_visit": row["new_since_visit"],
         "inbox_revision": row["inbox_revision"],
     }

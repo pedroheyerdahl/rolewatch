@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { apiQuery, send } from './api-client';
+import { apiQuery, refreshQueries, send } from './api-client';
 import type { MatchingStatus } from './types';
 
 const ACTIVE_POLL_MS = 3500;
@@ -32,7 +32,8 @@ export function useInboxVisit(inInbox: boolean) {
     if (!inInbox) return;
     // A visit that fails to save only leaves the new count running from the visit before.
     send('matching/visit', 'POST', {})
-      .then(() => queryClient.invalidateQueries({ queryKey: matchingQuery.queryKey }))
+      // Replaces a first status request that may have read the previous visit.
+      .then(() => refreshQueries(queryClient, matchingQuery.queryKey))
       .catch(() => undefined);
   }, [inInbox, queryClient]);
 }

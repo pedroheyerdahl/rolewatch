@@ -36,8 +36,19 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
 
     waiting = api_client.get("/api/matching").json()
     assert waiting["checking"]["count"] == 1 and waiting["checking"]["delay"] == "limit"
-    conn.execute("UPDATE assessments SET error='account_monthly'")
-    assert api_client.get("/api/matching").json()["checking"]["delay"] == "monthly"
+    # The monthly allowance names its own reset, not an earlier wait of another kind.
+    assert version_posting(conn, {**POSTING, "key": "fixture:recheck"}, profile, run_id)
+    conn.execute("""UPDATE assessments SET budget_deferred=true, error=CASE WHEN job_id=%s THEN 'run_rechecks'
+                    ELSE 'account_monthly' END, retry_at=now()+CASE WHEN job_id=%s THEN interval '1 hour'
+                    ELSE interval '20 days' END""", (store.posting_id({**POSTING, "key": "fixture:recheck"}),) * 2)
+    monthly = api_client.get("/api/matching").json()["checking"]
+    assert monthly["delay"] == "monthly" and monthly["resumes_at"] > waiting["checking"]["resumes_at"]
+    conn.execute("DELETE FROM assessments WHERE job_id=%s", (store.posting_id({**POSTING, "key": "fixture:recheck"}),))
+    # A cancelled pass checked nothing, so the status keeps the pass before it.
+    cancelled = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET created_at=now()+interval '1 second' WHERE id=%s", (cancelled,))
+    screening_runs.cancel_run(conn, cancelled)
+    assert api_client.get("/api/matching").json()["latest_pass"]["total"] == 1
     assert (waiting["latest_pass"]["total"], waiting["latest_pass"]["checked"]) == (1, 0)
     screening_runs.record_run_progress(conn, run_id)
     assert api_client.get("/api/matching").json()["inbox_revision"] == waiting["inbox_revision"]
