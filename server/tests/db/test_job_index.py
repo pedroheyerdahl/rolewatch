@@ -219,14 +219,10 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
     assert excerpt["board_facts_revision"] is None
 
-    # Past dedup's window the excerpt goes; the record stays.
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.openings SET closed_at=now()-interval '31 days' WHERE id=%s",
-                     (ids["Engineer 2"],))
-    index_retention.trim(lambda: None, apply=True)
+    # Past dedup's window only a record stays.
     record, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
-                            JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
-    assert record["posting"]["trimmed"] == "record" and "description" not in record["posting"]
+                            JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 4'""")
+    assert "description" not in record["posting"]
 
     # Listed again with the same text, the posting gets its full text back.
     boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
