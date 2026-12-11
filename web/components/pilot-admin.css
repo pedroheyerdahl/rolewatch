@@ -192,12 +192,6 @@
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
 }
-.pilot-admin caption {
-  padding: 12px 14px 8px;
-  text-align: left;
-  color: var(--muted);
-  font-size: var(--text-meta);
-}
 .pilot-admin th,
 .pilot-admin td {
   padding: 10px;
@@ -285,7 +279,6 @@ th[aria-sort='descending'] .pilot-admin-sort::after {
     padding: 16px;
   }
   .pilot-admin table,
-  .pilot-admin caption,
   .pilot-admin tbody {
     display: block;
   }
