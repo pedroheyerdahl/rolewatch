@@ -41,7 +41,7 @@ def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_da
     assert scheduled.count(worker.index_store.refresh_board_facts) == 1
 
 
-def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database, monkeypatch):
+def test_lease_heartbeat_renews_a_run_while_a_write_holds_it_and_the_pool(workspace_database, monkeypatch):
     with store.db() as conn:
         store.enqueue_run(conn, "live")
     owner = uuid4()
@@ -50,8 +50,9 @@ def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database,
         conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
     monkeypatch.setattr(worker, "SCHEDULE_CHECK_SECONDS", 0.05)
 
-    # A write batch holds its run's row for longer than the lease.
-    with (worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
+    # A write batch holds its run's row for longer than the lease, and the work has taken the pool's only connection.
+    with (store.connection_pool(max_size=1) as work, store.bind_connection_pool(work),
+          worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
         store.check_run_cancelled(writing, claim["id"], lock=True)
         sleep(1.5)
 
@@ -135,6 +136,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
 
     code = """
 import os
+from contextlib import nullcontext
 from time import sleep
 from rolewatch import description_facts, store, worker
 from rolewatch.posting_facts import PostingFacts
@@ -151,6 +153,8 @@ def send(_admin, email):
     sleep(0.3)
     return True
 
+# The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
+worker.worker_slot = lambda: nullcontext(True)
 worker.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True

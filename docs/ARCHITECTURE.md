@@ -10,44 +10,39 @@ model step’s contract, its tooling, and the benchmark a change to it must pass
 A run refreshes the workspace's watched boards and then matches the shared job
 index. Both paths feed the same screening workflow.
 
-Each full boards crawl of the index is a refresh. When one finishes, the
-worker queues one search for every active account, so new openings reach
-inboxes twice a day without a schedule. Saving changed search preferences, or
-the first preferences, queues a search at once. An account is active unless it
-has not signed in or saved anything for 14 days; it
-matches again at the first refresh after it returns. A queued search that has
-not started covers any refresh that finishes while it waits. Refresh searches
-are ordered by the refresh time and have priority over other queued runs.
+The shared index schedules two full board crawls per day. When a full crawl
+finishes, the worker queues matching for active accounts with saved search
+preferences. Saving preferences for the first time or changing them queues
+matching immediately. An account becomes inactive after 14 days without a
+sign-in or a save. It matches again at the first refresh after it returns.
+A queued search covers any refresh that finishes before it starts. Refresh
+searches are ordered by refresh time and have priority over other queued runs.
 Collection that already started can resume after interruption.
-
-### The shared job index
-
-One [crawl](../server/rolewatch/index_crawl.py) reads every registered source
-into `rolewatch_index` for all workspaces: boards in the two daily slots, slow
-sites and Workday in rolling runs that carry unread sites into the next run. Sources are ATS
-boards, employer careers sites with job markup, Workday tenants, and public
-employment-service feeds. Harvests and the [source discovery
-agent](../server/rolewatch/source_discovery.py) add sources. Discovery looks
-for sources, never for jobs, because a source it adds is read on every crawl
-after. It first looks up preferred employers that no registered source names and
-employers the coverage audit missed, then searches the open web within a daily
-budget. A preferred company saved in Settings is read with the other sources once
-that lookup finds a careers site Rolewatch can read.
-
-The crawl keeps one opening per job across boards and feeds, a version for each
-content change, and closes an opening only after a complete read no longer
-lists it or its detail page is confirmed gone. Aggregator ads are leads that point at the employer's own posting.
-Each new version gets board facts from its fields, an embedding, and, on an
-hourly schedule within a daily budget, a Batch location read of its
-description. Every saved read serves all workspaces.
 
 ### Shared job index
 
-The worker crawls registered job boards, employer sites and national change feeds twice a day into
-`rolewatch_index`, one opening per job however many sources list it (see
-[job index crawls](OPERATIONS.md#job-index-crawls)). Workday is read two ways: Stapply's CC0 daily Workday file adds
-and refreshes postings, and our own paced Workday reads cover the sites it misses and check the postings it drops when a workspace needs
-them. A posting the file drops three days in a row closes until a file lists it again.
+Harvests and the [source discovery agent](../server/rolewatch/source_discovery.py)
+register sources for all workspaces. Discovery first looks for careers sites
+for preferred employers without a registered source and for employers missed
+by the coverage audit. It then searches the open web within a daily budget.
+A source joins the registry after Rolewatch verifies that it can read it.
+
+The [index crawl](../server/rolewatch/index_crawl.py) reads registered sources
+into `rolewatch_index`. Slow sites and Workday tenants have separate rolling
+crawls that carry unread sites into the next run.
+The index also reads public employment-service feeds. Aggregator ads point to
+the employer’s posting. The index keeps one opening across sources and a version
+for each content change. [Job index crawls](OPERATIONS.md#job-index-crawls)
+
+A complete listing that omits an opening, or a confirmed missing detail page,
+can close a posting. For Workday, Stapply’s CC0 daily file adds and refreshes
+postings. Rolewatch’s rolling Workday crawl also covers tenants the file misses.
+A posting the file drops three days in a row closes until a file lists it again, and
+Rolewatch checks a dropped posting directly with Workday when a workspace needs it.
+
+Each new version gets facts from the board’s fields and an embedding. An
+hourly batch reads location details from descriptions within a daily budget.
+All workspaces reuse those facts.
 
 ### Index matching
 

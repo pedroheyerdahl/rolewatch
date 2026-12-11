@@ -316,6 +316,10 @@ export const jobMessages = {
       'Esta vaga pode ter sido encerrada: a lista diária de vagas do empregador não a mostra mais. O Rolewatch está verificando.',
       'Esta oferta puede estar cerrada: la lista diaria de empleos del empleador ya no la muestra. Rolewatch lo está comprobando.',
     ],
+  'The employer closed this posting on {date}.': [
+    'O empregador encerrou esta vaga em {date}.',
+    'El empleador cerró esta oferta el {date}.',
+  ],
   'Restored from your history. The current availability of this posting is unconfirmed.': [
     'Restaurada do seu histórico. A disponibilidade atual desta vaga não foi confirmada.',
     'Restaurado de tu historial. La disponibilidad actual de esta oferta no está confirmada.',

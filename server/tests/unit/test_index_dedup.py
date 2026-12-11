@@ -121,13 +121,13 @@ def test_only_work_modes_and_places_both_boards_state_can_conflict(first, second
     assert index_dedup.candidate({**posting(), **first}, {**posting(sources=(2,)), **second}) is can_repeat
 
 
-def test_a_crawl_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
+def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
     calls = model("different")
-    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_CRAWL", 1)
+    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_PASS", 1)
     totals = {"dedup_model_calls": 0}
     pair = posting(title="Sr. Backend Engineer"), posting(sources=(2,))
     assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"
-    with pytest.raises(index_dedup.ModelCallsSpent):
+    with pytest.raises(index_dedup.PassSpent):
         index_dedup.decide(*pair, totals=totals)
     assert (len(calls), totals["dedup_model_calls"]) == (1, 1)
 
@@ -139,3 +139,14 @@ def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkey
              posting(sources=(4,))]
     ranked = index_dedup.ranked_candidates(posting(), older)
     assert [candidate["sources"] for _, candidate in ranked] == [[4], [3]]
+
+
+def test_a_new_opening_meets_only_older_openings_on_other_boards_at_its_places_or_none():
+    def opening(opening_id, sources, location):
+        return {"id": opening_id, "sources": sources, "location": location}
+    older = [opening(1, [1], "Berlin, Germany"), opening(2, [2], "Berlin, Germany"), opening(3, [2], "Paris, France"),
+             opening(4, [3], ""), opening(5, [], "Paris, France|Berlin, Germany"), opening(9, [2], "Berlin")]
+    new = opening(6, [1], "Berlin")
+    groups = index_dedup._comparison_groups([*older, new])
+    assert [row["id"] for row in index_dedup._comparable(new, groups)] == [2, 4, 5]
+    assert [row["id"] for row in index_dedup._comparable(opening(7, [1], ""), groups)] == [2, 3, 4, 5]

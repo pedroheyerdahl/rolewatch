@@ -185,6 +185,7 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
     posting_url: 'https://example.test/jobs/alternate',
   };
   const next = { ...pollingJob, id: 'next', title: 'Analytics Engineer' };
+  const newer = { ...pollingJob, id: 'newer', title: 'Platform Engineer' };
   await mockMatching(page, () => matchingStatus(false));
   await mockBrowse(page, () => [first, next]);
   await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
@@ -209,15 +210,24 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
     'href',
     alternate.posting_url,
   );
-  // Advancing must not depend on a successful inbox refresh.
-  await page.route('**/api/jobs/browse?*', (route) => route.abort());
+  // Hold the refresh so we can check that the cached queue advances first.
+  const refresh = Promise.withResolvers<Route>();
+  await page.route('**/api/jobs/browse?*', refresh.resolve);
   await detail.getByRole('button', { name: 'Mark applied' }).click();
   const save = await submission.promise;
   expect(save.request().method()).toBe('PATCH');
   expect(new URL(save.request().url()).pathname).toBe('/api/jobs/alternate/application');
   await page.getByRole('button', { name: /Data Engineer/ }).click();
   await save.fulfill({ json: { event_id: 1 } });
-  await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
+  const updatedBrowse = await refresh.promise;
+  const nextHeading = detail.getByRole('heading', { name: next.title });
+  try {
+    await expect(nextHeading).toBeVisible();
+  } finally {
+    await updatedBrowse.fulfill({ json: browseResponse([newer, next]) });
+  }
+  await expect(page.getByRole('button', { name: /Platform Engineer/ })).toBeVisible();
+  await expect(nextHeading).toBeVisible();
 });
 
 test('the phone inbox opens and closes details with screening verdicts @mobile', async ({
