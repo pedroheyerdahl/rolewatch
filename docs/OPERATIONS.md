@@ -701,6 +701,30 @@ ops/prod-sql.sh "SELECT created_at, scorecard->'cells' AS cells FROM rolewatch_i
 To check a phase's effect without waiting a week, run `python -m rolewatch.closure_audit` from a shell with the
 worker's environment. It prints a scorecard and saves nothing.
 
+### Index retention
+
+Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
+only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
+opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
+board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`). At 30
+days, the end of dedup's window, the excerpt goes and a small record stays (`'record'`). At 90 days the opening, the
+openings merged into it, and every row naming them are deleted. Never trimmed: an opening a workspace job links to or
+matches by posting key or identity keys, with its merged openings, and the postings the location benchmark's labels
+name (the worker image carries the labels for this). A posting read again under the same version gets its full text
+back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
+the embedding pass builds; retention waits for it.
+
+The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
+with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
+the counts add up. Stops: `index_retention_failed` (urgent), retried
+the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
+prints a dry run from a shell with the worker's environment; `--apply` removes.
+
+```sh
+ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
+  WHERE sample='retention' ORDER BY created_at DESC LIMIT 1"
+```
+
 ### Workday daily file
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published

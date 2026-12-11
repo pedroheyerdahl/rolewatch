@@ -9,9 +9,9 @@ import json
 from pathlib import Path
 
 from .. import store
+from ..index_retention import LABELS
 from .recordings import private_path, write_json
 
-LABELS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "location_bench_labels.json"
 
 
 def build(conn, destination):

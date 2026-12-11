@@ -626,7 +626,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
                      (first, Jsonb({'outcome': 'plausible'})))
     for job_id in ("private-job", "clicked-job", "clicked-job", "skipped-job"):
         assert pilot_client.patch(f"/api/jobs/{job_id}/posting-click", headers=bob, json={"action": "open"}).status_code == 200
-    assert pilot_client.put("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
+    assert pilot_client.patch("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
     assert pilot_client.post("/api/jobs/skipped-job/skip", headers=bob, json={"version": skipped_version}).status_code == 200
     rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
     assert (rows["user_alice"]["opened_posts"], rows["user_alice"]["applications"], rows["user_alice"]["skipped"]) == (0, 0, 0)

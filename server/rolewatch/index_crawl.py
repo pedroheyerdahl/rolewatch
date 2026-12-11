@@ -10,7 +10,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal
-from itertools import takewhile
+from itertools import batched, takewhile
 from queue import Full, Queue
 from threading import BoundedSemaphore, Event, Thread
 from time import monotonic
@@ -25,7 +25,7 @@ from . import (ai_steps, description_facts, extracted, index_coverage, index_fac
                index_store, index_version, paid_usage, read_reuse, source_http, store)
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
-from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
+from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
@@ -66,9 +66,11 @@ _known_reads = BoundedSemaphore(4)
 
 
 def _record_fetched(outcomes, postings, known):
-    """Add the keys of the postings a read fetched, rather than reused from known, to outcomes["fetched"]."""
+    """Record fetched posting keys across attempts and return the count for this attempt."""
     reused = {id(posting) for posting in known.values()}
-    outcomes.setdefault("fetched", set()).update(posting["key"] for posting in postings if id(posting) not in reused)
+    fetched = {posting["key"] for posting in postings if id(posting) not in reused}
+    outcomes.setdefault("fetched", set()).update(fetched)
+    return len(fetched)
 
 
 def read_extractor(source, outcomes):
@@ -128,17 +130,12 @@ def read_source(source, *, outcomes):
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
-    def count_reads(postings):
-        outcomes["detail_reads"] = sum(known.get(posting["key"]) is not posting for posting in postings)
-        _record_fetched(outcomes, postings, known)
-
     try:
-        postings = collect(source, known_postings=known, refresh=refresh, without_posting=set(pages),
-                           retry_pages=[key for key, retry in pages.items() if retry], outcomes=outcomes)
+        postings = collect(source, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
     except PartialBoardRead as failure:
-        count_reads(failure.postings)
+        outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
-    count_reads(postings)
+    outcomes["detail_reads"] = _record_fetched(outcomes, postings, known)
     return postings
 
 
@@ -312,10 +309,9 @@ def carry_reads(step, backlogs, *, save=True):
     drop the carried versions from the backlogs. Returns how many carried."""
     carried = 0
     for backlog in backlogs:
-        keys = list(backlog)
-        for start in range(0, len(keys), CARRY_PAGE):
+        for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
-            page = {key: backlog[key] for key in keys[start:start + CARRY_PAGE]}
+            page = {key: backlog[key] for key in keys}
             with db(control=True) as conn:
                 kept = read_reuse.carry_versions(conn, step, page, save=save)
             for key in kept:
@@ -340,10 +336,9 @@ def settle_silent(backlogs, *, save=True):
     location = ai_steps.digests([step])[step]
     settled, details = 0, {}
     for backlog in backlogs:
-        keys = list(backlog)
-        for start in range(0, len(keys), CARRY_PAGE):
+        for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
-            page = {key: backlog[key] for key in keys[start:start + CARRY_PAGE]}
+            page = {key: backlog[key] for key in keys}
             with db(control=True) as conn:
                 postings = index_store.postings_for_facts(conn, page.values(), active=True, board=True)
             silent = []
@@ -699,7 +694,7 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
             if page is None:
                 gone.append(row["posting_key"])
             else:
-                live[row["posting_key"]] = _normalize_board_rows(source, [page])[0]
+                live[row["posting_key"]] = normalize_board_rows(source, [page])[0]
         return index_store.record_closure_checks(source, live, gone) if live or gone else {}
 
     source_http.stop_reads.set(stop_when)

@@ -417,7 +417,7 @@ python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
     [--max-usd 2] [--repeat 3] [--out report.json] [--markdown summary.md]
 ```
 
-`--set` overrides a named parameter for the candidate arm and is recorded in the report next to the revision. A parameter is named by the module that reads it. `--max-usd` is a hard cap: each live call reserves its worst-case cost before it is sent, and a call that would exceed the cap is refused. `--baseline` pairs the run with an earlier report on identical input digests and lists every changed case.
+`--set` overrides a named parameter for the candidate arm and is recorded in the report next to the revision. A parameter is named by the module that reads it. For the search-suggestions judge, use `evals.jev.MODEL` and `evals.jev.TIMEOUT`. The CLI also accepts their earlier `jev.MODEL` and `jev.TIMEOUT` names in commands and saved recordings. `--max-usd` is a hard cap: each live call reserves its worst-case cost before it is sent, and a call that would exceed the cap is refused. `--baseline` pairs the run with an earlier report on identical input digests and lists every changed case.
 
 ### 7.3 Three ways to run
 

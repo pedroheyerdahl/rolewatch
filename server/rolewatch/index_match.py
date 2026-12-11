@@ -440,9 +440,10 @@ def ann_index_name(model):
     return f"embeddings_ann_{sha256(model.encode()).hexdigest()[:12]}"
 
 
-# Search indexes ranking reads: the HNSW index on the current model's embeddings and the lookup from an embedded
-# text to the versions that carry it. Each builds CONCURRENTLY outside the migrations, since an HNSW build over the
-# index's embeddings outlasts their statement timeout and a plain build would block the crawl's writes.
+# Indexes on the index's big tables: the HNSW index on the current model's embeddings ranking reads, and the lookups
+# from an embedded text and from a read text to the versions that carry them. Each builds CONCURRENTLY outside the
+# migrations, since an HNSW build over the index's embeddings outlasts their statement timeout and a plain build would
+# block the crawl's writes.
 def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     model = embedding_model()
     return {
@@ -452,6 +453,9 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
         ).format(name=sql.Identifier(ann_index_name(model)), dims=sql.Literal(dimensions), model=sql.Literal(model)),
         "posting_versions_embedding_key": sql.SQL(
             "CREATE INDEX CONCURRENTLY posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key)"),
+        # Retention keeps a saved read while any kept posting has its text (index_retention).
+        "posting_versions_read_digest": sql.SQL(
+            "CREATE INDEX CONCURRENTLY posting_versions_read_digest ON rolewatch_index.posting_versions (read_digest)"),
     }
 
 

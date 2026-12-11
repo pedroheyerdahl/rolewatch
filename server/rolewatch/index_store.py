@@ -596,7 +596,11 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions
                                   (opening_id,version,posting,source_id,board_facts,board_facts_revision,embedding_key,
                                    read_digest)
-                                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                                  -- Retention trims a closed opening's text; seen again, the posting has it back.
+                                  ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting,
+                                      board_facts=EXCLUDED.board_facts,board_facts_revision=EXCLUDED.board_facts_revision
+                                  WHERE posting_versions.posting ? 'trimmed'""",
                                (opening["id"], version, Jsonb(posting), source_id, Jsonb(facts),
                                 index_version.BOARD_FACTS_REVISION, index_version.embedding_key(posting),
                                 description_facts.read_key(posting))).rowcount > 0
@@ -1286,22 +1290,6 @@ def matching_labels(conn):
         labels[row["label"]].add(row["opening_id"])
     labels["dismissed"] -= labels["positive"]
     return labels
-
-
-def opening_aliases(conn, opening_ids):
-    """Resolve current identities without losing the original IDs held by archived rankings."""
-    return {row["id"]: row["canonical_id"] for row in conn.execute("""
-        WITH RECURSIVE ancestors AS (
-            SELECT id,merged_into FROM rolewatch_index.openings WHERE id=ANY(%s)
-            UNION
-            SELECT o.id,o.merged_into FROM ancestors a JOIN rolewatch_index.openings o ON o.id=a.merged_into
-        ), aliases(id,canonical_id) AS (
-            SELECT id,id FROM ancestors WHERE merged_into IS NULL
-            UNION ALL
-            SELECT o.id,a.canonical_id FROM aliases a JOIN rolewatch_index.openings o ON o.merged_into=a.id
-        )
-        SELECT id,canonical_id FROM aliases
-    """, (list(opening_ids),))}
 
 
 def repair_split_links(conn, openings, job_ids):
