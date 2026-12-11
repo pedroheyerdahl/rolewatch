@@ -1692,7 +1692,8 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
-        "new_sources": 0, "new_candidates": 1, "feed_closed": 0, "sites_below_drop_guard": 0, "snapshot_at": None}
+        "new_sources": 0, "new_candidates": 1, "feed_closed": 0, "feed_reopened": 0, "sites_below_drop_guard": 0,
+        "snapshot_at": None}
     presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
         SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id WHERE s.url=%s""", WVU_SITES[0])}
@@ -1751,8 +1752,11 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     assert workday_feed.import_file(day(4))["feed_closed"] == 0
     assert misses() == {"jr26-33311": (False, 3), "jr26-2": (False, 3)}
     assert openings()["Cook"] == "closed"
-    # A file that lists the cook again reopens it, while the porter our own read closed stays closed.
-    workday_feed.import_file(day(5, [feed_row("JR26-2", "Cook", snapshot)]))
+    # An older file imported later lists the cook without reopening it. A newer one reopens it, with its saved text
+    # when the row has none, while the porter our own read closed stays closed.
+    cook = feed_row("JR26-2", "Cook", snapshot) | {"description": None}
+    assert workday_feed.import_file(day(3.5, [cook]))["feed_reopened"] == 0
+    assert workday_feed.import_file(day(5, [cook]))["feed_reopened"] == 1
     assert misses()["jr26-2"] == (True, 0)
     assert (openings()["Cook"], openings()["Porter"]) == ("open", "closed")
 

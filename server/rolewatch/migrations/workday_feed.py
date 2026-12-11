@@ -144,7 +144,8 @@ def resume(conn, _version):
 
 def count_misses(conn, _version):
     """Count the files in a row that left a posting out, so the third closes it until a file lists it again. Existing
-    candidates count the finished files since their first miss."""
+    candidates count the finished files from their first miss through the last file that read their site, so a file
+    that skipped the site counts no miss."""
     conn.execute("""
         ALTER TABLE rolewatch_index.posting_presence ADD COLUMN feed_misses smallint NOT NULL DEFAULT 0;
         COMMENT ON COLUMN rolewatch_index.posting_presence.feed_missing_since IS
@@ -152,8 +153,12 @@ def count_misses(conn, _version):
             'present posting is a closure candidate; one the third such file closed reopens when a file lists it.';
         COMMENT ON COLUMN rolewatch_index.posting_presence.feed_misses IS
             'Daily dataset files in a row that read the site and left the posting out; the third closes it.';
+        -- A file's snapshot is its latest site's, so the file that last read a site is the first at or after it.
         UPDATE rolewatch_index.posting_presence p SET feed_misses=(
             SELECT count(*) FROM rolewatch_index.feed_files f
-            WHERE f.finished_at IS NOT NULL AND f.snapshot_at>=p.feed_missing_since)
-        WHERE p.present AND p.feed_missing_since IS NOT NULL;
+            WHERE f.finished_at IS NOT NULL AND f.snapshot_at>=p.feed_missing_since AND f.snapshot_at<=(
+                SELECT min(l.snapshot_at) FROM rolewatch_index.feed_files l
+                WHERE l.finished_at IS NOT NULL AND l.snapshot_at>=s.feed_read_at))
+        FROM rolewatch_index.sources s
+        WHERE s.id=p.source_id AND p.present AND p.feed_missing_since IS NOT NULL;
     """)

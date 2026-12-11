@@ -734,8 +734,8 @@ sighting older than the index's last sighting changes nothing, and a file never 
 
 A present posting its site's rows leave out becomes a closure candidate (`posting_presence.feed_missing_since`), unless
 our reads saw it after the file's snapshot. Each file that reads the site and leaves it out counts a miss
-(`feed_misses`, once per file even when an import resumes), and the third in a row closes it. A later file that lists
-it reopens it; any sighting resets the count. A site whose rows would
+(`feed_misses`, once per file even when an import resumes), and the third in a row closes it. A newer file that lists
+it reopens it, keeping its saved text when the row has none; any sighting resets the count. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
 any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked or closed, a candidate stays visible, and its job

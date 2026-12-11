@@ -222,7 +222,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     # Progress never goes back, should an import still running past its lease's takeover save late.
                     conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=GREATEST(saved_groups,%s) WHERE id=%s",
                                  (group + 1, file_id))
-    marks = Counter(new_candidates=0, feed_closed=0, sites_below_drop_guard=0)
+    marks = Counter(new_candidates=0, feed_closed=0, feed_reopened=0, sites_below_drop_guard=0)
     for url, source in sources.items():
         with db(control=True) as conn:
             marked = index_store.mark_feed_candidates(conn, source["id"], listed[url], snapshot[url])
