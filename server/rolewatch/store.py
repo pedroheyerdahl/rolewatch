@@ -59,6 +59,14 @@ SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
+# One worker at a time holds this for its whole life. A deploy starts the new worker while the old one drains, and two
+# pools of WORKER_POOL_SIZE do not fit the database's connection limit, so the new one waits here until the old exits.
+WORKER_SLOT_LOCK = 111944
+WORKER_SLOT_POLL_SECONDS = 2
+API_POOL_SIZE = 8
+# A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
+# processes wait for one this long instead of crashing, which a deploy would count as a failed release.
+CONNECT_RETRY_SECONDS = 60
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
@@ -135,7 +143,35 @@ def current_conninfo() -> str:
     return pool.conninfo if pool is not None else database_url()
 
 
-def connection_pool(*, max_size=8, conninfo=None):
+def connect(conninfo=None, **kwargs):
+    """A session of its own, waiting up to CONNECT_RETRY_SECONDS while the database has no free connection."""
+    deadline = monotonic() + CONNECT_RETRY_SECONDS
+    while True:
+        try:
+            return psycopg.connect(database_url() if conninfo is None else conninfo, **kwargs)
+        except psycopg.OperationalError as exc:
+            # A refused connection carries no SQLSTATE, only the server's message. A role without the superuser
+            # attribute is refused earlier, once only the reserved slots are left.
+            if not any(full in str(exc) for full in ("too many clients", "remaining connection slots are reserved")) \
+                    or monotonic() >= deadline:
+                raise
+            sleep(1)
+
+
+@contextmanager
+def worker_slot():
+    """Hold the worker slot for the process's life, waiting while a worker that a deploy replaces drains. Returns
+    False without it when this process is asked to stop first, as a newer deploy replaces it before it starts."""
+    with connect(autocommit=True) as conn:
+        while not conn.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_SLOT_LOCK,)).fetchone()[0]:
+            if worker_draining():
+                yield False
+                return
+            sleep(WORKER_SLOT_POLL_SECONDS)
+        yield True
+
+
+def connection_pool(*, max_size=API_POOL_SIZE, conninfo=None):
     return ConnectionPool(conninfo if conninfo is not None else database_url(), kwargs={"row_factory": dict_row},
                           min_size=1, max_size=max_size, timeout=5, open=False)
 
@@ -197,7 +233,7 @@ def db(*, control: bool = False, read_snapshot: bool = False):
     if not control and workspace_id is None:
         raise WorkspaceNotFound("A workspace is required for this database transaction.")
     pool = _pool.get()
-    connection = pool.connection() if pool is not None else psycopg.connect(database_url(), row_factory=dict_row)
+    connection = pool.connection() if pool is not None else connect(row_factory=dict_row)
     with connection as conn:
         if read_snapshot:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

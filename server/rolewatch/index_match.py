@@ -11,7 +11,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import monotonic
 
-import psycopg
 from openai import OpenAIError
 from psycopg import sql
 
@@ -23,7 +22,7 @@ from .eligibility import check, confirmed_keys, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
-from .store import bind_workspace, current_conninfo, db
+from .store import bind_workspace, connect, current_conninfo, db
 from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -460,7 +459,7 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     """Build each missing search index, replacing one an interrupted build left invalid. Returns the names built.
     One process builds at a time; another finds the lock held and leaves the build to it."""
     built = []
-    with psycopg.connect(current_conninfo(), autocommit=True) as conn:
+    with connect(current_conninfo(), autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
             return built
         # A serial build keeps the graph in this session's memory: parallel builds need the host's small /dev/shm.
