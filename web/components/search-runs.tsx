@@ -18,7 +18,6 @@ import {
 import type { Run } from '../lib/types';
 import { RunProgress } from './run-progress';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
-import Link from 'next/link';
 
 function hasRunWork(run: Run) {
   return isRunInProgress(run.phase) || run.pending_assessments > 0;
@@ -167,9 +166,6 @@ export function SearchRuns() {
       <section className="runs-page">
         <div className="run-history-heading">
           <h2>{t('Active')}</h2>
-          <Link className="run-schedule-link" href="/settings/schedule">
-            {t('Manage schedule')}
-          </Link>
         </div>
         {historyQuery.isPending && !historyQuery.error && (
           <p role="status">{t('Loading search runs…')}</p>

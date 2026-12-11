@@ -6,7 +6,6 @@ export const runsMessages = {
   'Recent runs': ['Buscas recentes', 'Búsquedas recientes'],
   'Search queued': ['Busca na fila', 'Búsqueda en cola'],
   Active: ['Em andamento', 'En curso'],
-  'Manage schedule': ['Gerenciar agendamento', 'Gestionar programación'],
   'Loading search runs…': ['Carregando histórico de buscas…', 'Cargando historial de búsquedas…'],
   'No active runs.': ['Nenhuma busca em andamento.', 'No hay búsquedas en curso.'],
   'No recent runs.': ['Nenhuma busca recente.', 'No hay búsquedas recientes.'],

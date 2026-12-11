@@ -752,7 +752,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
 @pytest.mark.parametrize(("kind", "category"), [
     ("search", "exa_billing"), ("search", "account_lifetime"), ("rescreen", "exa_billing"),
 ])
-def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
+def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(saves_queue_no_search, 
     workspace_database, monkeypatch, exa_transport, kind, category,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")

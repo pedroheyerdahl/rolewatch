@@ -564,23 +564,9 @@ body:has(.workspace-drawer[open]) {
   font-size: 17px;
   font-weight: 600;
 }
-.run-schedule-link {
-  padding: 7px 0;
-  color: var(--accent);
-  font-size: var(--text-control);
-  text-decoration: none;
-}
-.run-schedule-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 @media (max-width: 600px) {
   .runs-page {
     padding: 14px;
-  }
-  .run-schedule-link {
-    min-height: 44px;
-    align-content: center;
   }
 }
 .first-search {

@@ -22,7 +22,6 @@ const SETTINGS_TABS = {
     label: 'Search preferences',
     setupTitle: 'Confirm your search preferences',
   },
-  schedule: { href: '/settings/schedule', label: 'Schedule', setupTitle: null },
 } as const;
 
 function useSettingsTab(pathname: string) {

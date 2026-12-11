@@ -8,14 +8,17 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from . import store
-from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
+from .config import (DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject,
+                     model_configured)
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID,
-                     SCREENING_INPUT, TO_REVIEW)
+from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN,
+                     QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
+from .criteria import search_setup_error
 from .store import (SCREENING_DAY, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
-                    db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
+                    db, enqueue_run, matches_paused, profile_data, save_profile, saved_criteria, screening_profile,
+                    version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
@@ -379,6 +382,25 @@ def mark_run_failed(conn, run_id):
 RESCREEN_JOBS = f"FROM jobs j WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}"
 
 
+def queue_match(conn, *, refreshed_at=None):
+    """Queue a search that matches this account against the index, unless one is already waiting to start.
+
+    `refreshed_at` names the index refresh the search covers, so each refresh queues it once. Returns the new run's id,
+    or None when no model is configured, the account is blocked or paused, it has no search brief, or a waiting search already covers it."""
+    # Take the lock that preference saves and the pause switch hold, so they and a refresh queue one search between them.
+    if (not model_configured() or matches_paused(conn, lock=True) or workspace_blocked(conn)
+            or search_setup_error(saved_criteria(conn))):
+        return None
+    if conn.execute("SELECT 1 FROM runs WHERE kind='search' AND state='queued' AND collection_started_at IS NULL"
+                    ).fetchone():
+        return None
+    queued = conn.execute("""
+        INSERT INTO runs (id,kind,scheduled_for) VALUES (gen_random_uuid(),'search',%s)
+        ON CONFLICT (workspace_id,scheduled_for) WHERE scheduled_for IS NOT NULL DO NOTHING RETURNING id
+    """, (refreshed_at,)).fetchone()
+    return queued and queued["id"]
+
+
 def queue_criteria_rescreen(conn, old, updated):
     if screening_profile(old) == screening_profile(updated):
         return
@@ -425,6 +447,18 @@ def requeue_claimed_run(conn, run):
     conn.execute("""UPDATE runs SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
         WHERE id=%s AND state='running' AND claim_id=%s AND lease_expires_at>clock_timestamp()
     """, (run["id"], run["claim_id"]))
+
+
+def resume_waiting_screening(conn):
+    """Resume screening that waits for someone to act: runs paused for provider billing, and the latest preference
+    update if it failed. A refresh calls this, since the inbox has no controls for either. A run the person paused
+    stays paused."""
+    for run in conn.execute("SELECT id FROM runs WHERE state='paused' AND error IS NOT NULL ORDER BY created_at"
+                            ).fetchall():
+        set_screening_paused(conn, run["id"], False)
+    latest = conn.execute("SELECT id,state FROM runs WHERE kind='rescreen' ORDER BY created_at DESC LIMIT 1").fetchone()
+    if latest and latest["state"] == "error":
+        retry_rescreen(conn, latest["id"])
 
 
 def retry_rescreen(conn, run_id):
@@ -516,6 +550,13 @@ def _defer_assessment(conn, task, reason, *, retry_at=None, data=None):
     return changed
 
 
+def _mark_surfaced(conn, version, outcome):
+    """Remember when a job first reaches the inbox."""
+    if outcome in INBOX_OUTCOMES:
+        conn.execute("""UPDATE jobs SET surfaced_at=now() WHERE surfaced_at IS NULL
+                        AND id=(SELECT job_id FROM assessments WHERE version=%s)""", (version,))
+
+
 def record_assessment_result(conn, task, data, *, issues=()):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
@@ -531,6 +572,7 @@ def record_assessment_result(conn, task, data, *, issues=()):
                               WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
     if changed:
         _rescreen_answered_question(conn, profile, question)
+        _mark_surfaced(conn, task["version"], data["outcome"])
     if changed and task["run_id"]:
         for category in sorted(set(issues)):
             _record_screening_issue(conn, task["run_id"], category)
@@ -641,6 +683,8 @@ def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):
     )
     if changed.rowcount:
         _rescreen_answered_question(conn, profile, question)
+        if fallback:
+            _mark_surfaced(conn, task["version"], fallback["outcome"])
         if not retry and not fallback:
             event("assessment_failed", level="warn", reason=reason)
     if task["run_id"]:
