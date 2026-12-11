@@ -1,9 +1,11 @@
 import { useLocale, useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { apiQuery, send } from '../lib/api-client';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { apiQuery } from '../lib/api-client';
+import { PostingActions } from './posting-actions';
+import type { JobAction, JobActions } from './use-job-workspace';
 import { JobDate, JobFacts, jobLocationLabel, StatusBadge } from './job-card';
 import { restoreReasons, skipReasons } from '../lib/screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
@@ -17,8 +19,6 @@ import {
   isClosedApplication,
   jobNextAction,
   jobStatusLabel,
-  type ApplicationStage,
-  type ApplicationStatus,
   type ClosedApplicationStatus,
 } from '../lib/job-status';
 import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail, type Unknown } from '../lib/types';
@@ -27,23 +27,13 @@ import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { MOBILE_WORKSPACE } from './workspace-sidebar';
 import { WorkspaceSelect } from './workspace-select';
-export type CompanyAction = 'watch' | 'avoid';
-export type DecideJob = (job: JobDetail, action: 'skip' | 'restore', reason: string) => void;
-
 /** Where a job stands in the review flow, from its status and screening outcome. */
 function reviewState(job: JobDetail, inInbox: boolean) {
   const unacted = job.status === NOT_APPLIED;
   const inReview = unacted && !job.screened_out;
   return { unacted, inReview, canConfirmApplication: inInbox && inReview };
 }
-export type ReviewDecision = 'accept' | 'yes' | 'no';
-export type JobAction = CompanyAction | ReviewDecision | 'application' | 'skip' | 'restore';
 
-type UpdateApplication = (
-  job: JobDetail,
-  status: ApplicationStatus,
-  closedAtStage?: ApplicationStage | null,
-) => void;
 type PendingDecision = { job: JobDetail } & (
   { action: 'skip' | 'restore' } | { action: 'close'; outcome: ClosedApplicationStatus }
 );
@@ -166,37 +156,32 @@ function ScreeningDecision({
   );
 }
 
-export function SelectedJob({
-  id,
-  title,
-  inInbox,
-  applicationView,
-  busy,
-  pendingAction,
-  actionError,
-  actionFeedback,
-  onClose,
-  onSelectPosting,
-  onReview,
-  onApplication,
-  onDecide,
-  onCompanyAction,
-}: {
-  id: string;
-  title?: string;
+type DetailControls = {
   inInbox: boolean;
   applicationView: boolean;
   busy: boolean;
   pendingAction?: JobAction;
+  actionFeedback: ReactNode;
+  onReview: JobActions['review'];
+  onDecide: JobActions['decide'];
+  onApplication: JobActions['application'];
+  onSelectPosting: (id: string) => void;
+  onCompanyAction?: JobActions['companyAction'];
+};
+
+export function SelectedJob({
+  id,
+  title,
+  actionError,
+  onClose,
+  ...controls
+}: DetailControls & {
+  id: string;
+  title?: string;
   actionError: string;
   onClose: () => void;
-  onSelectPosting: (id: string) => void;
-  actionFeedback: ReactNode;
-  onReview: (job: JobDetail, decision: ReviewDecision) => void;
-  onApplication: UpdateApplication;
-  onDecide: DecideJob;
-  onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
+  const { inInbox, applicationView, busy } = controls;
   const t = useT(jobMessages);
   const detail = useRef<HTMLElement>(null);
   const {
@@ -266,20 +251,7 @@ export function SelectedJob({
       </div>
       {job ? (
         <div className="job-detail-content" inert={isPlaceholderData}>
-          <JobPanel
-            key={job.id}
-            job={job}
-            inInbox={inInbox}
-            applicationView={applicationView}
-            busy={busy}
-            pendingAction={pendingAction}
-            actionFeedback={actionFeedback}
-            onReview={(decision) => onReview(job, decision)}
-            onApplication={onApplication}
-            onSelectPosting={onSelectPosting}
-            onDecide={onDecide}
-            onCompanyAction={onCompanyAction}
-          />
+          <JobPanel key={job.id} job={job} {...controls} />
         </div>
       ) : (
         !error && <p role="status">{t('Loading job details…')}</p>
@@ -300,43 +272,13 @@ function JobPanel({
   onApplication,
   onSelectPosting,
   onCompanyAction,
-}: {
-  job: JobDetail;
-  inInbox: boolean;
-  applicationView: boolean;
-  busy: boolean;
-  pendingAction?: JobAction;
-  actionFeedback: ReactNode;
-  onReview: (decision: ReviewDecision) => void;
-  onDecide: DecideJob;
-  onApplication: UpdateApplication;
-  onSelectPosting: (id: string) => void;
-  onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
-}) {
+}: DetailControls & { job: JobDetail }) {
   const t = useT(jobMessages);
   const text = useTranslateText(jobMessages);
   const { unacted, inReview, canConfirmApplication } = reviewState(job, inInbox);
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  const postingLink = useRef<HTMLAnchorElement>(null);
-  const applicationQuestion = useRef<HTMLHeadingElement>(null);
-  const keyboardOpen = useRef(false);
-  const applicationQuestionId = useId();
-  const queryClient = useQueryClient();
-  const postingClick = useMutation({
-    mutationFn: async (action: 'open' | 'dismiss') => {
-      try {
-        await send(`jobs/${job.id}/posting-click`, 'PATCH', { action });
-      } finally {
-        await queryClient.invalidateQueries({ queryKey: ['job', job.id] });
-      }
-    },
-  });
-  const resetPostingClick = postingClick.reset;
-  useEffect(() => {
-    if (!canConfirmApplication) resetPostingClick();
-  }, [canConfirmApplication, resetPostingClick]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Discard dialog state when the saved job version changes.
     setPending(null);
@@ -367,25 +309,6 @@ function JobPanel({
     ...job.uncertainties,
     ...unknownSentences,
   ];
-  const askIfApplied =
-    canConfirmApplication && Boolean(job.posting_clicked_at) && !job.application_prompt_dismissed;
-  useEffect(() => {
-    if (askIfApplied && keyboardOpen.current) {
-      keyboardOpen.current = false;
-      if (
-        document.activeElement === postingLink.current ||
-        document.activeElement === document.body
-      ) {
-        applicationQuestion.current?.focus({ preventScroll: true });
-      }
-    }
-  }, [askIfApplied]);
-  function recordPostingClick(keyboard = false) {
-    if (canConfirmApplication && !job.posting_clicked_at && !postingClick.isPending) {
-      keyboardOpen.current = keyboard;
-      postingClick.mutate('open');
-    }
-  }
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
@@ -552,81 +475,58 @@ function JobPanel({
           />
         </details>
       )}
-      <div
-        className="application-actions"
-        data-confirming={askIfApplied || undefined}
-        aria-label={t('Application actions')}
-      >
-        {applicationView && statusPicker}
-        {canRestore && (
+      <PostingActions
+        job={job}
+        canConfirmApplication={canConfirmApplication}
+        quietLink={canRestore || applicationView}
+        busy={busy}
+        submitting={pendingAction === 'application'}
+        onMarkApplied={inReview ? () => onApplication(job, SUBMITTED) : undefined}
+        beforePosting={
           <>
-            <button
-              disabled={busy}
-              aria-busy={pendingAction === 'restore' || undefined}
-              onClick={() => onDecide(job, 'restore', '')}
-            >
-              {t('Restore to inbox')}
-            </button>
-            <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>
-              {t('Restore with reason')}
-            </button>
-          </>
-        )}
-        {inReview && !!job.alternate_postings?.length && (
-          <WorkspaceSelect
-            className="job-status-field"
-            label={t('Job posting')}
-            value={job.id}
-            disabled={busy}
-            onChange={onSelectPosting}
-            options={[
-              { value: job.id, label: t('{title} (selected)', { title: job.title }) },
-              ...job.alternate_postings.map((posting, index) => ({
-                value: posting.id,
-                label: `${posting.title} (${posting.location || t('alternate {number}', { number: index + 1 })})`,
-              })),
-            ]}
-          />
-        )}
-        {job.posting_url && (
-          <a
-            ref={postingLink}
-            className={
-              canRestore || applicationView || askIfApplied ? 'button-link quiet' : 'button-link'
-            }
-            href={job.posting_url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => recordPostingClick(event.detail === 0)}
-            onAuxClick={(event) => {
-              if (event.button === 1) recordPostingClick();
-            }}
-          >
-            {t('View job post')} <WorkspaceIcon name="externalLink" />
-            <span className="sr-only">{t(' (opens in a new tab)')}</span>
-          </a>
-        )}
-        {inReview && (
-          <>
-            {!askIfApplied && (
-              <button
-                className="quiet"
-                disabled={busy}
-                aria-busy={pendingAction === 'application' || undefined}
-                onClick={() => onApplication(job, SUBMITTED)}
-              >
-                {t('Mark applied')}
-              </button>
+            {applicationView && statusPicker}
+            {canRestore && (
+              <>
+                <button
+                  disabled={busy}
+                  aria-busy={pendingAction === 'restore' || undefined}
+                  onClick={() => onDecide(job, 'restore', '')}
+                >
+                  {t('Restore to inbox')}
+                </button>
+                <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>
+                  {t('Restore with reason')}
+                </button>
+              </>
             )}
-            <button
-              className="quiet"
-              disabled={busy}
-              aria-busy={pendingAction === 'skip' || undefined}
-              onClick={() => prompt('skip')}
-            >
-              {t('Skip')}
-            </button>
+            {inReview && !!job.alternate_postings?.length && (
+              <WorkspaceSelect
+                className="job-status-field"
+                label={t('Job posting')}
+                value={job.id}
+                disabled={busy}
+                onChange={onSelectPosting}
+                options={[
+                  { value: job.id, label: t('{title} (selected)', { title: job.title }) },
+                  ...job.alternate_postings.map((posting, index) => ({
+                    value: posting.id,
+                    label: `${posting.title} (${posting.location || t('alternate {number}', { number: index + 1 })})`,
+                  })),
+                ]}
+              />
+            )}
           </>
+        }
+      >
+        {inReview && (
+          <button
+            className="quiet"
+            disabled={busy}
+            aria-busy={pendingAction === 'skip' || undefined}
+            onClick={() => prompt('skip')}
+          >
+            {t('Skip')}
+          </button>
         )}
         {!inInbox && closingOutcome && (
           <button className="quiet" disabled={busy} onClick={() => promptOutcome(closingOutcome)}>
@@ -641,41 +541,7 @@ function JobPanel({
             <div className="popup-panel">{companyActions}</div>
           </Popup>
         )}
-      </div>
-      {askIfApplied && (
-        <section
-          className="application-confirmation"
-          role="group"
-          aria-labelledby={applicationQuestionId}
-        >
-          <h3 id={applicationQuestionId} ref={applicationQuestion} tabIndex={-1}>
-            {t('Did you apply?')}
-          </h3>
-          <div className="application-confirmation-actions">
-            <button
-              disabled={busy || postingClick.isPending}
-              aria-busy={pendingAction === 'application' || undefined}
-              onClick={() => onApplication(job, SUBMITTED)}
-            >
-              {t('Yes')}
-            </button>
-            <button
-              className="quiet"
-              disabled={pendingAction === 'application' || postingClick.isPending}
-              aria-busy={postingClick.isPending || undefined}
-              onClick={(event) => {
-                if (event.currentTarget.matches(':focus-visible')) postingLink.current?.focus();
-                postingClick.mutate('dismiss');
-              }}
-            >
-              {t('No')}
-            </button>
-          </div>
-        </section>
-      )}
-      {postingClick.error && canConfirmApplication && (
-        <ErrorAlert message={postingClick.error.message} />
-      )}
+      </PostingActions>
       {!applicationView && !inInbox && !inReview && statusPicker}
       {!applicationView && companyActions && (
         <div
@@ -728,7 +594,7 @@ function JobPanel({
               className="quiet"
               disabled={busy}
               aria-busy={pendingAction === 'yes' || undefined}
-              onClick={() => onReview('yes')}
+              onClick={() => onReview(job, 'yes')}
             >
               {t('Yes')}
             </button>
@@ -737,7 +603,7 @@ function JobPanel({
               className="quiet"
               disabled={busy}
               aria-busy={pendingAction === 'no' || undefined}
-              onClick={() => onReview('no')}
+              onClick={() => onReview(job, 'no')}
             >
               {t('No')}
             </button>
@@ -753,7 +619,7 @@ function JobPanel({
               className="quiet"
               disabled={busy}
               aria-busy={pendingAction === 'accept' || undefined}
-              onClick={() => onReview('accept')}
+              onClick={() => onReview(job, 'accept')}
             >
               {t('Keep job')}
             </button>
