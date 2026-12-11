@@ -277,7 +277,7 @@ retries for 60 seconds before it fails, so a burst of deploys queues instead of 
 for the slot logs nothing and ends when its deploy is replaced. Each Railway service has watch paths set on the
 service itself (not in this repository): `api` and `worker` use `/server/**` and `web` uses `/web/**`, so a commit
 that touches only workflows, docs or other folders deploys nothing, while a dependency update under `/server` or
-`/web` (such as `server/uv.lock`) still deploys the services that read it. To check or restore them, read
+`/web` (such as `server/uv.lock`) still deploys the services that read it. To check or restore them, set and read back
 `watchPatterns` on each service instance through the Railway API.
 
 Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
