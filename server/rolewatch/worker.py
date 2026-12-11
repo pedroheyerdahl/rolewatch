@@ -647,8 +647,8 @@ def lease_heartbeat(worker_id):
                 with db(control=True) as conn:
                     screening_runs.renew_leases(conn, worker_id)
                     index_store.renew_crawl_lease(conn, worker_id)
-            except DatabaseError:
-                event("lease_renewal_failed", level="warn", reason="database_error")
+            except Exception as exc:  # noqa: BLE001 - one failed renewal must never end the heartbeat
+                event("lease_renewal_failed", level="warn", reason=failure_reason(exc))
 
     thread = Thread(target=copy_context().run, args=(beat,), name="lease-heartbeat", daemon=True)
     thread.start()
