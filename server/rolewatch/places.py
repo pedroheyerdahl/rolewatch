@@ -33,6 +33,7 @@ DASH = re.compile(r"\s+[-–—]+\s+")
 # The words that list places as alternatives, as in `US/Canada`, `NAMER and LatAm` or `Kyiv or Warsaw`. Only a
 # lowercase `or` lists, since `OR` is Oregon.
 ALTERNATIVES = re.compile(r"\s*(?:/|&|\+)\s*|\s+(?:and|(?-i:or))\s+", re.I)
+AND = re.compile(r"&|\band\b", re.I)
 # Words that take places out of an area, as in `LATAM (excluding Brazil)`.
 EXCLUSION = re.compile(r"\b(?:[Nn](?:ot|o|on)|[Ee]x(?:cl|cept|cluding)?|[Oo]utside|NOT|NON|EXCL|EXCEPT|EXCLUDING|OUTSIDE)\b")
 # Words around a place that do not change it: `US Only`, `US-based`, `within Germany`, `Based in Brazil`, a hiring
@@ -261,11 +262,13 @@ def pieces(where):
 
 def alternatives(where):
     """The places a place lists as alternatives, as `Kyiv / Lviv / Warsaw` and `San Francisco or New York`, when each
-    is a known place, else the place whole. A list of countries and regions, as `US/Canada`, is one area."""
+    is a known place, else the place whole. A list of countries and regions, as `US/Canada`, is one area, and a place
+    that reads whole is one place, though its name joins words, as `Newfoundland and Labrador` or `Perth & Kinross`."""
     parts = [part.strip() for part in ALTERNATIVES.split(where) if part.strip()]
-    if len(parts) < 2 or resolve(where).area or not all(resolve(part).countries for part in parts):
+    if len(parts) < 2 or not all(resolve(part).countries for part in parts):
         return [where]
-    return parts
+    whole = resolve(where)
+    return [where] if whole.area or AND.search(where) and whole.countries else parts
 
 
 def cleaned(piece):
@@ -279,7 +282,7 @@ def spaced(piece):
     `USA DC Washington`, and before the qualifiers it ends with, as `Pune Maharashtra India` and `Cambridge MA USA`,
     when the words left name a city or a state, else the piece whole: `West Midlands` is no `West` in `Midlands`."""
     words, head = piece.split(), []
-    while len(words) > 1:
+    while len(words) > 1 and not known(" ".join(words)):
         size = next((size for size in (3, 2, 1) if size < len(words) and sure(" ".join(words[:size]))), None)
         if not size:
             break
