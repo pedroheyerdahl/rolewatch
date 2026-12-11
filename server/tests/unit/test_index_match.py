@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_match, index_store
-from rolewatch.eligibility import LOCATION_RULES, MODE_SETS, Settings, check, location_keys, search_keys
+from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, confirmed_keys, location_keys,
+                                  search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
 
@@ -77,12 +78,17 @@ def option(**value):
                                                               worksite_countries=["US"], hiring_area=["US"])],
     [option(mode="remote", hiring_area="anywhere")],
     [option(mode="hybrid", hiring_area=["BR"], uncertain=True)],
+    [option(mode="remote")],
+    [option(mode=None, worksites=["Berlin"])],
+    [option(mode="remote", hiring_area=["US"]), option(mode="hybrid")],
     [],
 ])
 def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
     facts = PostingFacts(work_options=Fact(claims=options),
                          application_requirements=Fact(unread_cause="deferred"))
-    keys = location_keys(facts)
+    keys, confirmed = location_keys(facts), confirmed_keys(facts)
+    # Confirmed keys judge the facts as if the form were read: the index never reads forms.
+    form_read = facts.model_copy(update={"application_requirements": Fact()})
     for modes in MODE_SETS:
         for residence in (None, "BR", "US", "DE", "IN", "MX", "PT", "JP", "NZ"):
             settings = Settings(work_arrangements=list(modes), residence=residence)
@@ -90,6 +96,10 @@ def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
             excluded = result.outcome == "excluded" and result.criterion in LOCATION_RULES
             matched = keys is None or bool(set(keys) & set(search_keys(settings)))
             assert matched != excluded, (modes, residence)
+            result = check(form_read, settings)
+            certain = result.outcome == "continue" and not {unknown.criterion for unknown in result.unknowns}.intersection(
+                LOCATION_RULES)
+            assert bool(set(confirmed) & set(search_keys(settings))) == certain, (modes, residence)
 
 
 @pytest.mark.parametrize(("options", "needs_read"), [

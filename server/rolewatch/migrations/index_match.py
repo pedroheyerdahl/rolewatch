@@ -54,3 +54,19 @@ def location_keys(conn, _version):
         );
         GRANT SELECT ON rolewatch_index.location_keys_scan TO rolewatch_workspace;
     """)
+
+
+def ranking_evidence(conn, _version):
+    conn.execute("""
+        -- The searches each version's facts confirm, which matching ranks ahead of the searches its facts leave open.
+        ALTER TABLE rolewatch_index.location_keys ADD COLUMN confirmed text[] NOT NULL DEFAULT '{}';
+        CREATE INDEX location_keys_confirmed ON rolewatch_index.location_keys USING gin (confirmed);
+
+        -- Versions a match ranked before their location was read. The facts reads take them first.
+        CREATE TABLE rolewatch_index.read_demand (
+            opening_id bigint NOT NULL,
+            version text NOT NULL,
+            demanded_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (opening_id, version)
+        );
+    """)

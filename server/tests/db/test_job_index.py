@@ -29,7 +29,7 @@ from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, workday
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
-from rolewatch.eligibility import Settings, check
+from rolewatch.eligibility import Settings, check, search_keys
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
@@ -309,6 +309,20 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards):
         assert index_match.ann_index_name(model) in str(plan)
     with store.db(control=True) as conn:
         assert index_match.rank(conn, {}, vectors, Settings()) == exact
+        # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
+        confirmed = {opening for opening, _ in exact[::3]}
+        conn.execute("""INSERT INTO rolewatch_index.location_keys
+                            (opening_id,version,revision,board_read,read_digests,reads_saved,keys,confirmed)
+                        SELECT o.id,o.current_version,%s,v.board_facts_revision IS NOT DISTINCT FROM %s,'{}','{}',NULL,%s
+                        FROM rolewatch_index.openings o
+                        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                        WHERE o.id=ANY(%s)""",
+                     (index_match.location_keys_revision(), index_version.BOARD_FACTS_REVISION,
+                      search_keys(Settings()), list(confirmed)))
+        boosted = sorted(((opening, score + index_match.CONFIRMED_BOOST * (opening in confirmed))
+                          for opening, score in exact), key=lambda row: (-row[1], row[0]))
+        assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == boosted[:10]
+        assert index_match.rank(conn, {}, vectors, Settings()) == boosted
     with store.db(control=True) as conn:
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
                      (f"rolewatch_index.{index_match.ann_index_name(model)}",))
@@ -2496,6 +2510,18 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
+    # The openings the match checked without a location read go to the front of the reads, until each is read.
+    location = digests([step])[step]
+    with store.db(control=True) as conn:
+        demanded, *rest = index_crawl.unread_backlogs(conn, location, 10)
+        assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
+        assert not set(demanded).intersection(*rest)
+        store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
+        assert index_store.prune_read_demand(conn, location) == 1
+    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                     (location, description_facts.read_key(tagged)))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()

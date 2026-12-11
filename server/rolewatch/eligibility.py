@@ -462,13 +462,11 @@ def search_keys(settings):
     return [_key(modes, settings.residence), _key(modes, OTHER_RESIDENCE)]
 
 
-def location_keys(facts: PostingFacts) -> list[str] | None:
-    """The searches the location rules keep a posting for, by running `check` for every set of allowed modes and
-    every residence that can decide differently. None when it is kept for every search.
+def _decided_keys(facts, passes):
+    """Per set of allowed modes: the modes, whether a search without a residence passes, and the residences that pass.
 
     The rules compare a residence only with the countries the facts name and with stated UTC ranges, so one country
-    the facts never name and no range holds decides for every such country. Other settings never turn a location
-    exclusion into a pass, so keys that leave out a search are evidence `check` excludes it too."""
+    the facts never name and no range holds decides for every such country."""
     options = facts.work_options.claims
     named = {country for claim in options for country in (
         *(claim.value.hiring_area if isinstance(claim.value.hiring_area, list) else ()),
@@ -478,19 +476,45 @@ def location_keys(facts: PostingFacts) -> list[str] | None:
         named |= {country for country in COUNTRIES["names"]
                   if country not in UTC_OFFSETS or any(inside(country, utc_range) for utc_range in ranges)}
     other = next((country for country in COUNTRIES["names"] if country not in named), None)
+    for modes in MODE_SETS:
+        if other is not None and passes(modes, other):
+            # A search from any country the facts never name matches this key, so the named ones need none.
+            countries = [OTHER_RESIDENCE]
+        else:
+            countries = [country for country in sorted(named) if passes(modes, country)]
+        yield modes, passes(modes, None), countries, len(countries) == len(named) and other is None
 
+
+def location_keys(facts: PostingFacts) -> list[str] | None:
+    """The searches the location rules keep a posting for, by running `check` for every set of allowed modes and
+    every residence that can decide differently. None when it is kept for every search.
+
+    Other settings never turn a location exclusion into a pass, so keys that leave out a search are evidence `check`
+    excludes it too."""
     def kept(modes, residence):
         result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
         return result.outcome == "continue" or result.criterion not in LOCATION_RULES
 
     keys, everywhere = [], True
-    for modes in MODE_SETS:
-        anywhere = kept(modes, None)
-        if other is not None and kept(modes, other):
-            # A search from any country the facts never name matches this key, so the named ones need none.
-            countries = [OTHER_RESIDENCE]
-        else:
-            countries = [country for country in sorted(named) if kept(modes, country)]
-        everywhere &= anywhere and (countries == [OTHER_RESIDENCE] or other is None and len(countries) == len(named))
+    for modes, anywhere, countries, all_named in _decided_keys(facts, kept):
+        everywhere &= anywhere and (countries == [OTHER_RESIDENCE] or all_named)
         keys += [_key(modes, place) for place in [NO_RESIDENCE] * anywhere + countries]
     return None if everywhere else keys
+
+
+def confirmed_keys(facts: PostingFacts) -> list[str]:
+    """The searches the posting's facts confirm: the location rules pass for them with nothing left unknown. Matching
+    ranks these postings ahead of those whose location is still open, never in place of them.
+
+    An application form no stage has read yet is left out: the index never reads forms, and screening still checks
+    the form of every candidate it reads."""
+    if facts.application_requirements.unread_cause in FORM_UNREAD:
+        facts = facts.model_copy(update={"application_requirements": Fact()})
+
+    def confirmed(modes, residence):
+        result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
+        return result.outcome == "continue" and not any(unknown.criterion in LOCATION_RULES
+                                                        for unknown in result.unknowns)
+
+    return [_key(modes, place) for modes, anywhere, countries, _ in _decided_keys(facts, confirmed)
+            for place in [NO_RESIDENCE] * anywhere + countries]

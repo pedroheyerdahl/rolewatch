@@ -1292,19 +1292,40 @@ def match_facts(conn, opening_ids, step_digests):
 
 
 def unread_versions(conn, step_digest):
-    """Stream the open index's current versions with no saved read at the step, newest first, with the board facts
-    that order the reads. Each version stores its read key, so this never loads posting text."""
+    """Stream the open index's current versions with no saved read at the step: the ones a search ranked first, most
+    recently demanded first, then the rest newest first, with whether each was demanded and the board facts that order
+    the reads. Each version stores its read key, so this never loads posting text."""
     with conn.cursor("unread_versions") as cursor:
         cursor.execute(f"""
-            SELECT v.opening_id,v.version,v.read_digest,{index_version.CURRENT_BOARD_FACTS} AS board_facts
+            SELECT v.opening_id,v.version,v.read_digest,{index_version.CURRENT_BOARD_FACTS} AS board_facts,
+                   d.demanded_at IS NOT NULL AS demanded
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            LEFT JOIN rolewatch_index.read_demand d ON (d.opening_id,d.version)=(v.opening_id,v.version)
             WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
                                                  WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
-            ORDER BY v.seen_at DESC,v.opening_id DESC
+            ORDER BY d.demanded_at DESC NULLS LAST,v.seen_at DESC,v.opening_id DESC
         """, {"step": step_digest, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
+
+
+def demand_reads(conn, versions):
+    """Ask the location reads to take these (opening ID, version) pairs, which a search ranked, before the backlog."""
+    with conn.cursor() as cursor:
+        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version) VALUES (%s,%s)
+                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""", versions)
+
+
+def prune_read_demand(conn, step_digest):
+    """Drop the demand for versions that are read at the step or are no longer an open opening's current version."""
+    return conn.execute("""
+        DELETE FROM rolewatch_index.read_demand d WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            WHERE (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open' AND NOT EXISTS (
+                SELECT FROM rolewatch_index.saved_facts f WHERE f.step_digest=%s AND f.read_digest=v.read_digest))
+        """, (step_digest,)).rowcount
 
 
 def coverage_rows(conn, step_digest):
@@ -1382,10 +1403,12 @@ def save_location_keys(conn, keys, revision):
         return False
     with conn.cursor() as cursor:
         cursor.executemany("""
-            INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,board_read,read_digests,reads_saved,keys)
-            VALUES (%s,%s,%s,%s,%s,%s,%s)
+            INSERT INTO rolewatch_index.location_keys
+                (opening_id,version,revision,board_read,read_digests,reads_saved,keys,confirmed)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,board_read=EXCLUDED.board_read,
-                read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys
+                read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys,
+                confirmed=EXCLUDED.confirmed
         """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in keys.rows])
     conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=ANY(%s)", (keys.left,))
     return True

@@ -50,11 +50,13 @@ before they count as closed. Only our own reads close a posting.
 
 The [match step](../server/rolewatch/index_cascade.py) first leaves out
 postings whose saved location keys rule out the search's work modes and
-residence, ranks the rest against the Search Brief, checks ranked pages against the saved settings using
+residence, ranks the rest against the Search Brief (openings whose facts
+confirm the search rank a little ahead of equally close ones), checks ranked pages against the saved settings using
 the index's saved facts, and keeps the `MATCH_CANDIDATES` best-ranked openings
 that continue. The index's facts scan saves those keys once per posting
 version by running the location rules over its facts. Unknown facts never
-exclude at this step. Each run evaluates the
+exclude at this step. Ranked openings still unread go to the front of the
+location reads. Each run evaluates the
 same free stages over the whole index. Only candidates without a current
 assessment go through title triage and screening, so a repeat run pays only for
 openings that newly entered the set, candidates whose posting or profile
