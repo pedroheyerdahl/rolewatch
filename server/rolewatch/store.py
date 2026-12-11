@@ -239,7 +239,7 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
     """Save the facts under both digests, for every workspace and the job index, with the reading digest and model
     reading they were grounded from when the step keeps it. A later save replaces the earlier one, except a save that
     carries an earlier read, which passes `replace=False`."""
-    reading_digest, reply = reading or (None, None)
+    reading_digest, reply = reading if reading and reading[1] is not None else (None, None)
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute(f"""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
                          VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
