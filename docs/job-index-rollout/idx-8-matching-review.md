@@ -23,12 +23,12 @@ Decide from live index matching how many candidates each first run screens, repo
 
 1. **Screening budget.** Run a paired benchmark at caps of 600, 1,000, and 2,000 using the same labeled sample of post-cutover first runs, index snapshot, and briefs. User decisions only cover openings users saw. Add independent hand labels by randomly sampling from each rank band after the eligibility check (1–600, 601–1,000, and 1,001–2,000), regardless of which openings the live run surfaced. Use the same labels at all three caps. Report recall on strong positives and first-run screening spend, including title triage, for each cap.
 2. **Deferred items.** For each deferred item in the matching design, report whether its condition is met, with the figure. For learned ranking, count labeled applies and dismissals by workspace.
-3. **Recommendation.** The recommended `MATCH_CANDIDATES` with its expected recall and cost, and each deferred item to start. Change the constant in this pull request only as the owner decides.
-4. **Retire the folder.** Move any measurement a standing decision cites into [AI workflows](../AI_WORKFLOWS.md) or [the architecture](../ARCHITECTURE.md) as one sentence with its sample size. Move any benchmark procedure still in use into [Development](../DEVELOPMENT.md). Delete this folder and remove every link to it, including the sentence in the opening paragraph of AI workflows.
+3. **Recommendation.** The recommended `MATCH_CANDIDATES` with its expected recall and cost, and each deferred item to start. If the owner chooses a new cap, update the default and its deployment defaults and documentation together.
+4. **Retire the folder.** Record the owner’s decisions and any conditions that still govern deferred work in [AI workflows](../AI_WORKFLOWS.md) or [the architecture](../ARCHITECTURE.md). Move any measurement a standing decision cites with its sample size. Move any benchmark procedure still in use into [Development](../DEVELOPMENT.md). Delete this folder and remove every link to it, including the sentence in the opening paragraph of AI workflows.
 
 ## Leave alone
 
-- Everything except `MATCH_CANDIDATES`. A deferred item the owner starts becomes its own pull request.
+- Runtime behavior outside the screening cap. A deferred item the owner starts becomes its own pull request.
 
 ## Done when
 

@@ -52,8 +52,5 @@ pages again. A read-only approximation on production:
 | Applications with such sightings | about 131 |
 | Applications no source sights, with an exact open index match | 40 (owner's count) |
 
-`python -m rolewatch.pilot hand-over-postings` reports the exact figures per
-workspace and changes nothing; `--apply` makes the change. No migration is
-added: `discovery_leads`, `index_matches`, `run_steps.search_count`, and
-`screening_usage.preferred_attempts` are dropped by the next idx-6 pull request
-once the owner no longer needs the rollback.
+See Operations for the [hand-over procedure](../../OPERATIONS.md#hand-discovery-jobs-over-to-the-index)
+and [cutover rollback](../../OPERATIONS.md#index-matching).
