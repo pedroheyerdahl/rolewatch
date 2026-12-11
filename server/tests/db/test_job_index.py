@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.migrations import workday_feed as workday_feed_migration
 from rolewatch import (api, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
-                       index_match, index_store, index_version, paid_usage, screening_runs, source_http, store, worker)
+                       index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store, worker)
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.collector import PartialBoardRead, collect
@@ -676,6 +676,12 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
             archive_ref: archived, duplicate_ref: batch_display,
         }
 
+    # The one-off fill parses the saved posting at once; the next fetched read keeps the same version and facts.
+    pilot.fill_board_facts(apply=False)
+    assert index_rows("SELECT 1 FROM rolewatch_index.posting_versions WHERE board_facts_revision IS NOT NULL") == []
+    pilot.fill_board_facts(apply=True)
+    with store.db(control=True) as conn:
+        assert next(index_store.match_facts(conn, [opening], [location]))[1].work_options.state == "stated"
     read(24, [posting], fetched={posting["key"]})
     with store.db(control=True) as conn:
         row, board, _ = next(index_store.match_facts(conn, [opening], [location]))
