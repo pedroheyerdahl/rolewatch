@@ -42,7 +42,8 @@ EMBEDDING_STEP = "index_embedding"
 EMBEDDING_BUDGET = "index_embedding"
 QUERY_STEP = "index_match"
 MATCH_PAGE = 250
-MATCH_CANDIDATES = 1000
+# 2,000 kept about 166 of 193 strong positives on the 2026-12-11 recall check, against 159 at 1,000 (owner's choice).
+MATCH_CANDIDATES = 2000
 RANK_DEPTHS = (300, 600, 1000, 2000, 5000)
 MATCH_P95_SECONDS = 10
 

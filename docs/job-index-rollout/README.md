@@ -142,7 +142,7 @@ The 2026-12-09 forensics checked every one of those finds against the index. 1,1
 | Remove per-user discovery at cutover | idx-6 | Recommended: remove it entirely, per the one-owner rule. The alternative is a smaller on-demand deep search. |
 | Hosting | idx-2 | Recommended: Railway Postgres up to about 5 million live jobs, with raw payloads in object storage. |
 | Show feed-only openings | idx-3c | Whether users see public employment-service openings with no employer posting. idx-3c assumes they are shown. |
-| Screening budget per first run | idx-5 | `MATCH_CANDIDATES`. Recommended: 1,000, up to about 89% recall once facts are known, at most \$1.08 for a first run. 600 would cost at most \$0.65 at about 69%. |
+| Screening budget per first run | idx-5 | `MATCH_CANDIDATES`. Set to 2,000 after the December 11 recall check over 2.1M openings (about 86% at 2,000 against 82% at 1,000), at most about \$2.16 for a first run. 1,000 would cost at most \$1.08. |
 | Daily budget for description facts on the index | idx-4c | `INDEX_FACTS_DAILY_USD`. Set to \$15 a day on 2026-12-09, to be replaced by idx-7's numbers after idx-4d. |
 | Licensed sample vendor | idx-2b | Decided 2026-12-08: TheirStack, 7,600 jobs bought for the first scorecard. |
 | Audit panel in local languages | idx-2b follow-up | Decided 2026-12-08: no paid SerpApi plan. The audit runs on Adzuna for every country and family once its keys and daily limit are set, plus SerpApi's free monthly searches with local-language family names. It tracks the wider market and feeds idx-4a; the cutover gate does not depend on it. |

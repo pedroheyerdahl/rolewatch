@@ -411,7 +411,7 @@ own HNSW index on the next pass.
 ### Index matching
 
 Every run matches the shared index after it refreshes the watched boards.
-`MATCH_CANDIDATES` (default 1,000) sets how many best-ranked openings that pass
+`MATCH_CANDIDATES` (default 2,000) sets how many best-ranked openings that pass
 the saved settings a run keeps, and `INDEX_TITLE_TRIAGE=0` sends new candidates
 straight to screening. Only candidates without a current assessment cost money.
 

@@ -100,7 +100,7 @@ Today a full search costs about \$0.60, with a range of \$0.33 to \$1.89 across 
 
 | Item | Estimate | Paid by |
 |---|---|---|
-| First run at `MATCH_CANDIDATES` of 1,000 | At most \$1.08, less where title triage or cached facts end a candidate without a model call | The workspace |
+| First run at `MATCH_CANDIDATES` of 2,000 | At most about \$2.16, less where title triage or cached facts end a candidate without a model call | The workspace |
 | Repeat run | Only openings that newly enter the candidate set, expected in the tens, so cents | The workspace |
 | Description facts on the current backlog | About \$4 for a workplace-only read, more for 6c's full read; 6c's scorecard gives the cost per version | The index |
 | Description facts on new versions | Cost per version times new versions per day, capped by `INDEX_FACTS_DAILY_USD` | The index |
