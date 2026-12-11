@@ -1165,10 +1165,6 @@ MAPPINGS = {
 }
 
 
-# The readers of a location a board's job URL names. The URL is a posting field, so reading it re-versions no posting.
-URL_PLACES = {"workday": workday_url_place}
-
-
 def _project(value, shape):
     if shape is None:
         return value
@@ -1201,9 +1197,10 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {}
     # A board read that failed may list the residence, so a title never stands in for it.
     options = facts.setdefault("work_options", {})
-    # A board whose job URL names the location stands in for fields that name no place and no mode.
-    if "unread_cause" not in options and not options.get("claims") and (url_place := URL_PLACES.get(kind)):
-        options["claims"] = work_options([url_place(posting.get("url"))])
+    # A Workday job URL names the location, which stands in for fields that name no place and no mode. The URL is a
+    # posting field, so reading it re-versions no posting, as adding it to Workday's projected fields would.
+    if kind == "workday" and "unread_cause" not in options and not options.get("claims"):
+        options["claims"] = work_options([workday_url_place(posting.get("url"))])
     if "unread_cause" not in options:
         options["claims"] = [*options.get("claims", []), *title_options(plain(posting.get("title")))]
     return PostingFacts.model_validate(facts)
