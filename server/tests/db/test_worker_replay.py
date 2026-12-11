@@ -1,3 +1,4 @@
+import gc
 import json
 import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -27,11 +28,31 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
+def test_worker_restores_garbage_collection_after_failed_startup_and_normal_exit(unmigrated_database, monkeypatch):
+    callbacks = gc.callbacks.copy()
+    thresholds = gc.get_threshold()
+    with pytest.raises(RuntimeError, match="Run python -m rolewatch.pilot migrate"):
+        worker.main()
+    assert gc.callbacks == callbacks
+    assert gc.get_threshold() == thresholds
+
+    store.migrate(provision_local=True)
+
+    def finish_pass(*_):
+        assert gc.callbacks[:-1] == callbacks
+        assert gc.get_threshold() == (700, 10, 1_000_000)
+
+    monkeypatch.setattr(worker, "worker_loop", finish_pass)
+    worker.main()
+    assert gc.callbacks == callbacks
+    assert gc.get_threshold() == thresholds
+
+
 def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_database, monkeypatch):
     pending = SimpleNamespace(done=lambda: False)
     executor = SimpleNamespace(submit=Mock(return_value=pending))
     monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+    monkeypatch.setattr(worker, "sleep", Mock(side_effect=[None, CancelledError()]))
 
     with pytest.raises(CancelledError):
         worker.worker_loop(uuid4(), executor, executor, None, False, 0)
@@ -264,7 +285,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_assessment", assess)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:

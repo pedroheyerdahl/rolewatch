@@ -578,7 +578,6 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
     import json
     from datetime import datetime, timedelta
     from threading import Event, Lock
-    from types import SimpleNamespace
 
     workspaces = {new_workspace(f"user_scheduled_{index}") for index in range(50)}
     with store.db(control=True) as conn:
@@ -619,7 +618,7 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_run", collect)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     # An empty index's crawl would finish at once and be a second refresh.
     monkeypatch.setattr(index_crawl, "crawl_tick", lambda *_: None)
     with ThreadPoolExecutor(max_workers=1) as process:
