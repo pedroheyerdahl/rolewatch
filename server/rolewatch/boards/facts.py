@@ -7,6 +7,7 @@ won.
 """
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 
@@ -728,6 +729,45 @@ def workday_requisition_country(info):
     return (path, country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (path, None, None)
 
 
+# A Workday job URL names the primary location in the path before the job's slug, its spaces and commas as hyphens and
+# a spaced dash as three, as in `/job/Madrid-Castellana-85/...` and `/job/MI---Work-from-home/...`.
+_WORKDAY_URL_LOCATION = re.compile(r"/job/(?P<location>[^/]+)/[^/]+/?$")
+
+
+def _named(words, start, end, test=known):
+    """The words from start to end as a name the test knows, spaced or, as in `Cluj-Napoca`, hyphenated."""
+    return next((joined for joined in (" ".join(words[start:end]), "-".join(words[start:end])) if test(joined)), None)
+
+
+def _url_places(words):
+    """The places one part of a URL location names: the places it starts with, longest name first, else the last state
+    or country after the city just before it when that is a city, else the part whole."""
+    names, start = [], 0
+    while start < len(words) and (end := next((end for end in range(len(words), start, -1)
+                                               if _named(words, start, end)), None)):
+        names.append(_named(words, start, end))
+        start = end
+    if not names and (state := next(((start, end) for end in range(len(words), 0, -1) for start in range(end)
+                                     if _named(words, start, end, qualifier)), None)):
+        is_city = lambda joined: folded(joined) in CITY_COUNTRIES
+        city = next(filter(None, (_named(words, start, state[0], is_city) for start in range(state[0]))), None)
+        names = [*filter(None, [city]), _named(words, *state, qualifier)]
+    return names or [" ".join(words)]
+
+
+def workday_url_place(url):
+    """The location a Workday job URL names, its parts between spaced dashes. `Chicago-Accenture-Tower-Corp` is Chicago, as a
+    building after the city drops; a street address, as `...-Madison-AL-35758`, is its city and state; and a part that
+    names neither, such as `Work-from-home`, stays whole."""
+    found = isinstance(url, str) and _WORKDAY_URL_LOCATION.search(url)
+    if not found:
+        return None
+    written = urllib.parse.unquote(found["location"])
+    pieces = [name for part in written.split("---") if (words := [word for word in part.split("-") if word])
+              for name in _url_places(words)]
+    return Place(", ".join(pieces), (("url", written),)) if pieces else None
+
+
 def workday_(raw):
     if "jobPostingInfo" not in raw and "place_labels" in raw:
         # Workspace jobs saved before the adapter kept Workday's payload hold only its labels and workplace (1,238 in
@@ -1125,6 +1165,10 @@ MAPPINGS = {
 }
 
 
+# The readers of a location a board's job URL names. The URL is a posting field, so reading it re-versions no posting.
+URL_PLACES = {"workday": workday_url_place}
+
+
 def _project(value, shape):
     if shape is None:
         return value
@@ -1157,6 +1201,9 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {}
     # A board read that failed may list the residence, so a title never stands in for it.
     options = facts.setdefault("work_options", {})
+    # A board whose job URL names the location stands in for fields that name no place and no mode.
+    if "unread_cause" not in options and not options.get("claims") and (url_place := URL_PLACES.get(kind)):
+        options["claims"] = work_options([url_place(posting.get("url"))])
     if "unread_cause" not in options:
         options["claims"] = [*options.get("claims", []), *title_options(plain(posting.get("title")))]
     return PostingFacts.model_validate(facts)

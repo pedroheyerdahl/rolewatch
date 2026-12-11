@@ -205,6 +205,21 @@ def test_a_lever_location_reads_beside_its_country_field(workplace, label, count
     assert summary(board_facts("lever", raw, POSTING))["work_options"] == options
 
 
+@pytest.mark.parametrize(("location", "options"), [
+    # A building after the city drops; a street address reads as its city and state; a spaced dash separates parts.
+    ("Chicago-Accenture-Tower-Corp", [(None, ["US"], ["Chicago"])]),
+    ("120-Cleghorn-Blvd-Madison-AL-35758-8806", [(None, ["US"], ["Madison, AL"])]),
+    ("IN---Kokomo", [(None, ["US"], ["IN, Kokomo"])]),
+    ("Cluj-Napoca", [(None, ["RO"], ["Cluj-Napoca"])]),
+])
+def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(location, options):
+    raw = {"jobPostingInfo": {"title": "Engineer", "jobReqId": "R1"}}
+    url = f"https://acme.wd1.myworkdayjobs.com/careers/job/{location}/Engineer_R1"
+    assert summary(board_facts("workday", raw, {**POSTING, "url": url}))["work_options"] == options
+    # A URL with no location names none.
+    assert board_facts("workday", raw, {**POSTING, "url": url.replace(f"/{location}", "")}).work_options.state == "unstated"
+
+
 def test_a_placeless_remote_location_keeps_a_remote_option_open_to_any_country():
     raw = {"locations": [{"name": "Remote", "is_remote": True},
                          {"name": "Toronto", "country": {"name": "Canada", "id": "CA"}, "is_remote": True}]}
