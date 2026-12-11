@@ -270,6 +270,15 @@ Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
 directory for each comparison. Keep the browser, viewport, and font
 environment the same across captures.
 
+- Compare the long title with unknown pay and eligibility in the queue and the
+  selected Submitted application in the desktop captures.
+- Walk through a populated inbox, an empty inbox, a detail load failure, and
+  a matching pass that stops after returning partial results. Check that the
+  available matches and their screening evidence remain easy to find. Open
+  the original posting, mark a job applied, then check Skip and Restore.
+- Check first paint with the system theme and reload with a saved appearance
+  preference. Inspect keyboard focus, hover, and selection in both themes.
+
 ### Worker and matching checks
 
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)

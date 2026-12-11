@@ -7,7 +7,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 
 | Surface | Pattern |
 | --- | --- |
-| [Landing page](web/app/(landing)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram explains adaptive search. |
+| [Landing page](web/app/(landing)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram shows how indexed openings are matched to a profile and reach the inbox. |
 | [Sign-in](web/app/(public)/sign-in/page.tsx) | Offer one button per configured social provider and a **Continue with email** action. Keep invitation and sign-in errors near the relevant form or actions. After sign-in, open the workspace at `/inbox`. |
 | [Job inbox](web/components/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
 | [Matching status](web/components/matching-status.tsx) | One line at the top of the inbox says when matching last updated and how many jobs are new since the previous visit. It opens a short panel with what was checked, when the next check runs, and any delay in plain words. Users never see runs; the admin panel lists crawls and matching passes. |
@@ -15,7 +15,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Applications, Skipped and Screened out](web/components/job-workspace.tsx) | Reuse the inbox queue and detail layout. Show each queue's own actions: Skip or Restore, and status changes for applications. A restored job keeps its original screening notes in a collapsed section. |
 | [Stats & Trends](web/components/stats-trends.tsx) | Offer an Applications tab and a Skills tab with a period choice. Say when applications are undated or have no saved description instead of hiding them. |
 | [Companies](web/components/company-settings.tsx) | Keep watched and avoided employers in two lists with the same row layout and an add field above each. |
-| [Settings](web/components/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
+| [Settings](web/components/workspace.tsx) | Keep Profile and Search preferences distinct. Make imported or suggested values editable and show when changes are saved. |
 | [Account](web/components/account-menu.tsx) | Open account controls from the avatar on desktop. On phones, show the avatar and account controls at the bottom of the navigation drawer. Keep the theme choice per browser and follow the system by default. |
 
 ## Style defaults
@@ -104,8 +104,7 @@ representative content on the affected page. Preview each direction on a
 predominantly white light canvas and a predominantly black dark canvas. Give
 primary and secondary accents consistent roles across modes. Record the agreed
 direction here and set its values in CSS.
-See [INBOX_REDESIGN.md](docs/INBOX_REDESIGN.md) for the inbox comparison
-and follow-on work.
+See the [inbox backlog](PRODUCT.md#inbox-backlog) for open proposals.
 
 Review the changed flow at desktop and phone widths with representative fixture
 data. Check its primary action and the loading, empty, or error states affected
