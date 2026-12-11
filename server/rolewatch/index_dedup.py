@@ -215,10 +215,8 @@ def _comparison_groups(openings):
     for row in openings:
         group = groups[frozenset(row["sources"])]
         group["all"].append(row)
-        for place in places(row["location"]):
-            group["at"][place].append(row)
-        if not places(row["location"]):
-            group["placeless"].append(row)
+        for place in places(row["location"]) or (None,):
+            (group["at"][place] if place else group["placeless"]).append(row)
     return groups
 
 
