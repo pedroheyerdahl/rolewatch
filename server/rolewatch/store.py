@@ -63,11 +63,7 @@ FACT_READ_LOCK = 111931
 # pools of WORKER_POOL_SIZE do not fit the database's connection limit, so the new one waits here until the old exits.
 WORKER_SLOT_LOCK = 111944
 WORKER_SLOT_POLL_SECONDS = 2
-# Connections the database accepts from the app: its 100 less the 3 Postgres reserves for superusers. The API
-# (two pools while a deploy replaces it), the one worker and the sessions outside any pool must fit within it.
-DATABASE_CONNECTION_BUDGET = 97
 API_POOL_SIZE = 8
-OUTSIDE_POOL_CONNECTIONS = 10
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
 # processes wait for one this long instead of crashing, which a deploy would count as a failed release.
 CONNECT_RETRY_SECONDS = 60
