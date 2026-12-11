@@ -1,4 +1,6 @@
 """Collect and normalize postings from supported public boards."""
+import dataclasses
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from itertools import islice
@@ -87,19 +89,21 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(),  # noqa: C901
-            known_postings=None, refresh=None, without_posting=(), retry_pages=(), outcomes=None,
-            saved_urls=()) -> list[dict]:
-    """Fetch one ATS board and return its listed postings, normalized.
+@dataclasses.dataclass
+class DetailHistory:
+    """The index's saved postings and refresh rule. Pages without postings are oldest first, flagged for retry."""
+    postings: dict
+    refresh: Callable[[str], bool]
+    pages: dict[str, bool] = dataclasses.field(default_factory=dict)
 
-    With known_postings (posting key to posting), a detail board reuses those postings instead of reading
-    their details again, and skips the pages listed in without_posting, except the ones refresh(key) selects.
-    retry_pages, among those, are new pages whose last read failed in passing, the longest waiting first. A board with
-    a new-page budget retries the longest waiting of them from a share of it, so pages that keep failing cannot keep
-    its untried pages, or the other pages to retry, unread.
-    outcomes, when given, collects the keys of known postings whose page now holds none ("gone"), of other pages
-    that hold none ("without_posting") and of new pages to retry ("retry"). saved_urls, or else the known_postings URLs, are pages of openings a Workday
-    listing may name without a link."""
+
+def collect(source: dict, *, exact_urls=(), known_urls=(), saved_urls=(), skip_titles=None, known_keys=(),
+            history: DetailHistory | None = None, outcomes=None) -> list[dict]:
+    """Read a whole board, or read detail pages when requested or required by the adapter.
+
+    Detail reads reuse saved postings until refresh selects them. If supplied, outcomes records gone, empty,
+    retry and deferred pages even when the read raises. PartialBoardRead carries verified or reused postings
+    and any requisitions confirmed closed by their own pages."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
     adapter = ADAPTERS[kind]
@@ -107,145 +111,145 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         rows = adapter.read_board(source)
         # Detail boards and feeds name each row's employer.
         if adapter.fetch_detail or adapter.feed:
-            return _normalize_board_rows(source, rows)
+            return normalize_board_rows(source, rows)
         return [_normalize(source, row) for row in rows]
-    if adapter.fetch_detail:
-        routes = exact_routes(source, adapter, exact_urls or known_urls, strict=bool(exact_urls))
-        exact = tuple(routes) if kind == "workday" else dict(routes)
-        options = ({"skip_titles": skip_titles, "known_keys": known_keys}
-                   if kind == "workday" and not exact_urls and skip_titles else {})
-        if kind == "workday" and not exact_urls:
-            saved = saved_urls or [posting["url"] for posting in (known_postings or {}).values()]
-            options["saved"] = tuple(exact_routes(source, adapter, saved, strict=False))
-        listing_error = None
-        try:
-            targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
-                       if adapter.detail_targets else sorted(exact.values()))
-        except MovingListing as moving:
-            if moving.targets is None:
-                raise
-            # The pages a moving listing named are read, but the read is partial, so it closes nothing it missed.
-            targets, listing_error = moving.targets, moving
-        reused, keys = {}, {}
-        if known_postings is not None or adapter.new_detail_limit is not None:
-            known_postings = known_postings or {}
-            unread, untried = [], 0
-            limit = adapter.new_detail_limit
-            # A page several listings name, such as two child sitemaps, is read at most once. Only the same target is
-            # merged: two Workday pages can share a requisition and still be two postings.
-            targets = list(dict.fromkeys(targets))
-            keys = {target: posting_key(kind, source["url"], str(adapter.target_requisition(source, target)).lower())
-                    for target in targets}
-            listed = set(keys.values())
-            # The pages to retry that waited longest get their share of the budget, so every one of them gets its
-            # turn, and untried pages get the rest.
-            retrying = [key for key in retry_pages if key in listed]
-            retrying = set(retrying if limit is None else retrying[:max(1, limit // RETRY_SHARE)])
-            for target in targets:
-                key = keys[target]
-                retry = key in retry_pages
-                if (key in known_postings or key in without_posting) and not retry:
-                    if not refresh(key):
-                        if key in known_postings:
-                            reused[key] = known_postings[key]
-                        continue
-                elif limit is not None:
-                    # The rest are new to the index, so leaving them for the next crawl closes nothing.
-                    no_room = key not in retrying if retry else untried == limit - len(retrying)
-                    if no_room:
-                        if outcomes is not None:
-                            outcomes["unread_details"] = True
-                        continue
-                    untried += not retry
-                unread.append(target)
-            targets = unread
-        rows, error = [], listing_error
-        missing_schema, failed_pages = {}, []
-        # Some career sites key a saved posting by an ID its page carries, not by its link, so no page key matches a
-        # known posting. A failed page there may be a known posting the read would close, so it still fails the read.
-        # Workday keeps a saved requisition beside a shorter routing one, so a failed Workday page cannot be matched to
-        # its saved posting either.
-        keys_match = not known_postings or (kind != "workday" and not known_postings.keys().isdisjoint(keys.values()))
-        closed_targets = set()
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
-            try:
-                for target, future in zip(targets, futures, strict=True):
-                    try:
-                        row = future.result()
-                        if row is not None:
-                            rows.append(row)
-                        elif kind == "workday":
-                            closed_targets.add(target)
-                        if row is None and outcomes is not None and target in keys:
-                            gone = keys[target] in known_postings
-                            outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
-                    except career.MissingPostingSchema as exc:
-                        missing_schema[target] = exc
-                    except source_http.ReadStopped as exc:
-                        error = exc  # The read ends with what it fetched, whatever else failed before the stop.
-                    except (OSError, ValueError) as exc:
-                        key = keys.get(target)
-                        if isinstance(exc, career.PageWithoutPosting) and key in known_postings:
-                            # A known page that drops its markup, or serves a bot check, keeps its posting until
-                            # that posting's own validThrough passes.
-                            if adapter.expired(known_postings[key]["raw"]):
-                                if outcomes is not None:
-                                    outcomes.setdefault("gone", set()).add(key)
-                            else:
-                                reused[key] = known_postings[key]
-                            continue
-                        if key is not None and keys_match and not _throttled(source, exc):
-                            # The listing still names a page whose read failed, so the read stays complete and one
-                            # broken page, such as an ad with an empty body, cannot keep the board from ever closing
-                            # what it no longer lists. A known posting keeps its last read until its page answers. A
-                            # new page that failed for good waits like a page without a posting, so it does not hold
-                            # back newer pages, and one that may answer next time is retried by the next crawl.
-                            failed_pages.append((key, exc))
-                            if key in known_postings:
-                                reused[key] = known_postings[key]
-                            continue
-                        # Keep a throttle as the cause, so the board still gets its second pass, unless the read
-                        # was stopped, which keeps what it fetched instead.
-                        if error is None or (_throttled(source, exc) and not isinstance(error, source_http.ReadStopped)
-                                             and (getattr(exc, "attempted", False) or not _throttled(source, error))):
-                            error = exc
-            except CancelledError:
-                pool.shutdown(cancel_futures=True)
-                raise
-        if missing_schema and not isinstance(error, source_http.ReadStopped):
-            unresolved = {req: missing_schema[path] for req, path in exact.items() if path in missing_schema}
-            try:
-                for row in adapter.read_board(source, requisitions=unresolved):
-                    rows.append(row)
-                    del unresolved[row["id"]]
-                    if not unresolved:
-                        break
-            except (OSError, ValueError) as exc:
-                error = error or exc
-            # A page without structured data and absent from the feed is still unverified.
-            error = error or next(iter(unresolved.values()), None)
-        # Every page failing reads as a broken reader or a blocked board, not as broken ads, so the read is partial,
-        # closes nothing, counts toward the source's pause and retries those pages next crawl.
-        all_failed = len(failed_pages) >= FAILED_PAGES_FLOOR and not rows
-        if all_failed:
-            error = error or failed_pages[0][1]
-        if outcomes is not None:
-            for key, exc in failed_pages:
-                if key not in known_postings:
-                    outcomes.setdefault("retry" if all_failed or source_http.transient(exc) else "without_posting",
-                                        set()).add(key)
-        postings = list({**reused, **{posting["key"]: posting for posting in _normalize_board_rows(source, rows)}}.values())
-        if error:
-            # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
-            closed = (workday.confirmed_closures(source, exact, targets, closed_targets)
-                      if closed_targets and listing_error is None else ())
-            if not postings and not closed:
-                raise error
-            raise PartialBoardRead(postings, error, closed_requisitions=closed)
-        return postings
+    if not adapter.fetch_detail:
+        raise ValueError(f"{kind} boards are read through their change feed")
 
-    raise ValueError(f"{kind} boards are read through their change feed")
+    routes = exact_routes(source, adapter, exact_urls or known_urls, strict=bool(exact_urls))
+    exact = tuple(routes) if kind == "workday" else dict(routes)
+    options = {}
+    if kind == "workday" and not exact_urls:
+        if skip_titles:
+            options.update(skip_titles=skip_titles, known_keys=known_keys)
+        saved = saved_urls or ([posting["url"] for posting in history.postings.values()] if history else ())
+        options["saved"] = tuple(exact_routes(source, adapter, saved, strict=False))
+    listing_error = None
+    try:
+        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
+                   if adapter.detail_targets else sorted(exact.values()))
+    except MovingListing as moving:
+        if moving.targets is None:
+            raise
+        # The pages a moving listing named are read, but the read is partial, so it closes nothing it missed.
+        targets, listing_error = moving.targets, moving
+    return _read_detail_pages(source, adapter, exact, targets, listing_error, history,
+                              outcomes if outcomes is not None else {})
+
+
+def _pages_to_read(source, adapter, targets, history, outcomes):
+    """Select details to fetch and retain listed postings that can be reused."""
+    if history is None and adapter.new_detail_limit is None:
+        return targets, {}, {}
+    unread, untried = [], 0
+    limit = adapter.new_detail_limit
+    # Deduplicate targets, since distinct Workday pages can share a requisition.
+    keys = {target: posting_key(source["kind"], source["url"], str(adapter.target_requisition(source, target)).lower())
+            for target in dict.fromkeys(targets)}
+    listed = set(keys.values())
+    # Reserve part of the budget for the oldest retries. Untried pages get the rest.
+    pages = history.pages if history else {}
+    retrying = [key for key, retry in pages.items() if retry and key in listed]
+    retrying = set(retrying if limit is None else retrying[:max(1, limit // RETRY_SHARE)])
+    reused = {}
+    for target, key in keys.items():
+        retry = pages.get(key, False)
+        if history and (key in history.postings or key in pages) and not retry:
+            if not history.refresh(key):
+                if key in history.postings:
+                    reused[key] = history.postings[key]
+                continue
+        elif limit is not None:
+            no_room = key not in retrying if retry else untried == limit - len(retrying)
+            if no_room:
+                outcomes["unread_details"] = True
+                continue
+            untried += not retry
+        unread.append(target)
+    return unread, keys, reused
+
+
+def _read_detail_pages(source, adapter, exact, targets, listing_error, history, outcomes):  # noqa: C901
+    kind = source["kind"]
+    targets, keys, reused = _pages_to_read(source, adapter, targets, history, outcomes)
+    known = history.postings if history else {}
+    rows, error = [], listing_error
+    missing_schema, failed_pages = {}, []
+    # A failed page can stand in for its saved posting only when target keys identify postings.
+    # Workday routing keys can be shorter than the saved requisition. Some career sites publish IDs only on the page.
+    keys_match = not known or (kind != "workday" and not known.keys().isdisjoint(keys.values()))
+    closed_targets = set()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
+        try:
+            for target, future in zip(targets, futures, strict=True):
+                try:
+                    row = future.result()
+                    if row is not None:
+                        rows.append(row)
+                    elif kind == "workday":
+                        closed_targets.add(target)
+                    if row is None and target in keys:
+                        gone = keys[target] in known
+                        outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
+                except career.MissingPostingSchema as exc:
+                    missing_schema[target] = exc
+                except source_http.ReadStopped as exc:
+                    error = exc  # The read ends with what it fetched, whatever else failed before the stop.
+                except (OSError, ValueError) as exc:
+                    key = keys.get(target)
+                    if isinstance(exc, career.PageWithoutPosting) and key in known:
+                        # A known page that drops its markup, or serves a bot check, keeps its posting until
+                        # that posting's own validThrough passes.
+                        if adapter.expired(known[key]["raw"]):
+                            outcomes.setdefault("gone", set()).add(key)
+                        else:
+                            reused[key] = known[key]
+                        continue
+                    if key is not None and keys_match and not _throttled(source, exc):
+                        # One broken ad preserves its last known posting. The crawl can still close unlisted ads.
+                        failed_pages.append((key, exc))
+                        if key in known:
+                            reused[key] = known[key]
+                        continue
+                    # Keep a throttle as the cause, so the board still gets its second pass, unless the read
+                    # was stopped, which keeps what it fetched instead.
+                    if error is None or (_throttled(source, exc) and not isinstance(error, source_http.ReadStopped)
+                                         and (getattr(exc, "attempted", False) or not _throttled(source, error))):
+                        error = exc
+        except CancelledError:
+            pool.shutdown(cancel_futures=True)
+            raise
+    if missing_schema and not isinstance(error, source_http.ReadStopped):
+        unresolved = {req: missing_schema[path] for req, path in exact.items() if path in missing_schema}
+        try:
+            for row in adapter.read_board(source, requisitions=unresolved):
+                rows.append(row)
+                del unresolved[row["id"]]
+                if not unresolved:
+                    break
+        except (OSError, ValueError) as exc:
+            error = error or exc
+        # A page without structured data and absent from the feed is still unverified.
+        error = error or next(iter(unresolved.values()), None)
+    # A run of failures with no successful detail indicates a board failure. Retry all of its failed new pages.
+    all_failed = len(failed_pages) >= FAILED_PAGES_FLOOR and not rows
+    if all_failed:
+        error = error or failed_pages[0][1]
+    for key, exc in failed_pages:
+        if key not in known:
+            outcome = "retry" if all_failed or source_http.transient(exc) else "without_posting"
+            outcomes.setdefault(outcome, set()).add(key)
+    reused.update((posting["key"], posting) for posting in normalize_board_rows(source, rows))
+    postings = list(reused.values())
+    if error:
+        # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
+        closed = (workday.confirmed_closures(source, exact, targets, closed_targets)
+                  if closed_targets and listing_error is None else ())
+        if not postings and not closed:
+            raise error
+        raise PartialBoardRead(postings, error, closed_requisitions=closed)
+    return postings
 
 
 def collect_changes(source, since):
@@ -255,7 +259,7 @@ def collect_changes(source, since):
     kind = source["kind"]
     source = {**source, "url": validate_source(kind, source["url"])}
     for rows, removed, through in ADAPTERS[kind].read_changes(source, since):
-        yield (_normalize_board_rows(source, rows),
+        yield (normalize_board_rows(source, rows),
                None if removed is None else [posting_key(kind, source["url"], req.lower()) for req in removed], through)
 
 
@@ -264,7 +268,8 @@ def _job_url(value):
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
 
 
-def _normalize_board_rows(source, rows):
+def normalize_board_rows(source, rows):
+    """Normalize rows that supply their own employer, keeping one posting per key."""
     postings = {}
     fallback = UNDISCLOSED_EMPLOYER if ADAPTERS[source["kind"]].feed else source["name"]
     for row in rows:

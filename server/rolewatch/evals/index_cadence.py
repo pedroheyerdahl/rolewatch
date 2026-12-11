@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .. import description_facts, source_http, store
 from ..boards import ADAPTERS
-from ..collector import PartialBoardRead, collect, collect_changes
+from ..collector import DetailHistory, PartialBoardRead, collect, collect_changes
 
 HOUR = timedelta(hours=1)
 CADENCES = (1, 2, 4, 6)
@@ -30,7 +30,7 @@ class Sampler:
         self.hosts = defaultdict(Lock)
         self.stopped_hosts = {}
         self.known = defaultdict(dict)
-        self.absent = defaultdict(set)
+        self.absent = defaultdict(dict)
         self.cursors = {}
 
     def read(self, source, hour):  # noqa: C901
@@ -83,10 +83,10 @@ class Sampler:
                     cursor = through or cursor
                 self.cursors[source_id] = cursor
             else:
-                postings = {posting["key"]: posting for posting in collect(
-                    source, known_postings=known, refresh=lambda key: adapter.expired(known[key]["raw"]) if key in known
-                    else False, without_posting=self.absent[source_id], outcomes=outcomes)}
-                self.absent[source_id].update(outcomes.get("without_posting", ()))
+                refresh = lambda key: key in known and adapter.expired(known[key]["raw"])
+                history = DetailHistory(known, refresh, self.absent[source_id])
+                postings = {posting["key"]: posting for posting in collect(source, history=history, outcomes=outcomes)}
+                self.absent[source_id].update(dict.fromkeys(outcomes.get("without_posting", ()), False))
             if adapter.read_changes or (adapter.fetch_detail and not adapter.read_board):
                 self.known[source_id] = postings
             if outcomes.get("unread_details"):
