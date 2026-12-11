@@ -22,6 +22,10 @@ EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contrac
 _MODE_TERMS = {
     **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in posting_facts.MODE_WORDS.items() for word in words},
     "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
+    "hybridwork": "hybrid", "hybridworking": "hybrid",
+    # Oracle tenants' own names for its on-site and remote codes (ORA_ON_SITE, ORA_REMOTE).
+    "workfromoffice": "onsite", "onsitewithflexibility": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
+    "remoteworkrw": "remote",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
 # and has one way to match, so a long label from a board costs linear time.
@@ -55,7 +59,7 @@ _EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", 
 # lowercase `or` joins, since `OR` is Oregon.
 _AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
-_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed"})
+_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed", "unavailable"})
 # A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
 # some boards list departments such as `Clinical Development` or `Quality` beside the job's real locations.
 _FUNCTION_WORDS = frozenset({
@@ -173,10 +177,11 @@ class Mode:
 
 
 def mode(ref, value, fallback=None):
-    """The mode a field states. An absent field states none, a field that is not text fails the fact, and text no
-    term reads, such as `Hybrid/Remote`, is a mode of None, which keeps the posting's places out of known countries.
-    The fallback, such as a remote flag, stands in for an absent or unread field."""
-    if value is None or value == "":
+    """The mode a field states. An absent field states none, and so does a placeholder such as Lever's `unspecified`.
+    A field that is not text fails the fact, and text no term reads, such as `Hybrid/Remote` or `Flexible`, is a mode
+    of None, which keeps the posting's places out of known countries. The fallback, such as a remote flag, stands in
+    for an absent or unread field."""
+    if value is None or value == "" or isinstance(value, str) and re.sub(r"[^a-z]", "", value.casefold()) in _NO_PLACE:
         return fallback
     if not isinstance(value, str):
         raise Malformed(ref)
@@ -219,7 +224,9 @@ def place(ref, label, country=None, mode_field=None):
 def composed(*parts, country=None, mode_field=None):
     """A location the board publishes only as separate fields, such as a city, a region, and a country. Each part is
     a raw field with its ref, and the location cites every part it joins. `country` is a raw field with its ref."""
-    fields = [(ref, plain(value)) for ref, value in parts if isinstance(value, str) and plain(value)]
+    # A part the board fills in for no value, such as iCIMS's `UNAVAILABLE` region, is no part of the place.
+    fields = [(ref, plain(value)) for ref, value in parts if isinstance(value, str) and plain(value)
+              and not no_place(plain(value))]
     label = ", ".join(dict.fromkeys(value for _, value in fields))
     return Place(label, tuple(fields), *country_of_field(country), mode_field) if label else None
 
@@ -414,7 +421,9 @@ def entries(location, labelled):
                 entry.sites.append(where)
                 entry.unplaced = True
                 continue
-            if location.country:
+            # A piece that is the board's own country, even as a code, agrees with it: `DE` in `München, DE` is Germany
+            # there, not Delaware.
+            if location.country and location.country not in {code(piece.strip()) for piece in PLACE_PIECE.split(where)}:
                 own, _, own_reached, _ = located(where, None)
                 if {*own, *own_reached} - {"anywhere", location.country} and location.country not in own:
                     entry.sites.append(where)
