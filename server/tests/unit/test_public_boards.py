@@ -1501,3 +1501,27 @@ def test_public_url_preserves_identity_and_removes_tracking():
                                  "https://user@example.com/a", "https://example.com:443/a", "https://intranet.local/a", "https://example.invalid/a"])
 def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     assert public_url(url) is None
+
+
+def test_closure_audit_reads_json_ld_samples_page_by_page(monkeypatch):
+    from rolewatch import closure_audit
+    from rolewatch.boards import jsonld
+
+    pages = {f"{CAREERS}/vacatures/{n}/": n for n in range(60)}
+    answers = {0: None, 1: OSError("down"), 2: [{"@type": "JobPosting"}] * 2}  # Gone, failed, no single posting.
+    posting = {"@type": "JobPosting", "title": "Planner", "description": "Plan.", "datePosted": "2026-12-01",
+               "hiringOrganization": {"name": "Van der Zee"}, "jobLocation": {"address": "Utrecht"}}
+
+    def page_job_postings(url):
+        answer = answers.get(pages[url], [posting])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(jsonld, "page_job_postings", page_job_postings)
+    monkeypatch.setattr(jsonld, "_complete", lambda _job: True)
+    rows = [{"source_id": 1, "kind": "jsonld", "source_url": CAREERS_SITEMAP, "name": "Van der Zee",
+             "aggregator": False, "url": url, "posting_key": url} for url in pages]
+    verdicts = [row["live"] for row in closure_audit.check(rows, lambda: None)]
+    # Every sampled page is read, past the crawl's 50-page budget.
+    assert verdicts[:3] == [False, None, None] and verdicts[3:] == [True] * 57

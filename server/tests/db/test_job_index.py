@@ -23,7 +23,7 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch.migrations import workday_feed as workday_feed_migration
-from rolewatch import (api, countries, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
+from rolewatch import (api, closure_audit, countries, description_facts, index_cascade, index_crawl, index_dedup, index_facts_batch,
                        index_match, index_store, index_version, paid_usage, pilot, screening_runs, source_http, store,
                        worker)
 from rolewatch.ai_steps import digests, reading_digests
@@ -119,6 +119,41 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
+
+
+def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    crawl()
+    boards.rows[BOARD] = [listing(1), listing(2)]
+    crawl(12)
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override)
+                        VALUES ('two','Engineer 2','Acme',%s,'v1','{"raw":{}}','{"restored_from":"skipped"}')""",
+                     (f"{ACME_JOB}2",))
+        conn.execute("""INSERT INTO index_job_openings(job_id,opening_id)
+                        SELECT 'two',id FROM rolewatch_index.openings WHERE title='Engineer 2'""")
+    # Engineer 2 left the board after the last crawl, and the board lists the closed Engineer 3 again.
+    boards.rows[BOARD] = [listing(1), listing(3)]
+
+    closure_audit.audit_tick()
+    monkeypatch.setattr(closure_audit, "_next_check", 0.0)
+    closure_audit.audit_tick()  # A week has not passed, so this audits nothing.
+
+    card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='closures'")
+    cells = card["scorecard"]["cells"]
+    assert cells["inbox/greenhouse/fresh"] == {"checked": 1, "live": 0, "moved": 0, "gone": 1, "unknown": 0, "wrong_share": 1.0}
+    assert cells["open/greenhouse/fresh"] == {"checked": 2, "live": 1, "moved": 0, "gone": 1, "unknown": 0,
+                                              "wrong_share": 0.5}
+    assert cells["closed/greenhouse/closed"] == {"checked": 1, "live": 1, "moved": 0, "gone": 0, "unknown": 0,
+                                                 "wrong_share": 1.0}
+    assert sorted((miss["sample"], miss["posting_key"][-1]) for miss in card["scorecard"]["misses"]) == [
+        ("closed", "3"), ("inbox", "2"), ("open", "2")]
+    assert card["scorecard"]["present_by_read"] == {"greenhouse": {"fresh": 2}}
+    assert card["scorecard"]["closure_lag"]["greenhouse"]["closed"] == 1
 
 
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):

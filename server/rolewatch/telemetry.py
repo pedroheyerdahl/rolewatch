@@ -27,7 +27,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
            'cache_read_tokens', 'cache_write_tokens', 'reads', 'paid_reads', 'cache_hit_reads', 'assumed_reads', 'endpoint',
            'hold_usd', 'due', 'scope', 'left_unread', 'ok',
-           'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds'}
+           'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds', 'inbox', 'open'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 
