@@ -906,16 +906,25 @@ def save_feed_rows(source, postings, seen_at):
     """Save a daily dataset's rows for one site as sightings of the site's own postings. Returns the counts.
 
     seen_at maps each posting key to when the dataset saw it. A sighting older than what the index last saw of a
-    posting, or of a closed one, changes nothing; mark_feed_candidates reopens what the dataset closed. A newer one
-    replaces the content of a posting our own reads saved, since scheduled reads leave the sites the dataset covers. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
+    posting changes nothing, and so does one of a posting files left out that is no newer than the last file that
+    read the site. A newer one replaces the content of a posting our own reads saved, since scheduled reads leave the
+    sites the dataset covers, and reopens with its content a posting only the dataset closed;
+    mark_feed_candidates reopens those the file lists without usable content. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
     closure our read commits meanwhile wins over an older sighting."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT posting_key,present,last_seen FROM rolewatch_index.posting_presence
-            WHERE source_id=%s AND posting_key=ANY(%s) ORDER BY posting_key FOR UPDATE""",
+            SELECT p.posting_key,p.present,p.feed_misses,p.last_seen,s.feed_read_at
+            FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
+            WHERE p.source_id=%s AND p.posting_key=ANY(%s) ORDER BY p.posting_key FOR UPDATE OF p""",
             (source["id"], [posting["key"] for posting in postings]))}
+
+        def is_fresh(row, seen):
+            # Misses count only from files newer than this sighting's, as an older file imported by hand.
+            return (row["present"] or row["feed_misses"]) and seen > row["last_seen"] and not (
+                row["feed_misses"] and row["feed_read_at"] and seen <= row["feed_read_at"])
+
         fresh = [posting for posting in postings if (row := held.get(posting["key"])) is None
-                 or (row["present"] and seen_at[posting["key"]] > row["last_seen"])]
+                 or is_fresh(row, seen_at[posting["key"]])]
         present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
         _refresh_openings(conn, sorted(changed))
         return {"seen": len(present), "skipped": len(postings) - len(fresh), **counts}

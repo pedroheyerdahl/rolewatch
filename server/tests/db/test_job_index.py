@@ -1752,6 +1752,8 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
         return write_feed(tmp_path / f"day{days}.parquet", dated)
 
     workday_feed.import_file(day(3))
+    # An older file imported later lists the cook, which keeps the misses the newer files counted.
+    workday_feed.import_file(day(2.5, [feed_row("JR26-2", "Cook", snapshot)]))
     assert misses() == {"jr26-33311": (False, 3), "jr26-2": (True, 2)}
     assert openings()["Therapist"] == "open"
     assert workday_feed.import_file(day(4, carried=3))["feed_closed"] == 1
@@ -1759,11 +1761,17 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     assert misses() == {"jr26-33311": (False, 3), "jr26-2": (False, 3)}
     assert openings()["Cook"] == "closed"
     # An older file imported later lists the cook without reopening it. A newer one reopens it, with its saved text
-    # when the row has none, while the porter our own read closed stays closed.
+    # when the row has none, and the therapist on its old site with the row's text, while the porter our own read
+    # closed stays closed.
     cook = feed_row("JR26-2", "Cook", snapshot) | {"description": None}
+    therapist = feed_row("JR26-33311", "Therapist", snapshot) | {"description": "Treat patients at home."}
     assert workday_feed.import_file(day(3.5, [cook]))["feed_reopened"] == 0
-    assert workday_feed.import_file(day(5, [cook]))["feed_reopened"] == 1
-    assert misses()["jr26-2"] == (True, 0)
+    assert workday_feed.import_file(day(5, [cook, therapist]))["feed_reopened"] == 1
+    assert misses() == {"jr26-33311": (True, 0), "jr26-2": (True, 0)}
+    assert index_rows("""SELECT v.posting->>'description' AS text FROM rolewatch_index.posting_presence p
+                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                         JOIN rolewatch_index.sources s ON s.id=p.source_id
+                         WHERE s.url=%s AND p.posting_key ~ '33311$'""", WVU_SITES[0]) == [{"text": "Treat patients at home."}]
     assert (openings()["Cook"], openings()["Porter"]) == ("open", "closed")
 
 
