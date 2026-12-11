@@ -100,7 +100,7 @@ def test_title_triage_does_not_count_a_local_allowance_refusal_as_a_provider_cal
     assert result.usage["model_calls"] == 0
 
 
-def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeypatch, tmp_path):
+def test_title_triage_replays_saved_batches_with_a_legacy_override(monkeypatch, tmp_path):
     from rolewatch.evals import __main__ as runner
 
     assert title_triage.TITLE_TRIAGE_BATCH == 0
@@ -119,14 +119,30 @@ def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeyp
     dataset = tmp_path / "cases.json"
     dataset.write_text(json.dumps({"cases": [case]}))
     report = tmp_path / "report.json"
+    recording = tmp_path / "recording"
     assert runner.main(["title_triage", "--dataset", str(dataset), "--set", "title_triage.TITLE_TRIAGE_BATCH=50",
-                        "--record", str(tmp_path / "recording"), "--out", str(report)]) == 0
+                        "--record", str(recording), "--out", str(report)]) == 0
     score = json.loads(report.read_text())["items"][0]
     assert [len(call) for call in calls] == [50, 50, 20]
     assert [call["step"] for call in score["calls"]] == ["title_triage"] * 3
     assert score["forwarded"] == 120
     assert score["failed_batches"] == 0
     assert title_triage.TITLE_TRIAGE_BATCH == 0
+
+    manifest = recording / "recording.json"
+    metadata = json.loads(manifest.read_text())
+    metadata["overrides"] = {"worker.TITLE_TRIAGE_BATCH": 50}
+    manifest.write_text(json.dumps(metadata))
+    monkeypatch.delenv("OPENAI_API_KEY")
+    replay = tmp_path / "replay.json"
+    assert runner.main(["title_triage", "--dataset", str(dataset), "--replay", str(recording),
+                        "--baseline", str(report), "--out", str(replay)]) == 0
+    result = json.loads(replay.read_text())
+    assert result["coverage"]["completed"] == 1
+    assert result["header"]["overrides"] == {"title_triage.TITLE_TRIAGE_BATCH": 50}
+    assert result["header"]["step_digests"] == json.loads(report.read_text())["header"]["step_digests"]
+    assert result["comparison"]["items"][0]["changed_fields"] == []
+    assert [len(call) for call in calls] == [50, 50, 20]
 
 
 def test_drop_audit_includes_shared_drops_with_no_saved_job_row(monkeypatch):

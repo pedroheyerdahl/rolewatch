@@ -59,11 +59,13 @@ def revision():
 
 
 def overrides_for(options, refs, stack, recorded):
-    planned = dict(recorded.get("overrides", {}))
+    aliases = {old: ref for ref, old in ai_steps.DIGESTED_AS.items() if ref in refs and old not in refs}
+    planned = {aliases.get(ref, ref): value for ref, value in recorded.get("overrides", {}).items()}
     for option in options:
         ref, separator, value = option.partition("=")
         if not separator:
             raise ValueError("Use --set module.CONSTANT=value.")
+        ref = aliases.get(ref, ref)
         try:
             planned[ref] = json.loads(value)
         except json.JSONDecodeError:
