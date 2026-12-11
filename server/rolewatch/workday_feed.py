@@ -160,7 +160,7 @@ def _sources(conn, boards):
 
 
 def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
-    """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
+    """Save a file's rows under their sites, then count a miss for what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
     counts what the import would add without writing. With the file's feed_files ID, each saved row group is recorded,

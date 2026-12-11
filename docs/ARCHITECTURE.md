@@ -46,8 +46,8 @@ description. Every saved read serves all workspaces.
 The worker crawls registered job boards, employer sites and national change feeds twice a day into
 `rolewatch_index`, one opening per job however many sources list it (see
 [job index crawls](OPERATIONS.md#job-index-crawls)). Workday is read two ways: Stapply's CC0 daily Workday file adds
-and refreshes postings, and our own paced Workday reads cover the sites it misses and check the postings it drops
-before they count as closed. Only our own reads close a posting.
+and refreshes postings, and our own paced Workday reads cover the sites it misses and check the postings it drops when a workspace needs
+them. A posting the file drops three days in a row closes until a file lists it again.
 
 ### Index matching
 

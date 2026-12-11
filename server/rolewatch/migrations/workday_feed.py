@@ -1,8 +1,8 @@
 """Read Workday postings from a daily dataset beside our own Workday reads (idx-4g).
 
-The dataset's rows are sightings of employers' own postings, saved under the Workday site that publishes them. A file
-never closes a posting: a present posting its site's rows leave out becomes a closure candidate that our own reads
-check. The migration also splits the openings that cut-short Workday URL IDs had collapsed, since a Workday posting is
+The dataset's rows are sightings of employers' own postings, saved under the Workday site that publishes them. A
+present posting its site's rows leave out becomes a closure candidate that our own reads check, and count_misses
+later lets the third file in a row to leave it out close it. The migration also splits the openings that cut-short Workday URL IDs had collapsed, since a Workday posting is
 now identified by its requisition and its URL adds only the ID as the URL writes it."""
 
 

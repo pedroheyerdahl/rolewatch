@@ -907,9 +907,8 @@ def save_feed_rows(source, postings, seen_at):
 
     seen_at maps each posting key to when the dataset saw it. A sighting older than what the index last saw of a
     posting changes nothing. A newer one reopens a posting only the dataset closed, by leaving it out of files in a
-    row, and never one our own reads closed. A newer
-    row also replaces the content of a posting our own reads saved, since scheduled reads leave the sites the dataset
-    covers. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
+    row, and never one our own reads closed. It also replaces the content of a posting our own reads saved, since
+    scheduled reads leave the sites the dataset covers. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
     closure our read commits meanwhile wins over an older sighting."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
@@ -949,6 +948,10 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at):
         (snapshot_at, source_id)).fetchone()["counted"]
     if counted:
         return {"new_candidates": 0, "feed_closed": 0}
+    # A posting the file lists only by its URL, under another key, was seen: its misses are no longer in a row.
+    conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=NULL,feed_misses=0,check_due_at=NULL
+                    WHERE source_id=%s AND present AND feed_misses>0 AND NOT (posting_key=ANY(%s))""",
+                 (source_id, [row["posting_key"] for row in missing]))
     closing = [row["opening_id"] for row in conn.execute("""
         UPDATE rolewatch_index.posting_presence
         SET feed_missing_since=COALESCE(feed_missing_since,%(snapshot)s),feed_misses=feed_misses+1,
