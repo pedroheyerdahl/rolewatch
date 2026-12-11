@@ -297,12 +297,16 @@ def bind_workspace(workspace_id: UUID):
         _workspace.reset(token)
 
 
-def _pilot_at_capacity(conn, cap: int | None) -> bool:
+def occupied_seats(conn) -> int:
     # Blocked workspaces release their seat so an admin can reclaim capacity from abuse.
-    return cap is not None and conn.execute(
+    return conn.execute(
         "SELECT count(*) AS total FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s",
         (INDEX_WORKSPACE_ID,),
-    ).fetchone()["total"] >= cap
+    ).fetchone()["total"]
+
+
+def _pilot_at_capacity(conn, cap: int | None) -> bool:
+    return cap is not None and occupied_seats(conn) >= cap
 
 
 PENDING_INVITE_REQUEST = """

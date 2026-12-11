@@ -344,6 +344,7 @@ createServer(async (request, response) => {
         JSON.stringify({
           workspaces: [workspace],
           invite_only: process.env.ROLEWATCH_INVITE_ONLY === 'true',
+          occupied_seats: 1,
           workspace_limit: null,
           invitations: [...invitations].map(([email, state]) => ({
             email,

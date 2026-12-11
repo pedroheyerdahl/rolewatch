@@ -989,6 +989,13 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     const response = await route.fetch();
     const overview = await response.json();
     overview.workspaces.push(other);
+    overview.workspace_limit = 2;
+    overview.occupied_seats = other.blocked_at ? 1 : 2;
+    overview.invitations.push({
+      email: 'pending@example.test',
+      approved_at: null,
+      email_sent_at: null,
+    });
     await route.fulfill({ response, json: overview });
   });
   await page.route('**/api/admin/workspaces/other', async (route) => {
@@ -1000,6 +1007,9 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await signIn(page);
   await page.goto('/admin');
 
+  const seats = page.getByRole('definition').filter({ hasText: 'Invite-only' });
+  const sendEmail = page.getByRole('button', { name: 'Send email to pending@example.test' });
+  const warning = page.getByText('You can send more invitations when a workspace slot opens.');
   await page.getByRole('button', { name: 'pilot@example.test' }).click();
   await expect(page.getByRole('button', { name: 'Block workspace' })).toHaveCount(0);
 
@@ -1014,12 +1024,19 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(dialog).toBeHidden();
   expect(patches).toEqual([{ blocked: true, reason: 'Abuse report' }]);
 
+  await expect(seats).toContainText('1 of 2');
+  await expect(sendEmail).toBeVisible();
+  await expect(warning).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Unblock workspace' }).click();
   const undo = page.getByRole('dialog', { name: 'Unblock workspace?' });
   await undo.getByRole('textbox', { name: 'Reason' }).fill('Resolved');
   await undo.getByRole('button', { name: 'Unblock workspace' }).click();
   await expect(undo).toBeHidden();
   expect(patches.at(-1)).toEqual({ blocked: false, reason: 'Resolved' });
+  await expect(seats).toContainText('2 of 2');
+  await expect(warning).toBeVisible();
+  await expect(sendEmail).toHaveCount(0);
 });
 
 test('Pilot Admin explains why an invitation was not saved', async ({ page }) => {
