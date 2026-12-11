@@ -23,7 +23,7 @@ There is no Storybook and no package build.
   `url('/…')` in the shared CSS needs a mapping there or the build fails with
   `Could not resolve "/…"`.
 - Data-bound screens (JobWorkspace, SearchPreferences, StatsTrends,
-  PilotAdmin, ProfileEditor, SearchSchedule, CompanySettings, Workspace,
+  PilotAdmin, ProfileEditor, CompanySettings, Workspace,
   ScreeningFeedback, ResumeImport) are left out: they need react-query + the API.
 - React 19 is vendored (`_vendor/react.js`); next/link renders as a plain anchor.
 - Toolchain: node 26, playwright 1.65.2 (chromium build 1255, already cached).
