@@ -28,8 +28,10 @@ def cases(args):
 
 
 def _comparable(posting):
-    """A labeled posting as dedup compares it, its place read the way a Greenhouse board's location is."""
-    facts = index_version.read_board_facts("greenhouse", {**posting, "raw": {"location": {"name": posting["location"]}}})
+    """A labeled posting as dedup compares it, with the board facts production compared when the case saved them,
+    else its place read the way a Greenhouse board's location is."""
+    facts = posting.get("board_facts") or index_version.read_board_facts(
+        "greenhouse", {**posting, "raw": {"location": {"name": posting["location"]}}})
     return index_dedup.comparable(posting, facts, posting.get("sources") or ())
 
 
@@ -85,7 +87,8 @@ def build(per_band, seed=0):
                 """SELECT opening_id,array_agg(DISTINCT source_id) AS boards FROM rolewatch_index.posting_presence
                    WHERE opening_id=ANY(%s) GROUP BY opening_id""", (ids,))}
             postings = {row["id"]: {**index_dedup.comparable(row["posting"], index_dedup.board_facts(row)),
-                                    "opening_id": row["id"], "boards": boards.get(row["id"], set())}
+                                    "opening_id": row["id"], "boards": boards.get(row["id"], set()),
+                                    "board_facts": index_dedup.board_facts(row)}
                         for row in index_store.dedup_postings(conn, ids)} if ids else {}
             olders = {}
             for new, old in found:
@@ -102,8 +105,9 @@ def build(per_band, seed=0):
                         "id": f"{first['opening_id']}:{second['opening_id']}", "group": first["company"],
                         "split": "private", "band": band, "expected": None, "scores": scores,
                         "kind": "same_board" if first["boards"] & second["boards"] else "cross_board",
-                        "input": {"first": {field: first.get(field) or "" for field in POSTING_FIELDS},
-                                  "second": {field: second.get(field) or "" for field in POSTING_FIELDS}}})
+                        "input": {side: {**{field: posting.get(field) or "" for field in POSTING_FIELDS},
+                                         "board_facts": posting["board_facts"]}
+                                  for side, posting in (("first", first), ("second", second))}})
             if all(len(rows) >= per_band for rows in pairs.values()):
                 break
     return {"version": "index-dedup-private-v2", "cases": [case for band in BANDS.values() for case in pairs[band]]}

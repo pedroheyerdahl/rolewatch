@@ -128,6 +128,8 @@ def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can
 def test_work_modes_two_titles_state_can_conflict():
     assert not index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer - Onsite", sources=(2,)))
     assert index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer", sources=(2,)))
+    assert not index_dedup.candidate(posting(title="Engineer - Portland, OR", location=""),
+                                     posting(title="Engineer - Portland, ME", location="", sources=(2,)))
 
 
 @pytest.mark.parametrize("title, role, cities, countries", [

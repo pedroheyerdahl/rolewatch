@@ -106,7 +106,7 @@ def _title_parts(title):
             if code := country_code(where):
                 countries.add(code)
             elif where:
-                cities.add(text_key(where.split(",")[0]))
+                cities |= _site_keys(where)
         else:
             role.append(piece)
     # `+` and `#` after a word name a language: C++ and C# are two roles.
@@ -326,11 +326,19 @@ def _dedup_batch(pending, check_claim, totals):
     olders = {}
     for new, old in pairs:
         olders.setdefault(new, []).append(old)
-    merged, checked = set(), [new for new in pending if new not in olders]
+    merged, checked = {}, [new for new in pending if new not in olders]
+
+    def survivor(opening_id):
+        while opening_id in merged:
+            opening_id = merged[opening_id]
+        return opening_id
+
     for new in sorted(olders):
         check_claim()
+        # A candidate merged earlier in the batch is compared as its survivor, as the survivor now shows it.
+        candidates = list(dict.fromkeys(old for old in map(survivor, olders[new]) if old != new))
         try:
-            into, decisions = _decide_new(new, [old for old in olders[new] if old not in merged], postings, totals)
+            into, decisions = _decide_new(new, candidates, postings, totals)
         except (CancelledError, PaidUsageLimit):
             raise
         except ModelCallsSpent:
@@ -342,7 +350,7 @@ def _dedup_batch(pending, check_claim, totals):
         with db(control=True) as conn:
             index_store.record_dedup_decisions(conn, new, decisions)
             if into and index_store.merge_openings(conn, new, into, decisions[-1][2]["method"], decisions[-1][2]):
-                merged.add(new)
+                merged[new] = into
                 totals["dedup_merged"] += 1
                 # The survivor now carries the merged boards, and may show the merged posting, so later openings are
                 # compared with it as it is now.
