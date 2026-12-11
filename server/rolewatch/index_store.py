@@ -1311,10 +1311,11 @@ def unread_versions(conn, step_digest):
 
 
 def demand_reads(conn, versions):
-    """Ask the location reads to take these (opening ID, version) pairs, which a search ranked, before the backlog."""
+    """Ask the location reads to take these (opening ID, version) pairs, which a search ranked, before the backlog.
+    Rows are written in key order, so concurrent matches lock overlapping rows in the same order and never deadlock."""
     with conn.cursor() as cursor:
         cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version) VALUES (%s,%s)
-                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""", versions)
+                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""", sorted(versions))
 
 
 def prune_read_demand(conn, step_digest):
