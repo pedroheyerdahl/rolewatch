@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 from uuid import UUID
 
-from ... import worker
+from ...title_triage import Triage
 from ...boards import ADAPTERS, validate_source
 from ...collector import PartialBoardRead, collect
 from ...store import digest
@@ -79,10 +79,8 @@ def cases(args):
 
 def run(case):
     board = case["input"]
-    source = {"title_triage": None}
-    select = worker.board_title_filter(source, board["brief"])
-    dropped = select(title["title"] for title in board["unseen_titles"])
-    return dropped, source.get("title_triage_usage", {})
+    result = Triage(board["brief"]).select(title["title"] for title in board["unseen_titles"])
+    return result.skipped, result.usage
 
 
 def score(case, result):

@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import POSTING, cancel_search, expire_claims, match_runs, process_next, start_search
 
 from rolewatch import screening_runs
-from rolewatch import api, description_facts, exa_client, graph, index_match, store, worker
+from rolewatch import api, description_facts, exa_client, graph, index_match, store, title_triage, worker
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.config import OPENAI_MODEL
@@ -541,7 +541,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: (set(), {}))
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
@@ -1048,7 +1048,7 @@ def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_da
 
     module = worker
     monkeypatch.setattr(module, "BOARD_WRITE_BATCH_SIZE", 1)
-    monkeypatch.setattr(module, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(module, "collect_boards", lambda checks, *_args, **_kwargs: [
         (checks[0][0], 1, postings, None),
     ])
@@ -1122,7 +1122,7 @@ def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_
         run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
 
     monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
-    monkeypatch.setattr(worker, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "collect_boards", lambda checks, *_args, **_kwargs: [
         (checks[0][0], 1, postings, None),
     ])

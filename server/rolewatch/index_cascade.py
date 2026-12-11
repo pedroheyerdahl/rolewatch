@@ -4,9 +4,8 @@ from itertools import batched
 
 from psycopg.types.json import Jsonb
 
-from . import graph, index_match, index_store, screening_runs, store
+from . import graph, index_match, index_store, screening_runs, store, title_triage
 from .criteria import stage_brief
-from .telemetry import OPENAI_QUOTA_ERROR
 
 SAVE_BATCH_SIZE = 25
 
@@ -41,31 +40,20 @@ def workspace_settings():
     return profile, graph.settings({"profile": {**profile, "blocked_employers": blocked}})
 
 
-def _triage(titles, profile, title_filter):
-    if not titles or not title_triage_enabled():
-        return set(), set(), {}
-    brief = {field: sorted(values, key=str.casefold)
-             for field, values in stage_brief(store.criteria_from(profile), "title_triage").items()}
-    if not any(brief.values()):
-        return set(), set(), {}
+def _triage(titles, brief):
+    if not titles or not title_triage_enabled() or not any(brief.values()):
+        return title_triage.TriageResult()
     with store.db() as conn:
         saved = conn.execute("SELECT cache FROM index_match_title_triage").fetchone()
-    source = {"title_triage": saved["cache"] if saved else None}
-    dropped = title_filter(source, brief)(titles)
-    known = (source["title_triage"] or {}).get("titles", {})
-    # Board reads distinguish budget deferrals from failed batches, both without a saved decision.
-    deferred = dropped - known.keys()
+    result = title_triage.Triage(title_triage.ordered_brief(brief), saved["cache"] if saved else None).select(titles)
     with store.db() as conn:
         conn.execute("""INSERT INTO index_match_title_triage(cache) VALUES (%s)
                         ON CONFLICT (workspace_id) DO UPDATE SET cache=EXCLUDED.cache""",
-                     (Jsonb(source["title_triage"]),))
-    return dropped - deferred, deferred, source.get("title_triage_usage", {}) | {
-        "deferred_reason": source.get("triage_deferred"),
-        "billing_blocked": source.get("triage_billing_blocked", False),
-    }
+                     (Jsonb(result.cache),))
+    return result
 
 
-def live_run(run, title_filter):
+def live_run(run):
     profile, settings = workspace_settings()
     brief = stage_brief(store.criteria_from(profile), "index_match")
     evidence = {}
@@ -87,7 +75,8 @@ def live_run(run, title_filter):
               AND j.duplicate_of IS NULL AND j.status='Not applied yet'
         """, (list(versions.values()),))}
     due = [row for row in candidates if versions[row["id"]] not in reusable]
-    dropped, deferred, usage = _triage([row["posting"]["title"] for row in due], profile, title_filter)
+    triage = _triage([row["posting"]["title"] for row in due], triage_brief)
+    skipped = triage.skipped
     refs = [(row["id"], row["version"]) for row in candidates]
     saved = 0
     # Each batch holds only its own openings, so crawls and other accounts' searches wait seconds, not the whole save.
@@ -136,7 +125,7 @@ def live_run(run, title_filter):
                         links.append((job_id, row["id"]))
                         seen += 1
                         continue
-                    if known is None and posting["title"] in dropped | deferred:
+                    if known is None and posting["title"] in skipped:
                         continue
                     job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"])
                     if job_id:
@@ -150,7 +139,7 @@ def live_run(run, title_filter):
                 if seen:
                     screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 
-    issue = OPENAI_QUOTA_ERROR if usage.get("billing_blocked") else usage.get("deferred_reason")
+    issue = triage.issue
     if not issue and saved != len(candidates):
         issue = "posting_changed"
     with store.db() as conn:
