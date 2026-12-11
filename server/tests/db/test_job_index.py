@@ -1774,7 +1774,7 @@ def write_feed(path, rows):
     return path
 
 
-def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_closes(boards, tmp_path):
+def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(boards, tmp_path):
     from rolewatch import workday_feed
 
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
@@ -1809,7 +1809,8 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
-        "new_sources": 0, "new_candidates": 1, "sites_below_drop_guard": 0, "snapshot_at": None}
+        "new_sources": 0, "new_candidates": 1, "feed_closed": 0, "feed_reopened": 0, "sites_below_drop_guard": 0,
+        "snapshot_at": None}
     presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
         SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id WHERE s.url=%s""", WVU_SITES[0])}
@@ -1845,8 +1846,50 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
     summary = workday_feed.import_file(write_feed(tmp_path / "next.parquet", [feed_row(
         "JR26-77", "Pharmacist", later + timedelta(days=1), listed=False)]))
     assert (summary["new_candidates"], summary["sites_below_drop_guard"]) == (0, 1)
+    # The newest row of the last file that read the site, the pharmacist's, marks that file.
     assert index_rows("SELECT feed_read_at FROM rolewatch_index.sources WHERE url=%s", WVU_SITES[0]) == [
-        {"feed_read_at": later}]
+        {"feed_read_at": datetime.fromisoformat(day2[-1]["fetched_at"])}]
+
+    # The third file in a row to leave the therapist out of its old site closes that sighting; the other site keeps
+    # its opening open. The cook, left out since the second file, closes with the fourth, and only once although the
+    # fourth file is imported again. The fourth carries the nurse's row over from the third, so its oldest row is no
+    # newer than the third file's.
+    def misses():
+        return {row["posting_key"].rsplit(":", 1)[1]: (row["present"], row["feed_misses"]) for row in index_rows("""
+            SELECT p.posting_key,p.present,p.feed_misses FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.sources s ON s.id=p.source_id
+            WHERE s.url=%s AND p.posting_key ~ '(33311|jr26-2)$'""", WVU_SITES[0])}
+
+    def day(days, extra=(), carried=None):
+        # The files follow the pharmacist's row, which is newer than our own crawl.
+        at = datetime.fromisoformat(day2[-1]["fetched_at"]) + timedelta(days=days - 2)
+        dated = [{**row, "fetched_at": at.isoformat()} for row in [*rows, *extra]]
+        if carried is not None:
+            dated[0]["fetched_at"] = (at - timedelta(days=days - carried)).isoformat()
+        return write_feed(tmp_path / f"day{days}.parquet", dated)
+
+    workday_feed.import_file(day(3))
+    # An older file imported later lists the cook, which keeps the misses the newer files counted.
+    workday_feed.import_file(day(2.5, [feed_row("JR26-2", "Cook", snapshot)]))
+    assert misses() == {"jr26-33311": (False, 3), "jr26-2": (True, 2)}
+    assert openings()["Therapist"] == "open"
+    assert workday_feed.import_file(day(4, carried=3))["feed_closed"] == 1
+    assert workday_feed.import_file(day(4, carried=3))["feed_closed"] == 0
+    assert misses() == {"jr26-33311": (False, 3), "jr26-2": (False, 3)}
+    assert openings()["Cook"] == "closed"
+    # An older file imported later lists the cook without reopening it. A newer one reopens it, with its saved text
+    # when the row has none, and the therapist on its old site with the row's text, while the porter our own read
+    # closed stays closed.
+    cook = feed_row("JR26-2", "Cook", snapshot) | {"description": None}
+    therapist = feed_row("JR26-33311", "Therapist", snapshot) | {"description": "Treat patients at home."}
+    assert workday_feed.import_file(day(3.5, [cook]))["feed_reopened"] == 0
+    assert workday_feed.import_file(day(5, [cook, therapist]))["feed_reopened"] == 1
+    assert misses() == {"jr26-33311": (True, 0), "jr26-2": (True, 0)}
+    assert index_rows("""SELECT v.posting->>'description' AS text FROM rolewatch_index.posting_presence p
+                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                         JOIN rolewatch_index.sources s ON s.id=p.source_id
+                         WHERE s.url=%s AND p.posting_key ~ '33311$'""", WVU_SITES[0]) == [{"text": "Treat patients at home."}]
+    assert (openings()["Cook"], openings()["Porter"]) == ("open", "closed")
 
 
 def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_finds(boards, monkeypatch):

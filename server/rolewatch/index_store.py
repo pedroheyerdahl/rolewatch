@@ -28,6 +28,7 @@ from .telemetry import event
 PLATFORM_HOST_SOURCES = 20
 # A read that would close more than this share of a source's open openings closes none.
 MAX_CLOSURE_SHARE = 0.5
+FEED_MISSES_TO_CLOSE = 3  # Daily dataset files in a row that leave a posting out close it (Pedro, 2026-12-11).
 EXTRACTOR_QUEUE_BATCH = 30
 EXTRACTOR_SAMPLE_URLS = 5
 EXTRACTOR_RETRY = timedelta(hours=12)
@@ -586,7 +587,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                             %(seen)s::timestamptz IS NOT NULL)
                     ON CONFLICT (source_id,posting_key) DO UPDATE
                     SET opening_id=EXCLUDED.opening_id,present=true,last_seen=GREATEST(p.last_seen,EXCLUDED.last_seen),
-                        version=EXCLUDED.version,feed_missing_since=NULL,check_due_at=NULL,
+                        version=EXCLUDED.version,feed_missing_since=NULL,feed_misses=0,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,EXCLUDED.feed_first_seen),
                         read_first_seen=COALESCE(p.read_first_seen,EXCLUDED.read_first_seen),
                         feed_owned=p.feed_owned AND EXCLUDED.feed_owned""",
@@ -641,7 +642,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     if held:
         _pause(conn, source_id)
-    closed = "present=false,feed_missing_since=NULL,check_due_at=NULL"
+    closed = "present=false,feed_missing_since=NULL,feed_misses=0,check_due_at=NULL"
     if listed_keys and not held:
         conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
                          WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
@@ -897,7 +898,7 @@ def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None):
     times = [seen_at.get(key) if seen_at else None for key in keys]
     read = [at is None and (fetched is None or key in fetched) for key, at in zip(keys, times, strict=True)]
     conn.execute("""UPDATE rolewatch_index.posting_presence p
-                    SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,check_due_at=NULL,
+                    SET last_seen=GREATEST(p.last_seen,COALESCE(s.at,now())),feed_missing_since=NULL,feed_misses=0,check_due_at=NULL,
                         feed_first_seen=COALESCE(p.feed_first_seen,s.at),
                         read_first_seen=COALESCE(p.read_first_seen,CASE WHEN s.at IS NULL THEN now() END),
                         feed_owned=p.feed_owned AND NOT s.read
@@ -908,18 +909,26 @@ def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None):
 def save_feed_rows(source, postings, seen_at):
     """Save a daily dataset's rows for one site as sightings of the site's own postings. Returns the counts.
 
-    seen_at maps each posting key to when the dataset saw it. A sighting older than what our own reads last saw of a
-    posting changes nothing, and a closed posting stays closed: only our own reads close and reopen postings. A newer
-    row also replaces the content of a posting our own reads saved, since scheduled reads leave the sites the dataset
-    covers. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
+    seen_at maps each posting key to when the dataset saw it. A sighting older than what the index last saw of a
+    posting changes nothing, and so does one of a posting files left out that is no newer than the last file that
+    read the site. A newer one replaces the content of a posting our own reads saved, since scheduled reads leave the
+    sites the dataset covers, and reopens with its content a posting only the dataset closed;
+    mark_feed_candidates reopens those the file lists without usable content. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
     closure our read commits meanwhile wins over an older sighting."""
     def save(conn):
         held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT posting_key,present,last_seen FROM rolewatch_index.posting_presence
-            WHERE source_id=%s AND posting_key=ANY(%s) ORDER BY posting_key FOR UPDATE""",
+            SELECT p.posting_key,p.present,p.feed_misses,p.last_seen,s.feed_read_at
+            FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
+            WHERE p.source_id=%s AND p.posting_key=ANY(%s) ORDER BY p.posting_key FOR UPDATE OF p""",
             (source["id"], [posting["key"] for posting in postings]))}
+
+        def is_fresh(row, seen):
+            # Misses count only from files newer than this sighting's, as an older file imported by hand.
+            return (row["present"] or row["feed_misses"]) and seen > row["last_seen"] and not (
+                row["feed_misses"] and row["feed_read_at"] and seen <= row["feed_read_at"])
+
         fresh = [posting for posting in postings if (row := held.get(posting["key"])) is None
-                 or (row["present"] and seen_at[posting["key"]] > row["last_seen"])]
+                 or is_fresh(row, seen_at[posting["key"]])]
         present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
         _refresh_openings(conn, sorted(changed))
         return {"seen": len(present), "skipped": len(postings) - len(fresh), **counts}
@@ -927,13 +936,18 @@ def save_feed_rows(source, postings, seen_at):
     return _write(save)[0]
 
 
-def mark_feed_candidates(conn, source_id, listed, snapshot_at):
-    """Make closure candidates of the site's present postings a dataset file left out, and record that the file read
-    the site. listed holds the posting keys and URL identity keys of the file's rows for the site.
+def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
+    """Count a miss for each of the site's present postings a dataset file left out, and record that the file read
+    the site. listed holds the posting keys and URL identity keys of the file's rows for the site, snapshot_at the time
+    of its oldest row and read_at of its newest. A file can carry over a site's rows from an earlier one, so its newest
+    row, not its oldest, tells one file from the next.
 
-    A posting our own reads saw after the snapshot is no candidate. A file that would leave out most of the site's
-    present postings, as the drop guard for our own reads, counts as not having read the site. Returns the count of
-    new candidates, or None for a site the file did not read."""
+    A left-out posting is a closure candidate, and the third file in a row to leave it out closes it, until a newer
+    file lists it again, with or without usable content. A posting our own reads closed stays closed, and one they saw
+    after the snapshot is no candidate. A file that would leave out most of
+    the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file the
+    site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
+    candidates, closed and reopened postings, or None for a site the file did not read."""
     present = conn.execute("""
         SELECT p.posting_key,p.last_seen,p.feed_missing_since,v.posting->>'url' AS url
         FROM rolewatch_index.posting_presence p
@@ -943,13 +957,32 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at):
                and not listed.intersection(identity_keys({"url": row["url"]}))]
     if missing and len(missing) > MAX_CLOSURE_SHARE * len(present):
         return None
-    new = [row["posting_key"] for row in missing if row["feed_missing_since"] is None]
-    conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s
-                    WHERE source_id=%s AND posting_key=ANY(%s)""", (snapshot_at, source_id, new))
     # An older file imported by hand never moves coverage back.
-    conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=GREATEST(feed_read_at,%s) WHERE id=%s",
-                 (snapshot_at, source_id))
-    return len(new)
+    counted = conn.execute("""
+        SELECT feed_read_at>=%s AS counted FROM rolewatch_index.sources WHERE id=%s FOR UPDATE""",
+        (read_at, source_id)).fetchone()["counted"]
+    if counted:
+        return {"new_candidates": 0, "feed_closed": 0, "feed_reopened": 0}
+    reopening = [row["opening_id"] for row in conn.execute("""
+        UPDATE rolewatch_index.posting_presence SET present=true,last_seen=GREATEST(last_seen,%s),feed_missing_since=NULL,
+            feed_misses=0
+        WHERE source_id=%s AND NOT present AND feed_misses>0 AND posting_key=ANY(%s) RETURNING opening_id""",
+        (snapshot_at, source_id, list(listed)))]
+    # A posting the file lists only by its URL, under another key, was seen: its misses are no longer in a row.
+    conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=NULL,feed_misses=0,check_due_at=NULL
+                    WHERE source_id=%s AND present AND feed_misses>0 AND NOT (posting_key=ANY(%s))""",
+                 (source_id, [row["posting_key"] for row in missing]))
+    closing = [row["opening_id"] for row in conn.execute("""
+        UPDATE rolewatch_index.posting_presence
+        SET feed_missing_since=COALESCE(feed_missing_since,%(snapshot)s),feed_misses=feed_misses+1,
+            present=feed_misses+1<%(misses)s,check_due_at=CASE WHEN feed_misses+1<%(misses)s THEN check_due_at END
+        WHERE source_id=%(source)s AND posting_key=ANY(%(keys)s) AND present AND last_seen<%(snapshot)s
+        RETURNING opening_id,present""", {"snapshot": snapshot_at, "misses": FEED_MISSES_TO_CLOSE, "source": source_id,
+                                          "keys": [row["posting_key"] for row in missing]}) if not row["present"]]
+    conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=%s WHERE id=%s", (read_at, source_id))
+    # The candidates were read without locks: a closure our own check committed meanwhile, or a sighting, wins.
+    return {"new_candidates": sum(row["feed_missing_since"] is None for row in missing),
+            "feed_closed": _refresh_openings(conn, sorted(set(closing + reopening))), "feed_reopened": len(reopening)}
 
 
 def request_closure_checks(conn, opening_ids=None):
@@ -983,7 +1016,7 @@ def record_closure_checks(source, live, gone):
     still holds, and gone lists the candidates whose page is gone, which close."""
     def save(conn):
         present, changed, _, _ = _save_postings(conn, source, list(live.values()))
-        conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,feed_misses=0,
                             check_due_at=NULL
                         WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], list(live)))
         closed, _ = close_absent(conn, source["id"], [], present, [posting["key"] for posting in live.values()],

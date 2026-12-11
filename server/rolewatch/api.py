@@ -530,7 +530,7 @@ def job_detail(conn, job_id):
                            JOIN rolewatch_index.posting_presence p ON p.opening_id=x.opening_id AND p.present
                            WHERE x.job_id=j.id GROUP BY x.opening_id
                            -- The daily Workday dataset left out every live copy. It stays visible until a read of
-                           -- our own checks it.
+                           -- our own checks it or the third file in a row leaves it out.
                            HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
                    ({JOB_OPENINGS} SELECT max(closed_at) FROM lineage WHERE state='closed') AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
