@@ -223,7 +223,7 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
         for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
                           "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
                           lambda row: row.get("externalPath") or json.dumps(row, sort_keys=True),
-                          first_page_total=True):
+                          first_page_total=True, page_size=20):
             # Workday lists some requisitions with only their ID and no link.
             if "externalPath" not in row:
                 unlinked.update(_requisition(value) for value in row.get("bulletFields") or () if isinstance(value, str))

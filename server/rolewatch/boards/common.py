@@ -283,25 +283,40 @@ def exact_routes(source, adapter, urls, *, strict):
         yield lead[2], path
 
 
-def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
-    offset, seen = 0, set()
+LISTING_PASSES = 3
+
+
+def pages(fetch, rows_key, total_key, identity, *, first_page_total=False, page_size=None):
+    """Every row of a paginated listing, from one pass over it that saw no change.
+
+    A listing can change while it is read: a row added pushes others onto later pages, and a row removed pulls
+    others onto pages already read, which a pass would miss and a crawl would then close. A pass that repeats a row,
+    sees the total change, or ends away from the total starts over, up to LISTING_PASSES times. A board that reports
+    its total only on the first page (first_page_total) is read on to a page shorter than page_size, since added
+    rows can push others past that total."""
+    for _ in range(LISTING_PASSES):
+        if (rows := _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size)) is not None:
+            return rows
+    raise ValueError("ATS pagination stopped before the listing was complete")
+
+
+def _listing_pass(fetch, rows_key, total_key, identity, first_page_total, page_size):
+    """The rows of one pass over a listing, or None if the listing changed during it."""
+    offset, seen, read, total = 0, set(), [], None
     while True:
         payload = fetch(offset)
         if not isinstance(payload, dict):
             raise ValueError("Invalid paginated ATS response")
         rows = payload.get(rows_key)
-        if offset == 0 or not first_page_total:
-            total = payload.get(total_key)
-        if not isinstance(rows, list) or not isinstance(total, int) or not all(isinstance(row, dict) for row in rows):
+        reported = total if first_page_total and offset else payload.get(total_key)
+        if not isinstance(rows, list) or not isinstance(reported, int) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid paginated ATS response")
         keys = {identity(row) for row in rows}
-        if (not rows and len(seen) < total) or (keys and keys <= seen):
-            raise ValueError("ATS pagination stopped before the listing was complete")
-        seen.update(keys)
-        yield from rows
+        if total not in (None, reported) or keys & seen:
+            return None
+        total = reported
+        seen |= keys
+        read += rows
         offset += len(rows)
-        # A listing can shift while it is read. Rows added meanwhile push others to later pages, even past the
-        # reported total, so the read goes on until it has seen that many distinct rows. Rows removed pull others
-        # onto pages already read, and the read ends short: incomplete, so it closes nothing.
-        if len(seen) >= total:
-            return
+        if not rows or offset >= total and not (first_page_total and len(rows) == page_size):
+            return read if offset == total else None

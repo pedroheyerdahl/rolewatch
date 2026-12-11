@@ -417,16 +417,33 @@ def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monk
 
 def test_incomplete_listing_is_an_error():
     with pytest.raises(ValueError, match="pagination"):
-        list(pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"]))
-    # A row added while the listing is read repeats row 2 on the next page and pushes row 4 past the total.
-    def listing(*shifted_pages):
-        shifted = iter(shifted_pages)
-        return {row["id"] for row in pages(lambda _: {"content": [{"id": row} for row in next(shifted)], "total": 4},
-                                           "content", "total", lambda row: row["id"])}
+        pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"])
 
-    assert listing([1, 2], [2, 3], [4]) == {1, 2, 3, 4}
+
+@pytest.mark.parametrize("first_page_total", [False, True], ids=["total-per-page", "total-on-first-page"])
+@pytest.mark.parametrize("change", ["added-before", "added-after", "removed"])
+def test_a_listing_that_changes_while_read_is_read_again(change, first_page_total):
+    # Rows change after the first page: the pass that saw it starts over, and the next pass reads every live row.
+    board, calls = list("ABCDEF"), []
+
+    def fetch(offset):
+        if len(calls) == 1:
+            {"added-before": lambda: board.insert(0, "N"), "added-after": lambda: board.insert(4, "N"),
+             "removed": lambda: board.remove("A")}[change]()
+        calls.append(offset)
+        total = len(board) if offset == 0 or not first_page_total else 0
+        return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": total}
+
+    rows = pages(fetch, "content", "total", lambda row: row["id"], first_page_total=first_page_total, page_size=2)
+    assert [row["id"] for row in rows] == board
+
+    # A listing that keeps changing fails, so no read closes a row it skipped.
+    def busy(offset):
+        board.insert(0, f"N{offset}-{len(board)}")
+        return {"content": [{"id": row} for row in board[offset:offset + 2]], "total": len(board)}
+
     with pytest.raises(ValueError, match="pagination"):
-        listing([1, 2], [2, 3], [])
+        pages(busy, "content", "total", lambda row: row["id"])
 
 
 def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
