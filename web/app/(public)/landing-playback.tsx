@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const PHONE = '(max-width: 600px)';
 const DARK = '(prefers-color-scheme: dark)';
@@ -140,21 +140,6 @@ export function Walkthrough({
         hidden={reducedMotion || (!playing && !control)}
         onClick={() => togglePlayback.current?.()}
       />
-    </figure>
-  );
-}
-
-export function SearchFlowMotion({ children, label }: { children: ReactNode; label: string }) {
-  const graph = useRef<HTMLElement>(null);
-  const [inView, setInView] = useState(false);
-  useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
-    observer.observe(graph.current!);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <figure ref={graph} className={`engine-flow${inView ? ' in-view' : ''}`} aria-label={label}>
-      {children}
     </figure>
   );
 }
