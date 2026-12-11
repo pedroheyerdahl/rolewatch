@@ -736,8 +736,10 @@ def test_a_crawl_read_stays_complete_when_listed_ads_fail_unless_every_page_does
         collector.collect(board, known_postings={"saved-elsewhere": known[key("1003")]}, refresh=lambda _key: True)
     # A read whose every page fails, at least five, fails: a broken reader, not broken ads.
     broken.update(dict.fromkeys(ids, "empty"))
+    outcomes = {}
     with pytest.raises(ValueError, match="Invalid SmartRecruiters posting details"):
-        collector.collect(board, known_postings={}, refresh=lambda _key: True, outcomes={})
+        collector.collect(board, known_postings={}, refresh=lambda _key: True, outcomes=outcomes)
+    assert outcomes == {"retry": {key(req) for req in ids}}  # Retried next crawl, not parked for days.
 
 
 def test_workday_pages_sharing_a_shortened_requisition_are_two_postings(monkeypatch):

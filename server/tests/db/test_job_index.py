@@ -1257,6 +1257,23 @@ def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream
     assert step["state"] == "error"
 
 
+def test_a_failure_paused_change_feed_resumes_only_once_its_whole_read_finishes(jobstream):
+    crawl()
+    jobstream.window = OSError("Stream unavailable")
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s,
+                            updated_at=now()-%s WHERE kind='jobtech'""",
+                     (index_store.SOURCE_FAILURE_LIMIT, index_store.PAUSED_RETRY + timedelta(hours=1)))
+    crawl(12)
+    assert feed_source()["state"] == "paused"
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET updated_at=now()-%s WHERE kind='jobtech'",
+                     (index_store.PAUSED_RETRY + timedelta(hours=1),))
+    jobstream.window = []
+    crawl(24)
+    assert feed_source()["state"] == "active" and feed_source()["consecutive_failures"] == 0
+
+
 def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved(jobstream, monkeypatch):
     from rolewatch.boards import jobtech
     from rolewatch.boards.common import plain

@@ -163,7 +163,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         missing_schema, failed_pages = {}, []
         # Some career sites key a saved posting by an ID its page carries, not by its link, so no page key matches a
         # known posting. A failed page there may be a known posting the read would close, so it still fails the read.
-        keys_match = not known_postings or not known_postings.keys().isdisjoint(keys.values())
+        # Workday keeps a saved requisition beside a shorter routing one, so a failed Workday page cannot be matched to
+        # its saved posting either.
+        keys_match = not known_postings or (kind != "workday" and not known_postings.keys().isdisjoint(keys.values()))
         closed_targets = set()
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
@@ -199,12 +201,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                             # what it no longer lists. A known posting keeps its last read until its page answers. A
                             # new page that failed for good waits like a page without a posting, so it does not hold
                             # back newer pages, and one that may answer next time is retried by the next crawl.
-                            failed_pages.append(exc)
+                            failed_pages.append((key, exc))
                             if key in known_postings:
                                 reused[key] = known_postings[key]
-                            elif outcomes is not None:
-                                outcomes.setdefault("retry" if source_http.transient(exc) else "without_posting",
-                                                    set()).add(key)
                             continue
                         # Keep a throttle as the cause, so the board still gets its second pass, unless the read
                         # was stopped, which keeps what it fetched instead.
@@ -226,10 +225,16 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                 error = error or exc
             # A page without structured data and absent from the feed is still unverified.
             error = error or next(iter(unresolved.values()), None)
-        if len(failed_pages) >= FAILED_PAGES_FLOOR and not rows:
-            # Every page failing reads as a broken reader or a blocked board, not as broken ads, so the read is
-            # partial, closes nothing and counts toward the source's pause.
-            error = error or failed_pages[0]
+        # Every page failing reads as a broken reader or a blocked board, not as broken ads, so the read is partial,
+        # closes nothing, counts toward the source's pause and retries those pages next crawl.
+        all_failed = len(failed_pages) >= FAILED_PAGES_FLOOR and not rows
+        if all_failed:
+            error = error or failed_pages[0][1]
+        if outcomes is not None:
+            for key, exc in failed_pages:
+                if key not in known_postings:
+                    outcomes.setdefault("retry" if all_failed or source_http.transient(exc) else "without_posting",
+                                        set()).add(key)
         postings = list({**reused, **{posting["key"]: posting for posting in _normalize_board_rows(source, rows)}}.values())
         if error:
             # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
