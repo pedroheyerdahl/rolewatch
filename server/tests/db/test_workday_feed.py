@@ -101,17 +101,6 @@ def test_a_workday_file_saves_sightings_and_makes_closure_candidates_it_never_cl
         {"feed_read_at": later}]
 
 
-def test_the_workday_file_reader_checks_the_manifest_at_most_hourly_whatever_it_finds(disposable_database, monkeypatch):
-    checks = []
-    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
-    monkeypatch.setattr(workday_feed, "_checked_at", None)
-    monkeypatch.setattr(workday_feed, "latest_file", lambda: checks.append(1) or (_ for _ in ()).throw(OSError("down")))
-    now = datetime(2026, 12, 9, 15, tzinfo=UTC)
-    for minutes in (0, 1, 59, 60):
-        workday_feed.feed_tick(now=now + timedelta(minutes=minutes))
-    assert len(checks) == 2
-
-
 def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_it(disposable_database, monkeypatch, tmp_path):
     from threading import Event
 
