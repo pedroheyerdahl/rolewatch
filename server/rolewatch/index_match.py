@@ -63,16 +63,24 @@ def location_keys_revision():
     return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
 
 
-# A posting is kept unless its saved keys, computed from the facts the check reads, leave out the search's keys.
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board read, and every
 # saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
 # than its snapshot horizon, so the openings with a read saved since then (`stale`), even one that scan could not
-# see yet, keep no keys until the next scan. A posting with no current keys is always kept.
-KEPT_BY_LOCATION = """NOT EXISTS (
-    SELECT FROM rolewatch_index.location_keys k
-    WHERE (k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
+# see yet, keep no keys until the next scan.
+CURRENT_KEYS = """(k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
       AND k.board_read = (p.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
-      AND NOT (k.keys && %(search_keys)s::text[]) AND k.opening_id <> ALL(%(stale)s::bigint[])
+      AND k.opening_id <> ALL(%(stale)s::bigint[])"""
+# A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys.
+# A posting with no current keys is always kept.
+KEPT_BY_LOCATION = f"""NOT EXISTS (
+    SELECT FROM rolewatch_index.location_keys k
+    WHERE {CURRENT_KEYS} AND NOT (k.keys && %(search_keys)s::text[])
+)"""
+# A posting is confirmed when its current confirmed keys (eligibility.confirmed_keys) hold one of the search's keys.
+# A confirmed posting is always a kept one.
+CONFIRMED_BY_LOCATION = f"""EXISTS (
+    SELECT FROM rolewatch_index.location_keys k
+    WHERE {CURRENT_KEYS} AND k.confirmed && %(search_keys)s::text[]
 )"""
 
 RANK_POOL = sql.SQL("""
@@ -83,11 +91,14 @@ RANK_POOL = sql.SQL("""
       AND {kept}
 """).format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
 
-# The open current versions a search may rank: the same pool as RANK_POOL, without reading posting text.
-ELIGIBLE = sql.SQL("""
+# The open current versions a search may rank, or only the confirmed ones: the same pool as RANK_POOL, without
+# reading posting text.
+POOL = """
     SELECT p.id, p.embedding_key FROM ({postings}) p
-    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id <> ALL(%(excluded)s::bigint[]) AND {kept}
-""").format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
+    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id <> ALL(%(excluded)s::bigint[]) AND {location}
+"""
+ELIGIBLE = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.SQL(KEPT_BY_LOCATION))
+CONFIRMED = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.SQL(CONFIRMED_BY_LOCATION))
 
 # One query vector's nearest embedded texts among the eligible openings, read in distance order from the HNSW index
 # (ann_index()) and kept only while an eligible opening carries the text. The index reads the cast to the
@@ -102,16 +113,6 @@ NEAREST = """
     )
     SELECT p.id, n.text_digest, n.distance FROM nearest n JOIN ({eligible}) p ON p.embedding_key = n.text_digest
 """
-# The eligible openings whose saved keys confirm the search (eligibility.confirmed_keys), under the same freshness
-# rules as KEPT_BY_LOCATION: a confirmed key is always a kept one.
-CONFIRMED = sql.SQL("""
-    SELECT p.id, p.embedding_key FROM ({postings}) p
-    JOIN rolewatch_index.location_keys k ON (k.opening_id, k.version) = (p.id, p.version)
-    WHERE k.confirmed && %(search_keys)s::text[] AND k.revision = %(keys_revision)s
-      AND k.board_read = (p.board_facts_revision IS NOT DISTINCT FROM %(board_revision)s)
-      AND k.opening_id <> ALL(%(stale)s::bigint[])
-      AND (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id <> ALL(%(excluded)s::bigint[])
-""").format(postings=sql.SQL(OPEN_POSTINGS))
 # One query vector's nearest texts among the confirmed openings, by exact distance: the openings a search's keys
 # confirm are few beside the whole index, so the key index finds them faster than a filtered graph scan.
 CONFIRMED_NEAREST = """
