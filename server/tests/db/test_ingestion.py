@@ -1,5 +1,5 @@
 from contextlib import nullcontext
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -581,7 +581,7 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     pytest.param(None, "needs_review", "unclear", "model", id="model-refusal"),
     pytest.param(None, "needs_review", "unclear", "content_filter", id="content-filter"),
 ])
-def test_worker_keeps_unknown_eligibility_in_the_inbox(
+def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search, 
     api_client, search_connections, conn, monkeypatch, capsys, record_provider_replies,
     central_duty, outcome, role_fit, refusal,
 ):
@@ -760,7 +760,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
-def test_refresh_reuses_grounded_exclusions_after_profile_edit(
+def test_refresh_reuses_grounded_exclusions_after_profile_edit(saves_queue_no_search, 
     conn, api_client, search_connections, monkeypatch, legacy,
 ):
     from concurrent.futures import ThreadPoolExecutor
@@ -1320,13 +1320,9 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
-    slot = datetime.now(UTC).replace(hour=19, minute=0, second=0, microsecond=0) + timedelta(days=1)
-    conn.execute("UPDATE runs SET state='complete',created_at=%s WHERE id=%s",
-                 (slot.replace(hour=8), prior))
-    assert client.put("/api/schedule", json={"mode": "daily", "times": ["19:00"], "timezone": "UTC"}).status_code == 200
-    assert worker.queue_scheduled_run(slot, now=slot)
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
+    assert screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC))
     run = screening_runs.claim_run(conn, uuid4())
-    assert run["kind"] == "live"
     worker.process_run(run)
     run_id = run["id"]
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()

@@ -10,11 +10,14 @@ model step’s contract, its tooling, and the benchmark a change to it must pass
 A run refreshes the workspace's watched boards and then matches the shared job
 index. Both paths feed the same screening workflow.
 
-An explicit search request or a due schedule slot creates a run. The day's first
-scheduled run is a full search, and later slots match again and refresh the
-watched boards. The scheduler checks slots independently of collection. A due
-slot creates one run, which stays queued until a collection slot opens for its
-workspace. Older scheduled starts have priority over other queued runs.
+Each full boards crawl of the index is a refresh. When one finishes, the
+worker queues one search for every active account, so new openings reach
+inboxes twice a day without a schedule. Saving changed search preferences, or
+the first preferences, queues a search at once. An account is active unless it
+paused new matches or has not signed in or saved anything for 14 days; it
+matches again at the first refresh after it returns. A queued search that has
+not started covers any refresh that finishes while it waits. Refresh searches
+are ordered by the refresh time and have priority over other queued runs.
 Collection that already started can resume after interruption.
 
 ### The shared job index
@@ -189,7 +192,7 @@ replacement worker can resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
 per workspace, and screen up to twelve assessments concurrently. The collection
-limit applies to active runs. The queue holds scheduled work when all slots
+limit applies to active runs. The queue holds refresh searches when all slots
 are busy. Screening
 can start after its run leaves collection, including while a newer run is
 collecting in that workspace. A claim batch takes one eligible assessment per
@@ -197,9 +200,12 @@ workspace before taking a second. Between batches, the longest-waiting
 workspaces get the next slots. Within each workspace, first assessments precede
 rechecks.
 
-Every five seconds, maintenance reads schedule rules together and opens a
-workspace transaction for each due slot. A rescreen yields between batches when
-maintenance has queued a scheduled start. The same pass recovers expired work
+Every five seconds, maintenance reads the latest index refresh and opens a
+workspace transaction for each active account it has not matched yet. A locked
+workspace waits for the next pass instead of delaying the others, and queuing a
+refresh search also resumes screening that waited on billing and retries a
+failed preference update. A rescreen yields between batches when maintenance
+has queued a refresh search. The same pass recovers expired work
 and releases deferrals when screening allowance is available. Input retirement
 and heartbeat counts run per workspace. A worker claims each invite request
 alert before calling Resend, and retries reuse the request's idempotency key.

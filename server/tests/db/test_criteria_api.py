@@ -143,7 +143,7 @@ def test_oversized_profile_is_rejected(api_client):
     assert api_client.put("/api/profile", json={"facts": too_many, "languages": []}).status_code == 422
 
 
-def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_model):
+def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn, api_client, resume_model):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -306,7 +306,7 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
         assert (card["outcome"], card["previous_assessment"]) == expected
 
 
-def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkeypatch):
+def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
     from rolewatch.store import digest, enqueue_run, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
@@ -364,7 +364,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(conn, api_client, monkey
     assert reads.call_count == 2
 
 
-def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(workspace_database, monkeypatch):
+def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(saves_queue_no_search, workspace_database, monkeypatch):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -434,7 +434,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(w
     ({"work_arrangements": ["remote", "hybrid"]}, True),
     ({"pay_currency": None, "salary_minimum": None}, True),
 ])
-def test_screening_refreshes_when_search_preferences_change(conn, api_client, monkeypatch, state, preference, rescreen):
+def test_screening_refreshes_when_search_preferences_change(saves_queue_no_search, conn, api_client, monkeypatch, state, preference, rescreen):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 

@@ -20,7 +20,6 @@ export const workspaceMessages = {
     'Confirme suas preferências de busca',
     'Confirma tus preferencias de búsqueda',
   ],
-  Schedule: ['Agendamento', 'Programación'],
   'Back to first search': ['Voltar à primeira busca', 'Volver a la primera búsqueda'],
   Settings: ['Configurações', 'Configuración'],
   'Skip to content': ['Ir para o conteúdo', 'Ir al contenido'],

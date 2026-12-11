@@ -1,11 +1,13 @@
 from contextvars import copy_context
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 
-from rolewatch import description_facts, graph, index_cascade, screening_runs, source_http, worker
+from rolewatch import description_facts, graph, index_cascade, screening_runs, source_http, store, worker
 from rolewatch.posting_facts import PostingFacts
 
 
@@ -27,12 +29,13 @@ POSTING = {
 
 
 @pytest.fixture
-def search_stack(api_client, monkeypatch, search_connections):
+def search_stack(api_client, conn, monkeypatch, search_connections):
     """A real database and API with the network replaced by fixed board results."""
 
-    assert api_client.put("/api/criteria", json={
+    # Saved directly: a save through the API would queue a search of its own.
+    conn.execute("UPDATE profile SET data=jsonb_set(data,'{criteria}',%s)", (Jsonb({
         "residence": "BR", "pay_currency": "USD", "salary_minimum": 90000, "skills": ["Build production AI systems"],
-    }).status_code == 200
+    }),))
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
 
@@ -83,3 +86,11 @@ def process_next(pool):
         for future in pending:
             future.result()
     return bool(run or tasks)
+
+
+def refresh_index(finished_at=None):
+    """Record a full boards crawl, the index refresh every active account is matched after."""
+    with store.db(control=True) as conn:
+        return conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,scope,state,started_at,finished_at,summary)
+            VALUES (%(at)s,'boards','complete',%(at)s,%(at)s,'{"sources":38,"description_facts":{"open":700}}')
+            RETURNING finished_at""", {"at": finished_at or datetime.now(UTC)}).fetchone()["finished_at"]

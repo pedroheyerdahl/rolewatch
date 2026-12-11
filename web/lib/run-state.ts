@@ -47,7 +47,6 @@ export function invalidateRuns(queryClient: QueryClient) {
 export async function startSearch(queryClient: QueryClient) {
   const run = await send<Pick<Run, 'id' | 'created_at' | 'finished_at' | 'phase'>>('runs', 'POST', {
     kind: 'search',
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   const inboxKey = inboxRunSummaryQuery.queryKey;
   await queryClient.cancelQueries({ queryKey: inboxKey });
