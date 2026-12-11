@@ -4,7 +4,7 @@ import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { workspaceMessages } from '../lib/workspace-messages';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiQuery, jobMetadataQuery } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
@@ -13,7 +13,7 @@ import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
 import type { JobBrowse, JobFacetName } from '../lib/types';
 import { jobStatusLabel } from '../lib/job-status';
-import { runSummaryQueryFor } from '../lib/run-state';
+import { matchingBusy, useInboxVisit, useMatchingStatus } from '../lib/matching';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import { SelectedJob } from './selected-job';
@@ -21,6 +21,7 @@ import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
+import { MatchingStatus } from './matching-status';
 import {
   selectedCardId,
   useJobActions,
@@ -96,14 +97,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const jobList = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearchAfterClear = useRef(false);
-  const restoreResultsFocus = useRef(false);
-  const trackEmptySearchFocus = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) return;
-    return () => {
-      // Capture focus before the empty panel is removed.
-      restoreResultsFocus.current = document.activeElement === button;
-    };
-  }, []);
 
   useEffect(() => {
     if (!focusSearchAfterClear.current) return;
@@ -111,15 +104,12 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     searchField.current?.focus();
   }, [searchParams]);
 
-  const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
-  const summaryQuery = useQuery({
-    ...runSummaryQueryFor(runView === 'review'),
-    enabled: false,
-    subscribed: !!runView,
-  });
-  const runSummary = summaryQuery.data;
-  const watching = !!runView && !!runSummary?.watching;
-  const inboxRevision = runSummary?.inbox_revision;
+  // The inbox and Screened out change as matching finishes, so they follow its revision.
+  const followsMatching = queue === 'review' || queue === 'screened_out';
+  useInboxVisit(inInbox);
+  const matchingQuery = useMatchingStatus({ enabled: followsMatching });
+  const matching = followsMatching ? matchingQuery.data : undefined;
+  const inboxRevision = matching?.inbox_revision;
   const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
   const browseQuery = useQuery(
     apiQuery<JobBrowse>(
@@ -157,7 +147,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     action,
     application,
     busy,
-    cancelRun,
     clearError,
     clearNotice,
     companyAction,
@@ -168,10 +157,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     pendingAction,
     refreshJobs,
     review,
-    search,
     undo,
   } = useJobActions({ queue, viewKey, browseQueryKey, jobs, activeSelection, setSelection });
-  const summaryLoaded = !!runSummary;
   const listingRevision = listing?.inbox_revision;
   const lastRevision = useRef<bigint | undefined>(undefined);
   useEffect(() => {
@@ -184,7 +171,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     lastRevision.current = revision;
   }, [inboxRevision, listingRevision, refreshJobs]);
 
-  const visibleQueries = [browseQuery, metadataQuery, ...(runView ? [summaryQuery] : [])];
+  const visibleQueries = [browseQuery, metadataQuery, ...(followsMatching ? [matchingQuery] : [])];
   const queryError = visibleQueries.find((query) => query.error)?.error?.message;
 
   function clearSelection() {
@@ -246,51 +233,18 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       onChange={(values) => changeFilter('status', values)}
     />
   );
-  const latest = runSummary?.latest_search;
-  const activeSearch = runSummary?.search_running;
-  const activeInboxRunId = runSummary?.active_run_id;
   const emptyInbox = inInbox && !filtered && page === 0 && jobs?.length === 0;
-  const onboarding = inInbox ? runSummary?.onboarding : undefined;
-  const needsFirstSearch = onboarding && !onboarding.hidden && !onboarding.search_completed;
-  const showFirstSearch = needsFirstSearch && jobs !== null;
+  const onboarding = inInbox ? matching?.onboarding : undefined;
+  const showFirstSearch =
+    onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
   const firstSearchOwnsInbox = emptyInbox && showFirstSearch;
-  const searchInEmptyInbox = emptyInbox && !firstSearchOwnsInbox;
-  const checkingFirstSearch =
-    inInbox && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
-  const searchUnavailable = !!activeSearch || checkingFirstSearch;
-  const activity = activeSearch
-    ? t('Search in progress')
-    : watching
-      ? t('Updates in progress')
-      : '';
-  const searchFailed = latest?.phase === 'error';
-  const incompleteEmptyInbox = searchInEmptyInbox && !activity && latest?.phase === 'partial';
-  const emptyInboxTitle = activity
+  const matchingNow = !!matching && matchingBusy(matching);
+  const emptyInboxTitle = matchingNow
     ? t('No jobs to review yet')
-    : emptyInbox && summaryQuery.isSuccess
+    : emptyInbox && matchingQuery.isSuccess
       ? t('You’re all caught up')
       : t('No jobs to review');
 
-  useLayoutEffect(() => {
-    if (!restoreResultsFocus.current) return;
-    restoreResultsFocus.current = false;
-    if (firstId && document.activeElement === document.body) jobList.current?.focus();
-  }, [firstId, searchInEmptyInbox]);
-
-  const runSearchButton = (
-    <button
-      id="run-search"
-      ref={searchInEmptyInbox ? trackEmptySearchFocus : undefined}
-      className={filtered || jobs?.length ? 'quiet' : undefined}
-      disabled={busy || searchUnavailable}
-      data-unavailable={searchUnavailable || undefined}
-      data-pending-action={busy || undefined}
-      aria-busy={pendingAction === 'search' || undefined}
-      onClick={() => search('search')}
-    >
-      {t('Run search')}
-    </button>
-  );
   const showFeedbackInDetails = !!notice?.jobId && notice.jobId === selectedId;
   const actionFeedback = notice && (
     <WorkspaceNotice
@@ -324,44 +278,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         <div>
           <h1>{workspaceText(jobView.label)}</h1>
         </div>
-        {inInbox && (
-          <div className="search-toolbar-actions">
-            {!firstSearchOwnsInbox && (
-              <span className={activity ? 'search-activity' : 'sr-only'} role="status">
-                {activity}
-              </span>
-            )}
-            {!firstSearchOwnsInbox && !searchInEmptyInbox && runSearchButton}
-            {activeInboxRunId && (
-              <button
-                type="button"
-                className="quiet"
-                disabled={busy}
-                data-pending-action={busy || undefined}
-                aria-busy={pendingAction === 'cancel' || undefined}
-                onClick={() => cancelRun(activeInboxRunId)}
-              >
-                {t('Cancel run')}
-              </button>
-            )}
-            {runSummary?.multiple_cancel_targets && (
-              <Link className="quiet" href="/runs">
-                {t('Choose a run to cancel')}
-              </Link>
-            )}
-          </div>
-        )}
+        {inInbox && matching && !firstSearchOwnsInbox && <MatchingStatus status={matching} />}
       </header>
       {inInbox && <InboxFeedback />}
-      {runView === 'review' && runSummary?.screening_billing_blocked && (
-        <WorkspaceNotice isError>
-          <span>
-            {t('OpenAI billing paused screening. Your queued jobs are saved.')}{' '}
-            <Link href="/runs">{t('View Search runs')}</Link>{' '}
-            {t('to resume after billing is restored.')}
-          </span>
-        </WorkspaceNotice>
-      )}
       {error && action?.target === 'workspace' && <ErrorAlert message={error} />}
       {queryError && (
         <RetryAlert
@@ -374,31 +293,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           }}
         />
       )}
-      {inInbox && !firstSearchOwnsInbox && (searchFailed || incompleteEmptyInbox) && (
-        <WorkspaceNotice
-          key={`${latest.created_at}:${latest.phase}`}
-          autoDismiss={searchFailed}
-          isError={searchFailed}
-        >
-          <span>
-            {searchFailed
-              ? t('Search failed.')
-              : t('Some sources or openings couldn’t be checked.')}{' '}
-            <Link href="/runs">{t('Search runs')}</Link>
-          </span>
-        </WorkspaceNotice>
-      )}
-      {showFirstSearch && (
+      {showFirstSearch && matching && (
         <FirstSearch
-          status={onboarding}
-          phase={latest?.phase}
+          status={matching}
           busy={busy}
-          pendingAction={
-            pendingAction === 'first-search' || pendingAction === 'dismiss-setup'
-              ? pendingAction
-              : undefined
-          }
-          onRun={() => search('first-search')}
+          dismissing={pendingAction === 'dismiss-setup'}
           onDismiss={dismissFirstSearch}
         />
       )}
@@ -550,6 +449,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   <span>{t('Role')}</span>
                   <span>{applicationView ? t('Stage') : t('Location')}</span>
                   <span>{applicationView ? t('Activity') : t('Published pay')}</span>
+                  {!applicationView && <span>{t('Posted')}</span>}
                 </div>
               )}
               {!showFeedbackInDetails && actionFeedback}
@@ -588,15 +488,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                       {t('Clear filters')}
                     </Link>
                   )}
-                  {searchInEmptyInbox && (
-                    <>
-                      {activity && (
-                        <p role="status">
-                          {t('New results will appear here as screening finishes.')}
-                        </p>
-                      )}
-                      {runSearchButton}
-                    </>
+                  {emptyInbox && !firstSearchOwnsInbox && matchingNow && (
+                    <p role="status">{t('New results will appear here as screening finishes.')}</p>
                   )}
                 </div>
               )}

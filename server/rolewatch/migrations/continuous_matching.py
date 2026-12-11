@@ -21,3 +21,8 @@ def migrate(conn, _version):
         GRANT SELECT (inbox_visited_at, previous_inbox_visit_at),
             UPDATE (inbox_visited_at, previous_inbox_visit_at) ON rolewatch_control.workspaces TO rolewatch_workspace;
     """)
+
+
+def drop_pause(conn, _version):
+    """Accounts are no longer paused by hand: one nobody uses stops being matched after two weeks on its own."""
+    conn.execute("UPDATE profile SET data=data - 'matches_paused' WHERE data ? 'matches_paused'")

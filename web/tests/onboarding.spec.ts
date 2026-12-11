@@ -1,12 +1,12 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { chooseOption } from './choose-option';
 import {
   mockBrowse,
-  mockLatestRun,
+  mockMatching,
   browseResponse,
   emptyMetadata,
   pollingJob,
-  runSummary,
+  matchingStatus,
 } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
@@ -56,22 +56,23 @@ test(
       };
       return route.fulfill({ json: profile });
     });
-    await page.route('**/api/runs/latest*', (route) =>
-      route.fulfill({
-        json: {
-          ...runSummary(phase === 'queued', phase === 'ready' ? '1' : '0'),
-          full_search_completed: phase === 'ready',
-          search_running: ['queued', 'collecting', 'screening'].includes(phase ?? ''),
-          latest_search: phase ? { ...runSummary(phase === 'queued').latest_search, phase } : null,
-          onboarding: {
-            brief_saved: briefSaved,
-            has_evidence: profile.facts.length > 0,
-            search_completed: phase === 'ready',
-            hidden: phase === 'ready',
-          },
+    await mockMatching(page, () => {
+      const status = matchingStatus(phase === 'queued', phase === 'ready' ? '1' : '0');
+      return {
+        ...status,
+        latest_pass: phase && {
+          ...status.latest_pass,
+          total: 40,
+          checked: phase === 'queued' ? 12 : 40,
         },
-      }),
-    );
+        onboarding: {
+          brief_saved: briefSaved,
+          has_evidence: profile.facts.length > 0,
+          search_completed: phase === 'ready',
+          hidden: phase === 'ready',
+        },
+      };
+    });
     await page.route('**/api/criteria', (route) => {
       if (route.request().method() !== 'PUT')
         return route.fulfill({
@@ -103,20 +104,9 @@ test(
       phase = 'queued';
       return route.fulfill({ json: brief });
     });
-    const starting = Promise.withResolvers<void>();
-    await page.route('**/api/runs', async (route) => {
-      expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
-      await starting.promise;
-      phase = 'queued';
-      return route.fulfill({
-        json: { ...runSummary(true).latest_search, id: 'first-search', phase },
-      });
-    });
-
     await page.goto('/inbox');
     const checklist = page.getByRole('region', { name: 'Find your first roles' });
     const banner = page.getByRole('complementary', { name: 'Public beta' });
-    await expect(checklist.getByRole('button', { name: 'Run first search' })).toHaveCount(0);
     await expect(banner).toHaveCount(0);
     await checklist.getByRole('link', { name: 'Add your experience' }).click();
     await expect(page.getByRole('heading', { name: 'Add your experience' })).toBeFocused();
@@ -162,105 +152,57 @@ test(
     await chooseOption(residence, 'Portugal');
     await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
     await page.getByRole('button', { name: 'Save and continue' }).click();
-    await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');
+    await expect(checklist.locator('[aria-current="step"]')).toContainText('First matches');
     await expect(
-      checklist.getByRole('heading', { name: 'Your first search is running' }),
+      checklist.getByRole('heading', { name: 'Finding your first matches' }),
     ).toBeVisible();
+    await expect(checklist.getByText('12 of 40 checked', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Run (first )?search/ })).toHaveCount(0);
     await expect(banner).toHaveCount(0);
-    await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute(
-      'href',
-      '/runs',
-    );
     phase = 'error';
     await expect(
-      checklist.getByRole('heading', { name: 'Your first search couldn’t finish.' }),
+      checklist.getByRole('heading', { name: 'Your first matches are taking longer' }),
     ).toBeVisible({ timeout: 10_000 });
+    await expect(checklist.getByText('Rolewatch tries again at the next check.')).toBeVisible();
     await expect(banner).toHaveCount(0);
-    const runAgain = checklist.getByRole('button', { name: 'Run search again' });
-    await expect(runAgain).toBeInViewport();
-    await runAgain.press('Enter');
-    try {
-      await expect(runAgain).toHaveCSS('opacity', '0.55');
-      const dismiss = checklist.getByRole('button', { name: 'Dismiss setup' });
-      await expect(dismiss).toBeDisabled();
-      await expect(dismiss).toHaveCSS('opacity', '1');
-    } finally {
-      starting.resolve();
-    }
-    await expect(
-      checklist.getByRole('heading', { name: 'Your first search is running' }),
-    ).toBeVisible();
+    // A delayed first search waits for the next refresh, so returning to the app picks up its result.
     phase = 'ready';
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     await expect(checklist).toHaveCount(0, { timeout: 10_000 });
     await expect(banner).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
   },
 );
 
-test('opens controls for a paused first search from the empty inbox', async ({ page }) => {
-  const summary = runSummary(true);
-  const run = {
-    ...summary.latest_search,
-    id: 'first-search',
-    kind: 'search',
-    phase: 'paused',
-    matches: 0,
-    waiting_for_review: 0,
-    pending_assessments: 1,
-    source_checks: 1,
-    new_versions: 1,
-    source_failures: [],
-  };
-  await mockLatestRun(page, () => ({
-    ...summary,
-    latest_search: run,
-    active_run_id: null,
+test('a first search that ran out of time says when it tries again', async ({ page }) => {
+  const status = matchingStatus(false);
+  const nextRefresh = '2026-11-24T17:00:00Z';
+  await mockMatching(page, () => ({
+    ...status,
+    index: {
+      refreshed_at: '2026-11-24T05:00:00Z',
+      next_refresh_after: nextRefresh,
+      open_jobs: 1,
+      sources: 1,
+    },
     onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },
   }));
-  let newSearches = 0;
-  await page.route('**/api/runs', (route) => {
-    if (route.request().method() === 'POST') newSearches++;
-    return route.fulfill({ json: [run] });
-  });
 
-  const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
-  for (const [endpoint, loadedText] of [
-    ['runs/latest', 'No jobs to review'],
-    ['jobs/browse', 'Updates in progress'],
-  ]) {
-    const path = `**/api/${endpoint}?*`;
-    const response = Promise.withResolvers<void>();
-    const delay = async (route: Route) => {
-      await response.promise;
-      await route.fallback();
-    };
-    await page.route(path, delay);
-    try {
-      await page.goto('/inbox');
-      await expect(page.getByText(loadedText, { exact: true })).toBeVisible();
-      await expect(runSearch, `Run search while ${endpoint} loads`).toBeDisabled();
-    } finally {
-      response.resolve();
-      await page.unroute(path, delay);
-    }
-  }
-
+  await page.goto('/inbox');
   const checklist = page.getByRole('region', { name: 'Find your first roles' });
   await expect(
-    checklist.getByRole('heading', { name: 'Your first search is paused' }),
+    checklist.getByRole('heading', { name: 'Your first matches are taking longer' }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Run (first )?search$/ })).toHaveCount(0);
-  await checklist.getByRole('link', { name: 'View Search runs' }).click();
-  await expect(page).toHaveURL('/runs');
-  const progress = page.getByRole('region', { name: 'Search progress' });
-  await expect(progress.getByRole('button', { name: 'Resume screening' })).toBeEnabled();
-  await expect(progress.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
-  await expect(runSearch).toBeEnabled();
-  expect(newSearches).toBe(0);
+  const time = await page.evaluate(
+    (at) => new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(new Date(at)),
+    nextRefresh,
+  );
+  await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
+  await expect(page.locator('.matching-status')).toHaveCount(0);
 });
 
 test('clears an empty inbox and accepts a new search without a route request', async ({ page }) => {
-  await mockLatestRun(page, () => runSummary(false));
+  await mockMatching(page, () => matchingStatus(false));
   await page.route(
     (url) => url.pathname === '/inbox' && !url.searchParams.has('q'),
     (route) => route.abort(),

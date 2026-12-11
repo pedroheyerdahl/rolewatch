@@ -17,7 +17,7 @@ from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import search_setup_error
 from .store import (SCREENING_DAY, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
-                    db, enqueue_run, matches_paused, profile_data, save_profile, saved_criteria, screening_profile,
+                    db, enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
                     version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
@@ -43,15 +43,6 @@ def _lock_search_run_state(conn, run_id):
     if not row:
         raise RunControlError("not_found", "Run not found")
     return row["state"]
-
-
-def set_screening_paused(conn, run_id, paused):
-    if _lock_search_run_state(conn, run_id) not in ("screening", "paused"):
-        raise RunControlError("conflict", "This run has no screening to pause or resume.")
-    conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if paused else "screening", run_id))
-    if paused:
-        return "paused"
-    return settle_run(conn, run_id)
 
 
 def cancel_run(conn, run_id):
@@ -386,10 +377,12 @@ def queue_match(conn, *, refreshed_at=None):
     """Queue a search that matches this account against the index, unless one is already waiting to start.
 
     `refreshed_at` names the index refresh the search covers, so each refresh queues it once. Returns the new run's id,
-    or None when no model is configured, the account is blocked or paused, it has no search brief, or a waiting search already covers it."""
-    # Take the lock that preference saves and the pause switch hold, so they and a refresh queue one search between them.
-    if (not model_configured() or matches_paused(conn, lock=True) or workspace_blocked(conn)
-            or search_setup_error(saved_criteria(conn))):
+    or None when no model is configured, the account is blocked, it has no search brief, or a waiting search already covers it."""
+    if not model_configured():
+        return None
+    # Take the lock that preference saves hold, so a save and a refresh queue one search between them.
+    conn.execute("SELECT FROM profile FOR UPDATE")
+    if workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
         return None
     if conn.execute("SELECT 1 FROM runs WHERE kind='search' AND state='queued' AND collection_started_at IS NULL"
                     ).fetchone():
@@ -451,21 +444,11 @@ def requeue_claimed_run(conn, run):
 
 def resume_waiting_screening(conn):
     """Resume screening that waits for someone to act: runs paused for provider billing, and the latest preference
-    update if it failed. A refresh calls this, since the inbox has no controls for either. A run the person paused
-    stays paused."""
-    for run in conn.execute("SELECT id FROM runs WHERE state='paused' AND error IS NOT NULL ORDER BY created_at"
-                            ).fetchall():
-        set_screening_paused(conn, run["id"], False)
-    latest = conn.execute("SELECT id,state FROM runs WHERE kind='rescreen' ORDER BY created_at DESC LIMIT 1").fetchone()
-    if latest and latest["state"] == "error":
-        retry_rescreen(conn, latest["id"])
-
-
-def retry_rescreen(conn, run_id):
-    retried = conn.execute("""UPDATE runs SET state='queued',error=NULL,finished_at=NULL WHERE id=%s
-                              AND kind='rescreen' AND state='error' RETURNING id""", (run_id,)).fetchone()
-    if not retried:
-        raise RunControlError("conflict", "Only failed inbox updates can be retried.")
+    update if it failed. A refresh calls this, since nobody else can."""
+    for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
+        settle_run(conn, run["id"])
+    conn.execute("""UPDATE runs SET state='queued',error=NULL,finished_at=NULL WHERE id=(
+                        SELECT id FROM runs WHERE kind='rescreen' ORDER BY created_at DESC LIMIT 1) AND state='error'""")
 
 
 def _rescreen_question_jobs(conn, profile, fact_id):

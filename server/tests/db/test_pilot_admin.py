@@ -22,7 +22,7 @@ from rolewatch import screening_runs, api, exa_client, resume, source_http, stop
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import LIFETIME_PROVIDER_BUDGET, PaidUsageLimit, daily_budget, invoke_openai, record_usage, reserve_call
 from rolewatch.telemetry import context, event
-from tests.search_fixtures import POSTING
+from tests.search_fixtures import POSTING, refresh_index
 
 
 def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client, token, monkeypatch):
@@ -615,7 +615,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
                      (skipped_version,))
         first = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))
-        store.enqueue_run(conn, "search")
+        queued = store.enqueue_run(conn, "search")
         conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
               VALUES ('v1','private-job',%s,'complete','{}',%s)""",
                      (first, Jsonb({'outcome': 'plausible'})))
@@ -631,9 +631,22 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert row["joined_at"] < row["last_activity_at"]
     assert (row["opened_posts"], row["applications"], row["skipped"]) == (3, 2, 1)
     assert (row["searches"], row["matches"]) == (2, 1)
-    assert row["latest_search"]["phase"] == "queued"
     assert "Private title" not in str(rows)
-    assert pilot_client.get("/api/runs/latest", headers=bob).status_code == 200
+    assert pilot_client.get("/api/matching", headers=bob).status_code == 200
+    # The pipeline lists passes of the last two days and any still open; only the admin sees it or cancels one.
+    refresh_index()
+    pipeline = pilot_client.get("/api/admin/pipeline", headers=alice).json()
+    crawl, = pipeline["crawls"]
+    assert (crawl["scope"], crawl["state"], crawl["sources"], crawl["read"], crawl["failures"]) == ("boards", "complete", 38, 0, [])
+    run, = [run for run in pipeline["match_runs"] if run["workspace_id"] == str(workspace_id)]
+    assert (run["id"], run["state"], run["email"], run["total"]) == (str(queued), "queued", "bob-updated@example.test", 0)
+    cancel = f"/api/admin/workspaces/{workspace_id}/runs/{queued}/cancel"
+    assert pilot_client.get("/api/admin/pipeline", headers=bob).status_code == 403
+    assert pilot_client.post(cancel, headers=bob).status_code == 403
+    assert pilot_client.post(cancel, headers=alice).status_code == 200
+    assert pilot_client.post(f"/api/admin/workspaces/{workspace_id}/runs/{first}/cancel", headers=alice).status_code == 409
+    with store.bind_workspace(workspace_id), store.db() as conn:
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (queued,)).fetchone()["state"] == "cancelled"
     assert not pilot_client.get("/api/session/access", headers=bob).json()["is_admin"]
     assert pilot_client.get("/api/session/access", headers=alice).json()["is_admin"]
     after = pilot_client.get(path, headers=alice).json()["workspaces"]

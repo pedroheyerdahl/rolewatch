@@ -9,7 +9,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation, LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, process_next, refresh_index
+from tests.search_fixtures import expire_claims, process_next, refresh_index, run_issues
 
 from rolewatch import screening_runs
 from rolewatch import api, index_crawl, pilot, store, worker
@@ -311,19 +311,19 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     for _ in range(2):
         assert pilot_client.post('/api/onboarding/dismiss', headers=alice).status_code == 200
-    assert pilot_client.get('/api/runs/latest?include_onboarding=true', headers=alice).json()['onboarding']['hidden']
+    assert pilot_client.get('/api/matching', headers=alice).json()['onboarding']['hidden']
     assert 'onboarding_hidden' not in pilot_client.get('/api/profile', headers=alice).json()
     assert pilot_client.get('/api/profile', headers=bob).json()['languages'] == []
     profile = {'facts': [{'id': 'skill-manual-rust', 'text': 'Skill: Rust'}], 'languages': [],
                'missing_skills': ['Python', 'python', 'RUST']}
     assert pilot_client.put('/api/profile', headers=alice, json=profile).json()['missing_skills'] == ['Python']
     assert not pilot_client.get('/api/profile', headers=bob).json().get('missing_skills')
-    assert not pilot_client.get('/api/runs/latest?include_onboarding=true', headers=bob).json()['onboarding']['hidden']
+    assert not pilot_client.get('/api/matching', headers=bob).json()['onboarding']['hidden']
     with workspace_scope('user_alice'), store.db() as conn:
         run_id = store.enqueue_run(conn, 'search')
         conn.execute("UPDATE runs SET state='complete', finished_at=now() WHERE id=%s", (run_id,))
-    assert pilot_client.get('/api/runs/latest', headers=alice).json()['full_search_completed']
-    assert not pilot_client.get('/api/runs/latest', headers=bob).json()['full_search_completed']
+    assert pilot_client.get('/api/matching', headers=alice).json()['latest_pass']['finished_at']
+    assert pilot_client.get('/api/matching', headers=bob).json()['latest_pass'] is None
 
 
 def test_company_watch_block_isolation(pilot_client, pilot_accounts):
@@ -421,12 +421,9 @@ def test_posting_click_isolation(pilot_client, pilot_accounts):
     assert bob_job['application_prompt_dismissed'] is False
 
 
-def test_matching_pause_and_inbox_visits_stay_in_their_workspace(pilot_client, pilot_accounts):
-    alice, bob = pilot_accounts
-    assert pilot_client.put('/api/matching', headers=alice, json={'paused': True}).json() == {'paused': True}
+def test_inbox_visits_stay_in_their_workspace(pilot_client, pilot_accounts):
+    alice, _ = pilot_accounts
     assert pilot_client.post('/api/matching/visit', headers=alice).json() == {'visited': True}
-    assert pilot_client.get('/api/matching', headers=alice).json()['paused']
-    assert not pilot_client.get('/api/matching', headers=bob).json()['paused']
     with store.db(control=True) as conn:
         visits = conn.execute("""SELECT auth_subject, inbox_visited_at IS NOT NULL AS visited
             FROM rolewatch_control.workspaces WHERE auth_subject IN ('user_alice','user_bob')
@@ -439,16 +436,15 @@ def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_dat
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
         assert defaults['titles'] == defaults['skills'] == []
-        summary = api.latest_run(include_onboarding=True)
-        assert not summary['search_in_progress']
-        assert not summary['full_search_completed']
+        summary = api.matching_status()
+        assert not summary['matching']
         assert summary['onboarding'] == {
             'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
         }
         api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
-        assert api.latest_run(include_onboarding=True)['onboarding']['brief_saved']
+        assert api.matching_status()['onboarding']['brief_saved']
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
-        assert api.latest_run(include_onboarding=True)['onboarding']['has_evidence']
+        assert api.matching_status()['onboarding']['has_evidence']
 
 
 @pytest.mark.parametrize('finished_state', ['complete', 'partial'])
@@ -456,7 +452,7 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
     workspace_id = new_workspace('user_new')
 
     def overview():
-        return api.latest_run(include_onboarding=True)
+        return api.matching_status()
 
     def add_run(kind, state, steps=()):
         with store.db() as conn:
@@ -480,16 +476,10 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
             assert not overview()['onboarding']['search_completed']
         add_run('live', 'complete', [checked])
         assert not overview()['onboarding']['search_completed']
-        assert not overview()['full_search_completed']
         add_run('search', finished_state, [checked])
         add_run('search', 'error')
-        for _ in range(51):
-            add_run('live', 'complete')
         summary = overview()
-        assert summary['latest']['phase'] == 'ready'
-        assert summary['latest_search']['phase'] == 'error'
         assert summary['onboarding']['search_completed']
-        assert summary['full_search_completed'] == (finished_state == 'complete')
         assert summary['onboarding']['hidden']
         api.update_profile(api.Profile(facts=[], languages=[]))
         assert overview()['onboarding']['hidden']
@@ -574,9 +564,10 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         usage = conn.execute("SELECT calls,reserved_dollars,estimated_dollars FROM rolewatch_control.provider_usage").fetchall()
         assert usage == [{"calls": 1, "reserved_dollars": 0, "estimated_dollars": Decimal("0.03")}] * 2
         conn.execute("UPDATE runs SET lease_expires_at=now()")
-    # Paused, the scheduler gets no search of its own, so only the interrupted runs are claimed.
-    with store.bind_workspace(scheduler), store.db() as conn:
-        conn.execute("UPDATE profile SET data=data || '{\"matches_paused\": true}'")
+    # Dormant, the scheduler gets no search of its own, so only the interrupted runs are claimed.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '30 days' WHERE id=%s",
+                     (scheduler,))
     worker.maintenance_tick()
     with store.db(control=True) as conn:
         assert {screening_runs.claim_run(conn, uuid4())["id"] for _ in workspaces} == expected
@@ -880,13 +871,11 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
             with pytest.raises(InsufficientPrivilege), conn.transaction():
                 conn.execute("""INSERT INTO run_steps(workspace_id,run_id,step_id,position,name,state)
                     VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
-    with TestClient(api.app) as client:
-        result, = client.get('/api/runs', headers=token()).json()
-        assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 11)
-        assert {issue['category'] for issue in result['source_failures']} == {'temporarily_unavailable', 'account_lifetime'}
-        assert client.get('/api/runs/latest', headers=token()).json()['latest']['source_failure_count'] == 2
-        other, = client.get('/api/runs', headers=token('user_bob', 'bob@example.test')).json()
-        assert other['id'] == result['id'] and other['source_checks'] == 0 and not other['source_failures']
+    with store.bind_workspace(alice), store.db() as conn:
+        assert conn.execute("SELECT state,seen FROM runs WHERE id=%s", (run_id,)).fetchone() == {'state': 'partial', 'seen': 5}
+        assert {issue['category'] for issue in run_issues(conn, run_id)} == {'temporarily_unavailable', 'account_lifetime'}
+    with store.bind_workspace(bob), store.db() as conn:
+        assert run_issues(conn, run_id) == []
 
 
 @pytest.fixture
@@ -1018,7 +1007,7 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     with TestClient(api.app) as client:
         for headers, revision in ((alice, '1'), (bob, '2')):
             assert client.get('/api/jobs/metadata?scope=queues', headers=headers).json()['inbox_revision'] == revision
-            assert client.get('/api/runs?active_only=true', headers=headers).json()[0]['inbox_revision'] == revision
+            assert client.get('/api/matching', headers=headers).json()['inbox_revision'] == revision
         skipped, = client.get('/api/jobs/browse?queue=skipped', headers=alice).json()['jobs']
         assert skipped['skip_reason'] == 'Reason 1'
         assert client.get('/api/jobs/applied', headers=alice).json()['application_event_id'] == 9
@@ -1028,8 +1017,8 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
         assert client.get('/api/jobs/applied', headers=bob).json()['application_event_id'] == 9
         response = client.post('/api/jobs/waiting/review', headers=alice, json={'version': review_version, 'decision': 'accept'})
         assert response.json() == {'accepted': True}
-        assert client.get('/api/runs/latest', headers=alice).json()['inbox_revision'] == '2'
-        assert client.get('/api/runs/latest', headers=bob).json()['inbox_revision'] == '2'
+        assert client.get('/api/matching', headers=alice).json()['inbox_revision'] == '2'
+        assert client.get('/api/matching', headers=bob).json()['inbox_revision'] == '2'
     with store.bind_workspace(old_workspaces['user_alice']), store.db() as conn:
         assert conn.execute("SELECT max(id) AS id FROM decision_feedback").fetchone()['id'] > 7
         assert conn.execute("SELECT url,state FROM discovery_leads").fetchall() == [

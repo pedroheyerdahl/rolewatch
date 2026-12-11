@@ -17,92 +17,35 @@ from rolewatch.store import add_source, digest, enqueue_run, profile_data, recor
 from tests.search_fixtures import POSTING
 
 
-def test_search_requires_model_credentials_and_rejects_retired_run_types(api_client, conn, monkeypatch):
-    assert api_client.post("/api/runs", json={"kind": "demo"}).status_code == 422
-    assert api_client.post("/api/runs", json={"kind": "links"}).status_code == 422
+def test_matching_is_not_queued_without_model_credentials(api_client, conn, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 90000, "skills": ["Build production AI systems"],
     }).status_code == 200
-    assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 503
+    assert screening_runs.queue_match(conn) is None
     assert conn.execute("SELECT count(*) AS total FROM runs").fetchone()["total"] == 0
 
 
-def test_run_history_keeps_latest_full_search_after_newer_live_updates(api_client, conn):
-    search_id = enqueue_run(conn, "search")
-    conn.execute("""
-        INSERT INTO runs (id, kind, state, created_at)
-        SELECT gen_random_uuid(), 'live', 'complete', now() + n * interval '1 second'
-        FROM generate_series(1, 51) n
-    """)
-
-    history = api_client.get("/api/runs").json()
-
-    assert len(history) == 51
-    assert all(run["kind"] == "live" for run in history[:-1])
-    assert history[-1]["id"] == str(search_id)
-
-
-@pytest.mark.parametrize("in_flight", ["collection", "screening", None])
-def test_inbox_cancel_targets_active_work_or_leaves_the_choice_to_the_user(api_client, conn, profile, in_flight):
-    older = enqueue_run(conn, "search")
-    newer = enqueue_run(conn, "search")
-    conn.execute("UPDATE runs SET created_at=now()+interval '1 second' WHERE id=%s", (newer,))
-    if in_flight == "collection":
-        assert screening_runs.claim_run(conn, uuid4())["id"] == older
-    elif in_flight == "screening":
-        conn.execute("UPDATE runs SET state='screening'")
-        assert version_posting(conn, POSTING, profile, older)
-        record_presence(conn, "cancel-target-fixture", [store.posting_id(POSTING)])
-        task, = claim_test_assessments(conn)
-        assert task["run_id"] == older
-
-    summary = api_client.get("/api/runs/latest?include_onboarding=true").json()
-    assert summary["watching"]
-    assert summary["active_run_id"] == (str(older) if in_flight else None)
-    assert summary.get("multiple_cancel_targets", False) is (in_flight is None)
-    if in_flight:
-        assert api_client.post(f"/api/runs/{summary['active_run_id']}/cancel").status_code == 200
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (newer,)).fetchone()["state"] != "cancelled"
-
-
-def test_active_run_reads_include_pending_assessments_after_failed_collection(api_client, conn, profile):
-    finished = enqueue_run(conn, "live")
-    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (finished,))
+def test_matching_status_waits_out_a_screening_limit_and_signals_new_results(api_client, conn, profile):
     run_id = enqueue_run(conn, "search")
-    assert screening_runs.claim_run(conn, uuid4())["id"] == run_id
     assert version_posting(conn, POSTING, profile, run_id)
-    screening_runs.mark_run_failed(conn, run_id)
-
-    active, = api_client.get("/api/runs?active_only=true").json()
-    assert (active["id"], active["phase"], active["pending_assessments"]) == (str(run_id), "error", 1)
-    task, = claim_test_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
-    assert api_client.get("/api/runs?active_only=true").json() == []
-    history = {item["id"]: item for item in api_client.get("/api/runs").json()}
-    assert set(history) == {str(run_id), str(finished)}
-    assert (history[str(run_id)]["phase"], history[str(run_id)]["matches"]) == ("error", 1)
-
-
-def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api_client, conn, profile):
-    run_id = enqueue_run(conn, "rescreen")
-    assert version_posting(conn, POSTING, profile, run_id)
+    record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
     screening_runs.settle_run(conn, run_id, collected=True)
     conn.execute("""UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true
                     WHERE run_id=%s""", (run_id,))
 
-    waiting = api_client.get("/api/runs/latest").json()
-    assert waiting["watching"] and not waiting["polling"]
+    waiting = api_client.get("/api/matching").json()
+    assert not waiting["matching"] and waiting["checking"]["delay"] == "limit"
     screening_runs.record_run_progress(conn, run_id)
-    assert api_client.get("/api/runs/latest").json()["inbox_revision"] == waiting["inbox_revision"]
+    assert api_client.get("/api/matching").json()["inbox_revision"] == waiting["inbox_revision"]
 
     conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
-    assert api_client.get("/api/runs/latest").json()["polling"]
+    assert api_client.get("/api/matching").json()["checking"] == {"count": 1, "delay": None, "resumes_at": None}
     task, = claim_test_assessments(conn)
     screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
-    complete = api_client.get("/api/runs/latest").json()
+    complete = api_client.get("/api/matching").json()
     assert complete["inbox_revision"] != waiting["inbox_revision"]
-    assert not complete["watching"] and not complete["polling"]
+    assert complete["checking"]["count"] == 0 and complete["latest_pass"]["finished_at"]
 
 
 def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_visit(api_client, conn, profile):
@@ -126,84 +69,36 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     for _ in range(2):
         assert api_client.post("/api/matching/visit").status_code == 200
     status = api_client.get("/api/matching").json()
-    assert (status["new_since_visit"], status["needs_review"], status["checking"]["count"]) == (1, 0, 0)
+    assert (status["new_since_visit"], status["checking"]["count"]) == (1, 0)
     assert (status["latest_pass"]["checked"], status["latest_pass"]["matches"]) == (1, 1)
 
 
-def test_screening_issues_appear_in_run_history(api_client, conn, profile):
-    run_id = enqueue_run(conn, "rescreen")
-    assert version_posting(conn, POSTING, profile, run_id)
-    screening_runs.settle_run(conn, run_id, collected=True)
-    task, = claim_test_assessments(conn)
-    issues = {"model_refusal", "pay_confirmation_deferred", "pay_confirmation_unavailable",
-              "eligibility_followup_deferred", "eligibility_followup_unavailable",
-              "early_exclusion_unavailable", "employer_research_unavailable"}
-
-    screening_runs.record_assessment_result(conn, task, {"outcome": "plausible"}, issues=issues)
-
-    run, = api_client.get("/api/runs").json()
-    assert {issue["category"] for issue in run["source_failures"]} == issues
-
-
-def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_client, conn):
+def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
     run_id = enqueue_run(conn, "search")
     for _ in range(2):
-        response = api_client.post(f"/api/runs/{run_id}/cancel")
-        assert response.status_code == 200, response.text
+        screening_runs.cancel_run(conn, run_id)
     expire_claims(conn)
     assert screening_runs.claim_run(conn, uuid4()) is None
-    latest = api_client.get("/api/runs/latest").json()
-    assert latest["latest"]["phase"] == "cancelled"
-    assert latest["latest"]["finished_at"]
-    assert not latest["watching"]
-
-
-def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, conn, profile):
-    run_id = enqueue_run(conn, "live")
-    assert version_posting(conn, POSTING, profile, run_id)
-    screening_runs.settle_run(conn, run_id, collected=True)
-    conn.execute("""
-        INSERT INTO runs (id, kind, state, created_at)
-        SELECT gen_random_uuid(), 'live', 'complete', now() + n * interval '1 second'
-        FROM generate_series(1, 51) n
-    """)
-
-    path = f"/api/runs/{run_id}"
-    response = api_client.put(f"{path}/screening", json={"paused": True})
-    assert response.status_code == 200, response.text
-    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
-    assert (run["phase"], run["pending_assessments"]) == ("paused", 1)
-    assert not api_client.get("/api/runs/latest").json()["watching"]
-    expire_claims(conn)
-    assert not claim_test_assessments(conn)
-
-    assert api_client.put(f"{path}/screening", json={"paused": False}).status_code == 200
-    task, = claim_test_assessments(conn)
-    assert task["run_id"] == run_id
-    assert api_client.put(f"{path}/screening", json={"paused": True}).status_code == 200
-    assert api_client.post(f"{path}/cancel").status_code == 200
-    assert conn.execute("SELECT state,cancelled_after_collection FROM runs WHERE id=%s", (run_id,)).fetchone() == {
-        "state": "cancelled", "cancelled_after_collection": True,
+    assert conn.execute("SELECT state,finished_at IS NOT NULL AS finished FROM runs").fetchone() == {
+        "state": "cancelled", "finished": True,
     }
 
 
-def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_client, conn):
+def test_a_refresh_closes_a_paused_run_with_no_remaining_assessments(conn):
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
     screening_runs.save_run_step(conn, run_id, "board", "Board")
 
-    response = api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False})
-    assert response.status_code == 200
-    assert response.json() == {"paused": False, "phase": "ready"}
-    run, = api_client.get("/api/runs").json()
-    assert run["phase"] == "ready"
-    assert run["finished_at"]
-    assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
-    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": True}).status_code == 409
-    assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 409
+    screening_runs.resume_waiting_screening(conn)
+
+    assert conn.execute("SELECT state,finished_at IS NOT NULL AS finished FROM runs").fetchone() == {
+        "state": "complete", "finished": True,
+    }
+    with pytest.raises(screening_runs.RunControlError):
+        screening_runs.cancel_run(conn, run_id)
 
 
-def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, conn, profile):
+def test_screening_preserves_pending_work_through_openai_billing_and_resumes_at_a_refresh(api_client, conn, profile):
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
@@ -213,40 +108,28 @@ def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, c
     error = RateLimitError(f"Error code: 429 - {message}", response=response, body={"message": message})
     screening_runs.record_assessment_failure(conn, task, error)
 
-    run, = api_client.get("/api/runs").json()
-    assert run["screening_billing_blocked"] and run["phase"] == "paused"
-    assert run["pending_assessments"] == 1
-    assert api_client.get("/api/runs/latest?include_onboarding=true").json()["screening_billing_blocked"]
+    assert conn.execute("SELECT state FROM runs").fetchone()["state"] == "paused"
+    assert api_client.get("/api/matching").json()["checking"] == {"count": 1, "delay": "billing", "resumes_at": None}
     expire_claims(conn)
     assert claim_test_assessments(conn) == []
-    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
+    screening_runs.resume_waiting_screening(conn)
     resumed, = claim_test_assessments(conn)
     assert resumed["version"] == task["version"] and resumed["attempt"] == task["attempt"]
-    assert not api_client.get("/api/runs").json()[0]["screening_billing_blocked"]
+    assert api_client.get("/api/matching").json()["checking"]["delay"] is None
 
 
-def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_workspace(pilot_client, token):
+def test_billing_status_stays_in_its_workspace(pilot_client, token):
     store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = enqueue_run(conn, "search")
-        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
-
-    headers = token()
-    response = pilot_client.put(f"/api/runs/{run_id}/screening", headers=headers, json={"paused": True})
-    assert response.status_code == 200, response.text
-    assert pilot_client.get("/api/runs", headers=headers).json()[0]["phase"] == "paused"
-    with store.bind_workspace(workspace), store.db() as conn:
-        conn.execute("UPDATE runs SET error='openai_billing' WHERE id=%s", (run_id,))
+        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
 
     store.allow_workspace_email("bob@example.test")
     store.provision_workspace("user_bob", "bob@example.test")
-    bob = token("user_bob", "bob@example.test")
-    inbox_status = "/api/runs/latest?include_onboarding=true"
-    assert pilot_client.get(inbox_status, headers=headers).json()["screening_billing_blocked"]
-    assert not pilot_client.get(inbox_status, headers=bob).json()["screening_billing_blocked"]
-    assert pilot_client.get("/api/runs", headers=bob).json() == []
-    assert pilot_client.put(f"/api/runs/{run_id}/screening", headers=bob, json={"paused": False}).status_code == 404
+    alice, bob = token(), token("user_bob", "bob@example.test")
+    assert pilot_client.get("/api/matching", headers=alice).json()["checking"]["delay"] == "billing"
+    assert pilot_client.get("/api/matching", headers=bob).json()["checking"]["delay"] is None
 
 
 @pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
@@ -273,8 +156,8 @@ def test_worker_recovery_preserves_applicable_budget_waits(workspace_database, p
             " ORDER BY job_id"
         ).fetchall()
 
-    run, = TestClient(api.app).get("/api/runs").json()
-    assert run["screening_budget_deferred"] == 1 + bool(used_today)
+    checking = TestClient(api.app).get("/api/matching").json()["checking"]
+    assert checking["delay"] == "limit" and checking["count"] == 3
     worker.maintenance_tick()
     with store.db() as conn:
         assert conn.execute(
@@ -289,7 +172,7 @@ def test_worker_recovery_preserves_applicable_budget_waits(workspace_database, p
         assert resumed["job_id"] == job_id
 
 
-def test_failed_inbox_update_can_be_retried_without_saving_preferences(api_client, conn, monkeypatch):
+def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeypatch):
     run_id = enqueue_run(conn, "rescreen")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
@@ -305,14 +188,15 @@ def test_failed_inbox_update_can_be_retried_without_saving_preferences(api_clien
         record_presence(conn, "criteria-fixture", [store.posting_id(POSTING)])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (original,))
         assert process_next(None)
-    failed, = [run for run in api_client.get("/api/runs").json() if run["id"] == str(run_id)]
-    assert failed["phase"] == "error"
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "error"
 
-    response = api_client.post(f"/api/runs/{run_id}/retry")
-    assert response.status_code == 202, response.text
+    screening_runs.resume_waiting_screening(conn)
     assert process_next(None)
-    run, = [run for run in api_client.get("/api/runs").json() if run["id"] == str(run_id)]
-    assert (run["phase"], run["pending_assessments"], run["error"]) == ("screening", 1, None)
+    assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+        "state": "screening", "error": None,
+    }
+    assert conn.execute("SELECT count(*) AS total FROM assessments WHERE run_id=%s AND state='queued'",
+                        (run_id,)).fetchone()["total"] == 1
 
 
 def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_search, api_client, conn, monkeypatch):
@@ -339,20 +223,16 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == outcome
     assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
     assert process_next(None)
-    rescreen, = [run for run in api_client.get("/api/runs").json() if run["phase"] == "screening"]
-    rescreen_id = rescreen["id"]
+    rescreen_id = conn.execute("SELECT id FROM runs WHERE kind='rescreen' AND state='screening'").fetchone()["id"]
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
-    latest = api_client.get("/api/runs/latest?include_onboarding=true").json()
-    assert latest["latest"]["phase"] == latest["latest_search"]["phase"] == "ready"
 
-    assert api_client.post(f"/api/runs/{rescreen_id}/cancel").status_code == 200
+    screening_runs.cancel_run(conn, rescreen_id)
     screening_runs.settle_run(conn, rescreen_id, collected=True)
     assert not claim_test_assessments(conn)
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, outcome, True)]
-    assert latest["active_run_id"] == rescreen_id
-    assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
+    assert api_client.get("/api/matching").json()["checking"]["count"] == 0
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
 
@@ -377,7 +257,7 @@ def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, pr
         assert api_client.post(f"{path}/restore", json={"version": version}).status_code == 200
         job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
         assert job["id"] == job_id and job["review_pending"]
-    before = api_client.get("/api/runs/latest").json()["inbox_revision"]
+    before = api_client.get("/api/matching").json()["inbox_revision"]
     answer = {"decision": "accept", "version": version, "note": note}
 
     assert api_client.post(f"{path}/review", json=answer).json() == {"accepted": True}
@@ -388,8 +268,8 @@ def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, pr
     }
     accepted = api_client.get(path).json()
     assert not accepted["review_pending"] and accepted["review_question"] is None
-    assert api_client.get("/api/runs/latest").json()["inbox_revision"] != before
-    assert api_client.get("/api/runs").json()[0]["phase"] == "ready"
+    assert api_client.get("/api/matching").json()["inbox_revision"] != before
+    assert conn.execute("SELECT state FROM runs").fetchone()["state"] == "complete"
     assert api_client.post(f"{path}/review", json=answer).status_code == 409
 
 
@@ -486,7 +366,7 @@ def test_rewriting_an_experience_note_releases_the_original_question(api_client,
     assert api_client.post(f"{detail_path}/review", json={"decision": "no", "version": version}).status_code == 200
 
 
-def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, conn, monkeypatch, search_connections):
+def test_cancelling_during_a_board_read_discards_the_late_postings(conn, monkeypatch, search_connections):
     run_id = enqueue_run(conn, "search")
     add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
@@ -494,8 +374,7 @@ def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, c
 
     def collect_results(checks, collect, *, check_cancelled):
         check_cancelled()
-        response = api_client.post(f"/api/runs/{run_id}/cancel")
-        assert response.status_code == 200, response.text
+        screening_runs.cancel_run(conn, run_id)
         yield checks[0][0], 0, [POSTING], None
 
     monkeypatch.setattr(worker, "collect_boards", collect_results)
@@ -505,7 +384,7 @@ def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, c
 
 
 @pytest.mark.parametrize("provider_error", [False, True], ids=["result", "retry"])
-def test_cancelling_during_screening_discards_the_late_result_or_retry(api_client, conn, profile, monkeypatch, provider_error):
+def test_cancelling_during_screening_discards_the_late_result_or_retry(conn, profile, monkeypatch, provider_error):
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
     assert version_posting(conn, POSTING, profile, run_id)
@@ -514,8 +393,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(api_clien
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
     def invoke(*_args, **_kwargs):
-        response = api_client.post(f"/api/runs/{run_id}/cancel")
-        assert response.status_code == 200, response.text
+        screening_runs.cancel_run(conn, run_id)
         with pytest.raises(CancelledError):
             worker.screening_call_guard.get()()
         if provider_error:

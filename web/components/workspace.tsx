@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { jobCountsQuery } from '../lib/api-client';
-import { ACTIVE_RUN_POLL_MS, IDLE_RUN_POLL_MS, runSummaryQueryFor } from '../lib/run-state';
+import { useMatchingStatus } from '../lib/matching';
 import { BetaFeedback } from './product-feedback';
 import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
@@ -99,27 +99,19 @@ export default function Workspace({
   const inScreenedOut = pathname === JOB_VIEWS.screened_out.href;
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
-  const { data: runs, refetch: refetchRuns } = useQuery({
-    ...runSummaryQueryFor(inInbox),
+  const { data: matching, refetch: refetchMatching } = useMatchingStatus({
     enabled: inInbox || inScreenedOut || waitingForBanner,
-    refetchInterval: ({ state: { data } }) => {
-      const trackingInboxUpdates = inInbox || (inScreenedOut && data?.watching);
-      if (!trackingInboxUpdates && !(waitingForBanner && data?.search_in_progress)) return false;
-      return data?.polling ? ACTIVE_RUN_POLL_MS : IDLE_RUN_POLL_MS;
-    },
+    idlePoll: inInbox || inScreenedOut,
   });
   const previousPathname = useRef(pathname);
   useEffect(() => {
-    const previous = previousPathname.current;
+    if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    // The query already fetches when it mounts or switches to or from the inbox key.
-    if (previous === pathname || inInbox || previous === JOB_VIEWS.review.href) return;
-    if (waitingForBanner && !runs?.search_in_progress) {
-      void refetchRuns({ cancelRefetch: false });
-    }
-  }, [inInbox, pathname, refetchRuns, runs?.search_in_progress, waitingForBanner]);
-  // Keep the banner eligible when moving between the two run summary queries.
-  if (runs?.full_search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
+    // Other pages don't poll an idle status, so each page change checks whether the first search finished.
+    if (waitingForBanner) void refetchMatching({ cancelRefetch: false });
+  }, [pathname, refetchMatching, waitingForBanner]);
+  // Keep the banner once the first search completes, whichever page is open.
+  if (matching?.onboarding.search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
   const countsQuery = useQuery(jobCountsQuery());
   const [visitedProfile, setVisitedProfile] = useState(isProfile);
   const [visitedPreferences, setVisitedPreferences] = useState(isPreferences);

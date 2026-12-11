@@ -7,7 +7,8 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import description_facts, graph, index_cascade, screening_runs, source_http, store, worker
+from rolewatch import api, description_facts, graph, index_cascade, screening_runs, source_http, store, worker
+from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
 
 
@@ -18,6 +19,29 @@ def search_connections(monkeypatch, conn):
     # Index matching commits in its own transactions, which cannot see the rollback connection's rows.
     # tests/db/test_job_index.py covers it on a disposable database.
     monkeypatch.setattr(index_cascade, "live_run", lambda *_: None)
+
+
+def start_search():
+    """Queue a search the way an index refresh does, and return its id."""
+    with store.db() as conn:
+        return screening_runs.queue_match(conn)
+
+
+def cancel_search(run_id):
+    with store.db() as conn:
+        screening_runs.cancel_run(conn, run_id)
+
+
+def match_runs():
+    """Every account's matching passes as the admin pipeline lists them, newest first."""
+    with store.db(control=True) as conn:
+        return conn.execute(api.ADMIN_MATCH_RUNS, (INDEX_WORKSPACE_ID, api.ADMIN_ROWS)).fetchall()
+
+
+def run_issues(conn, run_id):
+    """The failed checks the admin pipeline shows for a matching pass."""
+    return conn.execute(f"SELECT {api.RUN_SOURCE_FAILURES} AS issues FROM runs r WHERE r.id=%s",
+                        (run_id,)).fetchone()["issues"]
 
 
 POSTING = {

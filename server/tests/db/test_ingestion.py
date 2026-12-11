@@ -10,7 +10,7 @@ import pytest
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
+from tests.search_fixtures import claim_test_assessments, expire_claims, process_next, run_issues
 
 from rolewatch import screening_runs
 from rolewatch import worker
@@ -90,7 +90,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
     retry_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, retry_id)
     assert jobs_in("review") == []
-    assert api_client.post(f"/api/runs/{retry_id}/cancel").status_code == 200
+    screening_runs.cancel_run(conn, retry_id)
     assert jobs_in("review") == []
 
     revised = {**POSTING, "description": "Own and improve production agent workflows."}
@@ -1337,8 +1337,7 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run_id,))
     screening_runs.settle_run(conn, run_id)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"
-    result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
-    failure, = result["source_failures"]
+    failure, = run_issues(conn, run_id)
     assert failure["category"] == ("rate_limited" if rate_limited else "temporarily_unavailable")
     assert failure["error"] == {"listing": "TimeoutError: board timed out", "detail": "TimeoutError: posting timed out",
                                 "retry": None}[failed_read]
@@ -1456,7 +1455,8 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     def refresh():
         run = enqueue_run(conn, "live")
         assert process_next(None)
-        return next(row for row in client.get("/api/runs").json() if row["id"] == str(run))
+        return {**conn.execute("SELECT state,seen FROM runs WHERE id=%s", (run,)).fetchone(),
+                "issues": run_issues(conn, run)}
 
     with monkeypatch.context() as budget:
         if quota.startswith("shared"):
@@ -1469,15 +1469,15 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
             from rolewatch.collector import PartialBoardRead
             budget.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
         capped = refresh()
-    assert capped["phase"] == "partial" and capped["seen"] == len(postings)
+    assert capped["state"] == "partial" and capped["seen"] == len(postings)
     expected = {"shared_openai" if quota.startswith("shared") else "account_screening"}
     if quota == "shared-and-partial-read":
         expected.add("temporarily_unavailable")
-    assert {failure["category"] for failure in capped["source_failures"]} == expected
+    assert {failure["category"] for failure in capped["issues"]} == expected
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
 
     conn.execute("UPDATE screening_usage SET day=day-1")
-    assert refresh()["phase"] == "ready"
+    assert refresh()["state"] == "complete"
     assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
         "Compliance Lead": True, "Tax Accountant": True,
     }

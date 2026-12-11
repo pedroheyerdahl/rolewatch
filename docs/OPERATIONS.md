@@ -194,8 +194,8 @@ headquarters search are saved the same way for 30 days, so Exa is searched once 
 A daily limit holds the assessment until the next UTC day. A lifetime limit, or a
 stage that cannot be read after the worker's last attempt, publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
-confirm. When billing pauses a run, choose **Resume screening** on **Search runs**
-after restoring credit.
+confirm. When billing pauses a run, restore credit; the next index refresh
+resumes it.
 
 ### Long-tail index sources
 
@@ -328,7 +328,7 @@ application decisions are present afterward.
    version 10 and review the recovery counts. A retry after a committed upgrade
    applies zero migrations.
 3. Start the API if needed and **one worker**. Check API health, the worker
-   heartbeat, the inbox, and Search runs before reopening web traffic and
+   heartbeat, the inbox, and the admin panel before reopening web traffic and
    restoring autodeploys.
 
 The migration requeues interrupted collection and retains committed progress.
@@ -446,7 +446,7 @@ that knows only migration 45 refuses to start on the migrated database.
 Accounts no longer keep a search schedule. After each full boards crawl the
 worker queues one search per active account, and saving changed search
 preferences queues one at once. Accounts that have not signed in or saved
-anything for 14 days, and accounts that paused new matches, wait. Migration 47
+anything for 14 days wait. Migration 47
 removes saved schedules, turns a paused schedule into the paused switch, adds
 `jobs.surfaced_at` (set for jobs already in an inbox) and the inbox visit
 times, and needs no backfill.
@@ -462,6 +462,21 @@ To roll back, deploy the previous release with migration 47 added (the
 the new columns are additive. Saved schedules are not restored, so on the
 older release accounts search only when started by hand until they set a
 schedule again.
+
+### Inbox without runs (schema version 48)
+
+Users no longer see runs: the inbox shows one matching status line
+(`GET /api/matching`), and `/runs`, Run search, the run banners and the pause
+switch are gone, with their `/api/runs` endpoints. The admin panel lists index
+crawls and every account's matching passes from the last two days
+(`GET /api/admin/pipeline`) and can cancel a stuck pass. A run paused for
+provider billing resumes at the next index refresh. Migration 48 removes the
+saved `matches_paused` key, so an account that had paused is matched again
+unless it is dormant.
+
+To roll back, deploy the previous release with migration 48 added (the
+`drop_pause` function and its `(48, ...)` entry in `store.MIGRATIONS`). Paused
+accounts stay unpaused on the older release.
 
 ### Hand discovery jobs over to the index
 

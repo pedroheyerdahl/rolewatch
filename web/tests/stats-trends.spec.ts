@@ -40,7 +40,7 @@ test('explores application flows and volume after changing the date range', asyn
       },
     });
   });
-  await page.goto('/runs');
+  await page.goto('/skipped');
   await page.getByRole('button', { name: 'Collapse navigation' }).click();
   const report = page.getByRole('link', { name: 'Stats & Trends' });
   await report.click();

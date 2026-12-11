@@ -143,13 +143,13 @@ fails. The board's run step records title-triage calls, reported tokens, and
 failed batches.
 At the workspace limit, known openings still refresh and untriaged titles
 wait for the next board refresh. An assessment that still needs to confirm a
-mandatory requirement waits for the allowance to reset. Search runs shows
-when deferred assessments can resume. If the main assessment uses the last
-call, optional pay or eligibility evidence can remain unconfirmed. Users can
-pause screening for a run while in-flight checks finish, then resume or cancel
-it from Search runs. The inbox offers a cancel action when it can identify a
-single run, prioritizing active collection or screening. When several runs
-share that priority, users choose one in Search runs.
+mandatory requirement waits for the allowance to reset. The inbox's matching
+status says when deferred assessments resume, and the admin panel shows each
+pass's wait reasons. If the main assessment uses the last call, optional pay or
+eligibility evidence can remain unconfirmed. Users don't start, pause or cancel
+matching; the admin can cancel a stuck pass, and the next index refresh matches
+the account again. A run paused for provider billing, and a failed preferences
+update, resume at the next refresh.
 [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries

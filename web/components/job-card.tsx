@@ -132,7 +132,7 @@ export function JobCard({
           <span>{job.company}</span>
           {!applicationView && !reason && <StatusBadge job={job} />}
         </div>
-        {applicationView ? <JobFacts job={job} showDate={false} /> : <JobDate job={job} compact />}
+        {applicationView && <JobFacts job={job} showDate={false} />}
         {reason && <small className="job-row-reason">{reason}</small>}
         {nextAction && (
           <small className="job-activity">
@@ -153,6 +153,9 @@ export function JobCard({
         <>
           <span className="job-row-location">{jobLocationLabel(job, text)}</span>
           <span className="job-row-pay">{job.salary ?? t('Pay not disclosed')}</span>
+          <span className="job-row-date">
+            <JobDate job={job} compact hideLabel />
+          </span>
         </>
       )}
     </button>

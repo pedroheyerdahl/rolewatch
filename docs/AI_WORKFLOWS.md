@@ -97,7 +97,7 @@ Maintained frameworks replace hand-written plumbing wherever they fit: LangChain
 
 ### 2.9 Operations and privacy
 
-Every paid call reserves budget before it runs and records usage afterward, per workspace and per provider. Budget exhaustion is visible in Search runs and never hides a verified opening. Capacity is sized so that title triage and new openings are not starved by a backlog, and discovery uses the search budget that the measured yield justifies.
+Every paid call reserves budget before it runs and records usage afterward, per workspace and per provider. Budget exhaustion is visible in the inbox matching status and the admin panel, and never hides a verified opening. Capacity is sized so that title triage and new openings are not starved by a backlog, and discovery uses the search budget that the measured yield justifies.
 
 Résumé text, prompts, and private decisions stay in the workspace. Reports, logs, CI artifacts, and third-party traces carry decision fields and public posting quotes only. Paid evaluation keys run on trusted code with their own spending caps.
 

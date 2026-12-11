@@ -1,39 +1,30 @@
-import { useT } from './locale-provider';
+import { useLocale, useT } from './locale-provider';
 import { settingsMessages } from '../lib/settings-messages';
-import { isRunInProgress } from '../lib/run-state';
-import type { OnboardingStatus, Run } from '../lib/types';
+import { matchingBusy } from '../lib/matching';
+import type { MatchingStatus } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import Link from 'next/link';
 
-const steps = ['Experience', 'Search preferences', 'First search'] as const;
+const steps = ['Experience', 'Search preferences', 'First matches'] as const;
 
 export function FirstSearch({
   status,
-  phase,
   busy,
-  pendingAction,
-  onRun,
+  dismissing,
   onDismiss,
 }: {
-  status: OnboardingStatus;
-  phase?: Run['phase'];
+  status: MatchingStatus;
   busy: boolean;
-  pendingAction?: 'first-search' | 'dismiss-setup';
-  onRun: () => void;
+  dismissing: boolean;
   onDismiss: () => void;
 }) {
   const t = useT(settingsMessages);
-  const paused = phase === 'paused';
-  const searchInProgress = phase !== undefined && isRunInProgress(phase);
-  const step = searchInProgress ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
-  const retryMessage =
-    phase === 'error'
-      ? t('Your first search couldn’t finish.')
-      : phase === 'partial'
-        ? t('Your first search finished with incomplete results.')
-        : phase === 'cancelled'
-          ? t('Your first search was cancelled.')
-          : '';
+  const locale = useLocale();
+  const number = new Intl.NumberFormat(locale);
+  const { onboarding, latest_pass: pass, index } = status;
+  const step = !onboarding.has_evidence ? 0 : !onboarding.brief_saved ? 1 : 2;
+  // A first pass that ended without completing is retried at the next index refresh.
+  const delayed = !!pass?.finished_at && !matchingBusy(status);
 
   return (
     <section
@@ -43,12 +34,13 @@ export function FirstSearch({
     >
       <h2 id="first-search-title">{t('Find your first roles')}</h2>
       <ol className="first-search-steps" role="list" aria-label={t('First-search steps')}>
-        {steps.map((label, index) => {
-          const done = index === 0 ? status.has_evidence : index === 1 && status.brief_saved;
+        {steps.map((label, position) => {
+          const done =
+            position === 0 ? onboarding.has_evidence : position === 1 && onboarding.brief_saved;
           return (
-            <li key={label} aria-current={step === index ? 'step' : undefined}>
+            <li key={label} aria-current={step === position ? 'step' : undefined}>
               <span className="first-search-number" aria-hidden="true">
-                {done ? <WorkspaceIcon name="check" /> : index + 1}
+                {done ? <WorkspaceIcon name="check" /> : position + 1}
               </span>
               {t(label)}
               {done && <span className="sr-only"> {t('complete')}</span>}
@@ -57,23 +49,7 @@ export function FirstSearch({
         })}
       </ol>
       <div className="first-search-next">
-        {searchInProgress ? (
-          <>
-            <h3 aria-live="polite">
-              {t(paused ? 'Your first search is paused' : 'Your first search is running')}
-            </h3>
-            <p>
-              {paused
-                ? t('You can resume screening or cancel this run.')
-                : t(
-                    'It takes about 15 minutes. Openings appear here as Rolewatch checks their location, pay, and fit, and we’ll email you when your first matches are ready.',
-                  )}
-            </p>
-            <Link className={paused ? 'button-link' : 'button-link quiet'} href="/runs">
-              {paused ? t('View Search runs') : t('View search progress')}
-            </Link>
-          </>
-        ) : step === 0 ? (
+        {step === 0 ? (
           <>
             <h3>{t('Start with your experience')}</h3>
             <p>
@@ -95,26 +71,36 @@ export function FirstSearch({
               {t('Confirm search preferences')}
             </Link>
           </>
+        ) : delayed ? (
+          <>
+            <h3>{t('Your first matches are taking longer')}</h3>
+            <p>
+              {index
+                ? t('Rolewatch tries again after {time}.', {
+                    time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(
+                      new Date(index.next_refresh_after),
+                    ),
+                  })
+                : t('Rolewatch tries again at the next check.')}
+            </p>
+          </>
         ) : (
           <>
-            <h3>{retryMessage || t('Your search is ready')}</h3>
+            <h3 aria-live="polite">{t('Finding your first matches')}</h3>
             <p>
-              {retryMessage
-                ? t('Run it again or open Search runs for details.')
-                : t('Rolewatch will look for openings that match your search preferences.')}
+              {t(
+                'Rolewatch is checking today’s openings against your preferences. Your best matches show up here first, and more arrive over the next few minutes. You don’t need to stay on this page.',
+              )}
             </p>
-            {!retryMessage && <p>{t('After that, Rolewatch checks new openings twice a day.')}</p>}
-            <div className="first-search-actions">
-              <button
-                type="button"
-                disabled={busy}
-                aria-busy={pendingAction === 'first-search' || undefined}
-                onClick={onRun}
-              >
-                {retryMessage ? t('Run search again') : t('Run first search')}
-              </button>
-              {retryMessage && <Link href="/runs">{t('View Search runs')}</Link>}
-            </div>
+            {pass && pass.total > 0 && (
+              <p role="status">
+                {t('{checked} of {total} checked', {
+                  checked: number.format(pass.checked),
+                  total: number.format(pass.total),
+                })}
+              </p>
+            )}
+            <p>{t('After that, Rolewatch checks new openings twice a day.')}</p>
           </>
         )}
       </div>
@@ -122,7 +108,7 @@ export function FirstSearch({
         type="button"
         className="first-search-dismiss"
         disabled={busy}
-        aria-busy={pendingAction === 'dismiss-setup' || undefined}
+        aria-busy={dismissing || undefined}
         onClick={onDismiss}
       >
         {t('Dismiss setup')}
