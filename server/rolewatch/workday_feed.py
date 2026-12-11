@@ -60,7 +60,8 @@ def _held(conn, claim, sql, *args):
     if row is None:
         raise ClaimLost
     claim["started_at"] = row["started_at"]
-STALE_AFTER = timedelta(hours=48)
+
+
 FEED_LOCK = 111941
 _checked_at = None  # When this worker last checked the manifest.
 # Postings per save transaction. A new opening holds an advisory lock per key until commit, and PostgreSQL's shared
