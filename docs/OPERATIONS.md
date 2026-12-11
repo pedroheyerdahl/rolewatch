@@ -695,7 +695,8 @@ back. Saved reads are kept while any kept posting shares their text, through the
 the embedding pass builds; retention waits for it.
 
 The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
-with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Stops: `index_retention_failed` (urgent), retried
+with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
+the counts add up. Stops: `index_retention_failed` (urgent), retried
 the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
 prints a dry run from a shell with the worker's environment; `--apply` removes.
 

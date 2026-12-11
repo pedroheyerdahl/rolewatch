@@ -204,7 +204,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     dry = index_retention.trim(lambda: None, apply=False)
     assert versions() == before
     assert {step: total["rows"] for step, total in dry["steps"].items()} == {
-        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 4, "records": 0, "openings": 1}
+        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
@@ -213,10 +213,11 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
     assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
-    excerpt, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+    excerpt, = index_rows("""SELECT v.posting,v.board_facts_revision FROM rolewatch_index.posting_versions v
                              JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
     assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
     assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
+    assert excerpt["board_facts_revision"] is None
 
     # Past dedup's window the excerpt goes; the record stays.
     with store.db(control=True) as conn:
