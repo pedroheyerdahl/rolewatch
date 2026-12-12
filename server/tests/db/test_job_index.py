@@ -1134,7 +1134,7 @@ def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(boar
     assert exa_search.queries == ["query 0", "query 1"]
 
 
-def test_discovery_looks_up_companies_to_cover_no_source_names_first(boards, exa_search):
+def test_discovery_looks_up_companies_to_cover_no_source_lists_first(boards, exa_search):
     from rolewatch import source_discovery
 
     store.migrate(provision_local=True)
@@ -1144,6 +1144,10 @@ def test_discovery_looks_up_companies_to_cover_no_source_names_first(boards, exa
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", {"misses": [
             {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})
+    # The index has read Acme's board and keyed its jobs, so it lists Acme's jobs.
+    boards.rows[BOARD], boards.rows[OTHER_BOARD] = [listing(1)], []
+    crawl()
+    index_dedup.sign_openings(lambda: None, Counter())
     initech, newco = (f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs" for slug in ("initech", "newco"))
     boards.rows[initech] = [listing(7)]
     boards.rows[newco] = [listing(3)]

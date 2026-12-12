@@ -27,7 +27,7 @@ from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, 
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
-from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
+from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
@@ -1258,8 +1258,8 @@ def record_inbox_visit():
 
 
 # Each company to cover, with how far the index covers it. A company the workspace gave a job board for is covered by
-# that board's index source; a named one by any active source listing jobs under its employer key, which source
-# discovery looks for (a board it registered counts once its first read keys the jobs). A board the index stopped
+# that board's index source; a named one by the sources index_store.EMPLOYER_SOURCES finds, which source discovery
+# looks for while there are none. A board the index stopped
 # reading, or a name discovery looked up without finding a source, asks the user for the careers page. Entries come
 # keyed from Python, which owns the employer key; a board's inbox jobs also match the name its index source carries.
 COVERED_COMPANIES = f"""
@@ -1272,11 +1272,8 @@ COVERED_COMPANIES = f"""
     ), covering AS (
         SELECT e.key, i.id, i.state FROM entries e JOIN rolewatch_index.sources i ON i.url=e.url
         UNION
-        SELECT DISTINCT c.key, i.id, i.state FROM companies c
-        JOIN rolewatch_index.openings o ON o.employer_key=c.key AND o.state<>'merged'
-        JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
-        JOIN rolewatch_index.sources i ON i.id=p.source_id AND i.state='active'
-        WHERE NOT c.board
+        SELECT c.key, l.id, 'active' FROM companies c
+        CROSS JOIN LATERAL ({EMPLOYER_SOURCES.format("c.key")}) l WHERE NOT c.board
     ), inbox AS (
         SELECT m.key, count(DISTINCT {REVIEW_GROUP_KEY}) AS jobs
         {JOBS} {REVIEW_AD_JOIN} JOIN matching m ON m.employer_key=j.employer_key

@@ -22,7 +22,7 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 ![Source discovery finds boards and careers sites for the shared index. The worker checks watched boards and matches indexed openings to each workspace. Both paths feed evidence-based screening.](docs/rolewatch-flow.svg)
 
-Source discovery uses Exa to find places that publish jobs, including careers sites for preferred employers. The worker reads those sources into the shared index, so a board discovered for one employer can supply openings to any workspace.
+Source discovery uses Exa to find places that publish jobs, including careers sites for the companies users ask to cover. The worker reads those sources into the shared index, so a board discovered for one employer can supply openings to any workspace.
 
 LangGraph screening combines deterministic checks on structured posting facts with LLM interpretation. It validates quotes against the employer posting and checks cited facts against your profile. When a core requirement needs more information, the result can include a profile question. Your answer updates the profile and queues affected openings for another assessment. [Architecture details](docs/ARCHITECTURE.md) · [Mermaid source](docs/rolewatch-flow.mmd) · [Regenerate the diagram](docs/DEVELOPMENT.md#regenerate-the-readme-diagram)
 
