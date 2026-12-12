@@ -219,8 +219,8 @@ An Exa Contents request may include multiple pages. These limits cap calls,
 not the provider bill. At the OpenAI or Jev limit, queued screening waits until the
 next UTC day. Provider limits can leave discovery results partial.
 
-Admin counts current applications and searches. Workspace details show the
-latest search’s status and creation time. Last active updates on sign-in or
+Admin shows workspace activity, including current applications. The Matching
+passes tab shows run status and timing. Last active updates on sign-in or
 successful user writes.
 Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
@@ -393,6 +393,39 @@ December 9 the block 7 location backfill showed wrong-location jobs that such a
 report would have caught. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
 existing records behave until then.
+
+### Shared posting facts
+
+The writer stores compact facts and both formats can coexist. An empty JSON
+object records a completed read. Keep that row and its original reading.
+
+If historical compaction is warranted, rehearse it on a populated restore.
+Start with location reads, where most of the saving is expected. Select a small
+page by the `(step_digest, read_digest)` primary key within one reader revision
+at a time. Stage each valid payload together with its key, original JSON,
+`saved_at`, and `saved_xid`. Use the deployed writer's Pydantic options
+(`mode="json", exclude_defaults=True, exclude_computed_fields=True`), verify
+that both payloads reconstruct identical facts, and omit identical JSON.
+Report any rows that fail validation separately.
+
+For each staged page, use a short transaction with lock and statement timeouts.
+Disable only `saved_facts_saved_xid` on `rolewatch_index.saved_facts`, update
+only `facts` for rows whose original JSON and stamps still match, then re-enable
+the trigger before committing. Its normal update stamp would make matching
+treat compacted rows as new reads. The table lock from disabling the trigger
+blocks concurrent writes until commit, so keep staging and validation outside
+that lock. Verify the updated rows' timestamps, transaction stamps and reading
+payloads before committing. Roll back on a mismatch or timeout. Pause between
+batches, checkpoint after commit, and revisit rows skipped due to concurrent
+changes on the next pass.
+
+On the restore, compare matching and unread counts, confirm quote spans and keys
+still work, and measure transaction duration, WAL, table and TOAST size, and
+backup or replica lag before choosing a pace. Account for old and new tuples
+coexisting during updates. Regular vacuum makes dead space reusable. A large
+drop in fact bytes may yield little immediate reduction in volume usage.
+Retain prior revisions while rollback, in-flight reads or re-grounding can
+still use them.
 
 ### Job index embedding
 

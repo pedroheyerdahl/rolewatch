@@ -58,12 +58,10 @@ def _triage(titles, brief):
 
 def live_run(run):
     profile, settings = workspace_settings()
-    brief = stage_brief(store.criteria_from(profile), "index_match")
-    evidence = {}
+    criteria = store.criteria_from(profile)
     rank_error = None
     try:
-        index_match.match(run["workspace_id"], brief, settings, evidence=evidence, limit=candidate_limit())
-        candidates = evidence["postings"]
+        candidates = index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit())
     except (APIError, PaidUsageLimit, TimeoutError) as error:
         candidates = []
         rank_error = failure_reason(error)
@@ -75,7 +73,7 @@ def live_run(run):
         # Prioritize closure checks on candidates missing from the daily Workday file. Screening never waits for them.
         index_store.request_closure_checks(conn, [row["id"] for row in candidates])
     snapshot = store.screening_profile(profile)
-    triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
+    triage_brief = stage_brief(criteria, "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
         reusable = {row["version"]: row for row in conn.execute("""
