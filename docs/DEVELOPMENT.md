@@ -285,8 +285,9 @@ environment the same across captures.
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
 that verifies assessment restart, review acceptance, and application history.
 
-For matching changes, run `tests/db/test_job_index.py` and try a representative
-search in a disposable workspace. When checking a screening decision, compare
+For matching changes, run `tests/db/test_index_matching.py` and try a representative
+search in a disposable workspace. For embedding and ranking changes, run
+`tests/db/test_index_ranking.py`. When checking a screening decision, compare
 the explanation with the posting evidence. Verify that openings stay visible
 when eligibility or pay is unknown and that exclusions cite evidence of a conflict.
 
