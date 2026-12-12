@@ -46,8 +46,6 @@ export const adminMessages = {
     'Cargando pasadas de coincidencia…',
   ],
   Workspaces: ['Espaços de trabalho', 'Espacios de trabajo'],
-  'Invite-only': ['Somente convidados', 'Solo por invitación'],
-  'Open signup': ['Cadastro aberto', 'Registro abierto'],
   'AI spend today': ['Gasto com IA hoje', 'Gasto en IA hoy'],
   'Index work {used} of {cap}': ['Índice: {used} de {cap}', 'Índice: {used} de {cap}'],
   'Job index': ['Índice de vagas', 'Índice de empleos'],
