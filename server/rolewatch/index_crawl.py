@@ -114,6 +114,8 @@ def read_source(source, *, outcomes):
             known = index_store.greenhouse_pay_revisions(conn, source["id"])
         unchecked = []
         for i, posting in enumerate(postings):
+            if "pay_input_ranges" in posting["raw"]:
+                continue
             saved_revision, ranges = known.get(posting["key"], (None, None))
             revision = posting["raw"].get("updated_at")
             if revision and revision == saved_revision:
