@@ -621,13 +621,14 @@ def test_watched_hand_over_defers_split_keys_and_links_owned_by_another_job(matc
             read_in_run(conn, row["posting"], profile, run_id)
         # An earlier index match left its link on the merged opening. The current canonical workspace job
         # has its own unrelated posting identity, so an alias-only collision check would miss it.
-        linked_job = read_in_run(conn, third["posting"], profile, run_id, watched=False)
+        linked_job = read_in_run(conn, third["posting"], profile, run_id)
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)", (linked_job, ancestor))
 
     pilot.hand_over_watched_postings(apply=True)
     report = capsys.readouterr().out
-    assert "2 watched jobs. 0 linked." in report
+    assert "3 watched jobs. 0 linked." in report
     assert "1 multiple index owners" in report and "1 other workspace job claims opening" in report
+    assert "1 existing link requires review" in report and linked_job in report
     assert index_rows("SELECT job_id,opening_id FROM index_job_openings") == [
         {"job_id": linked_job, "opening_id": ancestor},
     ]

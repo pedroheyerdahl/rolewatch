@@ -199,11 +199,12 @@ WATCHED_HANDOVER = """
     )
     SELECT c.workspace_id,c.id,c.key,c.opening_id,
         CASE
-            WHEN EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(c.workspace_id,c.id))
-                THEN 'already linked'
             WHEN c.issue IS NOT NULL THEN c.issue
             WHEN EXISTS (SELECT FROM rolewatch_index.posting_presence p
                          WHERE p.posting_key=c.key AND p.opening_id<>c.opening_id) THEN 'multiple index owners'
+            WHEN EXISTS (SELECT FROM index_job_openings x
+                         WHERE (x.workspace_id,x.job_id)=(c.workspace_id,c.id)
+                           AND x.opening_id<>c.opening_id) THEN 'existing link requires review'
             WHEN EXISTS (
                 SELECT FROM workspace_jobs j
                 WHERE j.workspace_id=c.workspace_id AND j.id<>c.id
@@ -212,6 +213,8 @@ WATCHED_HANDOVER = """
                     WHERE (l.workspace_id,l.target,l.job_id)=(c.workspace_id,c.opening_id,j.id)
                 ))
             ) THEN 'other workspace job claims opening'
+            WHEN EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(c.workspace_id,c.id))
+                THEN 'already linked'
             ELSE 'ready'
         END AS reason
     FROM candidates c LEFT JOIN rolewatch_index.openings o ON o.id=c.opening_id

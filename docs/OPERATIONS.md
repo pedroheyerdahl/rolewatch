@@ -483,8 +483,9 @@ The watched-board option carries out its own check and makes no discovery
 cleanup changes. Existing links and sightings are preserved.
 
 At cutover, rerun the preview after a fresh shared read. Reconcile deferred
-jobs against the exact board and posting key. For a posting missing from a
-complete read, check the read and the exact posting's closure evidence before
+jobs against the exact board and posting key, including jobs whose existing
+links require review. For a posting missing from a complete read, check the
+read and the exact posting's closure evidence before
 retiring its sighting. On a failed or incomplete read, carry the last known
 sighting forward until there is evidence for closure. Resolve a split or
 competing job individually without merging workspace decisions or changing a
