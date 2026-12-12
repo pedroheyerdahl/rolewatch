@@ -407,10 +407,9 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
                       detail, key) == [{"reading": {k: v for k, v in old_reading.items() if k != "primary_work"}}]
     location_batch.terminal = True
     assert index_facts.run_index_facts()["unread_share"] == 0
-    claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
-        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s",
-        facts_digest(description_facts.LOCATION_STEP))]
-    assert sorted(map(len, claims)) == [0, 0, 0, 1, 1]
+    facts = [row["facts"] for row in index_rows(
+        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s", facts_digest(description_facts.LOCATION_STEP))]
+    assert sorted(len(PostingFacts.model_validate(value).work_options.claims) for value in facts) == [0, 0, 0, 1, 1]
 
 
 def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):

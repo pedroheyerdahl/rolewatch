@@ -4,7 +4,6 @@
 # Pydantic reads these fields for validation, serialization and schema generation.
 education
 certifications
-salary_target
 avoid
 avoid_required_duties
 target_levels

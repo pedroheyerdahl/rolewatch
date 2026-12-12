@@ -24,9 +24,7 @@ const workspace = {
     admin_subject: user.id,
     recorded_at: '2026-12-08T12:00:00Z',
   },
-  searches: 0,
   matches: 0,
-  latest_search: null,
   opened_posts: 17,
   applications: 7,
   skipped: 4,
@@ -318,6 +316,7 @@ createServer(async (request, response) => {
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
     const { preview_id = randomUUID(), answers } = await json(request);
     guestPreviews.set(preview_id, answers);
+    if (answers.titles.includes('Preview response lost')) return response.destroy();
     return sendJson(response, { preview_id, matches: guestMatches });
   }
   const authenticated = sessions.get(request.headers.authorization);

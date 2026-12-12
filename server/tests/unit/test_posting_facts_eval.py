@@ -36,11 +36,11 @@ HARD_RULES = {
     "Target responsibilities, skills, and work to avoid": "skills",
     "Languages the user speaks, from the profile": "languages",
 }
-RANKING_RULES = {"Target seniority": "target_levels", "Salary target": "salary_target"}
+RANKING_RULES = {"Target seniority": "target_levels"}
 # Settings that flag a conflict on the card and never hide the opening.
 FLAG_RULES = {"Skills the user marked as missing": "missing_skills"}
 # Rows that guide search or ground claims and never decide visibility.
-OTHER_ROWS = {"Target titles", "Preferred employers", "Profile facts", "Decisions and skip reasons"}
+OTHER_ROWS = {"Target titles", "Companies to cover", "Profile facts", "Decisions and skip reasons"}
 SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values(), *FLAG_RULES.values()}
 # An unknown names the code-checked setting it leaves open and why: the fact is stated without settling it, unstated,
 # disputed between sources, or unread for a cause. A fixture runs every stage, so no fact stays unread as not_run.
@@ -165,8 +165,7 @@ def test_sources_and_decisions_are_well_formed(case):
 
 def test_profiles_are_valid_settings():
     for name, profile in FIXTURE["profiles"].items():
-        criteria = {key: value for key, value in profile["criteria"].items() if key != "salary_target"}
-        SearchCriteria(**criteria)
+        SearchCriteria(**profile["criteria"])
         assert profile.keys() == {"criteria", "facts", "blocked_employers", "languages", "missing_skills"}, name
 
 

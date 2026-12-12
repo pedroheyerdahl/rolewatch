@@ -22,12 +22,12 @@ from pydantic import BaseModel, Field
 from . import application_facts, description_facts, employer
 from .ai_steps import digests, facts_digest, reading_digests
 from .boards.application import Form, read_form
-from .config import OPENAI_MODEL
+from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
-from .paid_usage import (MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
+from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
@@ -52,9 +52,10 @@ SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requ
 def invoke_screening(schema, prompt, data, *, step, model):
     """One model call of a screening or title triage step, reserved against the daily inference ceiling, or
     the workspace's saved reply to the same input, marked `saved`. A refusal raises like any other failed call."""
+    # Guest previews share the index workspace. Only signed-in workspaces can cache these private replies.
     # A benchmark or replay observes every call, so it always asks the model.
-    key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS and current_workspace_id() is not None
-           and provider_observer.get() is None else None)
+    key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS
+           and current_workspace_id() not in (None, INDEX_WORKSPACE_ID) and provider_observer.get() is None else None)
     if key and (saved := saved_reply(*key)) is not None:
         return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)
@@ -94,6 +95,8 @@ class ScreeningAttempt:
     saved_facts: FactStore | None = None
     read_form: Callable[[str], Form] = read_form
     research: Callable[..., tuple[tuple[dict, ...] | None, str | None]] = employer.research
+    # A guest waiting for results can use the facts already available when a public read is deferred.
+    show_deferred_facts: bool = False
     issues: list[str] = field(default_factory=list)
     # The card shown if the fit step cannot finish after its last attempt.
     draft_result: dict | None = None
@@ -214,7 +217,8 @@ def read_stage(state, runtime, name, read, *, parts=None):
         try:
             facts, count, problems = read(step)
         except PaidUsageLimit as error:
-            if error.work_deferred or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final):
+            can_continue = attempt.show_deferred_facts and error.reason == INFERENCE_CEILING
+            if not can_continue and (error.work_deferred or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final)):
                 raise
             facts, count, problems = unread_facts(fields, "deferred"), 0, [error.reason]
         except READ_ERRORS as error:
