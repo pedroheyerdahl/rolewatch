@@ -1643,9 +1643,9 @@ def guest_matches(request: GuestPreviewRequest, http: Request):
     with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
         try:
             preview_id, matches = guest_preview.preview(request.answers, request.preview_id)
-        except guest_preview.PreviewInProgress as exc:
+        except guest_preview.PreviewInProgress:
             http.state.reason = "guest_preview_in_progress"
-            raise HTTPException(409, "This preview is still running.") from exc
+            return Response(status_code=409)
     if matches is None:
         return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)
     return {"preview_id": preview_id, "matches": matches}

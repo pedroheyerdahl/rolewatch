@@ -701,6 +701,7 @@ test.describe('open signup', () => {
     );
     const attempts: unknown[] = [];
     await page.route('**/preview/matches', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
       attempts.push(route.request().postDataJSON());
       if (attempts.length === 1) {
         return route.fulfill({ status: 504, contentType: 'text/html', body: 'Gateway Timeout' });
@@ -824,9 +825,13 @@ test.describe('open signup', () => {
       residence: 'BR',
       work_arrangements: ['remote'],
     };
+    const origin = new URL(baseURL!).origin;
+    const prepared = await page.request.put('/preview/matches', { headers: { origin } });
+    expect(prepared.status()).toBe(204);
+    expect(prepared.headers()['set-cookie']).toContain('rolewatch-preview=');
     const preview = await page.request.post('/preview/matches', {
       data: answers,
-      headers: { origin: new URL(baseURL!).origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
+      headers: { origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
     });
     expect(preview.status()).toBe(502);
 
@@ -891,7 +896,7 @@ test.describe('open signup', () => {
     await page.getByRole('link', { name: 'Começar minha busca' }).first().click();
     await expect(page).toHaveURL('/preview?utm_source=community&utm_campaign=launch');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-      'Veja as melhores vagas de hoje para você, antes de criar sua conta',
+      'Veja as melhores vagas de hoje para você',
     );
     expect(await events()).toEqual(['preview-cta-clicked']);
 

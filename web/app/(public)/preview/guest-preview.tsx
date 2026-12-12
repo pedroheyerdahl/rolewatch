@@ -69,7 +69,7 @@ export function GuestPreview({
   siteKey,
   countries,
   titleLimit,
-  focusLimit,
+  focusLimit: initialFocusLimit,
   signupHref,
 }: {
   siteKey?: string;
@@ -92,6 +92,7 @@ export function GuestPreview({
   });
   const [resume, setResume] = useState<ResumeFile | null>(null);
   const [error, setError] = useState<Message>();
+  const [focusLimit, setFocusLimit] = useState(initialFocusLimit);
   const [pending, setPending] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
@@ -99,6 +100,7 @@ export function GuestPreview({
   const widget = useRef<string | null>(null);
   const widgetBox = useRef<HTMLDivElement>(null);
   const signupHeading = useRef<HTMLHeadingElement>(null);
+  const resumeRequest = useRef<AbortController | null>(null);
 
   const countryOptions = useMemo(() => {
     const names = new Intl.DisplayNames(locale, { type: 'region' });
@@ -112,6 +114,11 @@ export function GuestPreview({
   const country = countryOptions.find(({ value }) => value === answers.residence)?.label ?? '';
 
   function go(next: Step) {
+    if (resumeRequest.current) {
+      resumeRequest.current.abort();
+      resumeRequest.current = null;
+      setPending(false);
+    }
     setError(undefined);
     setShowMissing(false);
     setStep(next);
@@ -141,17 +148,22 @@ export function GuestPreview({
   }
 
   async function readResume({ file, contentType }: ResumeFile) {
+    const request = new AbortController();
+    resumeRequest.current = request;
     setPending(true);
     setError(undefined);
     const response = await send('resume', {
       headers: { 'content-type': contentType, 'x-resume-name': encodeURIComponent(file.name) },
       body: file,
+      signal: request.signal,
     });
+    const result = await response?.json().catch(() => null);
+    if (request.signal.aborted) return;
+    resumeRequest.current = null;
     setPending(false);
-    const result = response?.ok ? await response.json() : null;
-    if (!result) {
+    if (!response?.ok || !result) {
       const status = response?.status;
-      if ((await response?.json().catch(() => null))?.full) return go('full');
+      if (result?.full) return go('full');
       return setError(
         status === 413
           ? 'Choose a résumé that’s 5 MB or smaller.'
@@ -173,6 +185,11 @@ export function GuestPreview({
   async function findMatches(next = answers) {
     setAnswers(next);
     go('checking');
+    const prepared = await fetch('/preview/matches', { method: 'PUT' }).catch(() => null);
+    if (!prepared?.ok) {
+      go('failed');
+      return setError(failure(prepared?.status));
+    }
     const response = await send('matches', {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(next),
@@ -183,6 +200,11 @@ export function GuestPreview({
       return go('results');
     }
     if (result?.full) return go('full');
+    if (response?.status === 422 && result?.focus_limit < next.skills.length) {
+      setFocusLimit(result.focus_limit);
+      go('titles');
+      return setShowMissing(true);
+    }
     go('failed');
     setError(failure(response?.status));
   }
@@ -214,9 +236,11 @@ export function GuestPreview({
   const missing: Message | undefined =
     step === 'titles' && !answers.titles.length
       ? 'Add at least one job title to continue.'
-      : step === 'where' && !answers.residence
-        ? 'Choose the country where you live to continue.'
-        : undefined;
+      : step === 'titles' && answers.skills.length > focusLimit
+        ? 'Keep at most {limit} skills or focus areas to continue.'
+        : step === 'where' && !answers.residence
+          ? 'Choose the country where you live to continue.'
+          : undefined;
   // One alert slot: a failed request, or the answer Continue still needs.
   const problem = error ?? (showMissing ? missing : undefined);
   function next() {
@@ -529,7 +553,7 @@ export function GuestPreview({
 
       {problem && step !== 'failed' && (
         <p className="error" role="alert">
-          {t(problem)}
+          {t(problem, { limit: focusLimit })}
         </p>
       )}
       <div ref={widgetBox} className="guest-turnstile" />

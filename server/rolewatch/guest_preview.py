@@ -6,10 +6,9 @@ any account."""
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
-from datetime import UTC, datetime
-from threading import Lock
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,7 +21,7 @@ from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
 from .telemetry import event, failure_reason
-from .store import (bind_workspace, connect, current_conninfo, db, normalize_screening_posting, profile_data,
+from .store import (bind_workspace, db, normalize_screening_posting, profile_data,
                     save_profile, screening_envelope)
 
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
@@ -35,6 +34,8 @@ POOL_SIZE = 2 * PARALLEL + 1
 _screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
 MAX_JOB_TITLES = 5
 MAX_FOCUS_AREAS = 8
+# Recover abandoned work after an API restart. The lease outlasts the browser's two-minute request.
+MATCH_LEASE = timedelta(minutes=10)
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
 
@@ -57,47 +58,6 @@ class PreviewInProgress(Exception):
     """The same guest preview already has a match in flight."""
 
 
-class MatchLocks:
-    """Share one database session for preview locks without holding a screening pool connection."""
-
-    def __init__(self):
-        self._guard = Lock()
-        self._active = set()
-        self._connection = None
-
-    @contextmanager
-    def claim(self, preview_id):
-        key = f"rolewatch:guest-preview:{preview_id}"
-        with self._guard:
-            # PostgreSQL session locks are reentrant, so check the IDs held by this session too.
-            if key in self._active:
-                raise PreviewInProgress
-            if self._connection is None:
-                self._connection = connect(current_conninfo(), autocommit=True)
-            connection = self._connection
-            try:
-                if not connection.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", (key,)).fetchone()[0]:
-                    raise PreviewInProgress
-                self._active.add(key)
-            finally:
-                if not self._active:
-                    connection.close()
-                    self._connection = None
-        try:
-            yield
-        finally:
-            with self._guard:
-                self._active.remove(key)
-                if not self._active:
-                    connection.close()
-                    self._connection = None
-                elif not connection.closed:
-                    connection.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (key,))
-
-
-_match_locks = MatchLocks()
-
-
 @contextmanager
 def guest_spend():
     with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(GUEST_PREVIEW_BUDGET, guest_preview_daily_usd()):
@@ -105,16 +65,25 @@ def guest_spend():
 
 
 def _save(conn, preview_id, *, profile=None, criteria=None):
-    """Save to the preview, or to a new one when it has none or it expired."""
-    return conn.execute("""
+    """Save to the cookie's preview. Expired answers are discarded before reusing the ID."""
+    params = {"id": preview_id, "profile": profile and Jsonb(profile), "criteria": criteria and Jsonb(criteria)}
+    saved = conn.execute("""
         INSERT INTO rolewatch_control.guest_previews AS saved (id, profile, criteria)
         VALUES (COALESCE(%(id)s, gen_random_uuid()), COALESCE(%(profile)s, '{}'::jsonb), %(criteria)s)
         ON CONFLICT (id) DO UPDATE SET profile=COALESCE(%(profile)s, saved.profile),
                                        criteria=COALESCE(%(criteria)s, saved.criteria)
-        WHERE saved.created_at >= now() - interval '1 day'
+        WHERE saved.created_at >= now() - interval '1 day' OR saved.match_lease_expires_at > now()
         RETURNING id, profile
-    """, {"id": preview_id, "profile": profile and Jsonb(profile), "criteria": criteria and Jsonb(criteria)}).fetchone() or (
-        preview_id and _save(conn, None, profile=profile, criteria=criteria))
+    """, params).fetchone()
+    if saved is None:
+        # ON CONFLICT locked the expired row. Keep the cookie's ID and clear its old data.
+        saved = conn.execute("""
+            UPDATE rolewatch_control.guest_previews
+            SET profile=COALESCE(%(profile)s, '{}'::jsonb), criteria=%(criteria)s, created_at=now(),
+                match_lease_expires_at=NULL
+            WHERE id=%(id)s RETURNING id, profile
+        """, params).fetchone()
+    return saved
 
 
 def read_resume(text: str, filename: str, preview_id: UUID | None):
@@ -181,15 +150,27 @@ def preview(answers: Answers, preview_id: UUID | None):
     """The preview's id and the best matches for the answers, best first, or None when today's guest budget is spent.
     The answers are kept either way, so signing up can carry them over."""
     criteria = answers.criteria()
-    preview_id = preview_id or uuid4()
-    with _match_locks.claim(preview_id):
+    with db(control=True) as conn:
+        saved = _save(conn, preview_id, criteria=criteria)
+        lease = conn.execute("""
+            UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=clock_timestamp()+%s
+            WHERE id=%s AND (match_lease_expires_at IS NULL OR match_lease_expires_at<=clock_timestamp())
+            RETURNING match_lease_expires_at
+        """, (MATCH_LEASE, saved["id"])).fetchone()
+        if lease is None:
+            # Roll back the answer write too. Another attempt owns this preview.
+            raise PreviewInProgress
+    profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
+    try:
+        envelopes, results = _screen_best(criteria, profile)
+    except PaidUsageLimit:
+        return saved["id"], None
+    finally:
         with db(control=True) as conn:
-            saved = _save(conn, preview_id, criteria=criteria)
-        profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
-        try:
-            envelopes, results = _screen_best(criteria, profile)
-        except PaidUsageLimit:
-            return saved["id"], None
+            conn.execute("""
+                UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=NULL
+                WHERE id=%s AND match_lease_expires_at=%s
+            """, (saved["id"], lease["match_lease_expires_at"]))
     shown = [(envelope["posting"], result) for envelope, result in zip(envelopes, results)
              if result and result["outcome"] != "excluded"]
     # Strong fits first, keeping the index's order otherwise.

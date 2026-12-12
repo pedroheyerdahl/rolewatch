@@ -1,4 +1,6 @@
-import { guestPreviewStep } from '../../../../lib/guest-preview';
+import { guestPreviewStep, prepareGuestPreview } from '../../../../lib/guest-preview';
+
+export const PUT = prepareGuestPreview;
 
 export async function POST(request: Request) {
   const answers = await request.json().catch(() => null);

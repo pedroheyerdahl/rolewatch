@@ -1520,23 +1520,34 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
     monkeypatch.setattr(guest_preview, "_screen_best", screen)
     request = {"preview_id": str(preview_id), "answers": {"titles": ["Data Engineer"], "residence": "BR"}}
 
-    def post():
-        return TestClient(api.app).post("/internal/guest-preview", json=request)
+    def post(payload=request):
+        return TestClient(api.app).post("/internal/guest-preview", json=payload)
 
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=1) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         original = requests.submit(post)
         try:
             assert matching.wait(timeout=10)
-            assert post().status_code == 409
-            # A different session, such as one opened by another API process, cannot acquire it either.
-            with pytest.raises(guest_preview.PreviewInProgress), guest_preview.MatchLocks().claim(preview_id):
-                pytest.fail("An in-flight preview was claimed twice")
+            assert post({"preview_id": str(preview_id), "answers": {
+                **request["answers"], "titles": ["Analytics Engineer"]}}).status_code == 409
+            with store.db(control=True) as conn:
+                assert conn.execute("""SELECT criteria->'titles' AS titles FROM rolewatch_control.guest_previews
+                                       WHERE id=%s AND match_lease_expires_at>now()""",
+                                    (preview_id,)).fetchone() == {"titles": ["Data Engineer"]}
             assert calls == [["Data Engineer"]]
         finally:
             finish.set()
         assert original.result(timeout=10).status_code == 200
-        assert post().status_code == 200
+        # Simulate an abandoned match and an expired preview on the same cookie.
+        with store.db(control=True) as conn:
+            conn.execute("""UPDATE rolewatch_control.guest_previews SET created_at=now()-interval '2 days',
+                            match_lease_expires_at=now()-interval '1 second', profile='{"facts":[{}]}'
+                            WHERE id=%s""", (preview_id,))
+        retried = post()
+        assert (retried.status_code, retried.json()["preview_id"]) == (200, str(preview_id))
+        with store.db(control=True) as conn:
+            assert conn.execute("SELECT profile FROM rolewatch_control.guest_previews WHERE id=%s",
+                                (preview_id,)).fetchone()["profile"] == {}
         assert calls == [["Data Engineer"], ["Data Engineer"]]
 
 

@@ -11,3 +11,7 @@ def migrate(conn, _version):
         );
         CREATE INDEX guest_previews_created ON rolewatch_control.guest_previews (created_at)
     """)
+
+
+def match_lease(conn, _version):
+    conn.execute("ALTER TABLE rolewatch_control.guest_previews ADD COLUMN match_lease_expires_at timestamptz")

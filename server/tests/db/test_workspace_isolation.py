@@ -1121,6 +1121,6 @@ def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
 
 
 def test_pools_fit_the_database_connection_limit():
-    # Count both pools and the shared guest-lock session twice during API rollouts, plus the worker's lease heartbeat.
-    api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE + 1
-    assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 < 97
+    # Two API pool pairs, one worker pool and heartbeat, and both workers' slot sessions during rollout.
+    api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE
+    assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 + 2 < 97
