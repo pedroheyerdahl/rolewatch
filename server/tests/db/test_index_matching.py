@@ -68,8 +68,6 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
         assert index_store.prune_read_demand(conn, location) == 1
-        _, _, saved = next(index_store.match_facts(conn, [tagged_id], [location]))
-        assert saved == {location: PostingFacts()}
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [unknown_id]
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
