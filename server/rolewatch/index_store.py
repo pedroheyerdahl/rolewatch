@@ -43,6 +43,15 @@ DEDUP_PAIRS_PER_OPENING = 20
 DEDUP_RECENT_OPENINGS = 200
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_REFRESH_LOCK = 111943
+# Description sections already in the normalized body, aliases of normalized fields, and unused
+# referral and compliance metadata. Keep the rest of the payload for future board-facts reads.
+_REDUNDANT_POSTING_RAW = {
+    "personio": ("descriptions",),
+    "recruitee": ("requirements",),
+    "workday": ("title", "url", "applyUrl"),
+    "smartrecruiters": ("title", "url", "referralUrl"),
+    "greenhouse": ("data_compliance",),
+}
 CRAWL_SLOTS = ("05:00", "17:00")
 # Each slot queues a run per scope. Boards run to their end, so the index settles and is scored every slot. Sites that
 # read every posting's page, often minutes to half an hour each, roll in a run of their own that hands over to the next
@@ -557,6 +566,13 @@ def _matching_openings(conn, source_id, posting, keys, feed):
     return matches
 
 
+def _stored_posting(posting, kind):
+    raw = posting.get("raw")
+    if (drop := _REDUNDANT_POSTING_RAW.get(kind)) and isinstance(raw, dict) and raw.keys() & drop:
+        return {**posting, "raw": {key: value for key, value in raw.items() if key not in drop}}
+    return posting
+
+
 def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     """Store a posting as a version of the opening its identity keys resolve to. seen_at is when a daily dataset saw
     it; without it, our own read saw it now. A sighting settles a closure candidate.
@@ -565,7 +581,8 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     opening until the employer's board lists it. If both already have openings, the ad's merges with the board's, so
     the link stays reversible like any merge. An ad whose opening an employer posting already holds stays there."""
     keys = sorted(_posting_keys(posting))
-    feed = posting["key"].partition(":")[0] in FEEDS
+    kind = posting["key"].partition(":")[0]
+    feed = kind in FEEDS
     matches = _matching_openings(conn, source_id, posting, keys, feed)
     if not matches:
         # Two writers can both find no opening for one job and each open one. Matching an existing opening locks its
@@ -609,7 +626,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                                   ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting,
                                       board_facts=EXCLUDED.board_facts,board_facts_revision=EXCLUDED.board_facts_revision
                                   WHERE posting_versions.posting ? 'trimmed'""",
-                               (opening["id"], version, Jsonb(posting), source_id, Jsonb(facts),
+                               (opening["id"], version, Jsonb(_stored_posting(posting, kind)), source_id, Jsonb(facts),
                                 index_version.BOARD_FACTS_REVISION, index_version.embedding_key(posting),
                                 description_facts.read_key(posting))).rowcount > 0
     if not new_version:
@@ -1632,21 +1649,25 @@ def recall_by_country(conn):
     return {country: cell["recall"] for country, cell in (row["countries"] or {}).items()} if row else {}
 
 
-def unread_preferred_employers(conn):
-    """Employers a workspace prefers that no active source names, read across workspaces in a control transaction.
+# The active sources that list an employer's jobs: any active source holding an opening under its registry key, open
+# or closed, so a board between openings still covers it. A board registered but not yet read covers it after its first
+# read. Format it with the SQL that gives the key.
+EMPLOYER_SOURCES = """
+    SELECT DISTINCT i.id FROM rolewatch_index.openings o
+    JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
+    JOIN rolewatch_index.sources i ON i.id=p.source_id AND i.state='active'
+    WHERE o.employer_key={} AND o.state<>'merged'"""
+
+
+def uncovered_companies(conn):
+    """Companies a workspace asked to cover that no active source lists, read across workspaces in a control transaction.
 
     A paused board does not count: the crawl no longer reads it, so discovery may find its replacement."""
-    named = {employer_key(row["employer"]) for row in conn.execute(
-        "SELECT DISTINCT employer FROM rolewatch_index.sources WHERE state='active'")}
-    preferred = {}
-    for row in conn.execute("""
-            SELECT name.value AS employer
-            FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id AND w.blocked_at IS NULL
-            CROSS JOIN jsonb_array_elements_text(COALESCE(p.data#>'{criteria,preferred_employers}','[]')) AS name(value)
-            ORDER BY 1"""):
-        if (key := employer_key(row["employer"])) and key not in named:
-            preferred.setdefault(key, row["employer"])
-    return [preferred[key] for key in sorted(preferred)]
+    return [(row["key"], row["name"]) for row in conn.execute(f"""
+        SELECT DISTINCT ON (c.key) c.key, c.name FROM covered_companies c
+        JOIN rolewatch_control.workspaces w ON w.id=c.workspace_id AND w.blocked_at IS NULL
+        WHERE NOT EXISTS ({EMPLOYER_SOURCES.format("c.key")})
+        ORDER BY c.key, c.added_at""")]
 
 
 def employers_waiting(conn):

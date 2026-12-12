@@ -23,8 +23,8 @@ Collection that already started can resume after interruption.
 
 Harvests and the [source discovery agent](../server/rolewatch/source_discovery.py)
 register sources for all workspaces. Discovery first looks for careers sites
-for preferred employers without a registered source and for employers missed
-by the coverage audit. It then searches the open web within a daily budget.
+for companies users asked to cover that no active source lists, and for
+employers missed by the coverage audit. It then searches the open web within a daily budget.
 A source joins the registry after Rolewatch verifies that it can read it.
 
 The [index crawl](../server/rolewatch/index_crawl.py) reads registered sources
@@ -63,7 +63,8 @@ linked to its index opening, and the index decides when it closes.
 
 ### Watched boards
 
-Users still add boards to watch. A run reads them in full, groups exact
+A company to cover with a board the user gave, or with a supported job link they
+covered it from, is a watched board. A run reads them in full, groups exact
 requisitions across boards, and refreshes applications listed on a watched
 board so the inbox can confirm when a listing closes. An application found
 through the index closes when its index opening closes.
@@ -128,17 +129,17 @@ keeps the previous result visible while a recheck is pending, failed, or
 cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
 
-Each workspace has a daily screening allowance for title triage, follow-ups,
-and retries. First assessments take priority over rechecks, including after
-an edit to search preferences. Each run has its own daily allowance for
-rechecking jobs with an earlier screening result. At that limit, pending
-rechecks wait until the next UTC day and new searches can still start.
+Screening, title triage, follow-ups and retries spend from the daily inference
+ceiling every account and the index share, and from each account's monthly
+budget. First assessments take priority over rechecks, including after an edit
+to search preferences. When a limit is reached, pending assessments wait until
+it resets and new searches can still start.
 Title triage keeps each completed batch's decisions if a later model reply
 fails. The board's run step records title-triage calls, reported tokens, and
 failed batches.
-At the workspace limit, known openings still refresh and untriaged titles
-wait for the next board refresh. An assessment that still needs to confirm a
-mandatory requirement waits for the allowance to reset. The inbox's matching
+At a limit, known openings still refresh and untriaged titles wait for the next
+board refresh. An assessment that still needs to confirm a mandatory requirement
+waits for the limit to reset. The inbox's matching
 status says when deferred assessments resume, and the admin panel shows each
 pass's wait reasons. If the main assessment uses the last call, optional pay or
 eligibility evidence can remain unconfirmed. Users don't start, pause or cancel
@@ -202,8 +203,7 @@ workspace transaction for each active account it has not matched yet. A locked
 workspace waits for the next pass instead of delaying the others, and queuing a
 refresh search also resumes screening that waited on billing and retries a
 failed preference update. A rescreen yields between batches when maintenance
-has queued a refresh search. The same pass recovers expired work
-and releases deferrals when screening allowance is available. Input retirement
+has queued a refresh search. The same pass recovers expired work. Input retirement
 and heartbeat counts run per workspace. A worker claims each invite request
 alert before calling Resend, and retries reuse the request's idempotency key.
 

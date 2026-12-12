@@ -25,9 +25,10 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import content_hash, index_version
-from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
+from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
-                         index_board_facts, index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
+                         index_board_facts, index_cascade, index_dedup, index_facts, index_match,
+                         job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
                          screening_funnel,
                          slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
@@ -57,7 +58,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
               (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
-              (53, employer_registry.migrate), (54, guest_preview.migrate), (55, jsonld_sites.compact_leads))
+              (53, employer_registry.migrate), (54, guest_preview.migrate),
+              (55, companies_to_cover.migrate), (56, jsonld_sites.compact_leads))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -70,7 +72,6 @@ API_POOL_SIZE = 8
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
 # processes wait for one this long instead of crashing, which a deploy would count as a failed release.
 CONNECT_RETRY_SECONDS = 60
-SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
@@ -916,7 +917,7 @@ def screening_content(posting: dict, employer: str | None = None) -> dict:
 def screening_profile(profile: dict) -> dict:
     criteria = criteria_from(profile) | LEGACY_SCREENING_DEFAULTS
     # Keep code-only screening settings in the snapshot and assessment version.
-    for field in ("pay_period", "preferred_employers", "target_levels"):
+    for field in ("pay_period", "target_levels"):
         del criteria[field]
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):

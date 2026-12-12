@@ -18,7 +18,8 @@ from rolewatch import api, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.employers import employer_key
 from rolewatch.queues import SCREENING_INPUT
-from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
+from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
+                                  daily_budget, record_usage, reserve_call)
 from datetime import UTC
 
 def new_workspace(subject):
@@ -100,7 +101,6 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
     monkeypatch.setenv('DATABASE_URL', make_conninfo(store.database_url(), options='-c lock_timeout=1000'))
-    monkeypatch.setenv('ROLEWATCH_OPENAI_DAILY_CALL_LIMIT', '10')
     posting = {'company': 'Example', 'title': 'Engineer', 'key': 'web:first',
                'url': 'https://example.test/jobs/first', 'description': 'First posting'}
     other = {**posting, 'key': 'web:second', 'url': 'https://example.test/jobs/second'}
@@ -114,22 +114,23 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
             store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
 
 
-def test_admin_and_system_work_take_no_seat_share_of_a_daily_provider_limit(disposable_database, monkeypatch):
+def test_every_account_and_the_index_share_the_daily_inference_ceiling(disposable_database, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_admin")
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "10")
-    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "5")  # Two calls a seat.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "1")  # Background work stops at $0.75.
     admin, member = new_workspace("user_admin"), new_workspace("user_member")
     with store.bind_workspace(admin):
-        for _ in range(3):
-            reserve_call("openai", Decimal("0.01"))
-    with store.bind_workspace(member):
-        for _ in range(2):
-            reserve_call("openai", Decimal("0.01"))
-        with pytest.raises(PaidUsageLimit) as error:
-            reserve_call("openai", Decimal("0.01"))
-        assert error.value.reason == "account_openai"
-        with system_work():  # A re-screen takes no share, though the shared limit still counts it.
-            reserve_call("openai", Decimal("0.01"))
+        reserve_call("openai", Decimal("0.10"))  # The admin has no monthly budget, but the ceiling counts it.
+    with store.bind_workspace(INDEX_WORKSPACE_ID):
+        with daily_budget("index_facts"):
+            reserve_call("openai", Decimal("0.30"))
+            with pytest.raises(PaidUsageLimit) as error:
+                reserve_call("openai", Decimal("0.50"))
+            assert error.value.reason == BACKGROUND_CEILING
+        with daily_budget(SHARED_READS_BUDGET):  # A read a user waits on keeps the share background work leaves.
+            reserve_call("openai", Decimal("0.25"))
+    with store.bind_workspace(member), pytest.raises(PaidUsageLimit) as error:
+        reserve_call("openai", Decimal("0.40"))
+    assert error.value.reason == INFERENCE_CEILING
 
 
 def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database, monkeypatch, token):
@@ -249,7 +250,7 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0
 
 
-def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
+def test_removing_a_covered_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
     board_url = 'https://api.lever.co/v0/postings/shared'
     for subject in ('user_alice', 'user_bob'):
         with workspace_scope(subject):
@@ -259,10 +260,11 @@ def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_clien
                 store.record_presence(conn, board['id'], ['shared-job'])
 
     alice, bob = pilot_accounts
-    assert pilot_client.delete(f"/api/sources/{board['id']}", headers=alice).status_code == 200
-    assert pilot_client.get('/api/companies', headers=alice).json()['watched'] == []
+    assert pilot_client.put('/api/companies/cover', headers=alice,
+                            json={'name': 'Shared board', 'covered': False}).status_code == 200
+    assert pilot_client.get('/api/companies', headers=alice).json()['cover'] == []
     assert not pilot_client.get('/api/jobs/shared-job', headers=alice).json()['has_live_source']
-    assert pilot_client.get('/api/companies', headers=bob).json()['watched'] == [board]
+    assert [row['name'] for row in pilot_client.get('/api/companies', headers=bob).json()['cover']] == ['Shared board']
     assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
@@ -341,23 +343,24 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
     assert pilot_client.get('/api/matching', headers=bob).json()['latest_pass'] is None
 
 
-def test_company_watch_block_isolation(pilot_client, pilot_accounts):
+def test_company_cover_block_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
-    watched = pilot_client.post('/api/companies/watch', headers=alice,
-                          json={'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example'}).json()
-    assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    board = {'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example', 'covered': True}
+    assert pilot_client.put('/api/companies/cover', headers=alice, json=board).status_code == 200
+    assert pilot_client.put('/api/companies/cover', headers=alice, json={'name': 'Named', 'covered': True}).status_code == 200
     # The index is shared, so it labels the board with the name its URL carries, never the name a workspace typed.
     with store.db(control=True) as conn:
         assert conn.execute('SELECT employer FROM rolewatch_index.sources WHERE url=%s',
-                            (watched['url'],)).fetchone()['employer'] == 'example'
-    assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
-    assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
+                            ('https://api.lever.co/v0/postings/example',)).fetchone()['employer'] == 'example'
+    names = lambda headers: [row['name'] for row in pilot_client.get('/api/companies', headers=headers).json()['cover']]
+    assert names(alice) == ['Alice typed this', 'Named'] and names(bob) == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == ['Example']
-    assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=bob).json()['watched'])
     assert pilot_client.get('/api/companies', headers=bob).json()['blocked'] == []
-    assert pilot_client.delete(f"/api/sources/{watched['id']}", headers=alice).status_code == 200
-    assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=alice).json()['watched'])
+    for name in ('Alice typed this', 'Named'):
+        # Bob cannot remove Alice's companies.
+        assert pilot_client.put('/api/companies/cover', headers=bob, json={'name': name, 'covered': False}).status_code == 200
+    assert names(alice) == ['Alice typed this', 'Named']
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'example', 'blocked': False}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == []
 

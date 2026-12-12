@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ from psycopg.types.json import Jsonb
 from rolewatch import index_crawl, index_dedup, index_store, paid_usage, store
 from rolewatch.boards import workday
 from rolewatch.config import LOCAL_WORKSPACE_ID
-from tests.index_fixtures import ACME_JOB, crawl, index_rows, listing, openings
+from tests.index_fixtures import ACME_JOB, BOARD, OTHER_BOARD, crawl, index_rows, listing, openings
 
 
 def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_crawl(boards, monkeypatch):
@@ -145,16 +146,20 @@ def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(disp
     assert exa_search.queries == ["query 0", "query 1"]
 
 
-def test_discovery_looks_up_preferred_employers_no_source_names_first(boards, exa_search):
+def test_discovery_looks_up_companies_to_cover_no_source_lists_first(boards, exa_search):
     from rolewatch import source_discovery
 
     store.migrate(provision_local=True)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("""UPDATE profile SET data=jsonb_set(data,'{criteria}',%s)""",
-                     (Jsonb({"preferred_employers": ["Initech", "ACME", "Newco"]}),))
+        conn.cursor().executemany("INSERT INTO covered_companies (key,name) VALUES (lower(%s),%s)",
+                                  [(name, name) for name in ("Initech", "ACME", "Newco")])
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", {"misses": [
             {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})
+    # The index has read Acme's board and keyed its jobs, so it lists Acme's jobs.
+    boards.rows[BOARD], boards.rows[OTHER_BOARD] = [listing(1)], []
+    crawl()
+    index_dedup.sign_openings(lambda: None, Counter())
     initech, newco = (f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs" for slug in ("initech", "newco"))
     boards.rows[initech] = [listing(7)]
     boards.rows[newco] = [listing(3)]
@@ -345,7 +350,7 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
 
 
 def test_aggregator_lead_migration_preserves_links_expiry_and_sightings(unmigrated_database, monkeypatch):
-    prior = tuple(step for step in store.MIGRATIONS if step[0] < 55)
+    prior = tuple(step for step in store.MIGRATIONS if step[0] < 56)
     with monkeypatch.context() as old:
         old.setattr(store, "MIGRATIONS", prior)
         store.migrate()

@@ -11,12 +11,13 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
-| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Keep the shared Exa daily call limit above what the budget buys, about 10 calls per dollar. |
+| API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
+| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
-| API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 15). `0` turns previews into the "full for today" page. |
+| API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -95,18 +96,42 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for 14 days wait.
 
-Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to stop new paid description reads while the index continues updating. A batch already reserved still runs and settles. The worker validates the setting before opening database connections. The proposed budget is $15 per UTC day. For a positive budget, the worker key needs Files and Batches read/write access. The worker checks for unread postings every hour, independent of crawls, and submits a location batch when the day's budget has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the day's budget has room for their holds; a failed or expired batch waits for the next hourly check. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. With a positive budget, idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+#### Daily inference ceiling
+
+Every paid provider call, from any account or from the index, counts against one
+ceiling per UTC day: `INFERENCE_DAILY_USD` on the API and worker (default $20).
+Each call holds its worst-case cost before it starts and settles to the reported
+cost after, so calls in flight count too. Background index work (location reads,
+embeddings, dedup and source discovery) stops at 75% of the ceiling, so the rest
+stays for the screening people wait on, the shared posting reads and the
+signed-out preview. `0`, with no backlog allowance set, stops every paid call. When the ceiling or the background
+share is reached, the call raises `paid_limit_reached` with reason
+`shared_inference` or `shared_background`, the stop is emailed at once, and the
+work resumes after midnight UTC.
+
+To clear a one-off backlog faster, set `INFERENCE_BACKLOG_USD` (extra dollars a
+day) and `INFERENCE_BACKLOG_UNTIL` (its last UTC day, like `2026-12-20`) on both
+services. The extra raises both ceilings, so screening keeps its share. A
+watchdog stop (`inference_backlog_ended`) reminds you to remove them after the
+last day. No step has a cap of its own: each index step's spend is metered under
+its name in `rolewatch_control.daily_budgets`, and a step that spent at least $1
+and over twice its median day of the previous week raises `spend_spike <step>`.
+Admin shows today's spend against the ceiling and the background share.
+
+Index location reads need a worker key with Files and Batches read/write access.
+The worker checks for unread postings every hour, independent of crawls, and
+submits a location batch when the background share has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the share has room for their holds; a failed or expired batch waits for the next hourly check. A batch holds each read at its counted input and an expected 256 output tokens at the batch rate, because reads average under 110 output tokens; it settles to the reported cost. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
 
 #### Index location backlog
 
 Run from the server environment against the target database to count location
 reads due, estimate their cost, and check how many earlier reads can be reused.
-With a zero budget, the command reports prospective reuse and skips provider
+With a zero ceiling, the command reports prospective reuse and skips provider
 calls. It still refreshes location keys and crawl coverage in the database, so
 use a restore when inspecting the backlog without changing production.
 
 ```sh
-INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog
+INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog
 ```
 
 ### Pilot access and usage
@@ -140,29 +165,11 @@ unblocking a workspace requires a reason and records the admin and timestamp.
 A block denies workspace access and stops new paid requests. Requests already
 reserved may finish. Unblocking restores access and allows queued work to resume.
 
-Before opening signup, set matching positive values for
-`ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` and `ROLEWATCH_EXA_DAILY_CALL_LIMIT` on the
-API and worker. Both services check these limits at startup. To cap total
-workspaces in either mode, set
+To cap total workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
-worker. The cap includes existing workspaces and also requires the limits for
-each enabled provider.
-A daily call limit is split evenly across the workspaces (or the signup cap, if higher). The admin
-account is never refused for its share, and neither is a re-screen. Their calls still count toward the whole limit, and a re-screen's calls also add to its workspace's own count.
-
-OpenAI calls in the job index workspace use the index's own budgets and crawl
-bounds. The shared OpenAI daily limit covers customer workspaces.
-
-The standard screening allowance is 2,500 model calls per workspace per UTC
-day. A job can use more than one call. To give the admin workspace a higher
-allowance, set the same `ROLEWATCH_ADMIN_SUBJECT` and
-`ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT` on both the API and worker, for
-example `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT=10000`. The worker checks
-deferred screening against the current allowance on every maintenance pass.
-
-Each run can make up to 250 screening calls per UTC day for jobs with an earlier
-screening result, including follow-ups and retries. Pending rechecks resume
-automatically after midnight UTC, and new searches can continue while a run is waiting.
+worker. The cap includes existing workspaces. Every account's paid calls share
+the [daily inference ceiling](#daily-inference-ceiling), and each account also
+has the monthly budget below; there are no per-account daily call shares.
 
 Each workspace has a **$2.00 monthly provider budget** across OpenAI, Exa, and Jev,
 counted per calendar month in UTC.
@@ -178,10 +185,10 @@ account data remain available.
 
 Posting reads that screening saves for every account (the description, the
 application form and employer research pages) are billed to the index workspace
-under its own daily budget, `SHARED_READS_DAILY_USD` on the worker (default $5),
-not to the account that happened to screen the posting first. When that budget
-is spent, screening that needs a new read waits until the next UTC day and the
-stop alert is sent at once.
+and metered under `shared_reads`, not billed to the account that happened to
+screen the posting first. They are foreground work, so they share the whole
+[daily inference ceiling](#daily-inference-ceiling) with screening, not the
+background share.
 
 ### Signed-out preview
 
@@ -192,8 +199,8 @@ minimum pay. The API matches the answers against the job index, screens the best
 location is unclear stays in with a flag. Guests never see posting links.
 
 Guest work is billed to the index workspace under `GUEST_PREVIEW_DAILY_USD`.
-Description reads stay under the shared-reads budget, because every account reuses
-them. A spent guest budget logs `paid_limit_reached` with reason
+Description reads count as shared reads, because every account reuses them.
+Both are foreground work under the daily inference ceiling. A spent guest budget logs `paid_limit_reached` with reason
 `budget_guest_preview` (in the daily stop summary) and visitors see "Previews are
 full for today". Employer research is skipped to keep the wait short. The web
 checks Turnstile once per half hour per visitor and limits each IP to 10 preview
@@ -396,11 +403,10 @@ Paulo crawl slots once the current crawl has cleared.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
 embedding for their current version. It checks every hour, independent of
-crawls, and runs again at once while a pass embedded some. The worker's
-`INDEX_EMBEDDING_DAILY_USD` defaults to `1.00` and resets at midnight UTC. Set it
-to `0` to pause embedding. The cap covers reported spend and reserves an upper
-bound for requests without reported usage. Each successful batch is committed.
-When the cap is reached or OpenAI returns an error, such as a rate limit, the pass
+crawls, and runs again at once while a pass embedded some. Embedding spend counts against the background share of the
+[daily inference ceiling](#daily-inference-ceiling); with a zero ceiling the worker
+skips embedding. Each successful batch is committed.
+When the share is reached or OpenAI returns an error, such as a rate limit, the pass
 ends, and the next check retries any open postings still missing embeddings.
 
 Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
@@ -408,9 +414,9 @@ Check the worker log for `index_embedding_failed` and `index_embedding_deferred`
 The worker also merges repeated openings on its own schedule, apart from the
 crawls: hourly, and again at once while a pass compared some. A pass stops after
 10 minutes or 400 model calls and leaves the rest for the next pass, the longest
-waiting first. The worker's `INDEX_DEDUP_DAILY_USD` defaults to `1.00` and resets
-at midnight UTC; set it to `0` to stop the model calls (comparisons stop at the
-first pair that needs one, so the backlog waits). Check the worker log for
+waiting first. Its model calls count against the background share of the
+[daily inference ceiling](#daily-inference-ceiling); when the share is spent,
+comparisons stop at the first pair that needs one, so the backlog waits. Check the worker log for
 `index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`.
 
 Ranking reads an HNSW index on the embeddings and an index from an embedded
@@ -550,7 +556,8 @@ apply to the documented target schema and release.
 | 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). After an eligible restore, [preview the posting hand-over](#hand-discovery-jobs-over-to-the-index). |
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
-| 54 → 55 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
+| 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
+| 55 → 56 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
@@ -765,6 +772,10 @@ worker's environment. It prints a scorecard and saves nothing.
 
 ### Index retention
 
+New employer posting versions save a smaller raw payload. Existing versions continue to work with their original
+payload. An unchanged sighting keeps its version and does not rewrite the row. Use normal retention to reclaim closed
+history. Review new-version counts and board-facts coverage in the first crawls after deploying the change.
+
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
 opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
@@ -864,12 +875,17 @@ psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
 Schedule production volume resizes outside crawl windows. Railway restarted PostgreSQL
 when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026.
 
-Compare volume usage, WAL bytes, and the largest table sizes with last week.
-The report groups workspace tables by name and includes indexes, TOAST,
-estimated dead rows, the oldest and newest recorded autovacuum, and the number
-of tables with no recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md)
-to track retirement of obsolete assessment input.
-Autovacuum makes retired input space reusable for new assessments.
+Compare the Railway volume chart, PostgreSQL database bytes, WAL bytes, and
+largest table sizes with last week. Use the volume chart to check remaining
+disk capacity. The report lists the 10 largest tables across `public`,
+`rolewatch_control`, and `rolewatch_index`, identified by schema and table
+name. Each table's total includes its indexes, TOAST, and auxiliary storage.
+The report also includes estimated live and dead rows and recorded autovacuum
+activity.
+
+Use [worker heartbeats](OBSERVABILITY.md) to track retirement of obsolete
+assessment input. Autovacuum usually makes freed space reusable inside
+PostgreSQL. Filesystem usage can stay flat after rows are removed and vacuumed.
 
 ## Workspaces
 

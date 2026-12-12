@@ -160,13 +160,13 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
 
-def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(boards, monkeypatch):
+def test_crawls_share_the_daily_background_ceiling_and_pick_up_older_open_postings(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     boards.rows[BOARD].pop()
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
     monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
-    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0.000001")
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.0000013334")  # Index work may spend $0.000001: one embedding a day.
     now = SLOT
 
     class Clock(datetime):

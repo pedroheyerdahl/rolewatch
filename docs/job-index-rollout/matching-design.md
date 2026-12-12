@@ -103,7 +103,7 @@ Today a full search costs about \$0.60, with a range of \$0.33 to \$1.89 across 
 | First run at `MATCH_CANDIDATES` of 2,000 | At most about \$2.16, less where title triage or cached facts end a candidate without a model call | The workspace |
 | Repeat run | Only openings that newly enter the candidate set, expected in the tens, so cents | The workspace |
 | Description facts on the current backlog | About \$4 for a workplace-only read, more for 6c's full read; 6c's scorecard gives the cost per version | The index |
-| Description facts on new versions | Cost per version times new versions per day, capped by `INDEX_FACTS_DAILY_USD` | The index |
+| Description facts on new versions | Cost per version times new versions per day, capped by the background share of `INFERENCE_DAILY_USD` | The index |
 | Embeddings | Under a cent per thousand versions | The index |
 
 A weekly schedule pays the first-run cost once and cents after it, against \$0.60 for every run today. The repeat-run figure is an estimate until idx-6 measures screening traffic.
@@ -120,7 +120,7 @@ A weekly schedule pays the first-run cost once and cents after it, against \$0.6
 
 | Item | Comes back when |
 |---|---|
-| Extraction gated by workspace interest, not by unread facts | Index facts spend reaches `INDEX_FACTS_DAILY_USD` on most days, so the backlog grows |
+| Extraction gated by workspace interest, not by unread facts | Index facts spend reaches the background share of `INFERENCE_DAILY_USD` on most days, so the backlog grows |
 | Application facts at index time | idx-5 shows positives dropped at screening by an authorization question the form states |
 | Learned re-ranking | Labeled applies and dismissals reach 500 from at least 10 workspaces |
 | Matching only new openings, percolated against every saved query as they land | Re-running each workspace's free stages over the whole index exceeds `MATCH_P95_SECONDS` even with the location keys |

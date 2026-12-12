@@ -73,16 +73,14 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
   }
 }
 
-type Usage = { calls: number; limit: number | null };
 type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
-  invite_only: boolean;
   occupied_seats?: number;
   workspace_limit: number | null;
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
   invite_requests: { email: string; requested_at: string; source: string | null }[];
-  providers: { openai: Usage; exa: Usage };
+  spend: { today: number; ceiling: number; background: number; background_ceiling: number };
 };
 
 const adminQueryKey = ['admin/workspaces'] as const;
@@ -414,20 +412,26 @@ export function PilotAdmin() {
       {data && (
         <>
           <dl className="pilot-admin-limits">
+            {occupiedSeats !== undefined && (
+              <div>
+                <dt>{t('Workspaces')}</dt>
+                <dd>{limit(occupiedSeats, data.workspace_limit)}</dd>
+              </div>
+            )}
             <div>
-              <dt>{t('Workspaces')}</dt>
+              <dt>{t('AI spend today')}</dt>
               <dd>
-                {occupiedSeats !== undefined && limit(occupiedSeats, data.workspace_limit)}
-                <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
+                {t('{used} of {cap}', {
+                  used: dollars.format(data.spend.today),
+                  cap: dollars.format(data.spend.ceiling),
+                })}
+                <small>
+                  {t('Index work {used} of {cap}', {
+                    used: dollars.format(data.spend.background),
+                    cap: dollars.format(data.spend.background_ceiling),
+                  })}
+                </small>
               </dd>
-            </div>
-            <div>
-              <dt>{t('OpenAI calls today')}</dt>
-              <dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd>
-            </div>
-            <div>
-              <dt>{t('Exa calls today')}</dt>
-              <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
             </div>
           </dl>
           {decline.isSuccess && (
