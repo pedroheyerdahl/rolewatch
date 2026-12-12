@@ -189,9 +189,7 @@ export function GuestPreview({
       ? 'Add at least one job title to continue.'
       : step === 'where' && !answers.residence
         ? 'Choose the country where you live to continue.'
-        : step === 'where' && !answers.work_arrangements.length
-          ? 'Choose at least one way to work.'
-          : undefined;
+        : undefined;
   function next() {
     if (missing) return setShowMissing(true);
     if (step === 'titles') go('where');

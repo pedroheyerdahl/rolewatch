@@ -33,10 +33,6 @@ export const previewMessages = {
     'Escolha o país onde você mora para continuar.',
     'Elige el país donde vives para continuar.',
   ],
-  'Choose at least one way to work.': [
-    'Escolha pelo menos uma forma de trabalho.',
-    'Elige al menos una forma de trabajo.',
-  ],
   'Put your résumé to work': ['Use seu currículo', 'Usa tu currículum'],
   'We read your work history and suggest job titles to search for. You can edit them next.': [
     'Lemos sua experiência e sugerimos cargos para buscar. Você pode editá-los em seguida.',

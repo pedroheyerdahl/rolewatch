@@ -717,13 +717,11 @@ test.describe('open signup', () => {
     const remote = page.getByRole('checkbox', { name: 'Remote', exact: true });
     await remote.uncheck();
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.getByText('Choose the country where you live to continue.')).toBeVisible();
+    const needsCountry = page.getByText('Choose the country where you live to continue.');
+    await expect(needsCountry).toBeVisible();
     await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    const noArrangement = page.getByText('Choose at least one way to work.');
-    await expect(noArrangement).toBeVisible();
+    await expect(needsCountry).toBeHidden();
     await remote.check();
-    await expect(noArrangement).toBeHidden();
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('button', { name: 'Show my matches' }).click();
 
