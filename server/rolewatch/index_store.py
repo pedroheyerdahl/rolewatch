@@ -1395,28 +1395,43 @@ def match_facts(conn, opening_ids, step_digests):
 
 def unread_versions(conn, step_digest, limit=None):
     """Stream the first `limit` (all when None) of the open index's current versions with no saved read at the step:
-    the ones a search ranked first, most recently demanded first, then the rest newest first, with whether each was
-    demanded and the board facts that order the reads. Each version stores its read key, so this never loads posting
-    text: a version whose saved board facts an older reader wrote orders as if it had none, until the refresh reaches
-    it. Only the narrow sort keys are ordered and the window cut before board facts join back by primary key, so the
-    sort over the whole open index spills keys, not board facts, to temporary files."""
+    the ones a search ranked, most recently demanded first, then every one newest first, with whether each was
+    demanded and the board facts that order the reads. A demanded version comes again in the second part; callers
+    keep its first appearance. Each version stores its read key, so this never loads posting text: a version whose
+    saved board facts an older reader wrote orders as if it had none, until the refresh reaches it.
+
+    The planner estimates one row for the join of openings to their current versions, so the demand is never joined
+    to that join (it would rescan read_demand once per open opening); and only the narrow sort keys are ordered
+    before board facts join back by primary key, so the sort spills keys, not board facts, to temporary files."""
+    unread = """o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
+                                            WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)"""
     with conn.cursor("unread_versions") as cursor:
-        cursor.execute("""
-            WITH unread AS MATERIALIZED (
-                SELECT v.opening_id,v.version,v.read_digest,v.seen_at,d.demanded_at
+        cursor.execute(f"""
+            WITH demanded AS MATERIALIZED (
+                SELECT v.opening_id,v.version,v.read_digest,d.demanded_at
+                FROM rolewatch_index.read_demand d
+                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(d.opening_id,d.version)
+                JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
+                WHERE {unread}
+            ), rest AS MATERIALIZED (
+                SELECT v.opening_id,v.version,v.read_digest,v.seen_at
                 FROM rolewatch_index.openings o
                 JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-                LEFT JOIN rolewatch_index.read_demand d ON (d.opening_id,d.version)=(v.opening_id,v.version)
-                WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                                                     WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
-                ORDER BY d.demanded_at DESC NULLS LAST,v.seen_at DESC,v.opening_id DESC
+                WHERE {unread}
+                ORDER BY v.seen_at DESC,v.opening_id DESC
+                LIMIT %(limit)s
+            ), picked AS MATERIALIZED (
+                SELECT opening_id,version,read_digest,true AS demanded,demanded_at,NULL::timestamptz AS seen_at
+                FROM demanded
+                UNION ALL
+                SELECT opening_id,version,read_digest,false,NULL,seen_at FROM rest
+                ORDER BY demanded DESC,demanded_at DESC,seen_at DESC,opening_id DESC
                 LIMIT %(limit)s
             )
-            SELECT u.opening_id,u.version,u.read_digest,
-                   CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts,
-                   u.demanded_at IS NOT NULL AS demanded
-            FROM unread u JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-            ORDER BY u.demanded_at DESC NULLS LAST,u.seen_at DESC,u.opening_id DESC
+            SELECT p.opening_id,p.version,p.read_digest,p.demanded,
+                   CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts
+            FROM picked p JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+            ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
         """, {"step": step_digest, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
