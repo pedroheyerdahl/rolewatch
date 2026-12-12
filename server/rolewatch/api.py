@@ -1434,8 +1434,6 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
-    # Older tabs may still send the retired preference.
-    salary_target: int | None = Field(default=None, exclude=True)
 
 
 @app.put("/api/criteria")

@@ -600,6 +600,20 @@ the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
 
+Before starting the release that removes salary-target reuse on a restored
+database, run this check after migrations. The production history checked for
+that release returned zero. Older-policy assessments can retain their original
+profiles. A nonzero result means the archive needs an assessment history
+conversion before workers start.
+
+```sql
+SELECT count(*)
+FROM assessments a JOIN screening_profiles p
+  ON (p.workspace_id, p.digest) = (a.workspace_id, a.input->>'profile_digest')
+WHERE a.input->>'policy' = '2026-12-regular-attendance-and-place-lists'
+  AND jsonb_typeof(p.profile#>'{criteria,salary_target}') IS DISTINCT FROM 'null';
+```
+
 Compare the restored schema with the release you plan to start. For a
 per-workspace archive, check the
 [shared storage procedure](#release-specific-migration-procedures). Before

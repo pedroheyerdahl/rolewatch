@@ -927,13 +927,6 @@ def screening_profile(profile: dict) -> dict:
     return {**saved, "criteria": criteria}
 
 
-def normalize_saved_assessment_pay(profile):
-    criteria = profile.get("criteria")
-    if criteria is None or ("salary_target" in criteria and criteria["salary_target"] is None):
-        return profile
-    return {**profile, "criteria": {**criteria, "salary_target": None}}
-
-
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
     # A second sighting on another source must not overwrite an assessment queued by this run.
     # Rediscovering an assessment still queued in an earlier run is not a reused result.
@@ -1054,24 +1047,6 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-def returning_assessment_version(conn, job_id, current_version, previous_version, posting, profile):
-    # A restored result can predate the retirement of the pay target, including work an older worker
-    # carried forward to the current policy. Reuse it under its original version when the posting returns.
-    candidates = conn.execute("""SELECT a.version,a.input->'posting' AS posting,p.profile FROM assessments a
-                                 JOIN screening_profiles p
-                                   ON (p.workspace_id,p.digest)=(a.workspace_id,a.input->>'profile_digest')
-                                 WHERE a.job_id=%s AND a.version IS DISTINCT FROM %s AND a.state='complete'
-                                   AND a.input->>'policy'=%s AND a.input->'posting'=%s
-                                   AND p.profile#>>'{criteria,salary_target}' IS NOT NULL
-                                   AND jsonb_set(p.profile,'{criteria,salary_target}','null')=%s
-                                 ORDER BY (a.version=%s) DESC,(a.review IS NOT NULL) DESC,a.version""",
-                              (job_id, current_version, POLICY, Jsonb(posting), Jsonb(profile), previous_version))
-    for candidate in candidates:
-        if assessment_version(candidate["posting"], candidate["profile"], POLICY) == candidate["version"]:
-            return candidate["version"]
-    return None
-
-
 def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:  # noqa: C901
     """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
     an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
@@ -1147,10 +1122,12 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                 if (conflict and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
                         and old_posting.get("description") == material.get("description")):
                     envelope["preference_conflict"] = conflict
-                old_profile = normalize_saved_assessment_pay(old_profile)
+                if previous_policy != POLICY:
+                    old_profile = screening_profile(old_profile)
                 reusable = old_profile == profile or (
                     previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
-                    and previous["state"] == "complete" and profile_independent_exclusion(previous["result"])
+                    and previous["state"] == "complete"
+                    and profile_independent_exclusion(previous["result"])
                 )
                 if (reuse and previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))
@@ -1161,9 +1138,6 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                   fingerprint))
                     record_run_posting(conn, run_id, job_id, "reused")
                     return False
-        # Indexed assessment inputs save a board version reference instead of the full posting.
-        if index_version.INDEX_BOARD_VERSION not in material:
-            version = returning_assessment_version(conn, job_id, current_version, previous_version, material, profile) or version
     conn.execute(
         """INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,review_fingerprint)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
