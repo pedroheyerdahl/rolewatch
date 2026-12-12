@@ -574,7 +574,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     monkeypatch.setattr(index_match, "match", lambda *_args, evidence, **_kw: evidence.update(postings=[]))
     board_url, job_url, key = BOARD, ACME_JOB + "2", "2"
-    state = {"result": None}
+    state = {"result": None, "partial": False}
     if kind == "workday":
         job_url = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Remote/Engineer_JR2"
         board, key = ats_lead(job_url)
@@ -591,6 +591,8 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
                 rows += [{"externalPath": f"/job/Remote/Engineer_JR{n}"} for n in sorted(listed - {2})]
                 return {"jobPostings": rows, "total": len(rows)}
             req = url.rsplit("_JR", 1)[-1]
+            if state["partial"] and req == "3":
+                raise TimeoutError("another detail is temporarily unavailable")
             if int(req) not in listed:
                 raise HTTPError(url, 404, "Posting gone", None, None)
             return {"jobPostingInfo": {"jobReqId": f"JR{req}", "title": f"Engineer {req}", "canApply": True,
@@ -609,21 +611,30 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
     before = index_rows("SELECT * FROM application_events ORDER BY id")
     assert posting_status(job) == {"status": "Closed", "open": False}
     listed = [listing(n) for n in (1, 2, 3)]
-    for result, expected in (
-        (listed, {"status": None, "open": True}),
-        (TimeoutError("temporarily unavailable"), {"status": None, "open": True}),
-        ([listed[0], listed[2]], {"status": "Closed", "open": False}),
-    ):
+    still_open = {"status": None, "open": True}
+    closed = {"status": "Closed", "open": False}
+    remaining = [listed[0], listed[2]]
+    reads = [(listed, still_open, False), (TimeoutError("temporarily unavailable"), still_open, False)]
+    if kind == "workday":
+        reads.append((remaining, closed, True))
+    reads.append((remaining, closed, False))
+    for result, expected, partial in reads:
         boards.rows[BOARD] = result
-        state["result"] = result
+        state.update(result=result, partial=partial)
         with store.db(control=True) as conn:
             conn.execute("UPDATE rolewatch_index.sources SET read_started_at=NULL WHERE url=%s", (board_url,))
+            if partial:
+                conn.execute("UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-interval '6 days'")
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             store.enqueue_run(conn, "live")
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
         worker.run_claimed(claimed)
         assert posting_status(job) == expected
+        if partial:
+            assert index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c
+                                 JOIN rolewatch_index.sources s ON s.id=c.source_id WHERE s.url=%s
+                                 ORDER BY c.run_id DESC LIMIT 1""", board_url) == [{"state": "partial"}]
         assert index_rows("SELECT * FROM application_events ORDER BY id") == before
         assert index_rows("SELECT id,url FROM jobs WHERE status='Submitted'") == [{"id": job, "url": posting["url"]}]
 
