@@ -91,6 +91,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         # A screening queued with no version reads the version its key now shows.
         unversioned = {**ref, index_version.INDEX_BOARD_VERSION: None}
         assert PostingFacts.model_validate(store.with_board_facts(unversioned, conn=conn)["board_facts"]) == replacement
+        # One whose key the board no longer lists reads its version alone, before the refresh reaches it too.
+        unlisted = {**ref, "key": "greenhouse:fixture:unlisted"}
+        assert PostingFacts.model_validate(store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
     with monkeypatch.context() as older_worker:
         older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
         assert index_store.refresh_board_facts() == 0

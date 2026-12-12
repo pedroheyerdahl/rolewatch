@@ -368,8 +368,8 @@ def finish_rescreen(conn, run_id, seen):
 
 def queue_postings(conn, postings, profile, run_id, *, reuse=True):
     """Version each posting for screening in this run, and return how many assessments it queued. A posting whose
-    index board facts can't be read yet, as before the board-facts refresh reaches it, keeps its saved result and is
-    counted in an alert, so it blocks no other posting; a later run reaches it."""
+    board facts the index can't give, its version and key both gone, keeps its saved result and is counted in an
+    alert, so it blocks no other posting."""
     queued = deferred = 0
     for posting in postings:
         try:

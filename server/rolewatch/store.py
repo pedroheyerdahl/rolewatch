@@ -111,7 +111,7 @@ class ProfileTooLarge(ValueError):
 
 
 class BoardFactsUnavailable(LookupError):
-    """An index posting whose board facts no stored version gives yet, as before the board-facts refresh reaches it."""
+    """An index posting whose version the index no longer holds and whose key it no longer lists."""
 
 
 class WorkspaceNotFound(LookupError):
@@ -1008,8 +1008,9 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
         board = posting.get("board_facts")
         if board is None or reread:
             # The posting's key finds the version's row by primary key, and a version moved to another opening by a
-            # merge is found by its current reader's facts. A snapshot queued without a version, or whose version is
-            # gone, reads the version the key now shows. A key that finds nothing retries until the refresh reaches it.
+            # merge, or whose key the board no longer lists, by the version alone, read by the running reader whether
+            # or not the refresh reached it. A snapshot queued without a version, or whose version is gone, reads the
+            # version the key now shows.
             row = conn.execute(f"""
                 SELECT * FROM (
                     SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank FROM rolewatch_index.posting_presence p
@@ -1019,7 +1020,7 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
                     UNION ALL
                     SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.version_board_facts b
                     JOIN rolewatch_index.posting_versions v USING (version,opening_id)
-                    WHERE b.revision=%(board_revision)s AND b.version=%(version)s
+                    WHERE b.version=%(version)s
                     UNION ALL
                     SELECT {index_version.BOARD_FACTS_COLUMNS}, 2 FROM rolewatch_index.posting_presence p
                     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
