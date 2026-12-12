@@ -40,6 +40,11 @@ export const adminMessages = {
     'Rolewatch no pudo enviar el correo a {email}. Vuelve a intentarlo.',
   ],
   'Loading workspaces…': ['Carregando espaços de trabalho…', 'Cargando espacios de trabajo…'],
+  'Loading crawls…': ['Carregando coletas…', 'Cargando rastreos…'],
+  'Loading matching passes…': [
+    'Carregando rodadas de correspondência…',
+    'Cargando pasadas de coincidencia…',
+  ],
   Workspaces: ['Espaços de trabalho', 'Espacios de trabajo'],
   'Invite-only': ['Somente convidados', 'Solo por invitación'],
   'Open signup': ['Cadastro aberto', 'Registro abierto'],

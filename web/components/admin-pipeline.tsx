@@ -117,12 +117,14 @@ function useAdminList<T>(path: string) {
 /** The Index crawls tab: the latest crawls and why their sources failed, refreshed while open. */
 export function AdminCrawls() {
   const { t, number, open, duration, time, toggle } = usePipelineTable();
-  const { data, error, refetch } = useAdminList<{ index: IndexSummary; crawls: Crawl[] }>(
-    'admin/crawls',
-  );
+  const { data, error, isLoading, refetch } = useAdminList<{
+    index: IndexSummary;
+    crawls: Crawl[];
+  }>('admin/crawls');
   return (
     <section className="pilot-admin" aria-label={t('Index crawls')}>
       <AdminHeader />
+      {isLoading && <p role="status">{t('Loading crawls…')}</p>}
       {error && <RetryAlert error={error.message} onRetry={() => void refetch()} />}
       {data && (
         <>
@@ -226,7 +228,9 @@ export function AdminCrawls() {
 export function AdminMatchPasses() {
   const { t, dateTime, number, open, duration, time, toggle } = usePipelineTable();
   const client = useQueryClient();
-  const { data, error, refetch } = useAdminList<{ match_runs: MatchRun[] }>('admin/match-passes');
+  const { data, error, isLoading, refetch } = useAdminList<{ match_runs: MatchRun[] }>(
+    'admin/match-passes',
+  );
   const cancel = useMutation({
     mutationFn: (run: MatchRun) =>
       send(`admin/workspaces/${run.workspace_id}/runs/${run.id}/cancel`, 'POST', {}),
@@ -235,6 +239,7 @@ export function AdminMatchPasses() {
   return (
     <section className="pilot-admin" aria-label={t('Matching passes')}>
       <AdminHeader />
+      {isLoading && <p role="status">{t('Loading matching passes…')}</p>}
       {error && <RetryAlert error={error.message} onRetry={() => void refetch()} />}
       {data && (
         <section className="panel" aria-labelledby="admin-matching-title">
