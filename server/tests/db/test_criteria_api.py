@@ -196,14 +196,18 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 23
 
 
-def test_pay_settings_accept_large_local_currency_amounts_and_ignore_old_targets(api_client):
+@pytest.mark.parametrize("retired_target", [None, 200_000_000])
+def test_pay_settings_keep_the_minimum_when_an_old_tab_sends_a_target(api_client, retired_target):
     payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
                "pay_period": "monthly", "salary_minimum": 180_000_000}
-    response = api_client.put("/api/criteria", json={**payload, "salary_target": 100_000_000})
+    response = api_client.put("/api/criteria", json={
+        **payload, "salary_target": retired_target, "preferred_employers": ["Old company"],
+    })
     assert response.status_code == 200
     saved = api_client.get("/api/criteria").json()
-    assert "salary_target" not in response.json()
+    assert response.json() == saved
     assert "salary_target" not in saved
+    assert "preferred_employers" not in saved
     assert {key: saved[key] for key in payload} == payload
 
 
@@ -483,6 +487,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     conn.execute("UPDATE assessments SET state=%s,result=%s::jsonb WHERE job_id=%s",
                  (state, '{"outcome":"strong"}' if state == "complete" else None, job_id))
 
+    original_version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
     settings = {**criteria, **preference}
     assert api_client.put("/api/criteria", json=settings).json() == settings
     runs = conn.execute("SELECT kind,state FROM runs WHERE id<>%s", (run_id,)).fetchall()
@@ -494,6 +499,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     current = conn.execute(f"""SELECT a.version, a.state, {SCREENING_INPUT} AS input FROM jobs j
                                JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
+    assert (current["version"] != original_version) is rescreen
     if rescreen:
         effective = current["input"]["profile"]["criteria"]
         expected = store.screening_profile({"criteria": settings})["criteria"]
@@ -502,7 +508,8 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
         assert task["recheck"] is (state == "complete")
 
 
-def test_screening_settings_change_preserves_submitted_job(conn, api_client):
+@pytest.mark.parametrize("status", ["Submitted", "Decided not to apply"])
+def test_screening_settings_change_preserves_saved_decision(conn, api_client, status):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -512,7 +519,7 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     job_id = store.posting_id(POSTING)
     record_presence(conn, "criteria-fixture", [job_id])
-    store.record_status(conn, job_id, "Submitted")
+    store.record_status(conn, job_id, status)
     before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
 
@@ -521,37 +528,30 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     assert conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == assessments
 
 
-def test_returning_posting_keeps_an_accepted_assessment_after_the_pay_target_is_retired(conn, api_client, monkeypatch):
+def test_returning_posting_reuses_its_completed_version(conn, api_client):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    snapshot = store.screening_profile(profile)
-    snapshot["criteria"]["salary_target"] = 185000
-    with monkeypatch.context() as previous_release:
-        previous_release.setattr(store, "screening_profile", lambda _: snapshot)
-        assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
-    job_id = store.posting_id(POSTING)
+    job_id, queued, _ = store.ingest_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
+    assert queued
     record_presence(conn, "criteria-fixture", [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
     path = f"/api/jobs/{job_id}"
     assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
-
-    refresh = store.enqueue_run(conn, "search")
-    assert not store.version_posting(conn, POSTING, profile, refresh)
-    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (refresh,)).fetchone()["disposition"] == "reused"
-
     for description in ("Build a new data platform.", "Lead the analytics team."):
         changed = {**POSTING, "description": description}
-        assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
+        assert store.ingest_posting(conn, changed, profile, store.enqueue_run(conn, "live")) == (job_id, True, "verified")
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE state='queued'""")
-    assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
-    assert not store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
+
+    refresh = store.enqueue_run(conn, "live")
+    assert store.ingest_posting(conn, POSTING, profile, refresh) == (job_id, False, "verified")
     detail = api_client.get(path).json()
     assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)
+    assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 3
 
 
 def test_workspace_startup_preserves_saved_search_preferences(workspace_database, profile):

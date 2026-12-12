@@ -36,7 +36,7 @@ HARD_RULES = {
     "Target responsibilities, skills, and work to avoid": "skills",
     "Languages the user speaks, from the profile": "languages",
 }
-RANKING_RULES = {"Target seniority": "target_levels", "Salary target": "salary_target"}
+RANKING_RULES = {"Target seniority": "target_levels"}
 # Settings that flag a conflict on the card and never hide the opening.
 FLAG_RULES = {"Skills the user marked as missing": "missing_skills"}
 # Rows that guide search or ground claims and never decide visibility.
@@ -165,8 +165,7 @@ def test_sources_and_decisions_are_well_formed(case):
 
 def test_profiles_are_valid_settings():
     for name, profile in FIXTURE["profiles"].items():
-        criteria = {key: value for key, value in profile["criteria"].items() if key != "salary_target"}
-        SearchCriteria(**criteria)
+        SearchCriteria(**profile["criteria"])
         assert profile.keys() == {"criteria", "facts", "blocked_employers", "languages", "missing_skills"}, name
 
 
