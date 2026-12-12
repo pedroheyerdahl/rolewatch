@@ -550,6 +550,7 @@ apply to the documented target schema and release.
 | 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). After an eligible restore, [preview the posting hand-over](#hand-discovery-jobs-over-to-the-index). |
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
+| 54 → 55 | Compact aggregator leads. Rehearse on a populated restore and drain the old crawl worker before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.

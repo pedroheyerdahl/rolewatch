@@ -268,6 +268,120 @@ def test_jsonld_crawl_closes_expired_postings_skips_pages_without_one_and_keeps_
     assert openings()["Heftruckchauffeur"] == "open"
 
 
+def test_aggregator_leads_keep_the_last_good_detail_across_crawls(disposable_database, jsonld_site, monkeypatch):
+    from rolewatch.boards import jsonld
+    from rolewatch.source_http import ReadStopped
+
+    sitemap = f"{AGGREGATOR}/job_listing-sitemap.xml"
+    ad = f"{AGGREGATOR}/vacature/junior-spuiter/"
+    other = f"{AGGREGATOR}/vacature/hovenier-onderhoud/"
+    original = jsonld_site.pages[ad]
+    expiry = "2027-01-31"
+    expiring = original.replace('"@type": "JobPosting"', f'"@type": "JobPosting", "validThrough": "{expiry}"')
+
+    class Clock(datetime):
+        current = datetime(2027, 1, 31, 12, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+    monkeypatch.setattr(jsonld, "datetime", Clock)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jsonld", sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
+
+    def saved_ad():
+        return next(iter(index_rows("SELECT * FROM rolewatch_index.leads WHERE url=%s", ad)), None)
+
+    jsonld_site.pages[ad] = expiring
+    crawl(0, "slow")
+    first = saved_ad()
+    assert first["valid_through"] == expiry
+    assert first["first_seen"] == first["last_seen"] == first["detail_read_at"]
+
+    jsonld_site.reads.clear()
+    crawl(12, "slow")
+    reused = saved_ad()
+    assert ad not in jsonld_site.reads
+    assert reused["last_seen"] > first["last_seen"]
+    assert reused | {"last_seen": first["last_seen"]} == first
+
+    jsonld_site.pages[sitemap], listing_page = 503, jsonld_site.pages[sitemap]
+    crawl(24, "slow")
+    assert saved_ad() == reused
+    jsonld_site.pages[sitemap] = listing_page
+
+    # A partial crawl saves a fetched ad but leaves an interrupted ad's sighting and details alone.
+    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
+    jsonld_site.pages[other], other_page = ReadStopped(other), jsonld_site.pages[other]
+    before_partial = index_rows("SELECT * FROM rolewatch_index.leads WHERE url=%s", other)
+    jsonld_site.pages[ad] = expiring.replace('"title": "(Junior) spuiter"', '"title": "Senior spuiter"')
+    crawl(36, "slow")
+    refreshed = saved_ad()
+    assert refreshed["title"] == "Senior spuiter"
+    assert refreshed["first_seen"] == first["first_seen"]
+    assert refreshed["detail_read_at"] == refreshed["last_seen"] > reused["detail_read_at"]
+    assert index_rows("SELECT * FROM rolewatch_index.leads WHERE url=%s", other) == before_partial
+    jsonld_site.pages[other] = other_page
+
+    jsonld_site.pages[ad] = 503
+    crawl(48, "slow")
+    failed = saved_ad()
+    assert failed["last_seen"] > refreshed["last_seen"]
+    assert failed | {"last_seen": refreshed["last_seen"]} == refreshed
+
+    # Expiry alone makes the lead due. A confirmed expired ad is removed and its page is cached.
+    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(days=5))
+    Clock.current += timedelta(days=1)
+    jsonld_site.pages[ad] = expiring
+    crawl(60, "slow")
+    assert saved_ad() is None
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.pages_without_posting SET checked_at=now()-interval '6 days' WHERE key=%s",
+                     (first["key"],))
+        conn.execute("UPDATE rolewatch_index.leads SET last_seen=now()-interval '31 days' WHERE url=%s", (other,))
+    jsonld_site.pages[sitemap] = listing_page.replace(f"<loc>{other}</loc>", f"<loc>{ad}</loc>")
+    jsonld_site.pages[ad] = original
+    crawl(72, "slow")
+    reappeared = saved_ad()
+    assert reappeared["key"] == first["key"]
+    assert reappeared["first_seen"] == reappeared["last_seen"] == reappeared["detail_read_at"] > first["first_seen"]
+    assert reappeared["valid_through"] is None
+    assert index_rows("SELECT key FROM rolewatch_index.leads WHERE url=%s", other) == []
+    assert openings() == {}
+
+
+def test_aggregator_lead_migration_preserves_links_expiry_and_sightings(unmigrated_database, monkeypatch):
+    prior = tuple(step for step in store.MIGRATIONS if step[0] < 55)
+    with monkeypatch.context() as old:
+        old.setattr(store, "MIGRATIONS", prior)
+        store.migrate()
+    sitemap = f"{AGGREGATOR}/job_listing-sitemap.xml"
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jsonld", sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
+        source_id = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (sitemap,)).fetchone()["id"]
+        for key, expiry in (("dated", "2027-01-31"), ("timed", "2027-01-31T12:30:00+01:00"), ("invalid", 20270131)):
+            posting = {"key": key, "url": f"{AGGREGATOR}/{key}", "company": "Employer", "title": "Engineer",
+                       "application_url": "https://employer.example/apply", "description": "Old payload",
+                       "raw": {"jobPosting": {"validThrough": expiry}}}
+            conn.execute("""
+                INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting,
+                                                  first_seen,last_seen,detail_read_at)
+                VALUES (%s,%s,%s,%s,%s,%s,now()-interval '3 days',now()-interval '1 day',now()-interval '2 days')
+            """, (source_id, key, posting["url"], posting["company"], posting["title"], Jsonb(posting)))
+
+    stable = "SELECT source_id,key,url,employer,title,first_seen,last_seen,detail_read_at FROM rolewatch_index.leads ORDER BY key"
+    before = index_rows(stable)
+    assert store.migrate() == len(store.MIGRATIONS) - len(prior)
+    assert index_rows(stable) == before
+    with store.db(control=True) as conn:
+        known = index_store.known_postings(conn, {"id": source_id, "aggregator": True})
+    for key, expiry in (("dated", "2027-01-31"), ("timed", "2027-01-31T12:30:00+01:00"), ("invalid", None)):
+        assert known[key] == {"key": key, "url": f"{AGGREGATOR}/{key}", "company": "Employer", "title": "Engineer",
+                              "application_url": "https://employer.example/apply",
+                              "raw": {"jobPosting": {"validThrough": expiry}}}
+
+
 def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable_database, jsonld_site, monkeypatch):
     from rolewatch import index_harvest
 
