@@ -718,8 +718,8 @@ def _record_pages_without_posting(conn, source_id, keys, posting_keys, retry=())
 
 
 def save_leads(conn, source_id, postings, gone, fetched):
-    """Save fetched lead details, mark reused leads seen, and drop leads gone or long unlisted."""
-    details, reused = [], []
+    """Save fetched and reused leads, returning the keys still present after removing gone and old leads."""
+    details, reused, saved = [], [], set()
     for posting in postings:
         key = posting["key"]
         if fetched is not None and key not in fetched:
@@ -728,6 +728,7 @@ def save_leads(conn, source_id, postings, gone, fetched):
         expiry = posting["raw"].get("jobPosting", {}).get("validThrough")
         details.append((source_id, key, posting["url"], posting["company"], posting["title"],
                         posting.get("application_url"), expiry if isinstance(expiry, str) else None))
+        saved.add(key)
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,application_url,valid_through)
         VALUES (%s,%s,%s,%s,%s,%s,%s)
@@ -736,10 +737,13 @@ def save_leads(conn, source_id, postings, gone, fetched):
             last_seen=now(),detail_read_at=now()
     """, details)
     if reused:
-        conn.execute("UPDATE rolewatch_index.leads SET last_seen=now() WHERE source_id=%s AND key=ANY(%s)",
-                     (source_id, reused))
+        # An overlapping crawl can confirm removal after this read loaded its cached leads.
+        saved.update(row["key"] for row in conn.execute("""
+            UPDATE rolewatch_index.leads SET last_seen=now() WHERE source_id=%s AND key=ANY(%s) RETURNING key
+        """, (source_id, reused)))
     conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
                  (source_id, LEAD_RETENTION, list(gone)))
+    return list(saved.difference(gone))
 
 
 def posting_hosts(conn):
@@ -1125,7 +1129,6 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
     found no posting on, retry the new pages whose read failed in passing, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
     run stopped, so it records no step and counts as no failure of its source."""
-    keys = [posting["key"] for posting in postings]
     write_started = monotonic()
 
     def save(conn):
@@ -1161,11 +1164,12 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             elif extractor_terminal:
                 _pause(conn, source["id"], "extractor_unsupported")
         if source.get("aggregator"):
-            save_leads(conn, source["id"], postings, gone, fetched)
+            keys = save_leads(conn, source["id"], postings, gone, fetched)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
             skipped = {*without_posting, *gone}
-            seen, counts = len(postings), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
+            seen, counts = len(keys), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
+            keys = [posting["key"] for posting in postings]
             # Extractors already checked each missing detail before reporting it gone.
             listed = _listed_keys(conn, source["id"]) if complete and not extracted_source else []
             present, changed, leads, counts = _save_postings(conn, source, postings, fetched)

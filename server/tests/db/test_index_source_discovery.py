@@ -309,6 +309,33 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
     assert refreshed[expiring]["detail_read_at"] == refreshed[expiring]["last_seen"] > revived["detail_read_at"]
 
 
+def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_database, jsonld_site, monkeypatch):
+    sitemap = f"{AGGREGATOR}/job_listing-sitemap.xml"
+    removed_url = f"{AGGREGATOR}/vacature/hovenier-onderhoud/"
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "jsonld", sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
+        source = conn.execute("SELECT id,kind,url,employer AS name,aggregator FROM rolewatch_index.sources").fetchone()
+    crawl(scope="slow")
+    with store.db(control=True) as conn:
+        older = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
+        key = conn.execute("SELECT key FROM rolewatch_index.leads WHERE url=%s", (removed_url,)).fetchone()["key"]
+    with store.db(control=True) as conn:
+        newer = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
+
+    older_read, newer_read = {"started": datetime.now(UTC)}, {}
+    reused = index_crawl.read_source(source, outcomes=newer_read)
+    assert key in {posting["key"] for posting in reused} and not newer_read["fetched"]
+    jsonld_site.pages[removed_url] = 410
+    monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
+    fetched = index_crawl.read_source(source, outcomes=older_read)
+    assert older_read["gone"] == {key}
+    index_crawl.save_read(older, source, 0, fetched, None, older_read)
+    step = index_crawl.save_read(newer, source, 0, reused, None, newer_read)
+    assert step["seen"] == len(reused) - 1
+    assert index_rows("SELECT key FROM rolewatch_index.leads WHERE key=%s", key) == []
+    assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key=%s", key) == [{"retry": False}]
+
+
 def test_aggregator_lead_migration_preserves_links_expiry_and_sightings(unmigrated_database, monkeypatch):
     prior = tuple(step for step in store.MIGRATIONS if step[0] < 55)
     with monkeypatch.context() as old:
