@@ -39,7 +39,7 @@ from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, Workspac
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
                     save_employer_pages, saved_employer_pages,
-                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, version_posting, worker_draining)
+                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
 
 
@@ -354,7 +354,7 @@ def process_run(run):
                     SELECT j.posting {open_assessments} AND j.id=ANY(%s)
                       AND (a.state='cancelled' OR (%s AND {old_policy_match}))
                 """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
-                queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in batch)
+                queued = screening_runs.queue_postings(conn, [job["posting"] for job in batch], profile, run_id)
                 if queued:
                     screening_runs.record_run_progress(conn, run_id, new_versions=queued)
         with db() as conn:

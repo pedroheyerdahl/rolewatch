@@ -459,12 +459,12 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
     version_posting = store.version_posting
     preparing_jobs = []
 
-    def hold_preparation(conn, posting, profile, run_id):
+    def hold_preparation(conn, posting, profile, run_id, **options):
         preparing_jobs.append(store.posting_id(posting))
         if len(preparing_jobs) == 2:
             preparing.set()
             assert resume.wait(10)
-        return version_posting(conn, posting, profile, run_id)
+        return version_posting(conn, posting, profile, run_id, **options)
 
     monkeypatch.setattr(screening_runs, "version_posting", hold_preparation)
     monkeypatch.setattr(worker, "RESCREEN_BATCH_SIZE", 1)

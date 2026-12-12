@@ -49,7 +49,7 @@ STOPS = {
     "invite_request_email_failed": "An invite request alert failed",
     "first_matches_email_failed": "A first-matches email failed",
     "location_unread": "Jobs were held out of inboxes because no reader could place their location",
-    "rescreen_deferred": "A re-screen kept saved results for jobs whose index board facts are not readable yet",
+    "rescreen_deferred": "Screening kept saved results for jobs whose index board facts are not readable yet",
     "watchdog": "Expected work did not happen",
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
