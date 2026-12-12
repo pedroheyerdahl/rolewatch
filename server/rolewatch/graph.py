@@ -23,6 +23,7 @@ from . import application_facts, description_facts, employer
 from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
 from .config import OPENAI_MODEL
+from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, Term, criteria_from, stage_brief
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
@@ -31,7 +32,7 @@ from .paid_usage import (MONTHLY_RESERVATION_PENDING, PaidUsageLimit, completion
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
 from .resume import experience_fact_id, profile_facts
-from .store import current_workspace_id, digest, save_reply, saved_reply
+from .store import current_workspace_id, save_reply, saved_reply
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL

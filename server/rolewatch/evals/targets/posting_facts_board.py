@@ -9,8 +9,8 @@ import json
 from collections import Counter
 
 from ...boards.facts import board_facts
+from ...content_hash import digest
 from ...posting_facts import PostingFacts
-from ...store import digest
 from ..scorecard import completed
 from ._panel import case_input, read_panel
 

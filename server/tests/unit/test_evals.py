@@ -11,7 +11,7 @@ from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from rolewatch import config, description_facts, graph, paid_usage, store
+from rolewatch import config, content_hash, description_facts, graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening, source_discovery
@@ -302,7 +302,7 @@ def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
     posting = on_board(posting, "lever", {})
     row = {"version": "v1", "label": "consider", "stratum": "excluded",
            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "blocked_employers": [posting["company"]]}}}
-    original_digest = screening.digest(row["input"])
+    original_digest = content_hash.digest(row["input"])
     baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setattr(paid_usage, "invoke_openai", lambda *_args, step: pytest.fail("A board fact called a provider"))
@@ -314,7 +314,7 @@ def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
     assert item["current"] == "excluded"
     assert (item["result"]["screening_criterion"], item["result"]["screening_stage"]) == (
         "blocked_employers", "board_facts")
-    assert item["input_digest"] == screening.digest(row["input"]) == original_digest
+    assert item["input_digest"] == content_hash.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0
 

@@ -17,8 +17,9 @@ from time import perf_counter
 from uuid import UUID
 
 from .. import ai_steps, config
+from ..content_hash import digest
 from ..paid_usage import provider_observer, replay_provider_calls
-from ..store import bind_workspace, digest
+from ..store import bind_workspace
 from ..telemetry import failure_reason
 from . import jev, scorecard
 from .recordings import (

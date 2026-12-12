@@ -8,11 +8,11 @@ from pydantic import BaseModel
 
 from .boards.application import Form, Question
 from .config import OPENAI_MODEL
+from .content_hash import digest
 from .countries import country_code
 from .paid_usage import invoke_openai, structured_model
 from .posting_facts import (ATTENDANCE_CADENCE, AUTHORIZATION_KINDS, ApplicationRequirement, AttendanceCadence, Claim,
                             Fact, PostingFacts)
-from .store import digest
 
 MODEL = OPENAI_MODEL
 STEP = "application_requirements"

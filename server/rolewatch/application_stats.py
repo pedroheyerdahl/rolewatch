@@ -11,11 +11,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from .config import OPENAI_MODEL, model_configured
+from .content_hash import digest
 from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS, CANONICAL_JOB
 from .resume import contains_text, profile_facts
 from .posting_facts import matching_posting_quote
-from .store import APPLICATION_STAGES, UNKNOWN_APPLICATION_STAGE, current_workspace_id, database_url, digest, profile_data
+from .store import APPLICATION_STAGES, UNKNOWN_APPLICATION_STAGE, current_workspace_id, database_url, profile_data
 
 Days = Literal["30", "90", "all"]
 STAGE_GROUPS = ("Submitted", "Recruiter screen", "Interview", "Offer", UNKNOWN_APPLICATION_STAGE)
