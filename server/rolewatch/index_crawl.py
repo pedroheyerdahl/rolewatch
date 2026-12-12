@@ -15,10 +15,10 @@ from uuid import uuid4
 
 import psycopg
 
-from . import extracted, index_coverage, index_dedup, index_match, index_store, paid_usage, source_http, store
+from . import extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
-from .collector import PartialBoardRead, _normalize_board_rows, collect, collect_boards, collect_changes
+from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
@@ -53,9 +53,11 @@ _known_reads = BoundedSemaphore(4)
 
 
 def _record_fetched(outcomes, postings, known):
-    """Add the keys of the postings a read fetched, rather than reused from known, to outcomes["fetched"]."""
+    """Record fetched posting keys across attempts and return the count for this attempt."""
     reused = {id(posting) for posting in known.values()}
-    outcomes.setdefault("fetched", set()).update(posting["key"] for posting in postings if id(posting) not in reused)
+    fetched = {posting["key"] for posting in postings if id(posting) not in reused}
+    outcomes.setdefault("fetched", set()).update(fetched)
+    return len(fetched)
 
 
 def read_extractor(source, outcomes):
@@ -115,17 +117,12 @@ def read_source(source, *, outcomes):
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
-    def count_reads(postings):
-        outcomes["detail_reads"] = sum(known.get(posting["key"]) is not posting for posting in postings)
-        _record_fetched(outcomes, postings, known)
-
     try:
-        postings = collect(source, known_postings=known, refresh=refresh, without_posting=set(pages),
-                           retry_pages=[key for key, retry in pages.items() if retry], outcomes=outcomes)
+        postings = collect(source, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
     except PartialBoardRead as failure:
-        count_reads(failure.postings)
+        outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
-    count_reads(postings)
+    outcomes["detail_reads"] = _record_fetched(outcomes, postings, known)
     return postings
 
 
@@ -338,9 +335,6 @@ def run_crawl(run):  # noqa: C901
             _add_step(totals, read_changes(run, source))
     finally:
         source_http.request_slot.reset(slots)
-    if not full or rolling:
-        return dict(totals)  # Deduplication runs as the next full boards crawl ends.
-    totals.update(settle_openings(check_cancelled))
     return dict(totals)
 
 
@@ -374,7 +368,7 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
             if page is None:
                 gone.append(row["posting_key"])
             else:
-                live[row["posting_key"]] = _normalize_board_rows(source, [page])[0]
+                live[row["posting_key"]] = normalize_board_rows(source, [page])[0]
         return index_store.record_closure_checks(source, live, gone) if live or gone else {}
 
     source_http.stop_reads.set(stop_when)
@@ -383,11 +377,6 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
         for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
             totals.update(result)
     return dict(totals)
-
-
-def settle_openings(check_cancelled):
-    """Merge repeats among new openings, as every full crawl ends."""
-    return index_dedup.dedup_new_openings(check_cancelled)
 
 
 def embed_tick():

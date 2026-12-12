@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import ai_steps, countries, exa_client, graph, jev, paid_usage
+from rolewatch import ai_steps, countries, exa_client, graph, paid_usage
+from rolewatch.evals import jev
 
 
 PACKAGE = Path(ai_steps.__file__).parent

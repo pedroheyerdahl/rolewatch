@@ -2,7 +2,8 @@
 
 A merge moves single postings between openings, so each source posting records its own opening and presence, and that
 record replaces the per-opening source links."""
-from ..queues import COMPANY_NAME_KEY_SQL
+# The employer key this release used, kept literal so the migration stays as it ran.
+COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 
 
 def migrate(conn, _version):

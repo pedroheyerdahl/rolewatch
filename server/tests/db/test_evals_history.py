@@ -270,8 +270,8 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
     job("tracked", "Decided not to apply", "", keys=["url:acme.example/1"])
     source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
                              VALUES ('greenhouse','https://acme.example/jobs','Acme','workspace') RETURNING id""").fetchone()["id"]
-    opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
-                              VALUES ('{url:acme.example/1}','Job','Acme','1') RETURNING id""").fetchone()["id"]
+    opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
+                              VALUES ('{url:acme.example/1}','Job','1') RETURNING id""").fetchone()["id"]
     conn.execute("""INSERT INTO rolewatch_index.posting_versions
                         (opening_id,version,posting,source_id,seen_at,embedding_key,read_digest)
                     VALUES (%s,'1',%s,%s,now(),'','')""", (opening, Jsonb({"description": "Indexed text."}), source))

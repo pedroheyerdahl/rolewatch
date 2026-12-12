@@ -10,10 +10,10 @@ from openai import RateLimitError
 
 from rolewatch import graph, paid_usage, worker
 from rolewatch.collector import PartialBoardRead
+from rolewatch.content_hash import digest
 from rolewatch.evals import scorecard
 from rolewatch.evals.recordings import Recorder
 from rolewatch.evals.targets import title_triage
-from rolewatch.store import digest
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 

@@ -67,6 +67,12 @@ def validate_source(kind: str, url: str) -> str:
     return urlunsplit(("https", hostname, parts.path.rstrip("/"), parts.query if adapter.query_route else "", ""))
 
 
+def board_identity(kind: str, url: str) -> str:
+    """What makes two validated board URLs one board: the URL, in lower case where the provider ignores case."""
+    adapter = ADAPTERS.get(kind)
+    return url.lower() if adapter and adapter.case_insensitive else url
+
+
 def board_name(kind: str, board_url: str, link: str | None = None) -> str:
     """The employer name a validated board's URL carries: the account in its host or path, or the one employer a
     single-company site serves. A job link on the board names its employer the way the board's adapter does. It labels
