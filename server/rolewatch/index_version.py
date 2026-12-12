@@ -26,6 +26,7 @@ _STALE_BOARD = "v.board_facts_revision IS DISTINCT FROM %(board_revision)s"
 BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT ({_STALE_BOARD}) THEN v.board_facts END AS board_facts,
     CASE WHEN {_STALE_BOARD} THEN v.posting END AS board_posting,
     CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
+_SAVED_FACT_DEFAULTS = PostingFacts().model_dump(mode="json", exclude_computed_fields=True)
 
 
 def posting_text(posting, chars):
@@ -48,6 +49,9 @@ def posting_version(kind, posting):
 
 def saved_facts(value):
     """Saved facts that still fit the schema, or None for a value written before the schema changed."""
+    if isinstance(value, dict):
+        # Validating plain defaults avoids deep-copying a model for every omitted fact.
+        value = _SAVED_FACT_DEFAULTS | value
     try:
         return PostingFacts.model_validate(value)
     except ValidationError:
