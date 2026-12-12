@@ -424,8 +424,7 @@ ROUTE_DUTY = "Own production agent workflows."
 REMOTE_US = "This remote role hires only in the United States."
 EMPTY_READING = {"work_options": [], "application_requirements": [],
                  "employment": {"employment_types": [], "local_payroll_only": None}, "pay": [],
-                 "employer_hq_country": None, "required_languages": [], "role_level": None,
-                 "duties_and_skills": {"statements": []}, "primary_work": [{"quote": ROUTE_DUTY}]}
+                 "employer_hq_country": None, "role_level": None}
 
 
 def remote_option(quote, hiring_area):
