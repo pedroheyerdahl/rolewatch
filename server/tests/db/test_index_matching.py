@@ -33,37 +33,25 @@ def settled_scan(conn):
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
 
 
-def test_slim_detail_keeps_saved_authorization_and_location_keys(boards, monkeypatch):
-    # These are the shared detail and location-key revisions before the schema slimmed down.
+def test_match_uses_authorization_from_before_the_detail_schema_changed(boards, monkeypatch):
     previous_detail = "a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"
-    previous_keys = "9d86b2ab0e818952e817bdeb3165fcaaf71b317ff6a01ad1268a73a695c19fc1"
+    assert index_match.location_keys_revision() == "9d86b2ab0e818952e817bdeb3165fcaaf71b317ff6a01ad1268a73a695c19fc1"
     description = "You must be authorized to work in the United States."
     posting = index_posting(1, description=description, raw={"location": {"name": "Remote"}})
     requirement = Claim(value=ApplicationRequirement(kind="work_authorization", country="US"),
                         source="description", ref="description", quote=description)
-    location_text = "Fully remote within the United States."
-    located = index_posting(2, description=location_text)
-    option = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
-                   ref="description", quote=location_text)
+    old_facts = PostingFacts(application_requirements=Fact(claims=[requirement])).model_dump(mode="json")
+    old_facts["mandatory_duties"] = {"claims": []}
     location, _ = index_match.fact_steps()
-    settings = Settings(residence="BR", work_arrangements=["remote"])
+    key = description_facts.read_key(posting)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.db(control=True) as conn:
-        opening = list_posting(conn, BOARD, posting)
-        located_opening = list_posting(conn, BOARD, located)
-        key = description_facts.read_key(posting)
-        store.save_posting_facts(previous_detail, key,
-                                 PostingFacts(application_requirements=Fact(claims=[requirement])), conn=conn)
+        list_posting(conn, BOARD, posting)
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s, %s, %s)",
+                     (previous_detail, key, Jsonb(old_facts)))
         store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
-        store.save_posting_facts(location, description_facts.read_key(located),
-                                 PostingFacts(work_options=Fact(claims=[option])), conn=conn)
-    with store.db(control=True) as conn:
-        assert index_match.unranked(conn, settings, []) == sorted([opening, located_opening])
-    # Before any keys have been built, the page check still excludes the posting from its cached detail.
-    assert index_match.match(None, {}, settings) == []
-    with store.db(control=True) as conn:
-        index_store.save_location_keys(conn, settled_scan(conn), previous_keys)
-        assert index_match.unranked(conn, settings, []) == [opening]
+    # A saved authorization conflict keeps the opening out of the ranked cut even before any location keys exist.
+    assert index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"])) == []
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):

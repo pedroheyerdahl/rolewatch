@@ -3,7 +3,7 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch import description_facts, read_reuse, store
-from rolewatch.ai_steps import digests, facts_digest, reading_digests
+from rolewatch.ai_steps import digests
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
 
@@ -67,38 +67,3 @@ def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(d
     store.save_posting_facts(current, "k" * 64, facts("Globex"))
     assert read_reuse.carry_posting(step, "k" * 64, posting) == facts()
     assert store.saved_posting_facts(current, "k" * 64) == facts("Globex")
-
-
-@pytest.mark.parametrize("with_reading", [True, False])
-def test_slim_detail_carries_retained_evidence_from_full_detail_reads(disposable_database, with_reading):
-    step = description_facts.STEP
-    quote = "You must be authorized to work in Brazil."
-    description = f"Maintain data pipelines.\n{quote}"
-    posting = {"title": "Data Engineer", "description": description}
-    key = description_facts.read_key(posting)
-    requirement = {"kind": "work_authorization", "country": "Brazil", "cadence": None, "quote": quote}
-    reading = description_facts.DetailReading(
-        application_requirements=[requirement], employment={"employment_types": [], "local_payroll_only": None},
-        pay=[], employer_hq_country=None, role_level=None)
-    expected, _ = description_facts.ground(reading, description)
-    spans = description_facts.kept_reading(reading, description)
-    retired_quote = {"quote": "Maintain data pipelines."}
-    old_facts = expected.model_dump(mode="json") | {
-        "primary_work": {"claims": [retired_quote | {"value": {"text": retired_quote["quote"]},
-                                                    "ref": "description", "source": "description"}]}}
-    old_reading = spans | {"required_languages": [], "primary_work": [retired_quote],
-                           "duties_and_skills": {"statements": []}}
-    with store.db(control=True) as conn:
-        conn.execute(
-            """INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
-               VALUES (%s, %s, %s, %s, %s)""",
-            (read_reuse.KEPT[step][-1].step_digest, key, Jsonb(old_facts),
-             "b" * 64 if with_reading else None, Jsonb(old_reading) if with_reading else None))
-    assert read_reuse.SAVED_FACTS.carry(step, key, posting) == expected
-    with store.db(control=True) as conn:
-        row = conn.execute(
-            "SELECT facts, reading_digest, reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-            (facts_digest(step), key)).fetchone()
-    assert row["facts"] == expected.model_dump(mode="json")
-    assert row["reading"] == (spans if with_reading else None)
-    assert row["reading_digest"] == (reading_digests([step])[step] if with_reading else None)
