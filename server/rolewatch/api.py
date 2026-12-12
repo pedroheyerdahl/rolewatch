@@ -16,7 +16,7 @@ from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, resume, screening_runs, stops, web_bot_auth
@@ -1434,6 +1434,13 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_retired_pay_target(cls, data):
+        if isinstance(data, dict) and "salary_target" in data:
+            data = {key: value for key, value in data.items() if key != "salary_target"}
+        return data
 
 
 @app.put("/api/criteria")

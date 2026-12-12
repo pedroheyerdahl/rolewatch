@@ -134,12 +134,15 @@ def test_board_watch_is_independent_of_the_preferred_employer_limit(api_client):
     assert api_client.get("/api/criteria").json()["preferred_employers"] == preferred
 
 
-def test_pay_settings_accept_large_local_currency_amounts(api_client):
+@pytest.mark.parametrize("retired_target", [None, 200_000_000])
+def test_pay_settings_keep_the_minimum_when_an_old_tab_sends_a_target(api_client, retired_target):
     payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
                "pay_period": "monthly", "salary_minimum": 180_000_000}
-    response = api_client.put("/api/criteria", json=payload)
+    response = api_client.put("/api/criteria", json={**payload, "salary_target": retired_target})
     assert response.status_code == 200
     saved = api_client.get("/api/criteria").json()
+    assert response.json() == saved
+    assert "salary_target" not in saved
     assert {key: saved[key] for key in payload} == payload
 
 
