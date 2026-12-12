@@ -74,7 +74,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
         assert index_store.prune_read_demand(conn, location) == 1
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [unknown_id]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
