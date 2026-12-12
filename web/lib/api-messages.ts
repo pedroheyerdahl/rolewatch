@@ -227,6 +227,14 @@ export const apiMessages = {
     'Outras solicitações estão reservando o restante do orçamento mensal de provedores. Tente novamente em instantes.',
     'Otras solicitudes están reservando el resto del presupuesto mensual de proveedores. Inténtalo de nuevo en breve.',
   ],
+  'Rolewatch reached its daily AI spending limit. It resumes after midnight UTC.': [
+    'O Rolewatch atingiu o limite diário de gastos com IA. Ele volta depois da meia-noite UTC.',
+    'Rolewatch alcanzó su límite diario de gasto en IA. Se reanuda después de la medianoche UTC.',
+  ],
+  'Index work reached its share of the daily AI spending limit. It resumes after midnight UTC.': [
+    'O trabalho do índice atingiu sua parte do limite diário de gastos com IA. Ele volta depois da meia-noite UTC.',
+    'El trabajo del índice alcanzó su parte del límite diario de gasto en IA. Se reanuda después de la medianoche UTC.',
+  ],
   'Feedback message not found.': [
     'Mensagem de feedback não encontrada.',
     'Mensaje de comentarios no encontrado.',

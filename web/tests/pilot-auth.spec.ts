@@ -1220,7 +1220,7 @@ test('an invitation saved without a seat count stays visible after refresh', asy
     const overview = await response.json();
     delete overview.occupied_seats;
     overview.workspace_limit = 2;
-    overview.providers.openai.calls = ++overviewReads;
+    overview.spend.today = ++overviewReads;
     overview.workspaces.push({
       ...overview.workspaces[0],
       id: 'first',
@@ -1285,8 +1285,8 @@ test('an invitation saved without a seat count stays visible after refresh', asy
   );
   await dialog.getByRole('button', { name: 'Create invitation' }).click();
   const overview = await (await refresh).json();
-  await expect(page.getByText('OpenAI calls today', { exact: true }).locator('..')).toContainText(
-    String(overview.providers.openai.calls),
+  await expect(page.getByText('AI spend today', { exact: true }).locator('..')).toContainText(
+    `$${overview.spend.today}.00`,
   );
   await expect(dialog).toBeHidden();
   const pending = page.getByRole('region', { name: 'Pending invitations' });

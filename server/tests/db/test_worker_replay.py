@@ -26,7 +26,7 @@ from rolewatch import api, description_facts, exa_client, graph, index_crawl, in
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.config import OPENAI_MODEL
-from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
+from rolewatch.paid_usage import INFERENCE_CEILING, PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
@@ -55,7 +55,7 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     monkeypatch.setattr(worker, "sleep", Mock())
 
     with pytest.raises(RuntimeError, match="harvest failed"):
-        worker.worker_loop(uuid4(), executor, executor, None, True, 0)
+        worker.worker_loop(uuid4(), executor, executor, None, True)
 
     scheduled = [call.args[1] for call in executor.submit.call_args_list]
     assert len(scheduled) == worker.BACKGROUND_TASKS + 1
@@ -477,7 +477,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         step = description_facts.LOCATION_STEP
         store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
 
-    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason="shared_openai")
+    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason=INFERENCE_CEILING)
     seen = []
 
     def observe(provider, step, request, _maximum, _live_call):
@@ -622,115 +622,6 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
 
 
-def test_admin_allowance_releases_saved_screening_without_releasing_provider_hold(disposable_database, monkeypatch, token):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.delenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", raising=False)
-    store.allow_workspace_email("alice@example.test")
-    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
-    postings = [job for job in screening_postings() if job["key"] in ("agent", "data")]
-    with (store.bind_workspace(workspace),
-          screening_replay(monkeypatch, postings, headers=token()) as (client, pool)):
-        assert start_search()
-        assert process_next(pool)
-        with store.db() as conn:
-            day = conn.execute(f"SELECT {store.SCREENING_DAY} AS day").fetchone()["day"]
-            # One posting reads both description groups and starts the fit step. The other reaches the account limit.
-            conn.execute("INSERT INTO screening_usage(day,used) VALUES (%s,2497)", (day,))
-        provider_limit = PaidUsageLimit("Shared OpenAI allowance used", day, reason="shared_openai")
-        reset_at = provider_limit.retry_at
-        provider_limit.retry_at += timedelta(minutes=5)
-        invoke = Mock(side_effect=[provider_limit, {"raw": None}, {"raw": None}])
-        evaluate = graph.assess_fit
-
-        def screen(envelope, facts):
-            graph.invoke_screening(graph.FitAssessment, "", {}, step="screening_fit", model=graph.FIT_MODEL)
-            return evaluate(envelope, facts)
-
-        monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)
-        monkeypatch.setattr(graph, "invoke_openai", invoke)
-        monkeypatch.setattr(graph, "assess_fit", screen)
-
-        assert process_next(pool)
-        assert not process_next(pool)
-        run, = match_runs()
-        assert (run["state"], run["waiting"]) == ("screening", 2)
-        assert set(run["wait_reasons"]) == {"account_screening", "shared_openai"}
-        assert run["resumes_at"] == reset_at
-        with store.db() as conn:
-            assert conn.execute("SELECT retry_at,attempts FROM assessments ORDER BY retry_at").fetchall() == [
-                {"retry_at": reset_at, "attempts": 0},
-                {"retry_at": provider_limit.retry_at, "attempts": 0},
-            ]
-
-        monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "10000")
-        worker.maintenance_tick()
-        assert process_next(pool)
-        run, = match_runs()
-        assert (run["waiting"], run["wait_reasons"], run["resumes_at"]) == (1, ["shared_openai"], provider_limit.retry_at)
-
-        with store.db() as conn:
-            assert conn.execute("SELECT used FROM screening_usage WHERE day=%s", (day,)).fetchone()["used"] == 2503
-            conn.execute("UPDATE screening_usage SET day=day-1")
-            conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (provider_limit.retry_at,))
-        assert process_next(pool)
-        run, = match_runs()
-        assert (run["waiting"], run["wait_reasons"], run["resumes_at"], run["state"]) == (0, [], None, "complete")
-        with store.db() as conn:
-            assert not conn.execute("SELECT 1 FROM assessments WHERE budget_deferred OR retry_at IS NOT NULL").fetchone()
-        assert invoke.call_count == 3
-
-
-def test_search_limits_rechecks_without_delaying_new_postings(workspace_database, monkeypatch):
-    sample = next(job for job in screening_postings() if job["key"] == "agent")
-    postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}", "description": f"{sample['description']} Team {i}."}
-                for i in range(screening_runs.CONCURRENT_ASSESSMENTS + 2)]
-    with screening_replay(monkeypatch, postings) as (client, pool):
-        assert start_search()
-        while process_next(pool):
-            pass
-        postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
-        postings.append(sample)
-        with store.db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_index.sources SET read_started_at=NULL")
-        evaluate = graph.assess_fit
-        screened = []
-
-        def screen(envelope, facts):
-            graph.reserve_screening_call()
-            screened.append(envelope["posting"]["key"])
-            return evaluate(envelope, facts)
-
-        monkeypatch.setattr(graph, "assess_fit", screen)
-        # A recheck reads both groups of its changed description, then runs the fit step.
-        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 3)
-        run_id = start_search()
-        assert process_next(pool)
-        assert process_next(pool)
-        assert screened == [sample["key"]]
-
-        with store.db() as conn:
-            last = conn.execute("""SELECT job_id FROM assessments WHERE run_id=%s AND state='queued'
-                                   ORDER BY version DESC LIMIT 1""", (run_id,)).fetchone()["job_id"]
-        assert client.patch(f"/api/jobs/{last}/application", json={"status": "Submitted"}).status_code == 200
-
-        assert process_next(pool)
-        assert process_next(pool)  # Discard the now-submitted job's obsolete recheck.
-        assert not process_next(pool)  # Even the rechecks outside the claimed batch were deferred.
-        assert len(screened) == 2
-        run = next(row for row in match_runs() if row["id"] == run_id)
-        assert (run["waiting"], run["wait_reasons"]) == (screening_runs.CONCURRENT_ASSESSMENTS, ["run_rechecks"])
-        status = client.get("/api/matching").json()
-        assert not status["matching"] and status["checking"]["delay"] == "limit"
-
-        assert start_search() not in (None, run_id)
-        assert process_next(pool)
-        with store.db() as conn:
-            conn.execute("UPDATE runs SET recheck_usage_day=recheck_usage_day-1 WHERE id=%s", (run_id,))
-            conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s AND state='queued'", (run_id,))
-        assert process_next(pool)
-        assert len(screened) == 3
-
-
 def test_interrupted_research_restarts_without_reading_the_description_again(workspace_database, monkeypatch):
     from rolewatch import employer
     from rolewatch.posting_facts import Claim, Fact, WorkOption
@@ -817,17 +708,13 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):
-    def defer(_envelope, _facts):
-        screening_runs.reserve_screening_call()
-
+    ceiling = PaidUsageLimit("Daily AI spending limit", datetime.now(UTC).date(), reason=INFERENCE_CEILING)
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         run_id = start_search()
         assert process_next(pool)
         with monkeypatch.context() as limited:
-            limited.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
-            screening_runs.reserve_screening_call()
-            limited.setattr(graph, "assess_fit", defer)
+            limited.setattr(graph, "assess_fit", Mock(side_effect=ceiling))
             assert process_next(pool)
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()

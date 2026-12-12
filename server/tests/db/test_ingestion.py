@@ -496,8 +496,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
         assert maximum > reply["dollars"] > 0 and reply["latency_ms"] >= 0
     respond.assert_called_once()
     request = json.loads(respond.call_args.args[0].content)
-    assert request.get("max_completion_tokens") == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT if refusal or recorded else None)
-    assert request.get("service_tier") == ("default" if refusal or recorded else None)
+    assert (request["max_completion_tokens"], request["service_tier"]) == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT, "default")
     if recorded:
         identity = json.loads(identity)
         for option in ("max_completion_tokens", "service_tier"):
@@ -540,7 +539,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
 def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, profile):
     """A limit while confirming a conflict the fit step found waits for the limit to reset and confirms then."""
     from rolewatch import description_facts, graph
-    from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
+    from rolewatch.paid_usage import INFERENCE_CEILING, PaidUsageLimit
     from rolewatch.posting_facts import PostingFacts
 
     duty = POSTING["description"]
@@ -553,7 +552,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
-    limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
+    limit = PaidUsageLimit("Daily AI spending limit", date(2050, 1, 1), reason=INFERENCE_CEILING)
     checks = []
 
     def invoke(schema, _prompt, _payload, *, step, model):
@@ -720,46 +719,19 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(saves_queue_no_se
     assert version_posting(conn, {**outside_role, "description": "Own something new."}, updated, refresh)
 
 
-def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    from rolewatch import store
-
-    monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", 2)
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "3")
-    store.allow_workspace_email("alice@example.test")
-    store.allow_workspace_email("bob@example.test")
-    alice, _ = store.provision_workspace("user_alice", "alice@example.test")
-    bob, _ = store.provision_workspace("user_bob", "bob@example.test")
-
-    with store.connection_pool() as connections, ThreadPoolExecutor(max_workers=6) as threads:
-        def try_reserving(workspace):
-            with store.bind_connection_pool(connections), store.bind_workspace(workspace):
-                try:
-                    screening_runs.reserve_screening_call()
-                except worker.PaidUsageLimit:
-                    return False
-                return True
-
-        assert sum(threads.map(try_reserving, [alice] * 6)) == 3
-        assert sum(threads.map(try_reserving, [bob] * 6)) == 2
-
-
-def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_database, monkeypatch):
-    from rolewatch import graph, paid_usage, store
+def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypatch):
+    from rolewatch import graph, paid_usage
     from rolewatch.evals import jev
 
     monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "1")
     assert paid_usage.reserve_call("jev", Decimal("0.01"))
     monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Jev request passed the provider limit"))
-    token = graph.screening_call_guard.set(screening_runs.reserve_screening_call)
+    token = graph.screening_call_guard.set(screening_runs.check_screening_call)
     try:
         with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
             jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
     finally:
         graph.screening_call_guard.reset(token)
-    with store.db() as conn:
-        assert conn.execute("SELECT used FROM screening_usage").fetchone() is None
 
 
 @pytest.mark.parametrize("transition", ["stays_obsolete", "becomes_obsolete", "becomes_current"])

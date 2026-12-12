@@ -8,15 +8,14 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from . import store
-from .config import (DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject,
-                     model_configured)
-from .paid_usage import ACCOUNT_SCREENING, MONTHLY_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .config import model_configured
+from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN,
                      QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import search_setup_error
-from .store import (SCREENING_DAY, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
+from .store import (WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
                     db, enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
                     version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
@@ -237,75 +236,17 @@ def requeue_expired_assessments(conn):
     return len(expired) - len(failed)
 
 
-SCREENING_CALL_LIMIT = "CASE WHEN w.auth_subject=%(admin_subject)s THEN %(admin_limit)s ELSE %(daily_limit)s END"
-
-
-def _screening_limits():
-    return {"admin_subject": admin_subject(), "daily_limit": DAILY_SCREENING_CALLS,
-            "admin_limit": max(DAILY_SCREENING_CALLS, admin_screening_call_limit() or 0)}
-
-
-def release_screening_deferrals(conn):
-    conn.execute(f"""
-        WITH ready AS (
-            SELECT a.workspace_id,a.version FROM assessments a
-            JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
-            WHERE w.blocked_at IS NULL AND a.state='queued' AND a.budget_deferred
-              AND a.retry_at>now()
-              AND a.error=%(deferred_reason)s
-              AND COALESCE((SELECT used FROM screening_usage s WHERE s.workspace_id=w.id AND s.day={SCREENING_DAY}),0)
-                  < {SCREENING_CALL_LIMIT}
-            FOR UPDATE OF a SKIP LOCKED
-        )
-        UPDATE assessments a SET retry_at=NULL,budget_deferred=false,error=NULL
-        FROM ready r WHERE (a.workspace_id,a.version)=(r.workspace_id,r.version)
-    """, _screening_limits() | {"deferred_reason": ACCOUNT_SCREENING})
-
-
-def screening_call_limit(conn) -> int:
-    limits = _screening_limits()
-    if not limits["admin_subject"] or limits["admin_limit"] == limits["daily_limit"]:
-        return limits["daily_limit"]
-    return conn.execute(f"""
-        SELECT {SCREENING_CALL_LIMIT} AS call_limit FROM rolewatch_control.workspaces w WHERE w.id=%(workspace)s
-    """, limits | {"workspace": current_workspace_id()}).fetchone()["call_limit"]
-
-
-def reserve_screening_usage(conn):
-    return conn.execute(f"""
-        INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
-        ON CONFLICT (workspace_id,day) DO UPDATE SET used=screening_usage.used+1
-        WHERE screening_usage.used < %s RETURNING used
-    """, (screening_call_limit(conn),)).fetchone() is not None
-
-
-def reserve_screening_call(task=None, *, run_id=None, conn=None):
+def check_screening_call(task=None, *, run_id=None, conn=None):
+    """Refuse a screening call for a cancelled run, a blocked account or an assessment this worker no longer holds.
+    Dollars are checked when the provider call reserves them."""
     check_worker_stopping()
-    # Reserve both allowances before calling the provider. A failed reservation rolls back both.
     with (db() if conn is None else nullcontext(conn)) as conn:
         if run_id is not None:
             check_run_cancelled(conn, run_id, lock=True)
-        recheck_run_id = task["run_id"] if task and task["recheck"] else None
         if task:
             if workspace_blocked(conn, lock=True):
                 raise WorkspaceBlocked
-            if recheck_run_id:
-                _lock_assessment_run(conn, task)
             check_assessment_claim(conn, task)
-        if recheck_run_id and not conn.execute(f"""
-            UPDATE runs
-            SET recheck_calls=CASE WHEN recheck_usage_day={SCREENING_DAY} THEN recheck_calls+1 ELSE 1 END,
-                recheck_usage_day={SCREENING_DAY}
-            WHERE id=%s AND (recheck_usage_day IS DISTINCT FROM {SCREENING_DAY} OR recheck_calls<%s)
-            RETURNING id
-        """, (recheck_run_id, DAILY_RUN_RECHECK_CALLS)).fetchone():
-            message, reason = "This run reached its daily recheck limit.", RUN_RECHECKS
-        elif not reserve_screening_usage(conn):
-            message, reason = SCREENING_LIMIT_MESSAGE, ACCOUNT_SCREENING
-        else:
-            return
-        day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
-        raise PaidUsageLimit(message, day, reason=reason)
 
 
 def _assessment_claim_valid(conn, task):
@@ -512,21 +453,11 @@ def _record_screening_issue(conn, run_id, category):
 
 
 def _defer_assessment(conn, task, reason, *, retry_at=None, data=None):
-    changed = conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
-                              attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s,result=COALESCE(%s,result)
-                              WHERE version=%s AND state='running'""",
-                           (reason, retry_at, retry_at is not None, Jsonb(data) if data is not None else None,
-                            task["version"])).rowcount
-    if changed and reason == RUN_RECHECKS:
-        # Obsolete assessments can be discarded immediately without spending a call.
-        conn.execute(f"""UPDATE assessments a SET error=%s,retry_at=%s,budget_deferred=true
-                        FROM jobs j
-                        WHERE a.job_id=j.id AND a.run_id=%s AND a.state='queued'
-                          AND {RECHECK} AND {ACTIONABLE_ASSESSMENT}
-                          AND (a.retry_at IS NULL OR a.retry_at<=now()
-                               OR (NOT a.budget_deferred AND a.retry_at<%s))""",
-                     (reason, retry_at, task["run_id"], retry_at))
-    return changed
+    return conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                           attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s,result=COALESCE(%s,result)
+                           WHERE version=%s AND state='running'""",
+                        (reason, retry_at, retry_at is not None, Jsonb(data) if data is not None else None,
+                         task["version"])).rowcount
 
 
 def _mark_surfaced(conn, version, outcome):

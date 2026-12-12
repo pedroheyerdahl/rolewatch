@@ -29,6 +29,11 @@ MAX_BATCHES = 12
 # batch took about 20 minutes to prepare, which capped the backlog near 40k reads an hour.
 COUNT_CONCURRENCY = 48
 RENEW_SECONDS = 60
+# A read ends in 70 to 110 output tokens on average (production, 10-11 Dec 2026, about 600k reads), far under the
+# 1,280-token cap. A batch of thousands of reads averages out, so each read holds its counted input at the highest input
+# rate plus about twice the mean output, and the batch settles at what it really cost. Holding every read at the cap
+# held seven times the real cost and kept most of the day's background dollars idle.
+EXPECTED_OUTPUT_TOKENS = 256
 
 
 def pending(conn):
@@ -48,18 +53,18 @@ def count(client, key, posting):
 
 
 def request(key, posting, input_tokens):
-    """One batch line and its hold at the highest input rate and enforced output cap."""
+    """One batch line and its hold at the highest input rate and the expected output."""
     body = description_facts.location_request(posting)
-    cost = paid_usage.response_maximum_cost(body, input_tokens) * paid_usage.OPENAI_BATCH_RATE
+    cost = paid_usage.response_cost(body, input_tokens, EXPECTED_OUTPUT_TOKENS) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
     return line, cost
 
 
 def minimum_cost():
-    """The output cap alone is a lower bound on any hold."""
+    """The expected output alone is a lower bound on any hold."""
     model = description_facts.LOCATION_MODEL.split(":", 1)[1]
-    return paid_usage.openai_batch_cost(model, 0, description_facts.LOCATION_OUTPUT_LIMIT)
+    return paid_usage.openai_batch_cost(model, 0, EXPECTED_OUTPUT_TOKENS)
 
 
 def submit(client, step_digest, backlogs, claim_id):
@@ -69,7 +74,7 @@ def submit(client, step_digest, backlogs, claim_id):
 
     Each page's input counts are saved as they arrive, so a submit cut short by a deploy resumes where it stopped."""
     with store.db(control=True) as conn:
-        dollars = paid_usage.remaining_index_budget(conn)
+        dollars = paid_usage.remaining_background(conn)
         in_flight = {key for job in pending(conn) for key in job["items"]}
         # A count belongs to one step's request.
         conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest<>%s", (step_digest,))

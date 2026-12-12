@@ -20,7 +20,7 @@ from . import content_hash, extracted, index_coverage, index_match, index_store,
 from .boards import ADAPTERS, DETAIL_BOARDS, posting_key, url_identity_key, with_greenhouse_pay, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
-from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
+from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -537,9 +537,8 @@ def main(argv=None):
 
         if args.kind or args.host or args.source or args.limit is not None:
             parser.error("facts-backlog does not take source filters")
-        budget = index_facts_daily_usd()
         with connection_pool() as pool, bind_connection_pool(pool):
-            report = run_index_facts(budget, announce=lambda line: print(line, flush=True))
+            report = run_index_facts(announce=lambda line: print(line, flush=True))
             if report is not None:
                 print(json.dumps(report, indent=2))
         return

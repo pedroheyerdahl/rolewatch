@@ -22,15 +22,15 @@ from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR
 from . import application_stats, guest_preview, resume, screening_runs, stops
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
-from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
-                     provider_call_limit, validate_pilot_limits)
+from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
+                     pilot_enabled, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .content_hash import digest
 from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
-from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
+from .paid_usage import PaidUsageLimit, spend_today
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
@@ -1022,10 +1022,9 @@ def admin_workspaces(request: Request):
             WHERE w.id<>%s
             ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
         """, (request.state.auth_subject, INDEX_WORKSPACE_ID)).fetchall()
-        usage_today = {row["provider"]: row["calls"] for row in conn.execute(f"""
-            SELECT provider,sum(calls)::bigint AS calls FROM rolewatch_control.provider_usage
-            WHERE day=(now() AT TIME ZONE 'UTC')::date AND {SHARED_PROVIDER_CALLS} GROUP BY provider
-        """, {"index_workspace": INDEX_WORKSPACE_ID})}
+        day = datetime.now(UTC).date()
+        spent_today, background_today = spend_today(conn, day)
+        ceiling, background_ceiling = daily_ceilings(day)
         pending_invitations = conn.execute("""
             SELECT i.email, i.approved_at, i.email_sent_at, r.source
             FROM rolewatch_control.invitations i
@@ -1047,8 +1046,9 @@ def admin_workspaces(request: Request):
         "occupied_seats": seats,
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
-        "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
-                      for provider in paid_providers()},
+        # Settled and in-flight dollars of the UTC day against the inference ceilings.
+        "spend": {"today": float(spent_today), "ceiling": float(ceiling),
+                  "background": float(background_today), "background_ceiling": float(background_ceiling)},
     }
 
 
