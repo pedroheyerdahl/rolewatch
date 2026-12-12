@@ -212,11 +212,15 @@ def opener(url):
     return OPENER if lane is None else PROXY_OPENERS[lane]
 
 
-def build_request(url, accept, payload=None, headers=()):
+def build_request(url, accept, payload=None, headers=(), *, crawler=True):
+    """A request through the shared controls. crawler=False marks a call to a provider's API (email, search), which
+    leaves without the crawler's Web Bot Auth identity."""
     headers = {"Accept": accept, "User-Agent": USER_AGENT, **dict(headers)}
     if payload is not None:
         headers["Content-Type"] = "application/json"
-    return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+    request = Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+    request.crawler = crawler
+    return request
 
 
 def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
@@ -234,8 +238,9 @@ def fetch_text(url: str, accept="text/html"):
 
 def _signed(request):
     """The request with a fresh Web Bot Auth signature, made as it leaves after any wait in its slot."""
-    for name, value in web_bot_auth.request_headers(urlsplit(request.full_url).netloc.lower()).items():
-        request.add_header(name, value)
+    if getattr(request, "crawler", True):
+        for name, value in web_bot_auth.request_headers(request.full_url).items():
+            request.add_header(name, value)
     return request
 
 

@@ -92,15 +92,19 @@ def test_each_request_is_signed_as_it_leaves_with_the_key_the_directory_publishe
 
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")  # Cloudflare reads the directory without a session.
     monkeypatch.setenv("ROLEWATCH_BOT_SIGNING_KEY", base64.b64encode(bytes(range(32))).decode())
-    web_bot_auth._key.cache_clear()
+    web_bot_auth.signing_key.cache_clear()
     sent = []
     monkeypatch.setattr(source_http, "opener", lambda _url: SimpleNamespace(
         open=lambda request, **_: sent.append(request) or BytesIO(b"{}")))
     try:
         source_http.fetch_json("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/jobs")
+        # Provider APIs and plain HTTP leave without the crawler's identity.
+        source_http.read_response(source_http.build_request("https://api.resend.com/emails", "*/*", crawler=False), 5)
+        source_http.read_response(source_http.build_request("http://example.com/jobs", "*/*"), 5)
         directory = TestClient(api.app).get("/api/web-bot-auth/directory")
     finally:
-        web_bot_auth._key.cache_clear()
+        web_bot_auth.signing_key.cache_clear()
+    assert [request.has_header("Signature") for request in sent] == [True, False, False]
     headers = dict(sent[0].header_items())
     params = headers["Signature-input"].removeprefix("sig1=")
     assert params.startswith('("@authority" "signature-agent");') and 'tag="web-bot-auth"' in params

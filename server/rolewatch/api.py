@@ -50,6 +50,7 @@ async def lifespan(app):
     if local is None:
         validate_pilot_limits()
         workos_config()
+    web_bot_auth.signing_key()
     require_database_schema(local=local is not None)
     activate_board_facts_reader()
     # Signed-out previews screen on a pool of their own, so a burst of guests can't hold signed-in requests.

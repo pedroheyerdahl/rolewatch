@@ -20,7 +20,8 @@ from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
-               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, title_triage, workday_feed)
+               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, title_triage, web_bot_auth,
+               workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
@@ -764,6 +765,7 @@ def main():
     source_discovery_daily_usd()
     extractor_writer_daily_usd()
     workday_feed_enabled()
+    web_bot_auth.signing_key()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
     index_store.crawl_scopes()
