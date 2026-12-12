@@ -1148,8 +1148,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
 def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, aliases=(), opening_id=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
-    if employer_blocked(conn, [posting_employer_key(posting)]) and not conn.execute(
-            "SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone():
+    tracked = conn.execute("SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone()
+    if not tracked and employer_blocked(conn, [posting_employer_key(posting)]):
         return None, False, "excluded"
     keys = sorted(set(aliases) if opening_id is not None else set(identity_keys(posting)).union(aliases))
     web_id = native if posting["key"].startswith("web:") else None
@@ -1199,7 +1199,7 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
     queued = version_posting(conn, posting, profile, run_id)
     remember_identities(conn, native, keys)
-    return native, queued, "verified"
+    return native, queued, "tracked" if tracked else "verified"
 
 
 _USE_CURRENT_STAGE = object()
