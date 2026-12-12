@@ -806,6 +806,51 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
     ]
 
 
+def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 52])
+        store.migrate()
+    twins = ["https://api.smartrecruiters.com/v1/companies/SIXT/postings",
+             "https://api.smartrecruiters.com/v1/companies/sixt/postings"]
+    levers = ["https://api.lever.co/v0/postings/Acme", "https://api.lever.co/v0/postings/acme"]
+    key = "smartrecruiters:api.smartrecruiters.com:sixt:{}".format
+    with store.db(control=True) as conn:
+        for kind, url in [("smartrecruiters", url) for url in twins] + [("lever", url) for url in levers]:
+            index_store.register_source(conn, kind, url, "Sixt", "harvest")
+        ids = {row["url"]: row["id"] for row in conn.execute("SELECT id,url FROM rolewatch_index.sources")}
+        conn.execute("UPDATE rolewatch_index.sources SET last_complete_read=now() WHERE id=%s", (ids[twins[1]],))
+        opening, split = [conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                          VALUES ('{}','Engineer','Sixt','v') RETURNING id""").fetchone()["id"]
+                          for _ in range(2)]
+        conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,embedding_key,read_digest)
+                        VALUES (%s,'v',%s,%s,'v','v'),(%s,'v2',%s,%s,'v2','v2'),(%s,'v',%s,%s,'v','v')""",
+                     (opening, Jsonb({"key": key(1)}), ids[twins[0]], opening, Jsonb({"key": key(2)}), ids[twins[0]],
+                      split, Jsonb({"key": key(3)}), ids[twins[0]]))
+        # Both read requisitions 1 and 3; only the older spelling still has requisition 2. An unmerge left the older
+        # spelling's requisition 3 on an opening of its own.
+        conn.cursor().executemany("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
+                                     VALUES (%s,%s,%s,%s)""",
+                                  [(ids[twins[0]], key(1), opening, "v"), (ids[twins[1]], key(1), opening, "v"),
+                                   (ids[twins[0]], key(2), opening, "v2"), (ids[twins[0]], key(3), split, "v"),
+                                   (ids[twins[1]], key(3), opening, "v")])
+    store.migrate()
+    assert index_rows("SELECT state FROM rolewatch_index.openings WHERE id=%s", split) == [{"state": "closed"}]
+    assert index_rows("SELECT url,state FROM rolewatch_index.sources ORDER BY id") == [
+        {"url": twins[0], "state": "retired"}, {"url": twins[1], "state": "active"},
+        {"url": levers[0], "state": "active"}, {"url": levers[1], "state": "active"}]
+    assert index_rows("SELECT source_id,posting_key FROM rolewatch_index.posting_presence ORDER BY 2") == [
+        {"source_id": ids[twins[1]], "posting_key": key(n)} for n in (1, 2, 3)]
+    # The moved sighting's version moves with it, and so does the one the keeper shows; the twin keeps the rest.
+    assert index_rows("""SELECT opening_id=%s AS split,version,source_id FROM rolewatch_index.posting_versions
+                         ORDER BY 1,2""", split) == [
+        {"split": False, "version": "v", "source_id": ids[twins[1]]},
+        {"split": False, "version": "v2", "source_id": ids[twins[1]]},
+        {"split": True, "version": "v", "source_id": ids[twins[0]]}]
+    with store.db(control=True) as conn:
+        assert not index_store.register_source(
+            conn, "smartrecruiters", "https://api.smartrecruiters.com/v1/companies/SiXt/postings", "Sixt", "workspace")
+
+
 def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 35])
@@ -1799,7 +1844,8 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
         index_store._refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
         versions = conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"]
 
-    rows = [feed_row("JR26-51933", "Nurse", snapshot),
+    # The file spells the registered site in lower case, which Workday ignores, so its rows save under that site.
+    rows = [feed_row("JR26-51933", "Nurse", snapshot, site="wvuh"),
             # The engineer's URL adds a revision its requisition lacks. The therapist moved to the tenant's other site.
             feed_row("R-2729682", "Engineer", snapshot, url_requisition="R-2729682-1"),
             feed_row("JR26-33311", "Therapist", snapshot, site="Careers"),

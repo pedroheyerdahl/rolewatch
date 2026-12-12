@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
 
-from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_name, is_jobgether_repost_board,
+from .boards import (FEEDS, UNDISCLOSED_EMPLOYER, ats_identity_key, ats_lead, board_identity, board_name,
+                     is_jobgether_repost_board,
                      validate_source)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
@@ -78,12 +79,14 @@ PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
 
 def register_source(conn, kind, url, employer, origin, *, aggregator=False):
-    """Register a validated board once. A known URL keeps its first origin and state. Returns whether it is new.
+    """Register a validated board once. A known board keeps its first URL, origin and state, so a board whose provider
+    ignores case is one source however a link spells it. Returns whether it is new.
 
     An aggregator's postings are saved as leads, never as openings."""
     url = validate_source(kind, url)
+    # Sources are unique by URL, and by lower-case URL where the provider ignores case (sources_board_key).
     new = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
-                          ON CONFLICT (url) DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
+                          ON CONFLICT DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
     if new and aggregator:  # Earlier migrations register sources before the aggregator column exists.
         conn.execute("UPDATE rolewatch_index.sources SET aggregator=true WHERE url=%s", (url,))
     return new
@@ -139,8 +142,8 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered board URLs, and the ones this crawl or a recent one rejected."""
-    known = {row["url"] for row in conn.execute("SELECT url FROM rolewatch_index.sources")}
+    """Registered boards by board_identity, and the URLs this crawl or a recent one rejected."""
+    known = {board_identity(row["kind"], row["url"]) for row in conn.execute("SELECT kind,url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
            WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
@@ -914,8 +917,11 @@ def save_feed_rows(source, postings, seen_at):
     read the site. A newer one replaces the content of a posting our own reads saved, since scheduled reads leave the
     sites the dataset covers, and reopens with its content a posting only the dataset closed;
     mark_feed_candidates reopens those the file lists without usable content. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
-    closure our read commits meanwhile wins over an older sighting."""
+    closure our read commits meanwhile wins over an older sighting. A site retired meanwhile, as a case twin, saves
+    nothing: its board's other spelling gets the next file's rows."""
     def save(conn):
+        if not _lock_unretired(conn, source["id"]):
+            return {"seen": 0, "skipped": len(postings), "new_openings": 0, "new_versions": 0, "new_sources": 0}
         held = {row["posting_key"]: row for row in conn.execute("""
             SELECT p.posting_key,p.present,p.feed_misses,p.last_seen,s.feed_read_at
             FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
@@ -1011,10 +1017,20 @@ def closure_candidates(conn, *, due, limit):
         LIMIT %s""", (limit,)).fetchall()
 
 
+def _lock_unretired(conn, source_id):
+    """Hold a source against retirement while a save writes to it. Returns False when it is retired already: a retired
+    source is never read again, so a sighting saved to it would keep its opening open for good."""
+    return conn.execute("SELECT 1 FROM rolewatch_index.sources WHERE id=%s AND state<>'retired' FOR SHARE",
+                        (source_id,)).fetchone() is not None
+
+
 def record_closure_checks(source, live, gone):
     """Save what a check of a source's closure candidates found: live maps each candidate key to the posting its page
-    still holds, and gone lists the candidates whose page is gone, which close."""
+    still holds, and gone lists the candidates whose page is gone, which close. A source retired since its candidates
+    were listed saves nothing."""
     def save(conn):
+        if not _lock_unretired(conn, source["id"]):
+            return {}
         present, changed, _, _ = _save_postings(conn, source, list(live.values()))
         conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,feed_misses=0,
                             check_due_at=NULL
@@ -1103,7 +1119,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             _record_step(conn, run, source, step, error, duration_ms, 0, count_failure=False)
             return {**step, "held_for_review": False}
         if not conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
-                               WHERE id=%(id)s AND (kind<>'extracted' OR (
+                               WHERE id=%(id)s AND state<>'retired' AND (kind<>'extracted' OR (
                                  state='active' AND read_started_at IS NOT DISTINCT FROM %(revision)s))
                                  AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
@@ -1596,9 +1612,10 @@ def record_employer_lookups(conn, employers, backoff_days):
 
 
 def employer_source_urls(conn):
-    """Registered sources that publish employers' own postings. An aggregator's postings are only leads."""
-    return {row["url"] for row in conn.execute("""
-        SELECT url FROM rolewatch_index.sources WHERE NOT aggregator
+    """Registered sources that publish employers' own postings, by board_identity. An aggregator's postings are only
+    leads."""
+    return {board_identity(row["kind"], row["url"]) for row in conn.execute("""
+        SELECT kind,url FROM rolewatch_index.sources WHERE NOT aggregator
         AND (kind<>'extracted' OR last_complete_read IS NOT NULL)
     """)}
 
