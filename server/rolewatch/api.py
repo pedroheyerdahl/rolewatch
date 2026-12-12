@@ -1533,9 +1533,15 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
-    # Older tabs may still send the retired preferences. Companies to cover have their own list now.
-    salary_target: int | None = Field(default=None, exclude=True)
+    # Older tabs may still send preferred employers with their search settings.
     preferred_employers: list[str] | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_retired_pay_target(cls, data):
+        if isinstance(data, dict) and "salary_target" in data:
+            data = {key: value for key, value in data.items() if key != "salary_target"}
+        return data
 
 
 @app.put("/api/criteria")

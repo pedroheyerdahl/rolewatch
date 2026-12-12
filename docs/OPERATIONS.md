@@ -601,6 +601,28 @@ the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
 
+Before starting the release that removes salary-target reuse, run this check
+on the restored database. Older-policy assessments can retain their original
+profiles. If the archive predates `screening_profiles`, run the
+[pre-removal release](https://github.com/pedroheyerdahl/rolewatch/tree/90d3e89cd00b4cb3a78baf0bde541635e24e4a51)'s
+schema upgrade first.
+
+```sql
+SELECT count(*)
+FROM assessments a JOIN screening_profiles p
+  ON (p.workspace_id, p.digest) = (a.workspace_id, a.input->>'profile_digest')
+WHERE a.input->>'policy' = '2026-12-regular-attendance-and-place-lists'
+  AND jsonb_typeof(p.profile#>'{criteria,salary_target}') IS DISTINCT FROM 'null';
+```
+
+If the result is zero, continue with the target release. If it is positive, use
+the pre-removal release for both the API and worker. Migrate with that checkout
+and verify the restored inbox and application history before reopening traffic.
+If the database was already migrated past that release's schema, restore the
+original archive into a fresh database first. Keep this recovery on the
+pre-removal release until a one-time conversion can preserve the original
+assessment versions and reviews.
+
 Compare the restored schema with the release you plan to start. For a
 per-workspace archive, check the
 [shared storage procedure](#release-specific-migration-procedures). Before
