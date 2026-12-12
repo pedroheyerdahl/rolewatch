@@ -20,8 +20,8 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_harvest, index_match,
-               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, workday_feed)
+from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_facts, index_harvest,
+               index_match, index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
@@ -730,7 +730,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if facts is not None:
                     retry_reads = facts.result()
                 reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
-                facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget,
+                facts = runs.submit(copy_context().run, index_facts.poll_index_facts, facts_budget,
                                     select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
             # Embeddings fill in on their own schedule too: every hour, and at once again while a pass embedded some.
