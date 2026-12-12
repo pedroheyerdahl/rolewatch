@@ -391,8 +391,9 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
     monkeypatch.setattr(description_facts, "extract", extract)
     crawl()
     with store.db(control=True) as conn:  # A reader change leaves a silent posting's board facts to read from its payload.
-        conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts_revision='stale'
-                        WHERE posting->>'title'='Engineer 1'""")
+        conn.execute("""UPDATE rolewatch_index.version_board_facts b SET revision='stale'
+                        FROM rolewatch_index.posting_versions v
+                        WHERE (v.opening_id,v.version)=(b.opening_id,b.version) AND v.posting->>'title'='Engineer 1'""")
         key = description_facts.read_key({"title": "Platform Engineer", "description": restricted})
         previous = read_reuse.KEPT[step][-1].step_digest
         store.save_posting_facts(previous, key, PostingFacts(), ("old", old_reading), conn=conn)

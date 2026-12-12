@@ -619,22 +619,17 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                  {"source": source_id, "key": posting["key"], "opening": opening["id"], "version": version,
                   "seen": seen_at})
     new_version = conn.execute("""INSERT INTO rolewatch_index.posting_versions
-                                  (opening_id,version,posting,source_id,board_facts,board_facts_revision,embedding_key,
-                                   read_digest)
-                                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                                  (opening_id,version,posting,source_id,embedding_key,read_digest)
+                                  VALUES (%s,%s,%s,%s,%s,%s)
                                   -- Retention trims a closed opening's text; seen again, the posting has it back.
-                                  ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting,
-                                      board_facts=EXCLUDED.board_facts,board_facts_revision=EXCLUDED.board_facts_revision
+                                  ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting
                                   WHERE posting_versions.posting ? 'trimmed'""",
-                               (opening["id"], version, Jsonb(_stored_posting(posting, kind)), source_id, Jsonb(facts),
-                                index_version.BOARD_FACTS_REVISION, index_version.embedding_key(posting),
-                                description_facts.read_key(posting))).rowcount > 0
-    if not new_version:
-        conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts=%(facts)s,board_facts_revision=%(revision)s
-                        WHERE (opening_id,version)=(%(opening)s,%(version)s)
-                          AND board_facts_revision IS NULL""",
-                     {"facts": Jsonb(facts), "revision": index_version.BOARD_FACTS_REVISION,
-                      "opening": opening["id"], "version": version})
+                               (opening["id"], version, Jsonb(_stored_posting(posting, kind)), source_id,
+                                index_version.embedding_key(posting), description_facts.read_key(posting))).rowcount > 0
+    # A version saved without facts, or trimmed (which drops them), gets them; saved facts stay for the refresh.
+    conn.execute("""INSERT INTO rolewatch_index.version_board_facts (version,opening_id,revision,facts)
+                    VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                 (version, opening["id"], index_version.BOARD_FACTS_REVISION, Jsonb(facts)))
     if not new_opening:
         conn.execute("""UPDATE rolewatch_index.openings SET
                             identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %(keys)s::text[]) ORDER BY 1),
@@ -786,19 +781,25 @@ def _write_board_facts(conn, facts_by_version, *, first_read=False):
     opening_ids, versions = map(list, zip(*facts_by_version))
     # Merges lock openings before moving their versions.
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
-    # Fence an older reader at publication time, after parsing, so activation only waits for writes.
-    return conn.execute("""
-        UPDATE rolewatch_index.posting_versions v SET board_facts=read.facts,board_facts_revision=%(revision)s
-        FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[]) AS read(opening_id,version,facts)
-        WHERE (v.opening_id,v.version)=(read.opening_id,read.version)
-          AND CASE WHEN %(first_read)s THEN v.board_facts_revision IS NULL
-                   ELSE v.board_facts_revision IS DISTINCT FROM %(revision)s AND EXISTS (
-                       SELECT FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s FOR SHARE
-                   ) END
-        RETURNING v.opening_id,v.version
-    """, {"ids": opening_ids, "versions": versions, "facts": [Jsonb(facts) for facts in facts_by_version.values()],
-           "first_read": first_read,
-           "revision": index_version.BOARD_FACTS_REVISION}).fetchall()
+    if first_read:
+        query = """
+            INSERT INTO rolewatch_index.version_board_facts (version,opening_id,revision,facts)
+            SELECT v.version,v.opening_id,%(revision)s,read.facts
+            FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[]) AS read(opening_id,version,facts)
+            JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+            ON CONFLICT DO NOTHING
+            RETURNING opening_id,version"""
+    else:
+        # Fence an older reader at publication time, after parsing, so activation only waits for writes.
+        query = """
+            UPDATE rolewatch_index.version_board_facts b SET facts=read.facts,revision=%(revision)s
+            FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[]) AS read(opening_id,version,facts)
+            WHERE (b.version,b.opening_id)=(read.version,read.opening_id) AND b.revision<>%(revision)s
+              AND EXISTS (SELECT FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s FOR SHARE)
+            RETURNING b.opening_id,b.version"""
+    return conn.execute(query, {"ids": opening_ids, "versions": versions,
+                                "facts": [Jsonb(facts) for facts in facts_by_version.values()],
+                                "revision": index_version.BOARD_FACTS_REVISION}).fetchall()
 
 
 def activate_board_facts_reader():
@@ -820,10 +821,10 @@ def refresh_board_facts():
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (BOARD_FACTS_REFRESH_LOCK,))
             reader = conn.execute("""
                 SELECT COALESCE(
-                    (SELECT board_facts_revision FROM rolewatch_index.posting_versions
-                     WHERE board_facts_revision<%(revision)s ORDER BY board_facts_revision DESC LIMIT 1),
-                    (SELECT board_facts_revision FROM rolewatch_index.posting_versions
-                     WHERE board_facts_revision>%(revision)s ORDER BY board_facts_revision LIMIT 1)) AS stale_revision
+                    (SELECT revision FROM rolewatch_index.version_board_facts
+                     WHERE revision<%(revision)s ORDER BY revision DESC LIMIT 1),
+                    (SELECT revision FROM rolewatch_index.version_board_facts
+                     WHERE revision>%(revision)s ORDER BY revision LIMIT 1)) AS stale_revision
                 FROM rolewatch_index.board_facts_reader WHERE revision=%(revision)s
             """, {"revision": revision}).fetchone()
             if not reader or reader["stale_revision"] is None:
@@ -834,9 +835,9 @@ def refresh_board_facts():
                     SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
                     FROM rolewatch_index.openings o
                     CROSS JOIN LATERAL (
-                        SELECT v.posting,v.source_id FROM rolewatch_index.posting_versions v
-                        WHERE (v.opening_id,v.version)=(o.id,o.current_version) AND v.board_facts_revision<>%s
-                        LIMIT 1
+                        SELECT v.posting,v.source_id FROM rolewatch_index.version_board_facts b
+                        JOIN rolewatch_index.posting_versions v USING (version,opening_id)
+                        WHERE (b.version,b.opening_id)=(o.current_version,o.id) AND b.revision<>%s
                     ) v
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
                     WHERE o.state='open' AND o.id>%s
@@ -846,9 +847,10 @@ def refresh_board_facts():
                 after_opening = rows[-1]["opening_id"] if rows else None
             if not rows:
                 rows = conn.execute("""
-                    SELECT v.opening_id,v.version,v.posting,s.kind FROM rolewatch_index.posting_versions v
+                    SELECT v.opening_id,v.version,v.posting,s.kind FROM rolewatch_index.version_board_facts b
+                    JOIN rolewatch_index.posting_versions v USING (version,opening_id)
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
-                    WHERE v.board_facts_revision=%s LIMIT 1000
+                    WHERE b.revision=%s LIMIT 1000
                 """, (reader["stale_revision"],)).fetchall()
             if not rows:
                 continue  # Another writer refreshed or moved the remaining versions before this read.
@@ -862,16 +864,16 @@ def _seen_versions(conn, source, postings, versions):
     """Reuse listed versions, filling the board facts of a current version saved without them."""
     seen, needs_facts, pending_keys = {}, {}, {}
     for row in conn.execute("""
-        SELECT p.posting_key,p.opening_id,p.version,v.board_facts_revision
+        SELECT p.posting_key,p.opening_id,p.version,b.revision AS board_revision
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-        JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+        LEFT JOIN rolewatch_index.version_board_facts b ON (b.version,b.opening_id)=(p.version,p.opening_id)
         WHERE p.source_id=%s AND p.present AND p.posting_key=ANY(%s)""", (source["id"], list(postings))):
         key = row["posting_key"]
         if key not in versions:
             seen[key] = row["opening_id"]
         elif row["version"] == versions[key]:
-            if row["board_facts_revision"] is not None:
+            if row["board_revision"] is not None:
                 seen[key] = row["opening_id"]
             else:
                 ref = row["opening_id"], row["version"]
@@ -1394,6 +1396,7 @@ def match_postings(conn, refs, *, lock=False):
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) WITH ORDINALITY wanted(id,version,position)
         JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
+        {index_version.BOARD_FACTS_JOIN}
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key AND o.signed_version=o.current_version
         WHERE o.state='open' ORDER BY wanted.position
     """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions),
@@ -1412,6 +1415,7 @@ def match_facts(conn, opening_ids, step_digests):
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        {index_version.BOARD_FACTS_JOIN}
         CROSS JOIN LATERAL (SELECT v.read_digest AS full,{SCREENED_FACT_READ_DIGEST} AS screened) digests
         LEFT JOIN LATERAL (
             SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest=digests.screened) AS facts,
@@ -1464,8 +1468,8 @@ def unread_versions(conn, step_digest, limit=None):
                 LIMIT %(limit)s
             )
             SELECT p.opening_id,p.version,p.read_digest,p.demanded,
-                   CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts
-            FROM picked p JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+                   CASE WHEN b.revision=%(board_revision)s THEN b.facts END AS board_facts
+            FROM picked p LEFT JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
             ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
         """, {"step": step_digest, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
@@ -1613,6 +1617,7 @@ def postings_for_facts(conn, refs, *, active=False, board=False):
         SELECT v.opening_id,v.version,{columns}
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) ids(opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+        {index_version.BOARD_FACTS_JOIN if board else ""}
         JOIN rolewatch_index.openings o ON o.id=v.opening_id
         WHERE NOT %(active)s OR (o.current_version=v.version AND o.state='open')
     """, {"ids": list(opening_ids), "versions": list(versions), "active": active,
@@ -1848,18 +1853,18 @@ def dedup_merges(conn):
     """Each merge dedup made that still stands, newest first, with the merged posting's latest version and the
     survivor's own latest posting, none another merge brought, in the fields dedup compares. A survivor merged on
     since has no posting here."""
-    fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',v.board_facts->'work_options'),
+    fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',work_options),
                 'unread_posting',unread_posting,'kind',kind,
                 'posting',jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
                                              'location',v.posting->'location','description',v.posting->'description'))"""
     return conn.execute(f"""
         SELECT m.opening_id,m.into_id,m.method,
-               (SELECT {fields} FROM (SELECT v.*,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
-                    JOIN rolewatch_index.sources s ON s.id=v.source_id
+               (SELECT {fields} FROM (SELECT v.posting,b.facts->'work_options' AS work_options,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
+                    {index_version.BOARD_FACTS_JOIN} JOIN rolewatch_index.sources s ON s.id=v.source_id
                     WHERE v.opening_id=m.into_id AND v.posting->>'key'=ANY(m.posting_keys)
                     ORDER BY v.seen_at DESC LIMIT 1) v) AS merged,
-               (SELECT {fields} FROM (SELECT v.*,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
-                    JOIN rolewatch_index.sources s ON s.id=v.source_id
+               (SELECT {fields} FROM (SELECT v.posting,b.facts->'work_options' AS work_options,{_UNREAD_POSTING} FROM rolewatch_index.posting_versions v
+                    {index_version.BOARD_FACTS_JOIN} JOIN rolewatch_index.sources s ON s.id=v.source_id
                     WHERE v.opening_id=m.into_id AND NOT EXISTS (
                         SELECT 1 FROM rolewatch_index.opening_merges other
                         WHERE other.into_id=m.into_id AND other.reversed_at IS NULL
@@ -1870,7 +1875,7 @@ def dedup_merges(conn):
 
 
 # The payload the board reader reads a version's work options from when the version saved none.
-_UNREAD_POSTING = """CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_build_object(
+_UNREAD_POSTING = """CASE WHEN b.facts->'work_options' IS NULL THEN jsonb_build_object(
     'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind"""
 
 
@@ -1885,7 +1890,7 @@ def unsigned_openings(conn, after, limit):
             SELECT id,current_version FROM rolewatch_index.openings
             WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged' AND id>%s
             ORDER BY id LIMIT %s)
-        SELECT o.id,o.current_version AS version,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+        SELECT o.id,o.current_version AS version,s.employer AS board_name,jsonb_build_object('work_options',b.facts->'work_options') AS board_facts,
                {_UNREAD_POSTING},
                jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
                                   'raw',jsonb_strip_nulls(jsonb_build_object(
@@ -1893,6 +1898,7 @@ def unsigned_openings(conn, after, limit):
                                   ))) AS posting
         FROM batch o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        {index_version.BOARD_FACTS_JOIN}
         JOIN rolewatch_index.sources s ON s.id=v.source_id
         ORDER BY o.id""", (after, limit)).fetchall()
 
@@ -1972,7 +1978,7 @@ def dedup_pairs(conn, opening_ids, closed_within):
 def dedup_postings(conn, opening_ids):
     """The fields dedup compares from each opening's current posting, with the sources that list it now."""
     return conn.execute(f"""
-        SELECT o.id,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
+        SELECT o.id,jsonb_build_object('work_options',b.facts->'work_options') AS board_facts,
                {_UNREAD_POSTING},
                jsonb_build_object('title',v.posting->'title','company',COALESCE(to_jsonb(e.name),v.posting->'company'),
                                   'location',v.posting->'location','description',v.posting->'description') AS posting,
@@ -1980,6 +1986,7 @@ def dedup_postings(conn, opening_ids):
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        {index_version.BOARD_FACTS_JOIN}
         JOIN rolewatch_index.sources s ON s.id=v.source_id
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key
         WHERE o.id=ANY(%s)""", (list(opening_ids),)).fetchall()

@@ -41,9 +41,10 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
                          {**paid, "pay_input_ranges": [{**pay, "max_cents": 14000000}]}]
     crawl(12)
-    versions = index_rows("""SELECT o.title,v.board_facts,v.embedding_key,v.read_digest,
+    versions = index_rows("""SELECT o.title,b.facts AS board_facts,v.embedding_key,v.read_digest,
                                     (v.posting->'raw') ? 'data_compliance' AS compliance,o.published_at
                              FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              JOIN rolewatch_index.openings o ON o.id=v.opening_id""")
     assert Counter(row["title"] for row in versions) == {"Engineer 1": 2, "Engineer 2": 2}
     before, after = [row for row in versions if row["title"] == "Engineer 2"]
@@ -157,11 +158,12 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
     assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
-    excerpt, = index_rows("""SELECT v.posting,v.board_facts_revision FROM rolewatch_index.posting_versions v
+    excerpt, = index_rows("""SELECT v.posting,b.revision AS board_revision FROM rolewatch_index.posting_versions v
+                             LEFT JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
     assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
     assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
-    assert excerpt["board_facts_revision"] is None
+    assert excerpt["board_revision"] is None
 
     # Past dedup's window only a record stays.
     record, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
@@ -366,8 +368,9 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
         index_store.register_source(conn, kind, case["board"], watched["company"], "workspace")
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     crawl()
-    indexed, = index_rows("""SELECT posting,version,board_facts FROM rolewatch_index.posting_versions
-                             WHERE posting->>'key'=%s""", watched["key"])
+    indexed, = index_rows("""SELECT v.posting,v.version,b.facts AS board_facts FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
+                             WHERE v.posting->>'key'=%s""", watched["key"])
     expected = json.loads(json.dumps(watched))
     expected["raw"].pop(body_field)
     assert indexed["posting"] == expected
@@ -598,7 +601,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
 
     # The one-off fill parses the saved posting at once; the next fetched read keeps the same version and facts.
     pilot.fill_board_facts(apply=False)
-    assert index_rows("SELECT 1 FROM rolewatch_index.posting_versions WHERE board_facts_revision IS NOT NULL") == []
+    assert index_rows("SELECT 1 FROM rolewatch_index.version_board_facts") == []
     pilot.fill_board_facts(apply=True)
     with store.db(control=True) as conn:
         assert next(index_store.match_facts(conn, [opening], [location]))[1].work_options.state == "stated"
@@ -1008,7 +1011,7 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
         {"employer_key": "acmehealth", "role_key": "nurse", "city_keys": [], "country_keys": [], "checked": True}]
     # A version saved before the board stated work options is placed by the board reader from its payload.
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts=NULL")
+        conn.execute("DELETE FROM rolewatch_index.version_board_facts")
         conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL,city_keys='{}',country_keys='{}'")
     index_dedup.sign_openings(lambda: None, Counter())
     assert index_rows("SELECT city_keys,country_keys FROM rolewatch_index.openings ORDER BY id")[0] == {
@@ -1041,7 +1044,7 @@ def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys
         assert index_store.merge_openings(conn, nurses[1], nurses[0], "model", {})
         assert index_store.merge_openings(conn, analysts[1], analysts[0], "similarity", {})
         # Versions saved before board facts existed are placed by the board reader from their payload.
-        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts=NULL")
+        conn.execute("DELETE FROM rolewatch_index.version_board_facts")
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)

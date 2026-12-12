@@ -23,7 +23,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import index_dedup, index_match, index_store, store
+from . import index_dedup, index_match, index_store, index_version, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -58,6 +58,9 @@ UNTIL_RECORD = f"""EXISTS (SELECT FROM rolewatch_index.openings r
     WHERE r.id=f.root AND r.closed_at>=now()-make_interval(days=>{RECORD_DAYS}))"""
 RECORD = """(v.posting - 'raw' - 'location_evidence' - 'source_facts' - 'description'
     || jsonb_build_object('trimmed','record'))"""
+# A trimmed version keeps no board facts, so a parser change doesn't parse trimmed postings again (refresh_board_facts).
+DROP_BOARD_FACTS = """DELETE FROM rolewatch_index.version_board_facts b USING trimmed t
+    WHERE (b.version,b.opening_id)=(t.version,t.opening_id)"""
 
 
 class IndexNotReady(RuntimeError):
@@ -169,18 +172,18 @@ def _trim_excerpts(conn, apply, totals, bench):
         facts = _unshared_facts(conn, args)
         text = conn.execute(f"""{FAMILY}
             SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.posting)-pg_column_size({EXCERPT})
-                                                + coalesce(pg_column_size(v.board_facts),0)),0) AS bytes
-            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+                                                + coalesce(pg_column_size(b.facts),0)),0) AS bytes
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id {index_version.BOARD_FACTS_JOIN}
             WHERE NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD} AND {SHOWN}""", args).fetchone()
         if apply:
             conn.execute("""DELETE FROM rolewatch_index.posting_versions v USING unnest(%s::bigint[],%s::text[]) d(id,version)
                             WHERE (v.opening_id,v.version)=(d.id,d.version)""", (old["ids"], old["versions"]))
             _delete_facts(conn, facts)
-            conn.execute(f"""{FAMILY}
-                -- Without a revision, a parser change doesn't parse trimmed postings again (refresh_board_facts).
-                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT},board_facts=NULL,board_facts_revision=NULL
-                FROM family f WHERE v.opening_id=f.id AND NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD}""",
-                         args)
+            conn.execute(f"""{FAMILY}, trimmed AS (
+                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT}
+                FROM family f WHERE v.opening_id=f.id AND NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD}
+                RETURNING v.opening_id,v.version)
+                {DROP_BOARD_FACTS}""", args)
         _add(totals, "versions", old)
         _add(totals, "saved_facts", facts)
         _add(totals, "excerpts", text)
@@ -194,14 +197,16 @@ def _trim_records(conn, apply, totals, bench):
         args = {"roots": roots, "bench": bench}
         text = conn.execute(f"""{FAMILY}
             SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.posting)-pg_column_size({RECORD})
-                                                + coalesce(pg_column_size(v.board_facts),0)),0) AS bytes
-            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+                                                + coalesce(pg_column_size(b.facts),0)),0) AS bytes
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id {index_version.BOARD_FACTS_JOIN}
             WHERE v.posting->>'trimmed' IS DISTINCT FROM 'record' AND {UNLABELED}""", args).fetchone()
         if apply and text["rows"]:
-            conn.execute(f"""{FAMILY}
-                UPDATE rolewatch_index.posting_versions v SET posting={RECORD},board_facts=NULL,board_facts_revision=NULL
+            conn.execute(f"""{FAMILY}, trimmed AS (
+                UPDATE rolewatch_index.posting_versions v SET posting={RECORD}
                 FROM family f WHERE v.opening_id=f.id AND v.posting->>'trimmed' IS DISTINCT FROM 'record'
-                  AND {UNLABELED}""", args)
+                  AND {UNLABELED}
+                RETURNING v.opening_id,v.version)
+                {DROP_BOARD_FACTS}""", args)
         _add(totals, "records", text)
         after = roots[-1]
         yield
