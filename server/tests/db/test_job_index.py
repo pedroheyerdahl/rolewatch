@@ -55,8 +55,12 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
                          {key: value for key, value in paid.items() if key != "pay_input_ranges"}]
     reads = boards.reads.count(BOARD)
+    sighting = """SELECT p.last_seen FROM rolewatch_index.posting_presence p
+                  JOIN rolewatch_index.openings o ON o.id=p.opening_id WHERE o.title='Engineer 2'"""
+    before = index_rows(sighting)[0]["last_seen"]
     crawl(24)
     assert boards.reads.count(BOARD) == reads + 1
+    assert index_rows(sighting)[0]["last_seen"] > before
     assert index_rows("""SELECT v.posting->'raw'->'pay_input_ranges' AS pay
                          FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                          ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.title='Engineer 2'""") == [

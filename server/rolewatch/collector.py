@@ -246,7 +246,7 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
     reused.update((posting["key"], posting) for posting in normalize_board_rows(source, rows))
     postings = list(reused.values())
     # A moving listing may have missed a gone page's live alternate.
-    closed = (workday.confirmed_closures(source, exact, targets, closed_targets, chain(known.items(), history.saved if history else ()))
+    closed = (workday.confirmed_closures(source, targets, closed_targets, chain(known.items(), history.saved if history else ()))
               if closed_targets and listing_error is None else ())
     if error:
         if not postings and not closed:

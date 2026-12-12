@@ -259,15 +259,20 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
     public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
-    board, _ = source(public)
+    board, key = source(public)
+    rows = []
 
     def fetch(url, payload=None):
         if payload is not None:
-            return {"total": 0, "jobPostings": []}
+            return {"total": len(rows), "jobPostings": rows}
         raise HTTPError(url, 404 if url.endswith("JR1234") else 410, "Posting unavailable", None, None)
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     assert collector.collect(board, known_urls=[public, public.replace("JR1234", "JR1235")]) == []
+    rows.append({"externalPath": "/job/Engineer_JR1234"})
+    outcomes = {}
+    assert collector.collect(board, history=DetailHistory({key: {"url": public}}, lambda _: True), outcomes=outcomes) == []
+    assert outcomes["gone"] == {key}
 
 
 def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closure_evidence():

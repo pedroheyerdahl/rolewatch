@@ -1055,10 +1055,11 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
         raw = posting["raw"]
     fingerprint = review_fingerprint(posting)
     if current and current["status"] != "Not applied yet":
-        conn.execute("""UPDATE jobs SET title=%s,company=%s,employer_key=%s,url=%s,posting=%s,review_fingerprint=%s
+        posting = posting | {"url": current["url"], "application_url": current["application_url"]}
+        conn.execute("""UPDATE jobs SET title=%s,company=%s,employer_key=%s,posting=%s,review_fingerprint=%s
                       WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)
                         AND NOT (posting @> '{"tracker_import":true}')""",
-                     (posting["title"], posting["company"], posting_employer_key(posting), posting["url"],
+                     (posting["title"], posting["company"], posting_employer_key(posting),
                       Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
         return False
     envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
@@ -1180,7 +1181,7 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
     active_board = match and web_id and conn.execute(
         "SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1",
         (match["id"],)).fetchone()
-    if match and (active_board or match["id"] != native or match["status"] != "Not applied yet"):
+    if match and (active_board or match["id"] != native):
         job_id = match["id"]
         remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet":

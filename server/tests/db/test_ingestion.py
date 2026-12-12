@@ -958,7 +958,11 @@ def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn, pro
     conn.execute("INSERT INTO employer_exclusions(key,label) VALUES ('acme','Acme')")
     assert ingest_posting(conn, posting, profile, run) == (None, False, "excluded")
     record_status(conn, job_id, "Submitted")
-    assert ingest_posting(conn, posting, profile, run) == (job_id, False, "tracked")
+    description = "The recruiter updated the requirements."
+    assert ingest_posting(conn, posting | {"description": description}, profile, run) == (job_id, False, "tracked")
+    assert conn.execute("SELECT posting->>'description' AS description FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
+        "description": description,
+    }
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):

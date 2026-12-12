@@ -202,17 +202,13 @@ def _detail_path(path):
     return _WORKDAY_POSTING.fullmatch(path)[2]
 
 
-def confirmed_closures(source, exact, targets, closed, known):
+def confirmed_closures(source, targets, closed, known):
     parts = urlsplit(source["url"])
-    pages = {(req, _workday_lead(parts, path, exact=True)[2]) for req, path in exact if _detail_path(path) in closed}
-    requisitions = {req for req, _ in pages}
-    if requisitions:
-        site = parts.path.rsplit("/", 2)[1]
-        # A live or unread alternate URL can still represent the same opening.
-        for path in targets:
-            if path not in closed and (lead := _workday_lead(parts, f"/{site}{path}")):
-                requisitions.discard(lead[2])
-    aliases = {page for req, page in pages if req in requisitions}
+    site = parts.path.rsplit("/", 2)[1]
+    # A live or unread alternate URL can still represent the same opening.
+    blocked = {lead[2] for path in targets if path not in closed and (lead := _workday_lead(parts, f"/{site}{path}"))}
+    aliases = {lead[2] for path in closed if (lead := _workday_lead(parts, f"/{site}{path}", exact=True))
+               and _requisition(lead[2]) not in blocked}
     if not aliases:
         return set()
     by_alias = {}

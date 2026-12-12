@@ -526,6 +526,9 @@ Compare unlinked applications with watched boards using their saved URLs and
 known requisitions, including applications already marked off-board. A later
 shared read relinks a verified repost to the existing application. Keep
 closure evidence for applications the shared index has yet to see.
+The shared index accepts a saved Workday route only on the validated public
+board, without query or fragment fields. A provider detail response that
+still offers the posting is public posting evidence even if its listing omits it.
 
 ### Employer registry and dedup recheck
 
@@ -765,7 +768,8 @@ A source paused after five failed reads (other than an extractor site, which its
 a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
 the way. A pause for review, such as held closures, clears the failure count, so
 that source stays paused. To suspend an adapter, pause its sources by kind and clear
-their consecutive failure counts so the weekly retry leaves them paused. To roll back
+both `consecutive_failures` (to zero) and `pending_closure` (to NULL).
+This keeps the weekly and watched retries from resuming the sources. To roll back
 a registry harvest, retire the affected sources with origin `harvest`.
 To stop new deduplication merges, deploy a worker that skips
 `index_dedup.dedup_new_openings`. Reverse affected merges with `index_store.unmerge_opening`.

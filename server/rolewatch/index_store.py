@@ -13,7 +13,7 @@ from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_name,
-                     is_jobgether_repost_board,
+                     is_jobgether_repost_board, posting_key,
                      validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
@@ -1236,6 +1236,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone,
                                         complete_read=read if complete else None)
             if source["kind"] == "workday" and (gone_keys := list(set(gone) - set(keys))):
+                prefix = ats_identity_key(posting_key("workday", source["url"], ""))
                 conn.execute(f"""
                     UPDATE job_sources s SET on_board=false,last_check_present=false
                     FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
@@ -1243,7 +1244,11 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                     WHERE i.id=%s AND w.watched AND j.duplicate_of IS NULL AND j.status=ANY(%s)
                       AND j.posting->>'key'=ANY(%s) AND s.on_board AND s.last_seen_at<=%s
                       AND (s.workspace_id,s.job_id,s.source_id)=(j.workspace_id,j.id,w.id)
-                """, (source["id"], list(APPLICATION_STAGES), gone_keys, read["read_started_at"]))
+                      AND NOT EXISTS (SELECT FROM unnest(j.identity_keys) k WHERE starts_with(k,%s)
+                          AND k<>ALL(%s) AND k<>%s||regexp_replace(
+                              regexp_replace(lower(j.url), '(/apply)?[?#].*|/apply$|/$', ''), '^.*/[^/]*_|^.*/', ''))
+                """, (source["id"], list(APPLICATION_STAGES), gone_keys, read["read_started_at"], prefix,
+                      [ats_identity_key(key) for key in gone_keys], prefix))
             _refresh_openings(conn, sorted(changed))
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped, keys, retry)

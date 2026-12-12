@@ -293,6 +293,10 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
     assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
         "checked_live": 0, "checked_closed": 0}
     assert checked == ["Nurse"] and openings()["Nurse"] == "open"
+    assert index_rows("""SELECT feed_missing_since,check_due_at IS NOT NULL AS due
+                         FROM rolewatch_index.posting_presence WHERE opening_id=%s""", nurse) == [
+        {"feed_missing_since": snapshot + timedelta(hours=1), "due": True},
+    ]
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s WHERE opening_id=%s",
                      (snapshot + timedelta(days=1), nurse))

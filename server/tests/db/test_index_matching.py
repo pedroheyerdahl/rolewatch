@@ -846,12 +846,17 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
     assert posting_status(job) == (still_open if legacy_open else closed)
     remaining = [listed[0], listed[2]]
     reads = [(listed, still_open, False), (TimeoutError("temporarily unavailable"), still_open, False)]
+    alternate = None
     if kind == "workday":
         if legacy_open:
             reads.insert(0, (remaining, closed, True))
+            reads.insert(0, (remaining, still_open, True))
+            alternate = ats_identity_key(posting_key(kind, board_url, "jr3"))
+            with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+                store.remember_identities(conn, job, [alternate])
         reads.append((remaining, closed, True))
     reads.append((remaining, closed, False))
-    for result, expected, partial in reads:
+    for attempt, (result, expected, partial) in enumerate(reads):
         boards.rows[BOARD] = result
         state.update(result=result, partial=partial)
         with store.db(control=True) as conn:
@@ -860,6 +865,8 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
                 conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-interval '6 days'
                                 WHERE posting_key LIKE '%%:jr3'""")
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            if attempt == 1 and alternate:
+                conn.execute("UPDATE jobs SET identity_keys=array_remove(identity_keys,%s) WHERE id=%s", (alternate, job))
             store.enqueue_run(conn, "live")
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
