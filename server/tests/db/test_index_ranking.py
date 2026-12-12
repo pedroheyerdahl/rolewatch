@@ -218,8 +218,16 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
                         FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
                      (model,))
+    with store.db(control=True) as conn:
+        conn.execute("CREATE INDEX openings_role_places ON rolewatch_index.openings (city_keys)")
     assert sorted(ensure_search_indexes(dimensions=2)) == sorted(index_match.search_indexes(2))
     assert ensure_search_indexes(dimensions=2) == []
+    # The retired index is gone, and a posting naming hundreds of stores still fits the dedup indexes.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',role_key='advisor',
+                        city_keys=ARRAY(SELECT 'store-town-number-' || n || '/fr/idf' FROM generate_series(1,400) n)
+                        WHERE id=(SELECT min(id) FROM rolewatch_index.openings)""")
+        assert conn.execute("SELECT to_regclass('rolewatch_index.openings_role_places') AS old").fetchone()["old"] is None
     vectors = [[1, 0], [0, 1]]
     with store.db(control=True) as conn:
         exact = [(row["id"], row["score"]) for row in conn.execute("""

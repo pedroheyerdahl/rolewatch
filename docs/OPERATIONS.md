@@ -477,7 +477,7 @@ It backfills `jobs.employer_key` and rekeys blocked companies and source
 discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
 the deploy outside crawl windows so the `openings` changes don't wait on crawl
 writes. After the deploy, the worker builds the dedup indexes
-(`openings_role`, `openings_role_places`, `openings_unsigned`) concurrently,
+(`openings_role`, `openings_role_first_places`, `openings_unsigned`) concurrently,
 with the search indexes. Openings start unsigned: the worker's dedup passes sign
 every opening (employer key, role, places) in batches, then compare every
 opening never compared before. Measured locally with a pool, signing takes
