@@ -468,6 +468,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # A lone city's name beside another name may be a street's: São Paulo's `Faria Lima` is not in Lima, Peru.
     ("Faria Lima", [(None, None, ["Faria Lima"])]),
     ("Curitiba Hub", [(None, ["BR"], ["Curitiba Hub"])]),
+    # Another country's code beside a city disputes it; a state code of the city's own country does not.
+    ("US_Paris_Office", [(None, None, ["US_Paris_Office"])]),
     # Names in different countries place nothing.
     ("Paris Lisboa Hub", [(None, None, ["Paris Lisboa Hub"])]),
     ("World Wide - Remote", [("remote", "anywhere", [])]),
@@ -769,7 +771,7 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "1b544cbc571d79e751e4617637f42462892896074c65facf35afced5d193176b"
+READER_DIGEST = "b97d7ac91e29bc741b1d391db9022b50abd563e3f6b588f5596a5b2b463e9615"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

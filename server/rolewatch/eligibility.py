@@ -342,9 +342,13 @@ def locations(facts, settings) -> list[Location]:
         # Only an option known solely by worksites no rule places is unread. Another claim that states a place, or a
         # remote option, says something of where it is worked; one that only names an office mode, as "This is an
         # onsite role", does not.
-        unplaced = [claim for claim in group if claim.source == "board_field" and unplaced_site(claim.value)
+        # A board worksite left without a mode, as when the description offers both hybrid and onsite work, is a
+        # worksite of an office group too, though no known country joins it to one.
+        sites = group if any(claim.value.mode == "remote" for claim in group) else unique(
+            [*group, *(claim for claim in board if unplaced_site(claim.value))])
+        unplaced = [claim for claim in sites if claim.source == "board_field" and unplaced_site(claim.value)
                     and not office_countries(claim.value, options)]
-        placing = [claim for claim in group if claim.value.mode == "remote" or claim.value.worksites
+        placing = [claim for claim in sites if claim.value.mode == "remote" or claim.value.worksites
                    or claim.value.hiring_area or claim.value.located_utc_range]
         result.append(Location(
             areas=[claim for claim, _ in areas], ranges=ranges, implied=implied,

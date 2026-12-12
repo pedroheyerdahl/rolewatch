@@ -4,7 +4,7 @@ import re
 from urllib.parse import urljoin, urlsplit
 
 from .. import source_http
-from .career import JobBoardHTML, fetch_page, job_postings_from_html, schema_posting
+from .career import JobBoardHTML, address_parts, fetch_page, job_postings_from_html, schema_posting
 from .common import Adapter, TENANT, exact_routes
 from .facts import no_place
 
@@ -57,11 +57,8 @@ def _with_header_locations(job, page):
     """The posting with the page header's locations, such as `US` or `US-MA-Needham`, as its addresses when every part
     of its markup's addresses is a placeholder such as `UNAVAILABLE`, as some portals publish."""
     locations = job.get("jobLocation") or []
-    addresses = [item.get("address") for item in (locations if isinstance(locations, list) else [locations])
-                 if isinstance(item, dict)]
-    parts = [address for address in addresses if isinstance(address, str) and address.strip()] + [
-        value for address in addresses if isinstance(address, dict) for key, value in address.items()
-        if not key.startswith("@") and isinstance(value, str) and value.strip()]
+    parts = [part for item in (locations if isinstance(locations, list) else [locations]) if isinstance(item, dict)
+             for part in address_parts(item.get("address"))]
     header = _HEADER_LOCATIONS.search(page)
     if not header or any(not no_place(part) for part in parts):
         return job

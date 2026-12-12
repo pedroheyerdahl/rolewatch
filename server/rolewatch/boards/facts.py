@@ -477,6 +477,15 @@ _FACILITY_WORDS = frozenset({"office", "offices", "hub", "campus", "area", "metr
                              "support", "general", "main", "plant", "building", "tower", "park", "remote"})
 
 
+def _code_beside(word, country):
+    """Whether a short capitalized word beside a city, as `NSW` or `SHS`, leaves the city's country standing: a code
+    of another country, as `US` in `US_Paris_Office`, disputes it, unless it is also a state of the city's own."""
+    if not (word.isupper() and len(word) <= 4):
+        return False
+    named = country_code(word) or COUNTRIES["alpha3"].get(word)
+    return not named or named == country or subdivision_country(word) == country
+
+
 def scanned_country(where):
     """The country of a label no piece reads, from the names found among its words: a country's name, its
     three-letter code as a piece's first or last word (as `PHL-Taguig City-CitiPlaza`), or a US state's or
@@ -514,7 +523,7 @@ def scanned_country(where):
             else:
                 start += 1
         cities.update(country for at, country in lone
-                      if all(not word or word.casefold() in _FACILITY_WORDS or word.isupper() and len(word) <= 4
+                      if all(not word or word.casefold() in _FACILITY_WORDS or _code_beside(word, country)
                              for index, word in enumerate(words) if index != at))
     found = list(stated or cities)
     # A piece that is a region outside the country, as in `Austin, Latin America, US`, disputes it.

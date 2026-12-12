@@ -1028,18 +1028,24 @@ def enterprise_http(monkeypatch):
     return routes, requests
 
 
-@pytest.mark.parametrize("address", [
-    {"@type": "PostalAddress", "addressLocality": "UNAVAILABLE", "addressCountry": "UNAVAILABLE"}, "UNAVAILABLE"])
-def test_icims_reads_the_page_header_locations_where_the_markup_addresses_are_placeholders(monkeypatch, address):
+@pytest.mark.parametrize(("address", "header", "labels"), [
+    ({"@type": "PostalAddress", "addressLocality": "UNAVAILABLE", "addressCountry": "UNAVAILABLE"}, "US", ["US"]),
+    ("UNAVAILABLE", "US", ["US"]),
+    # A country the markup states as an object of its own is no placeholder, so the header doesn't replace it.
+    ({"@type": "PostalAddress", "addressLocality": "UNAVAILABLE", "addressCountry": {"@type": "Country", "name": "US"}},
+     "Remote", ["US"]),
+])
+def test_icims_reads_the_page_header_locations_where_the_markup_addresses_are_placeholders(
+        monkeypatch, address, header, labels):
     from rolewatch.boards import icims
 
     job = {**ENTERPRISE["icims_detail_ld"], "url": f"{_ICIMS}/20736/job",
            "jobLocation": [{"@type": "Place", "address": address}]}
-    page = (f'<span class="sr-only field-label">Job Locations</span>\n<span >\nUS</span>'
+    page = (f'<span class="sr-only field-label">Job Locations</span>\n<span >\n{header}</span>'
             f'<script type="application/ld+json">{json.dumps(job)}</script>')
     monkeypatch.setattr(source_http, "fetch_text", lambda _url: page)
     posting = icims._detail({"url": _ICIMS}, "20736")
-    assert posting["place_labels"] == ["US"]
+    assert posting["place_labels"] == labels
 
 
 @pytest.mark.parametrize("kind, board, posted, closed, text, place", [

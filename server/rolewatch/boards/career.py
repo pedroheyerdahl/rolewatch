@@ -160,6 +160,18 @@ def employer_name(value):
     return " ".join(name.split()) if isinstance(name, str) else ""
 
 
+def address_parts(address):
+    """The place names of a JobPosting address, written as text or as a PostalAddress whose region or country may be
+    an object of its own, as `{"@type": "Country", "name": "US"}`."""
+    if isinstance(address, str):
+        return [address.strip()] if address.strip() else []
+    if not isinstance(address, dict):
+        return []
+    parts = [address.get(key) for key in ("addressLocality", "addressRegion", "addressCountry")]
+    return [" ".join(part.split()) for part in (part.get("name") if isinstance(part, dict) else part for part in parts)
+            if isinstance(part, str) and part.strip()]
+
+
 def schema_posting(job, req, url):
     """Map a validated JobPosting to the raw row every structured-data adapter returns."""
     requirements = job.get("applicantLocationRequirements") or []
@@ -172,14 +184,8 @@ def schema_posting(job, req, url):
         locations = [locations]
     for location in locations:
         if isinstance(location, dict):
-            address = location.get("address") or {}
-            if isinstance(address, dict):
-                label = ", ".join(str(address[k]) for k in ("addressLocality", "addressRegion", "addressCountry")
-                                  if address.get(k) and not no_place(str(address[k])))
-                if label:
-                    places.append(label)
-            elif isinstance(address, str) and address.strip() and not no_place(address):
-                places.append(address.strip())
+            if label := ", ".join(part for part in address_parts(location.get("address")) if not no_place(part)):
+                places.append(label)
     return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
             "company": employer_name(job.get("hiringOrganization")), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,
