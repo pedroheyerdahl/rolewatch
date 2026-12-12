@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from langchain_core.exceptions import ModelRefusalError
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
-from . import application_stats, guest_preview, resume, screening_runs, stops
+from . import application_stats, guest_preview, resume, screening_runs, stops, web_bot_auth
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
@@ -50,6 +50,7 @@ async def lifespan(app):
     if local is None:
         validate_pilot_limits()
         workos_config()
+    web_bot_auth.signing_key()
     require_database_schema(local=local is not None)
     activate_board_facts_reader()
     # Signed-out previews screen on a pool of their own, so a burst of guests can't hold signed-in requests.
@@ -200,6 +201,15 @@ def health():
     with db(control=True) as conn:
         conn.execute("SELECT 1")
     return {"ok": True}
+
+
+@app.get("/api/web-bot-auth/directory")
+def web_bot_auth_directory():
+    """The crawler's signed public key directory, which the web app serves at its Web Bot Auth path."""
+    if (directory := web_bot_auth.key_directory()) is None:
+        raise HTTPException(404)
+    body, headers = directory
+    return Response(body, headers=headers)
 
 
 @app.get(EXISTING_SESSION_PATH)

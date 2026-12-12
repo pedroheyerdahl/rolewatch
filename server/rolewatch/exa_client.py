@@ -35,7 +35,7 @@ def post(endpoint, payload, error_type=ExaError, *, step):
         if not key:
             raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
         request = build_request(f"https://api.exa.ai/{endpoint}", "application/json", payload,
-                                headers={"x-api-key": key})
+                                headers={"x-api-key": key}, crawler=False)
         try:
             call = reserve_call("exa", maximum_cost)
         except PaidUsageLimit as error:

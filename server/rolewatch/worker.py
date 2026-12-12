@@ -17,7 +17,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 
 from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
-               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, workday_feed)
+               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
 from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
@@ -549,6 +549,7 @@ def main():
     source_discovery_daily_usd()
     extractor_writer_daily_usd()
     workday_feed_enabled()
+    web_bot_auth.signing_key()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
     index_store.crawl_scopes()
