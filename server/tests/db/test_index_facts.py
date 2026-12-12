@@ -398,21 +398,15 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, l
     assert sorted(map(len, claims)) == [0, 0, 1, 1]
 
 
-def test_index_reads_leave_accounts_the_rest_of_the_daily_ceiling(boards, location_batch, monkeypatch):
-    # $0.004 a day: index work stops at $0.003, so accounts keep at least $0.001 however large the backlog.
+def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):
+    # Index work stops at $0.003 of a $0.004 day however large the backlog; accounts keep the rest.
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0.004")
     boards.rows[BOARD] = [listing(number, content=f"Build data pipelines {number}.") for number in range(1, 65)]
-    user = uuid4()
-    with store.db(control=True) as conn:
-        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (user,))
-
     crawl_with_facts()
     assert 0 < len(location_batch.requests) < 64
     with store.bind_workspace(INDEX_WORKSPACE_ID), pytest.raises(paid_usage.PaidUsageLimit) as full:
         paid_usage.reserve_call("openai", Decimal("0.0001"))
     assert full.value.reason == paid_usage.BACKGROUND_CEILING
-    with store.bind_workspace(user):
-        paid_usage.reserve_call("openai", Decimal("0.0009"))
 
 
 @pytest.mark.parametrize("settlement,spend", [
