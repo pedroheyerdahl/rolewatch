@@ -19,7 +19,7 @@ POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "
 # Reads never wait for it: board_facts_of reads a version the refresh has not reached with the running reader.
 # tests/unit/test_board_facts.py fails on any edit to the reader's files until its digest is updated, so each edit
 # decides whether the output changed.
-BOARD_FACTS_REVISION = "a9cfbfceaa464abca9c7007d7cec131b360e4336ae66a2b0321f7c3e85968d1b"
+BOARD_FACTS_REVISION = "449b5abfc0272a1e5bf38c3b2e6743fcd276775cfdb67653920c6a51b7fbaf90"
 # A version's board facts as the running reader states them (see board_facts_of): the saved ones when this reader
 # wrote them, else the version's posting and source kind to read them from. Reads `v`, a posting_versions row.
 _STALE_BOARD = "v.board_facts_revision IS DISTINCT FROM %(board_revision)s"

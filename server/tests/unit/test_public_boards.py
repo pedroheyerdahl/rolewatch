@@ -1028,6 +1028,19 @@ def enterprise_http(monkeypatch):
     return routes, requests
 
 
+def test_icims_reads_the_page_header_locations_where_the_markup_addresses_are_placeholders(monkeypatch):
+    from rolewatch.boards import icims
+
+    job = {**ENTERPRISE["icims_detail_ld"], "url": f"{_ICIMS}/20736/job", "jobLocation": [{"@type": "Place", "address": {
+        "@type": "PostalAddress", "addressLocality": "UNAVAILABLE", "addressRegion": "UNAVAILABLE",
+        "addressCountry": "UNAVAILABLE"}}]}
+    page = (f'<span class="sr-only field-label">Job Locations</span>\n<span >\nUS</span>'
+            f'<script type="application/ld+json">{json.dumps(job)}</script>')
+    monkeypatch.setattr(source_http, "fetch_text", lambda _url: page)
+    posting = icims._detail({"url": _ICIMS}, "20736")
+    assert posting["place_labels"] == ["US"]
+
+
 @pytest.mark.parametrize("kind, board, posted, closed, text, place", [
     ("oracle", _ORACLE, "210664604", "210668997", "Private Client Advisor", "Silverthorne, CO, United States"),
     ("icims", _ICIMS, "20736", "18242", "Employee Development and Training Manager", "US"),

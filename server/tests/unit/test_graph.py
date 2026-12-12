@@ -145,6 +145,18 @@ def test_a_board_location_conflict_stands_only_when_the_description_offers_no_ot
         assert model.calls == []
 
 
+def test_a_worksite_no_rule_places_holds_the_job_out_of_the_inbox_without_the_fit_step(model, reads):
+    """A label no place rule reads is a failed read, so the job is held as screened out, never shown as uncertain."""
+    office = {**REMOTE, "criteria": {**REMOTE["criteria"], "work_arrangements": ["hybrid", "onsite"]}}
+    result = screen(opening({"categories": {"location": "JTC Summit"}}), office)["result"]
+    assert (result["outcome"], result["screening_criterion"], result["location_scope"]) == (
+        "excluded", "residence", "unread")
+    assert result["reason"] == graph.UNPLACED_REASON
+    assert "unplaced" in [unknown["unread_cause"] for unknown in result["unknowns"]]
+    # The description is still read, since it may place the job, but the fit step never runs.
+    assert (reads["description"], model.calls) == (2, [])
+
+
 def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, reads):
     question = "Do you currently reside in the USA?"
     form = Form(state="read", questions=[{"id": "q1", "label": question, "required": True, "options": ["Yes", "No"]}])

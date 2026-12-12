@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .. import source_http
 from .common import Adapter, TENANT, exact_routes, match_opening, opening_path, url_parts
+from .facts import no_place
 
 _TEAMTAILOR_DOMAIN = "teamtailor.com"
 _FLYLANCE_HOST = "careers.flylance.com"
@@ -168,9 +169,12 @@ def schema_posting(job, req, url):
         if isinstance(location, dict):
             address = location.get("address") or {}
             if isinstance(address, dict):
-                label = ", ".join(str(address[k]) for k in ("addressLocality", "addressRegion", "addressCountry") if address.get(k))
+                label = ", ".join(str(address[k]) for k in ("addressLocality", "addressRegion", "addressCountry")
+                                  if address.get(k) and not no_place(str(address[k])))
                 if label:
                     places.append(label)
+            elif isinstance(address, str) and address.strip():
+                places.append(address.strip())
     return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
             "company": employer_name(job.get("hiringOrganization")), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,

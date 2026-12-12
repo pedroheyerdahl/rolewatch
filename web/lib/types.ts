@@ -79,7 +79,7 @@ export type Unknown = {
   criterion: string;
   fact: string;
   state: 'stated' | 'unstated' | 'unread';
-  unread_cause: 'not_run' | 'deferred' | 'read_failed' | 'no_reader' | null;
+  unread_cause: 'not_run' | 'deferred' | 'read_failed' | 'no_reader' | 'unplaced' | null;
   disagreement: boolean;
 };
 type OnboardingStatus = {

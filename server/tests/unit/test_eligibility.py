@@ -223,9 +223,9 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
 
 
 @pytest.mark.parametrize("arrangements, claims, extra, outcome, unknown", [
-    # A location whose mode no source states may be worked on-site or hybrid. Worksites in known countries and no
-    # remote option exclude a remote-only search. A site no country places, a bare country, a stated mode beside
-    # it, or an attendance requirement decide as before.
+    # A location whose mode no source states may be worked on-site or hybrid. Worksites, placed or not, and no
+    # remote option exclude a remote-only search: a label that names no mode is an office. A bare country, a stated
+    # mode beside it, or an attendance requirement decide as before.
     (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"])], {},
      "excluded", []),
     # A hiring area wider than the worksites' own countries, as `Canada | San Francisco, CA` states, stays open.
@@ -234,7 +234,7 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
     (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"]),
                   option("remote", "description")], {},
      "continue", []),
-    (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
+    (["remote"], [option(None, worksites=["Austin, TX"])], {}, "excluded", []),
     (["remote"], [option(None, hiring_area=["BR"])], {}, "continue", ["work_arrangements"]),
     # An area beside the site may be where a remote option hires, as in `Worldwide | London`.
     (["remote"], [option(None, worksites=["London"], hiring_area="anywhere", worksite_countries=["GB"])], {}, "continue",

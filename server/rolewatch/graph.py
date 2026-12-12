@@ -123,6 +123,7 @@ DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_I
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
                  "description": "description_facts", "research": "research_facts"}
 LOCATION_RULES = ("work_arrangements", "residence", "authorized")
+UNPLACED_REASON = "Rolewatch could not read where this job is worked, so it is held out of your inbox."
 EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
     "excluded_posting_languages": "The posting is primarily in a language you chose to exclude.",
@@ -162,6 +163,12 @@ def facts_of(state) -> PostingFacts:
     return merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
 
 
+def unplaced(result: Check):
+    """The location rules a worksite no place rule reads left undecided: a failed read, never an uncertain posting."""
+    return [unknown for unknown in result.unknowns
+            if unknown.criterion in LOCATION_RULES and unknown.unread_cause == "unplaced"]
+
+
 def next_stage(state, result: Check):
     stages = state.get("stages", {})
     if result.outcome == "excluded":
@@ -178,7 +185,8 @@ def next_stage(state, result: Check):
         if name == FIT_INPUT_STAGE or any(set(fields) & set(STAGES[name].fields)
                                           for rule, fields in result.needs.items() if rules is None or rule in rules):
             return name
-    return "fit"
+    # A location no source read is held back without the fit call: showing it would pass a failed read as uncertain.
+    return "publish" if unplaced(result) else "fit"
 
 
 def unconfirmed_rules(state):
@@ -692,7 +700,15 @@ def card(state, work) -> dict:
     posting, rules, facts = envelope["posting"], settings(envelope), facts_of(state)
     criterion = result_of_check.criterion
     stages = state.get("stages", {})
-    if work is None:
+    held = unplaced(result_of_check) if result_of_check.outcome == "continue" else []
+    if work is None and held:
+        # A label no place reads is a reader gap: every one alerts, once a day, so the gap is fixed, not left holding jobs.
+        for claim in {claim.quote[:120] for unknown in held for claim in unknown.claims}:
+            event("location_unread", level="warn", reason=claim)
+        decision = exclusion_card(UNPLACED_REASON, "residence",
+                                  cited([claim for unknown in held for claim in unknown.claims], posting),
+                                  screening_stage=SOURCE_STAGES["board_field"])
+    elif work is None:
         evidence = cited(result_of_check.evidence, posting)
         decision = exclusion_card(EXCLUSION_REASONS[criterion], criterion, evidence,
                             screening_stage=SOURCE_STAGES[result_of_check.evidence[0].source]
@@ -702,6 +718,7 @@ def card(state, work) -> dict:
     # An exclusion on another setting ends `check` before every location rule has run.
     location = (
         "excluded" if criterion in LOCATION_RULES
+        else "unread" if held
         else "unknown" if (not rules.residence or result_of_check.outcome == "excluded"
                            or any(unknown.criterion in LOCATION_RULES for unknown in result_of_check.unknowns))
         else "eligible")

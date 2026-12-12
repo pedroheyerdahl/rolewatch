@@ -43,8 +43,9 @@ FLAG_RULES = {"Skills the user marked as missing": "missing_skills"}
 OTHER_ROWS = {"Target titles", "Preferred employers", "Profile facts", "Decisions and skip reasons"}
 SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values(), *FLAG_RULES.values()}
 # An unknown names the code-checked setting it leaves open and why: the fact is stated without settling it, unstated,
-# disputed between sources, or unread for a cause. A fixture runs every stage, so no fact stays unread as not_run.
-UNKNOWN_REASONS = {"stated", "unstated", "disagreement", *UNREAD_CAUSES} - {"not_run"}
+# disputed between sources, or unread for a cause. A fixture runs every stage, so no fact stays unread as not_run, and
+# an unplaced worksite holds the job out of the inbox, so no visible decision lists it.
+UNKNOWN_REASONS = {"stated", "unstated", "disagreement", *UNREAD_CAUSES} - {"not_run", "unplaced"}
 STAGES = ("board", "application", "description", "research", "fit")
 STAGE_SOURCES = dict(zip(STAGES, ("board_field", "application_form", "description", "research")))
 REQUIREMENT_KINDS = set(get_args(ApplicationRequirement.model_fields["kind"].annotation))
