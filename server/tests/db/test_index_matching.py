@@ -521,21 +521,17 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
         conn.execute(LINK_EXISTING_POSTINGS)
-    assert {row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")} == {present, gone}
+    assert {(row["job_id"], row["ranked"]) for row in index_rows("SELECT job_id,ranked FROM index_job_openings")} == {
+        (present, False), (gone, False),
+    }
     assert index_rows("SELECT * FROM application_events ORDER BY id") == events
     assert posting_status(gone) == {"status": "Closed", "open": False}
     assert posting_status(unknown)["open"]
     assert posting_status(split)["open"]
     assert posting_status(present)["open"]
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        board = conn.execute("SELECT id FROM sources WHERE url=%s", (BOARD,)).fetchone()
-        store.remove_watched_board(conn, board["id"])
-    assert not posting_status(present)["open"]
 
 
-def test_watched_refresh_is_shared_and_carries_jobs_outside_ranking(boards, monkeypatch):
-    store.migrate(provision_local=True)
-    other, _ = store.provision_workspace("second-watch", "second@example.test")
+def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, monkeypatch, pilot_client, token):
     description = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "
                    "Experience administering databases, diagnosing failures, and communicating tradeoffs is required. "
                    "Maintain reliable reporting and help teams understand changes to the data they use.")
@@ -544,36 +540,43 @@ def test_watched_refresh_is_shared_and_carries_jobs_outside_ranking(boards, monk
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     pay = Mock(side_effect=lambda _source, posting: {**posting, "salary": "$130,000"})
     monkeypatch.setattr(index_crawl, "enrich_greenhouse_pay", pay)
-    claims = []
-    subscriptions = {}
-    for workspace in (LOCAL_WORKSPACE_ID, other):
+    claims, subscriptions = [], []
+    for name, url in (("alice", BOARD), ("bob", BOARD.replace("/acme/", "/Acme/"))):
+        email, subject = f"{name}@example.test", f"user_{name}"
+        store.allow_workspace_email(email)
+        workspace, _ = store.provision_workspace(subject, email)
         with store.bind_workspace(workspace), store.db() as conn:
-            url = BOARD if workspace == LOCAL_WORKSPACE_ID else BOARD.replace("/acme/", "/Acme/")
-            subscriptions[workspace] = index_store.watch_board(conn, "Private label", "greenhouse", url, url)["id"]
-            run_id = store.enqueue_run(conn, "live")
+            conn.execute("UPDATE profile SET data=%s", (Jsonb({
+                "criteria": {"residence": "BR", "titles": ["Data Engineer"], "skills": ["Build pipelines"]},
+            }),))
+        headers = token(subject, email)
+        watched = pilot_client.post("/api/companies/watch", headers=headers, json={"name": f"Private {name}", "url": url})
+        assert watched.status_code == 201, watched.text
+        subscriptions.append((workspace, headers, watched.json()["id"]))
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
-        assert claimed["id"] == run_id
+        assert (claimed["workspace_id"], claimed["kind"]) == (workspace, "search")
         claims.append(claimed)
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(worker.run_claimed, claims))
     assert boards.reads.count(BOARD) == 1
+    assert index_rows("SELECT employer FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"employer": "Acme"}]
     assert pay.call_count == 3
     assert index_rows("SELECT DISTINCT ranked FROM index_job_openings") == [{"ranked": False}]
-    for workspace in (LOCAL_WORKSPACE_ID, other):
+    for workspace, headers, _ in subscriptions:
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] == 3
             assert {row["salary"] for row in conn.execute("SELECT posting->>'salary' AS salary FROM jobs")} == {"$130,000"}
             conn.execute("""UPDATE assessments SET state='complete',result=
                 '{"outcome":"strong","work_location":{"arrangement":"remote","places":["Latin America"]}}'""")
-            assert conn.execute(api.JOB_QUEUE_COUNTS).fetchone()["review"] == 2
             ads = conn.execute("SELECT id FROM jobs WHERE title='Data Engineer' ORDER BY id").fetchall()
-            assert [ad["id"] for ad in api.job_detail(conn, ads[0]["id"])["alternate_postings"]] == [ads[1]["id"]]
-            if workspace == LOCAL_WORKSPACE_ID:
-                store.remove_watched_board(conn, subscriptions[workspace])
-                assert not any(row["open"] for row in conn.execute(f"SELECT {ON_BOARD} AS open FROM jobs j"))
-            else:
-                assert all(row["open"] for row in conn.execute(f"SELECT {ON_BOARD} AS open FROM jobs j"))
+        detail = pilot_client.get(f"/api/jobs/{ads[0]['id']}", headers=headers).json()
+        assert [ad["id"] for ad in detail["alternate_postings"]] == [ads[1]["id"]]
+    (_, alice, board), (_, bob, _) = subscriptions
+    assert pilot_client.delete(f"/api/sources/{board}", headers=alice).status_code == 200
+    for headers, expected in ((alice, 0), (bob, 2)):
+        totals = pilot_client.get("/api/jobs/metadata?scope=queues", headers=headers).json()["totals"]
+        assert totals["review"] == expected
 
 
 @pytest.mark.parametrize(("kind", "legacy_open"), [("greenhouse", False), ("workday", False), ("greenhouse", True)])

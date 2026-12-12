@@ -1356,11 +1356,14 @@ def repair_split_links(conn, openings, job_ids):
     return {row["job_id"] for row in rows}
 
 
-def watched_sources(conn):
+def watched_sources(conn, *, stale_for=None):
     return [row["id"] for row in conn.execute(f"""
         SELECT DISTINCT i.id FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
-        WHERE w.watched AND i.state='active' ORDER BY i.id
-    """)]
+        WHERE w.watched AND i.state='active'
+          AND (%(started)s::timestamptz IS NULL OR i.read_started_at IS NULL
+               OR GREATEST(i.read_started_at,i.last_complete_read) < LEAST(now()-interval '1 minute',%(started)s))
+        ORDER BY i.id
+    """, {"started": stale_for})]
 
 
 def watched_application_urls(conn, source):
@@ -1398,6 +1401,14 @@ def watched_listings(conn, sources):
     """, (sources,)):
         listings.setdefault(board_identity(row["kind"], row["board"]), set()).add(row["url"])
     return listings
+
+
+def legacy_watched_jobs(conn):
+    return {row["job_id"] for row in conn.execute("""
+        SELECT DISTINCT s.job_id FROM sources w JOIN job_sources s
+          ON (s.workspace_id,s.source_id)=(w.workspace_id,w.id)
+        WHERE w.watched AND s.on_board
+    """)}
 
 
 def retire_watched_sightings(conn, jobs):

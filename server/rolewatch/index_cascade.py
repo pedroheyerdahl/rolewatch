@@ -75,14 +75,15 @@ def live_run(run):
     with store.db(control=True) as conn:
         candidates.extend(index_store.match_postings(conn, [ref for ref in watched if ref[0] not in ranked]))
         listings = index_store.watched_listings(conn, sources) if watched else {}
-    # A candidate a daily dataset file left out is checked first by the next Workday run. Screening never waits for it.
-    with store.db(control=True) as index:
-        index_store.request_closure_checks(index, [row["id"] for row in candidates])
+        # Prioritize closure checks on candidates missing from the daily Workday file. Screening never waits for them.
+        index_store.request_closure_checks(conn, [row["id"] for row in candidates])
     watched_ids = {opening for opening, _ in watched}
     snapshot = store.screening_profile(profile)
     triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
+        # Only historical workspace sightings can still need an ownership handover.
+        legacy_jobs = index_store.legacy_watched_jobs(conn) if watched else set()
         reusable = {row["version"]: row for row in conn.execute("""
             SELECT a.version,a.job_id,j.identity_keys,
                    ARRAY(SELECT x.opening_id FROM index_job_openings x
@@ -142,7 +143,8 @@ def live_run(run):
                                               ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
                                               WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
                 if matched_jobs:
-                    retired = index_store.retire_watched_sightings(conn, matched_jobs) if watched_ids else 0
+                    legacy = legacy_jobs.intersection(matched_jobs)
+                    retired = index_store.retire_watched_sightings(conn, list(legacy)) if legacy else 0
                     screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
                                                        inbox_changed=bool(links or retired))
 

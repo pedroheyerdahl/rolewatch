@@ -505,7 +505,7 @@ def refresh_watched(run):
     """Use the shared crawl, coalescing concurrent workspace requests for the same sources."""
     with db() as conn:
         store.check_run_cancelled(conn, run["id"])
-        sources = index_store.watched_sources(conn)
+        sources = index_store.watched_sources(conn, stale_for=run["collection_started_at"])
     if not sources:
         return
     with db(control=True) as conn:
@@ -513,11 +513,7 @@ def refresh_watched(run):
                         FROM unnest(%s::bigint[]) AS source(id) ORDER BY id""", (sources,))
         with db() as workspace:
             store.check_run_cancelled(workspace, run["id"])
-            subscribed = index_store.watched_sources(workspace)
-        due = [row["id"] for row in conn.execute("""
-            SELECT id FROM rolewatch_index.sources WHERE id=ANY(%s)
-            AND (read_started_at IS NULL OR read_started_at < LEAST(now() - interval '1 minute', %s))
-        """, (list(set(sources).intersection(subscribed)), run["collection_started_at"]))]
+            due = set(sources).intersection(index_store.watched_sources(workspace, stale_for=run["collection_started_at"]))
         if due:
             crawl_subset(source_ids=due)
 
