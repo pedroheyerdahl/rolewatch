@@ -218,8 +218,10 @@ described the work they want; otherwise the account confirms it first.
 The browser gets its preview cookie before starting a match. Starting a match
 refreshes the preview's one-day retention period and takes a database lease.
 A duplicate attempt returns 409. The lease clears when the match finishes and
-expires after ten minutes if the API stops first. Deploy the
-expanded focus-area API before the web release. The web reads both limits from
+expires after ten minutes if the API stops first. Deploy the expanded focus-area
+API and let the outgoing API finish its in-flight preview requests before the web
+release. Requests handled by the outgoing API can still write or consume
+previews without checking the lease. The web reads both limits from
 `GET /internal/guest-preview` and asks the visitor to trim their focus areas if
 the API rolls back while they are filling in the form.
 

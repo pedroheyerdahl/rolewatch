@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { apiOrigin } from '../../../lib/api-upstream';
 import { signupEntryPath } from '../../../lib/auth-mode';
-import { guestPreviewEnabled } from '../../../lib/guest-preview';
+import { guestPreviewEnabled, legacyGuestFocusLimit } from '../../../lib/guest-preview';
 import { translator } from '../../../lib/locale';
 import { previewMessages } from '../../../lib/preview-messages';
 import { campaignQuery } from '../../../lib/public-site';
@@ -45,7 +45,8 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
         siteKey={process.env.TURNSTILE_SITE_KEY}
         countries={catalog?.countries ?? {}}
         titleLimit={catalog?.title_limit ?? 5}
-        focusLimit={catalog?.focus_limit ?? 1}
+        focusLimit={catalog?.focus_limit ?? legacyGuestFocusLimit}
+        legacyFocusLimit={legacyGuestFocusLimit}
         signupHref={signupHref}
       />
     </PublicInfo>

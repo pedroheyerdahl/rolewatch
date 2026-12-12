@@ -70,12 +70,14 @@ export function GuestPreview({
   countries,
   titleLimit,
   focusLimit: initialFocusLimit,
+  legacyFocusLimit,
   signupHref,
 }: {
   siteKey?: string;
   countries: Record<string, string>;
   titleLimit: number;
   focusLimit: number;
+  legacyFocusLimit: number;
   signupHref: string;
 }) {
   const t = useT(messages);
@@ -201,8 +203,14 @@ export function GuestPreview({
       return go('results');
     }
     if (result?.full) return go('full');
-    if (response?.status === 422 && result?.focus_limit < next.skills.length) {
-      setFocusLimit(result.focus_limit);
+    const acceptedFocusLimit =
+      result?.focus_limit ?? (prepared.status === 405 ? legacyFocusLimit : undefined);
+    if (
+      response?.status === 422 &&
+      typeof acceptedFocusLimit === 'number' &&
+      acceptedFocusLimit < next.skills.length
+    ) {
+      setFocusLimit(acceptedFocusLimit);
       go('titles');
       return setShowMissing(true);
     }

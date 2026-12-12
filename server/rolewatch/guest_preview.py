@@ -91,12 +91,13 @@ def _save(conn, preview_id, *, profile=None, criteria=None, resume_started_at=No
     return saved
 
 
-def read_resume(text: str, filename: str, preview_id: UUID | None):
+def resume_started_at():
+    with db(control=True) as conn:
+        return conn.execute("SELECT clock_timestamp() AS started").fetchone()["started"]
+
+
+def read_resume(text: str, filename: str, preview_id: UUID | None, started: datetime | None):
     """Save the résumé profile and return starting job titles and skills for the search."""
-    started = None
-    if preview_id is not None:
-        with db(control=True) as conn:
-            started = conn.execute("SELECT clock_timestamp() AS started").fetchone()["started"]
     with guest_spend():
         draft = resume.preview(EMPTY_PROFILE, text, filename)
     profile = resume.merge(EMPTY_PROFILE, resume.ResumeImport.model_validate(draft), datetime.now(UTC).isoformat())

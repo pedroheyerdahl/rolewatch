@@ -1384,11 +1384,23 @@ def test_guest_resume_prefills_search_skills_and_keeps_the_full_profile(disposab
         {"work_history": [{"id": str(i), "title": title} for i, title in enumerate(titles)]}, {}, skills, []))
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
-        response = TestClient(api.app).post("/internal/guest-preview/resume",
-                                           content="\n".join([*titles, *skills]),
-                                           headers={"content-type": "text/plain"})
+        client = TestClient(api.app)
+        response = client.post("/internal/guest-preview/resume", content="\n".join([*titles, *skills]),
+                               headers={"content-type": "text/plain"})
+        assert response.status_code == 200
+        preview_id = response.json()["preview_id"]
+        parse = api._resume_text
 
-    assert response.status_code == 200
+        async def parse_after_match(request):
+            with store.db(control=True) as conn:
+                conn.execute("UPDATE rolewatch_control.guest_previews SET created_at=clock_timestamp() WHERE id=%s",
+                             (preview_id,))
+            return await parse(request)
+
+        monkeypatch.setattr(api, "_resume_text", parse_after_match)
+        stale = client.post("/internal/guest-preview/resume", content="Late résumé",
+                            headers={"content-type": "text/plain", "x-preview-id": preview_id})
+        assert stale.status_code == 422
     result = response.json()
     assert result["titles"] == titles[:4]
     assert result["skills"] == skills[:5]

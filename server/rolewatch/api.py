@@ -1622,7 +1622,9 @@ async def create_resume_preview(request: Request):
 @app.post("/internal/guest-preview/resume")
 async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
     with bind_connection_pool(request.app.state.guest_pool):
-        preview_id, titles, skills = await _read_resume(request, guest_preview.read_resume, x_preview_id)
+        # Capture this before reading the upload. Parsing can outlast a match started in another tab.
+        started = await run_in_threadpool(guest_preview.resume_started_at) if x_preview_id else None
+        preview_id, titles, skills = await _read_resume(request, guest_preview.read_resume, x_preview_id, started)
     return {"preview_id": preview_id, "titles": titles, "skills": skills}
 
 

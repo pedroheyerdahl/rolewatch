@@ -15,6 +15,7 @@ export type GuestMatch = {
 };
 
 const verifiedFor = 30 * 60_000;
+export const legacyGuestFocusLimit = 1;
 
 /** A signed-out visitor can preview matches where anyone can sign up. Railway also needs Turnstile keys. */
 export function guestPreviewEnabled() {
