@@ -9,7 +9,7 @@ from . import graph
 from .config import OPENAI_MODEL, RESULT_SALT
 from .criteria import TITLE_REVIEW_RULES
 from .paid_usage import PaidUsageLimit, completion_usage
-from .store import digest
+from .content_hash import digest
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
 
 TITLE_TRIAGE_BATCH = 0
