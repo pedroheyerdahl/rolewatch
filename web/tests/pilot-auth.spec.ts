@@ -749,6 +749,31 @@ test.describe('open signup', () => {
     });
   });
 
+  test('signup carries preview answers when the match response is lost', async ({
+    page,
+    baseURL,
+  }) => {
+    const answers = {
+      titles: ['Preview response lost'],
+      residence: 'BR',
+      work_arrangements: ['remote'],
+    };
+    const preview = await page.request.post('/preview/matches', {
+      data: answers,
+      headers: { origin: new URL(baseURL!).origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
+    });
+    expect(preview.status()).toBe(502);
+
+    await page.goto('/sign-in?mode=register&signup_entry=preview');
+    await fillSignupDetails(page, `preview-lost-response-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    const claimed = await page.request.get('/api/guest-preview/claim');
+    expect(await claimed.json()).toMatchObject(answers);
+  });
+
   test('switches to Portuguese and records the verified signup once', async ({ page, context }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
@@ -1045,7 +1070,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     blocked_at: null as string | null,
     is_self: false,
     last_admin_action: null,
-    searches: 0,
     matches: 0,
     applications: 0,
     opened_posts: 0,
@@ -1077,6 +1101,10 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   });
   await signIn(page);
   await page.goto('/admin');
+
+  const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
+  await expect(usage.getByRole('columnheader', { name: 'Matches', exact: true })).toBeVisible();
+  await expect(usage.getByRole('columnheader', { name: 'Searches', exact: true })).toHaveCount(0);
 
   const seats = page.getByText('Workspaces', { exact: true }).locator('..').getByRole('definition');
   const sendEmail = page.getByRole('button', { name: 'Send email to pending@example.test' });

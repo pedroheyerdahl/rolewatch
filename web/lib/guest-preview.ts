@@ -71,6 +71,8 @@ export async function guestPreviewStep(
     }
     session.verifiedUntil = Date.now() + verifiedFor;
   }
+  // Choose the ID before matching so signup can claim the saved answers if the API response is lost.
+  if (path === 'guest-preview') session.previewId ??= crypto.randomUUID();
   const response = await fetch(`${apiOrigin()}/internal/${path}`, {
     method: 'POST',
     cache: 'no-store',

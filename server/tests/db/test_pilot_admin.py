@@ -647,12 +647,12 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert pilot_client.post("/api/jobs/skipped-job/skip", headers=bob, json={"version": skipped_version}).status_code == 200
     rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
     assert (rows["user_alice"]["opened_posts"], rows["user_alice"]["applications"], rows["user_alice"]["skipped"]) == (0, 0, 0)
-    assert (rows["user_alice"]["searches"], rows["user_alice"]["matches"]) == (0, 0)
+    assert rows["user_alice"]["matches"] == 0
     row = rows["user_bob"]
     assert row["email"] == "bob-updated@example.test"
     assert row["joined_at"] < row["last_activity_at"]
     assert (row["opened_posts"], row["applications"], row["skipped"]) == (3, 2, 1)
-    assert (row["searches"], row["matches"]) == (2, 1)
+    assert row["matches"] == 1
     assert "Private title" not in str(rows)
     assert pilot_client.get("/api/matching", headers=bob).status_code == 200
     # The pipeline lists passes of the last two days and every open one, however old; only the admin sees it or

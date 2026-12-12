@@ -14,9 +14,10 @@ from psycopg import sql
 from rolewatch import api, index_crawl, index_match, index_store, index_version, paid_usage, store
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, search_keys
+from rolewatch.evals.targets import index_match as match_target
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
-from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings
+from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings, ranked_scores
 
 
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
@@ -38,9 +39,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     opening, = index_rows("SELECT id FROM rolewatch_index.openings")
     brief = {"titles": ["Data engineer", "Pipeline engineer"], "skills": []}
     with store.bind_workspace(INDEX_WORKSPACE_ID):
-        vectors = index_match.query_vectors(brief, index_match.RANKING_ENGINE)
+        vectors = index_match.query_vectors(brief)
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, vectors, Settings()) == [(opening["id"], 1.0)]
+        assert ranked_scores(conn, vectors, Settings()) == [(opening["id"], 1.0)]
 
     boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
     crawl(12)
@@ -56,8 +57,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     crawl(36)
     index_crawl.embed_tick()
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"]]) == [(opening["id"], 0.0)]
-        assert index_match.rank(conn, brief, vectors, Settings(), opening_ids=[opening["id"] + 1]) == []
+        assert ranked_scores(conn, vectors, Settings()) == [(opening["id"], 0.0)]
     assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
     assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
@@ -236,21 +236,21 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
         # A first pass settles the cut; reading the whole pool takes deeper passes and keeps the same order.
-        assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == exact[:10]
-        assert index_match.rank(conn, {}, vectors, Settings(), limit=1) == exact[:1]
+        assert ranked_scores(conn, vectors, Settings(), limit=10) == exact[:10]
+        assert ranked_scores(conn, vectors, Settings(), limit=1) == exact[:1]
         conn.execute("SET LOCAL enable_seqscan = off")
         plan = conn.execute(sql.SQL("EXPLAIN {}").format(sql.SQL(index_match.NEAREST).format(
             dims=sql.Literal(2), model=sql.Literal(model), eligible=index_match.ELIGIBLE, exact=sql.SQL(""))),
             index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
         assert index_match.ann_index_name(model) in str(plan)
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, {}, vectors, Settings()) == exact
+        assert ranked_scores(conn, vectors, Settings()) == exact
     # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.
     scan = index_match.nearest
     monkeypatch.setattr(index_match, "nearest", lambda conn, vector, params, depth, exact=False: (
         scan(conn, vector, params, depth, exact=exact) if exact else scan(conn, vector, params, depth)[:3]))
     with store.db(control=True) as conn:
-        assert index_match.rank(conn, {}, vectors, Settings()) == exact
+        assert ranked_scores(conn, vectors, Settings()) == exact
     monkeypatch.setattr(index_match, "nearest", scan)
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
@@ -264,8 +264,8 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
                      (index_match.location_keys_revision(), search_keys(Settings()), list(confirmed)))
         boosted = sorted(((opening, score + index_match.CONFIRMED_BOOST * (opening in confirmed))
                           for opening, score in exact), key=lambda row: (-row[1], row[0]))
-        assert index_match.rank(conn, {}, vectors, Settings(), limit=10) == boosted[:10]
-        assert index_match.rank(conn, {}, vectors, Settings()) == boosted
+        assert ranked_scores(conn, vectors, Settings(), limit=10) == boosted[:10]
+        assert ranked_scores(conn, vectors, Settings()) == boosted
     with store.db(control=True) as conn:
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
                      (f"rolewatch_index.{index_match.ann_index_name(model)}",))
@@ -301,6 +301,6 @@ def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposa
     item, = result["items"]
     assert item["after_check"] == {"pool_size": 1, "positives": 1, "excluded_by_rule": {"residence": 1},
                                    "excluded_positives": {"1": "residence"}}
-    for engine in index_match.ENGINES:
+    for engine in match_target.ENGINES:
         assert item["engines"][engine]["positive_ranks"] == {"1": None, "2": 1}
         assert item["engines"][engine]["depths"]["1000"]["recall"] == .5

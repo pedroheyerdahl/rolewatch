@@ -219,8 +219,8 @@ An Exa Contents request may include multiple pages. These limits cap calls,
 not the provider bill. At the OpenAI or Jev limit, queued screening waits until the
 next UTC day. Provider limits can leave discovery results partial.
 
-Admin counts current applications and searches. Workspace details show the
-latest search’s status and creation time. Last active updates on sign-in or
+Admin shows workspace activity, including current applications. The Matching
+passes tab shows run status and timing. Last active updates on sign-in or
 successful user writes.
 Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
@@ -394,6 +394,39 @@ report would have caught. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
 existing records behave until then.
 
+### Shared posting facts
+
+The writer stores compact facts and both formats can coexist. An empty JSON
+object records a completed read. Keep that row and its original reading.
+
+If historical compaction is warranted, rehearse it on a populated restore.
+Start with location reads, where most of the saving is expected. Select a small
+page by the `(step_digest, read_digest)` primary key within one reader revision
+at a time. Stage each valid payload together with its key, original JSON,
+`saved_at`, and `saved_xid`. Use the deployed writer's Pydantic options
+(`mode="json", exclude_defaults=True, exclude_computed_fields=True`), verify
+that both payloads reconstruct identical facts, and omit identical JSON.
+Report any rows that fail validation separately.
+
+For each staged page, use a short transaction with lock and statement timeouts.
+Disable only `saved_facts_saved_xid` on `rolewatch_index.saved_facts`, update
+only `facts` for rows whose original JSON and stamps still match, then re-enable
+the trigger before committing. Its normal update stamp would make matching
+treat compacted rows as new reads. The table lock from disabling the trigger
+blocks concurrent writes until commit, so keep staging and validation outside
+that lock. Verify the updated rows' timestamps, transaction stamps and reading
+payloads before committing. Roll back on a mismatch or timeout. Pause between
+batches, checkpoint after commit, and revisit rows skipped due to concurrent
+changes on the next pass.
+
+On the restore, compare matching and unread counts, confirm quote spans and keys
+still work, and measure transaction duration, WAL, table and TOAST size, and
+backup or replica lag before choosing a pace. Account for old and new tuples
+coexisting during updates. Regular vacuum makes dead space reusable. A large
+drop in fact bytes may yield little immediate reduction in volume usage.
+Retain prior revisions while rollback, in-flight reads or re-grounding can
+still use them.
+
 ### Job index embedding
 
 The hosted Postgres image must provide pgvector, and the database administrator
@@ -557,7 +590,7 @@ apply to the documented target schema and release.
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
 | 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
-| 55 → 56 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
+| 56 → 57 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
@@ -601,6 +634,28 @@ Have the database administrator install pgvector in the target database. Load
 the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
+
+Before starting the release that removes salary-target reuse, run this check
+on the restored database. Older-policy assessments can retain their original
+profiles. If the archive predates `screening_profiles`, run the
+[pre-removal release](https://github.com/pedroheyerdahl/rolewatch/tree/90d3e89cd00b4cb3a78baf0bde541635e24e4a51)'s
+schema upgrade first.
+
+```sql
+SELECT count(*)
+FROM assessments a JOIN screening_profiles p
+  ON (p.workspace_id, p.digest) = (a.workspace_id, a.input->>'profile_digest')
+WHERE a.input->>'policy' = '2026-12-regular-attendance-and-place-lists'
+  AND jsonb_typeof(p.profile#>'{criteria,salary_target}') IS DISTINCT FROM 'null';
+```
+
+If the result is zero, continue with the target release. If it is positive, use
+the pre-removal release for both the API and worker. Migrate with that checkout
+and verify the restored inbox and application history before reopening traffic.
+If the database was already migrated past that release's schema, restore the
+original archive into a fresh database first. Keep this recovery on the
+pre-removal release until a one-time conversion can preserve the original
+assessment versions and reviews.
 
 Compare the restored schema with the release you plan to start. For a
 per-workspace archive, check the

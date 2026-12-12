@@ -350,7 +350,10 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
 
 
 def test_aggregator_lead_migration_preserves_links_expiry_and_sightings(unmigrated_database, monkeypatch):
-    prior = tuple(step for step in store.MIGRATIONS if step[0] < 56)
+    from rolewatch.migrations import jsonld_sites
+
+    target = next(number for number, migrate in store.MIGRATIONS if migrate is jsonld_sites.compact_leads)
+    prior = tuple(step for step in store.MIGRATIONS if step[0] < target)
     with monkeypatch.context() as old:
         old.setattr(store, "MIGRATIONS", prior)
         store.migrate()

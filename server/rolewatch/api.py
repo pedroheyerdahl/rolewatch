@@ -987,8 +987,6 @@ def admin_workspaces(request: Request):
                        sum(estimated_dollars) FILTER (WHERE provider='exa') AS exa_estimated_dollars
                 FROM rolewatch_control.provider_usage
                 GROUP BY workspace_id
-            ), searches AS (
-                SELECT r.workspace_id, count(*) AS total FROM runs r WHERE r.kind='search' GROUP BY r.workspace_id
             ), matches AS (
                 SELECT a.workspace_id, count(*) AS total
                 FROM assessments a JOIN runs r ON r.workspace_id=a.workspace_id AND r.id=a.run_id
@@ -1014,13 +1012,11 @@ def admin_workspaces(request: Request):
                    COALESCE(u.input_tokens,0) AS input_tokens,
                    COALESCE(u.output_tokens,0) AS output_tokens,
                    u.openai_estimated_dollars, COALESCE(u.exa_calls,0) AS exa_calls, u.exa_estimated_dollars,
-                   COALESCE(s.total,0) AS searches,
                    COALESCE(m.total,0) AS matches, COALESCE(jc.opened_posts,0) AS opened_posts,
                    COALESCE(jc.applications,0) AS applications, COALESCE(jc.skipped,0) AS skipped,
                    actions.latest AS last_admin_action
             FROM rolewatch_control.workspaces w
             LEFT JOIN usage u ON u.workspace_id=w.id
-            LEFT JOIN searches s ON s.workspace_id=w.id
             LEFT JOIN matches m ON m.workspace_id=w.id
             LEFT JOIN job_counts jc ON jc.workspace_id=w.id
             LEFT JOIN actions ON actions.workspace_id=w.id
@@ -1533,9 +1529,15 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
-    # Older tabs may still send the retired preferences. Companies to cover have their own list now.
-    salary_target: int | None = Field(default=None, exclude=True)
+    # Older tabs may still send preferred employers with their search settings.
     preferred_employers: list[str] | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_retired_pay_target(cls, data):
+        if isinstance(data, dict) and "salary_target" in data:
+            data = {key: value for key, value in data.items() if key != "salary_target"}
+        return data
 
 
 @app.put("/api/criteria")

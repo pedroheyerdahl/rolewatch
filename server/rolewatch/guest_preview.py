@@ -3,7 +3,7 @@ answers for a day so signing up carries them into the new account.
 
 Guest work is billed to the index workspace under one daily budget for every guest. Fact reads stay shared, as for
 any account."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import graph, index_match, read_reuse, resume, screening_runs
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
-from .criteria import SearchCriteria, Term, WorkStatement, criteria_from, stage_brief
+from .criteria import SearchCriteria, Term, WorkStatement, criteria_from
 from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
@@ -26,10 +26,11 @@ from .store import (bind_workspace, db, normalize_screening_posting, profile_dat
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
 SCREENED = 5
 SHOWN = 3
-# Guests screen this many openings at once. Each holds a connection while a fact read runs and takes another to save
-# it, and the preview keeps one more. The pool stays small because every pool shares the database's connections.
+# Previews in the API process share these screening slots. A fact read can hold one connection while borrowing
+# another. The pool leaves a spare for other preview queries.
 PARALLEL = 2
 POOL_SIZE = 2 * PARALLEL + 1
+_screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
 SUGGESTED_TITLES = 5
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
@@ -97,6 +98,7 @@ def _card(posting, result):
 def _screen(envelope):
     attempt = ScreeningAttempt(
         saved_facts=read_reuse.SAVED_FACTS,
+        show_deferred_facts=True,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
@@ -112,14 +114,17 @@ def _screen(envelope):
 def _screen_best(criteria, profile):
     """Match the index under the guest budget and screen the openings it ranks best."""
     settings = graph.settings({"profile": profile})
-    evidence = {}
     with guest_spend():
-        index_match.match(None, stage_brief(criteria, "index_match"), settings, evidence=evidence, limit=SCREENED)
+        candidates = index_match.match(None, criteria, settings, limit=SCREENED)
         with db(control=True) as conn:
             envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
-                         for row in evidence["postings"]]
-        with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-            results = list(pool.map(lambda envelope: copy_context().run(_screen, envelope), envelopes))
+                         for row in candidates]
+        futures = [_screening_pool.submit(copy_context().run, _screen, envelope) for envelope in envelopes]
+        try:
+            results = [future.result() for future in futures]
+        finally:
+            # Cancel this preview's queued work and let running calls settle before returning.
+            wait([future for future in futures if not future.cancel()])
     return envelopes, results
 
 
