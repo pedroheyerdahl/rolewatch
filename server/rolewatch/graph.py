@@ -27,7 +27,7 @@ from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
-from .paid_usage import (MONTHLY_RESERVATION_PENDING, SHARED_READS_BUDGET, PaidUsageLimit, invoke_openai, provider_observer,
+from .paid_usage import (MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
@@ -95,8 +95,6 @@ class ScreeningAttempt:
     saved_facts: FactStore | None = None
     read_form: Callable[[str], Form] = read_form
     research: Callable[..., tuple[tuple[dict, ...] | None, str | None]] = employer.research
-    # Guest previews can show incomplete facts when a shared read would have to wait until tomorrow.
-    allow_unread_shared_facts: bool = False
     issues: list[str] = field(default_factory=list)
     # The card shown if the fit step cannot finish after its last attempt.
     draft_result: dict | None = None
@@ -217,9 +215,7 @@ def read_stage(state, runtime, name, read, *, parts=None):
         try:
             facts, count, problems = read(step)
         except PaidUsageLimit as error:
-            unread_shared = attempt.allow_unread_shared_facts and error.reason == f"budget_{SHARED_READS_BUDGET}"
-            if ((error.work_deferred and not unread_shared)
-                    or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final)):
+            if error.work_deferred or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final):
                 raise
             facts, count, problems = unread_facts(fields, "deferred"), 0, [error.reason]
         except READ_ERRORS as error:

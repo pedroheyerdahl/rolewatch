@@ -3,11 +3,10 @@ answers for a day so signing up carries them into the new account.
 
 Guest work is billed to the index workspace under one daily budget for every guest. Fact reads stay shared, as for
 any account."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
-from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -31,7 +30,7 @@ SHOWN = 3
 # another. The pool leaves a spare for other preview queries.
 PARALLEL = 2
 POOL_SIZE = 2 * PARALLEL + 1
-_screening_slots = BoundedSemaphore(PARALLEL)
+_screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
 SUGGESTED_TITLES = 5
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
@@ -99,12 +98,10 @@ def _card(posting, result):
 def _screen(envelope):
     attempt = ScreeningAttempt(
         saved_facts=read_reuse.SAVED_FACTS,
-        allow_unread_shared_facts=True,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
-        with _screening_slots:
-            return SCREENING_GRAPH.invoke({"input": envelope}, context=attempt)["result"]
+        return SCREENING_GRAPH.invoke({"input": envelope}, context=attempt)["result"]
     except PaidUsageLimit:
         raise
     except Exception as error:
@@ -122,9 +119,12 @@ def _screen_best(criteria, profile):
         with db(control=True) as conn:
             envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
                          for row in evidence["postings"]]
-        with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-            contexts = [copy_context() for _ in envelopes]
-            results = list(pool.map(lambda context, envelope: context.run(_screen, envelope), contexts, envelopes))
+        futures = [_screening_pool.submit(copy_context().run, _screen, envelope) for envelope in envelopes]
+        try:
+            results = [future.result() for future in futures]
+        finally:
+            # Cancel this preview's queued work and let running calls settle before returning.
+            wait([future for future in futures if not future.cancel()])
     return envelopes, results
 
 
