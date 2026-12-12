@@ -569,6 +569,9 @@ def invoke_openai_responses(body, *, step):
                 if answer.get("usage"):
                     tokens = response_usage(answer["usage"])
                     dollars = _openai_cost(answer["model"], tokens)
+            except APIStatusError:
+                dollars = Decimal(0)  # OpenAI bills no error response.
+                raise
             finally:
                 if call is not None:
                     record_usage(call, input_tokens=tokens["input_tokens"] if tokens else 0,
@@ -606,6 +609,9 @@ def invoke_embedding(model, texts, *, dimensions, step):
             response = OpenAI(max_retries=3, timeout=EMBEDDING_TIMEOUT).embeddings.create(
                 model=model, input=texts, dimensions=dimensions, encoding_format="base64")
             tokens = response.usage.prompt_tokens
+        except APIStatusError:
+            tokens = 0  # OpenAI bills no error response.
+            raise
         finally:
             dollars = None if tokens is None else tokens * rate / 1_000_000
             if call is not None:

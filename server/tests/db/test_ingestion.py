@@ -890,7 +890,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(saves_queue_no_se
     assert version_posting(conn, {**outside_role, "description": "Own something new."}, updated, refresh)
 
 
-def test_jev_provider_limit_stops_a_judge_call_before_the_request(workspace_database, monkeypatch):
+def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypatch):
     from rolewatch import graph, paid_usage
     from rolewatch.evals import jev
 

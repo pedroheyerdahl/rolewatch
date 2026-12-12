@@ -195,11 +195,12 @@ def watch():
 
 
 def _spend_spikes(conn):
-    """The index steps that spent over twice their median day of the week before yesterday, and at least a dollar,
-    yesterday. No step has a cap of its own beyond the ceilings, so a runaway shows here first."""
+    """The index steps that spent or still hold over twice their median day of the week before yesterday, and at least
+    a dollar, yesterday. Holds count, so a batch settling late still shows. No step has a cap of its own beyond the
+    ceilings, so a runaway shows here first."""
     return [row["budget"] for row in conn.execute("""SELECT d.budget FROM rolewatch_control.daily_budgets d
-        WHERE d.workspace_id=%s AND d.day=(now() AT TIME ZONE 'UTC')::date-1 AND d.spent_dollars>=1
-          AND d.spent_dollars>2*(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY p.spent_dollars)
+        WHERE d.workspace_id=%s AND d.day=(now() AT TIME ZONE 'UTC')::date-1 AND d.spent_dollars+d.reserved_dollars>=1
+          AND d.spent_dollars+d.reserved_dollars>2*(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY p.spent_dollars)
               FROM rolewatch_control.daily_budgets p WHERE p.workspace_id=d.workspace_id AND p.budget=d.budget
                 AND p.day BETWEEN (now() AT TIME ZONE 'UTC')::date-8 AND (now() AT TIME ZONE 'UTC')::date-2)
         ORDER BY d.budget""", (INDEX_WORKSPACE_ID,))]

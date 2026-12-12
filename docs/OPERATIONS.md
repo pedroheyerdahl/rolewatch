@@ -103,7 +103,7 @@ Each call holds its worst-case cost before it starts and settles to the reported
 cost after, so calls in flight count too. Background index work (location reads,
 embeddings, dedup and source discovery) stops at 75% of the ceiling, so the rest
 stays for the screening people wait on, the shared posting reads and the
-signed-out preview. `0` stops every paid call. When the ceiling or the background
+signed-out preview. `0`, with no backlog allowance set, stops every paid call. When the ceiling or the background
 share is reached, the call raises `paid_limit_reached` with reason
 `shared_inference` or `shared_background`, the stop is emailed at once, and the
 work resumes after midnight UTC.
@@ -130,7 +130,7 @@ calls. It still refreshes location keys and crawl coverage in the database, so
 use a restore when inspecting the backlog without changing production.
 
 ```sh
-INFERENCE_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog
+INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog
 ```
 
 ### Pilot access and usage
