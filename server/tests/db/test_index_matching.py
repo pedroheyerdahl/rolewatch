@@ -1,6 +1,6 @@
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 from uuid import uuid4
 
 import psycopg
@@ -20,7 +20,7 @@ from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
-from rolewatch import index_facts, title_triage
+from rolewatch import index_facts, read_reuse, title_triage
 from tests.index_fixtures import (
     ACME_JOB, BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
 )
@@ -31,6 +31,39 @@ def settled_scan(conn):
     horizon back, which keeps keys stale and the opening in the pool."""
     keys = index_facts.location_keys_scan(conn)
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
+
+
+def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(boards, monkeypatch):
+    step = description_facts.STEP
+    description = "You must be authorized to work in the United States."
+    posting = index_posting(1, description=description, raw={"location": {"name": "Remote"}})
+    # A reply saved before the detail reader changed, with a group the current reply no longer asks for.
+    reply = {
+        "application_requirements": [{"kind": "work_authorization", "country": "United States", "cadence": None,
+                                      "quote": {"$at": [0, len(description)]}}],
+        "employment": {"employment_types": [], "local_payroll_only": None},
+        "pay": [], "employer_hq_country": None, "role_level": None, "primary_work": [],
+    }
+    location, detail = index_match.fact_steps()
+    key = description_facts.read_key(posting)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    with store.db(control=True) as conn:
+        list_posting(conn, BOARD, posting)
+        store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
+        store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    assert len(index_match.match(None, {}, settings)) == 1
+
+    # The index carries it to the current digest without a model read, so the requirement excludes the opening.
+    with store.db(control=True) as conn:
+        uncarried = read_reuse.uncarried(conn, step)
+    assert index_facts.carry_reads(step, [uncarried]) == 1
+    with store.db(control=True) as conn:
+        assert read_reuse.uncarried(conn, step) == {}
+        row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                           (detail, key)).fetchone()
+    assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
+    assert index_match.match(None, {}, settings) == []
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
@@ -52,13 +85,19 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
-        store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
-                                 PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
-    monkeypatch.setattr(index_match, "MATCH_PAGE", 1, raising=False)
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
+                     (digests([step])[step], description_facts.read_key(excluded),
+                      Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
+
+    def without_embeddings(conn):
+        order = index_match.ordered_candidates(conn, (), settings, index_match.MATCH_CANDIDATES)
+        return [opening for opening, _ in order]
+
+    monkeypatch.setattr(index_match, "MATCH_PAGE", 1)
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [tagged_id, unknown_id]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [tagged_id, unknown_id]
     # The openings the match checked without a location read go to the front of the reads, until each is read.
     location = digests([step])[step]
     with store.db(control=True) as conn:
@@ -67,6 +106,8 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
         assert index_store.prune_read_demand(conn, location) == 1
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
@@ -76,9 +117,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
         index_store.save_location_keys(conn, settled_scan(conn), revision)
-        assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
+        assert without_embeddings(conn) == [tagged_id, unknown_id]
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
-        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
     brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
                    quote=text)
@@ -89,13 +130,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         with store.db(control=True) as conn:
             store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
-            assert excluded_id in index_match.unranked(conn, settings, [])
+            assert excluded_id in without_embeddings(conn)
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
             # The page check, which reads the facts directly, decides it.
-            assert (excluded_id in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)) == kept
+            assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)]) == kept
         with store.db(control=True) as conn:
             index_store.save_location_keys(conn, settled_scan(conn), revision)
-            assert (excluded_id in index_match.unranked(conn, settings, [])) == kept
+            assert (excluded_id in without_embeddings(conn)) == kept
     # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys")
@@ -107,11 +148,11 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             assert [row[0] for row in stale.rows] == [excluded_id]
             index_store.save_location_keys(scan, stale, revision)
     with store.db(control=True) as conn:
-        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
         keys = index_facts.location_keys_scan(conn)
         index_store.save_location_keys(conn, keys, revision)
-        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
     # keys are discarded instead of hiding the opening.
     detail = index_match.fact_steps()[1]
@@ -129,7 +170,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             assert index_store.save_location_keys(conn, index_facts.location_keys_scan(conn), revision)
     with store.db(control=True) as conn:
         assert not index_store.save_location_keys(conn, slow, revision)
-        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
 
 
 @pytest.fixture
@@ -189,7 +230,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
             SELECT DISTINCT embedding_key,%s,%s::halfvec FROM rolewatch_index.posting_versions""",
             (index_match.embedding_model(), index_match.vector_text(vector)))
-    postings = index_rows("""SELECT o.id,v.posting FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+    postings = index_rows("""SELECT o.id,v.version,v.posting FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                               ON (v.opening_id,v.version)=(o.id,o.current_version) ORDER BY o.id""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
@@ -212,15 +253,51 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
     with store.db(control=True) as conn:
         index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
+        conn.execute("""DELETE FROM rolewatch_index.embeddings WHERE text_digest IN (
+                        SELECT embedding_key FROM rolewatch_index.posting_versions WHERE opening_id=%s)""",
+                     (postings[2]["id"],))
 
+    hydrate = Mock(wraps=index_store.match_postings)
+    monkeypatch.setattr(index_store, "match_postings", hydrate)
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         report = match_target.audit(LOCAL_WORKSPACE_ID, labels)
-    assert postings[1]["id"] not in report["ranked_labels"]
+        # A label beyond the checked cut is still audited, and a fetched but unchecked label counts in the pool.
+        with monkeypatch.context() as short:
+            short.setattr(match_target, "RECALL_CUTS", (1,))
+            for page_size, unpooled in ((1, [postings[2]["id"]]), (2, [])):
+                short.setattr(index_match, "MATCH_PAGE", page_size)
+                cut = match_target.audit(LOCAL_WORKSPACE_ID, labels | {"dismissed": {postings[2]["id"]}})
+                assert cut["eligible_openings"] == [postings[0]["id"]]
+                assert cut["unpooled_labels"] == unpooled
+                assert (cut["pool_size"], cut["embedded_pool"]) == (page_size, 1)
+                assert cut["check_drops"] == report["check_drops"]
+    assert report["ranked_openings"] == [postings[0]["id"], postings[2]["id"]]
+    assert report["ranked_labels"] == [postings[0]["id"]]
+    assert (report["pool_size"], report["embedded_pool"]) == (2, 1)
+    hydrate.assert_not_called()
+    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == []
     assert report["eligible_openings"] == [postings[0]["id"], postings[2]["id"]]
     score = match_target.score_audits([(str(LOCAL_WORKSPACE_ID), report)], {})
     assert score["strong_positives"] == score["positives_with_ranking"] == 2
     assert score["cuts"]["1000"]["recall"]["hits"] == 1
     assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [postings[1]["id"]]
+
+    brief = store.criteria_from(profile)
+    settings = Settings(residence="BR")
+    expected = [(postings[i]["id"], postings[i]["version"]) for i in (0, 2)]
+    demand = Mock(wraps=index_store.demand_reads)
+    monkeypatch.setattr(index_store, "demand_reads", demand)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        for workspace, refs in ((LOCAL_WORKSPACE_ID, expected[1:]), (None, expected)):
+            hydrate.reset_mock()
+            demand.reset_mock()
+            rows = index_match.match(workspace, brief, settings, limit=2)
+            assert [(row["id"], row["version"]) for row in rows] == refs
+            hydrate.assert_called_once_with(ANY, refs)
+            demand.assert_called_once_with(ANY, refs)
+    assert index_rows("SELECT opening_id,version FROM rolewatch_index.read_demand ORDER BY opening_id") == [
+        {"opening_id": opening, "version": version} for opening, version in expected
+    ]
 
     monkeypatch.setattr(index_match, "query_vectors", unexpected)
     result = backtest({}, query_replies=None)

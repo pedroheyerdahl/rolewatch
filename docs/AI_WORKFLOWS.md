@@ -42,14 +42,13 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Work authorization in other countries | `application_requirements` of kind `work_authorization`, `citizenship`, or `sponsorship_declined` | A posting or application that asks about authorization, a visa, sponsorship, or citizenship for a country hires in that country. That country becomes the hiring area of every work option whose hiring area no source states, including a remote option, and the residence rule then applies to it, with the saved permissions counted as allowed countries. The requirement excludes only through those hiring areas, and the exclusion is recorded under work authorization. Citizenship and work authorization stay separate facts. | Application, description |
 | Local payroll | `local_payroll_only` | Exclude when the role requires local payroll with no contractor route and the setting is on. | Description |
 | Employer headquarters regions | `employer_hq_country` | Exclude when the country is stated and outside the selected regions. A worksite, a regional headquarters, a registered office, an incorporation, a legal entity or a billing address does not establish headquarters: the quote must state a home base. | Research |
-| Mandatory duties the user declines, such as on-call | `mandatory_duties` | The fit step matches each stated duty against the declined list. A mandatory match excludes an otherwise strong match. | Description |
-| Skills the user marked as missing | `required_skills`, `preferred_skills` | The fit step matches them. An explicitly required missing skill is flagged on the card and sets requirements fit to gaps. It never hides the opening. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
-| Target responsibilities, skills, and work to avoid | `primary_work` | The fit step judges whether the work the role owns is the target work. Exclude only when it is clearly different or is avoided work. Mixed roles stay visible. | Description |
-| Languages the user speaks, from the profile | `required_languages` | The fit step matches them against the profile. Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
+| Mandatory duties the user declines, such as on-call | Full description | The fit step matches each stated duty against the declined list. A mandatory match excludes an otherwise strong match. | Description |
+| Skills the user marked as missing | Full description | The fit step matches them. An explicitly required missing skill is flagged on the card and sets requirements fit to gaps. It never hides the opening. A preferred skill, or one the résumé is silent on, becomes a question. | Description |
+| Target responsibilities, skills, and work to avoid | Full description | The fit step judges whether the work the role owns is the target work. Exclude only when it is clearly different or is avoided work. Mixed roles stay visible. | Description |
+| Languages the user speaks, from the profile | Full description | The fit step matches them against the profile. Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
 | Target seniority | `role_level` | Ranking only. Making it a hard filter is a separate product decision. | Description |
-| Salary target | `pay` | Ranking only. | Board, description |
 | Target titles | Title | Title triage and search vocabulary. Never a filter by exact match. | Board |
-| Preferred employers | `employer` | Source discovery looks up the employer's careers source and the crawl reads it with every other source. Matching treats its openings like any other. | Board |
+| Companies to cover | `employer` | A named company goes to source discovery, which looks up its careers source; a board the user gives is watched. The crawl reads either with every other source, and matching treats their openings like any other. | Board |
 | Profile facts | None | Ground every claim about experience in user-confirmed facts, in the fit step, profile questions, and skill analysis. | Profile |
 | Decisions and skip reasons | None | Guide later searches and locate benchmark cases. An employer rejection says nothing about whether surfacing the job was right. | History |
 
@@ -136,11 +135,7 @@ Every posting carries one typed record, `PostingFacts`, with one field for each 
 | `application_requirements` | Each requirement the posting or its application states: `kind` (`work_authorization`, `citizenship`, `sponsorship_declined`, `residency`, `relocation`, or `onsite_attendance`) and `country` |
 | `local_payroll_only` | Whether the role requires local payroll with no contractor route |
 | `employer_hq_country` | The employer's headquarters country |
-| `required_languages` | Each language the posting requires, with the level when stated |
 | `role_level` | Entry, mid, senior, or staff and principal |
-| `mandatory_duties` | Duties stated as required, as quoted statements |
-| `required_skills`, `preferred_skills` | Skills stated as required or as preferred, as quoted statements |
-| `primary_work` | The work the role owns, as quoted statements |
 
 Each field is a fact with a state and its claims:
 
@@ -163,17 +158,17 @@ board facts ─► check ─► application facts ─► check ─► descriptio
 |---|---|---|---|
 | 1. Board facts | Whatever the board publishes as fields: employer, language, employment, pay, modes, worksites, applicant countries | Adapter code | Free |
 | 2. Application facts | Requirements the application form asks about: authorization, visa, citizenship, residency, relocation, attendance | A form reader per board, then one narrow classification of the questions | A free read and one small model call |
-| 3. Description facts | Everything the prose states: work options and their hiring areas, employment and payroll terms, pay, level, duties, skills, and the work the role owns | One extraction step over the description, with every quote checked in code | One model call per posting version, shared by all users |
+| 3. Description facts | Work options, application requirements, employment and payroll terms, pay, employer headquarters, and role level | Separate location and detail reads, with every quote checked in code | Up to one model call per read and posting version, shared by all users |
 | 4. Research facts | Facts the posting leaves unstated and a setting needs, such as headquarters or a remote option's hiring area | First-party retrieval | Paid, and rare |
 | 5. Fit | Whether the work is the target work, declined duties, missing skills, required languages the profile contradicts, the fit narrative, and at most one profile question | A model step that receives the description, the brief, and the profile | The largest call, on the fewest openings |
 
-Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user. It reads the whole description, because the description stage keeps a duty or skill only when the posting marks it as required or preferred, and the fit step needs the rest. Reading only the description stage's statements in place of the description kept 79 of 95 good openings against 80 on the 516-case decisions set, and it lost duties and skills that postings write without a marker.
+Stages 1 to 4 read the posting and never see the user. Stage 5 is the only step that reasons about the user. It reads the whole description for responsibilities, qualifications, and candidate language requirements. In a previous test, supplying extracted statements in place of the full description kept 79 of 95 good openings versus 80 with the full text. The extracted statements omitted some duties and skills that lacked a required or preferred marker.
 
 In the December 1 snapshot, under an earlier and more aggressive location policy, 56% of 41,696 completed assessments ended at the eligibility stage without a model call and 30% ended on different primary work. 99% of those assessments came from one workspace, so the shares describe one user's settings. Boards filled the workplace field on 33% of 19,073 postings and an applicant-country field on under 1%, and 84% of postings were on Lever, Greenhouse, or Ashby, whose application forms are public. Those numbers set the order above: location facts first, from fields, then from the form, then from prose. A December 8 rerun on 7,039 screened postings in 19 workspaces, 5,749 of them from one workspace, found contradictions among board exclusions with a saved description citation. The form and description comparison measures the availability of location signals and leaves their order provisional.
 
 Title triage stays in front of the funnel on sources where reading a posting costs a request. Every hour, and as soon as a batch completes successfully, the index submits unread descriptions for a Batch location read. It prioritizes postings with incomplete board facts. A description that names no work mode in `MODE_WORDS` takes no read, since grounding could keep no option from it; most of the index is like this. When such a posting's board offers remote work with no hiring area and the description says who may apply from where (residence, work authorization or citizenship), the index runs the detail read for it at once, so its application requirements limit where it hires before any screening. Postings in one batch that share a description take one request. The read sees the description's first 800 characters and, after them, only the passages around mode and place words. The location read returns the quoted work mode, hiring area, and time-zone terms for the role. Code maps the quoted zone names to UTC offsets. Matching uses the saved facts, and a pending read keeps the opening visible. [Index matching](#511-index-matching)
 
-Screening reuses the saved location read or fills it synchronously when it is pending or missing. It reads the other description facts on first screening and saves them separately under the same content key. Application facts have their own reader and key. Every saved read serves all workspaces.
+Screening reuses the saved location read or fills it synchronously when it is pending or missing. The detail reader asks for application requirements, employment and payroll terms, pay, employer headquarters, and role level. It reads these at first screening and saves them separately under the same content key. Code detects the language of the posting separately for posting-language exclusions. Application facts have their own reader and key. Every saved read serves all workspaces.
 
 ## 4. Conventions every step follows
 
@@ -194,8 +189,8 @@ These conventions make each step separately callable, attributable, and tunable.
    - Changing a default keeps the previous engine selectable. Each selectable engine has a committed recording of the step's panel, so CI shows it still runs. The owner retires an engine explicitly.
 10. **Fact steps are about the posting and are stored with it.** A step that reads facts takes the posting alone and returns claims with quotes. Its result is saved under the posting version and the step digest, so a recheck after a settings change makes no model call, and two users never pay for the same read.
    - A description step also saves the model's reading under its reading digest, the step digest without the refs in `ai_steps.GROUNDING_REFS`. A change to those refs alone, such as a new country name, grounds the saved readings again in code and buys no read.
-   - A change to what the model replies appends the digest it replaces to `read_reuse.KEPT`, with a `text` pattern naming the postings it reads differently. Every other posting keeps its earlier read, and only the matches are read again. A change that every posting must face empties its step's entries. Reads saved before readings were kept (before 2026-12-11) carry across a grounding change only where its `places` pattern finds no place it maps differently.
-   - The index carries earlier reads before it submits a batch, and screening carries one before it reads. The [backlog report](OPERATIONS.md#index-location-backlog) counts what would carry without saving it.
+   - A change to what the model replies appends the digest it replaces to `read_reuse.KEPT`, with a `text` pattern naming the postings it reads differently, or none when it reads every posting the same, such as a change that only drops reply fields. A carried reading keeps only the fields the current reply asks for. Every other posting keeps its earlier read, and only the matches are read again. A change that every posting must face empties its step's entries. Reads saved before readings were kept (before 2026-12-11) carry across a grounding change only where its `places` pattern finds no place it maps differently.
+   - The index carries earlier reads before it submits a batch, and carries earlier detail reads of open postings on every poll, since matching reads detail facts at the current digest. Screening carries one before it reads. The [backlog report](OPERATIONS.md#index-location-backlog) counts what would carry without saving it.
 11. **The same input gives the same decision.** Decisions are made by `check` in code. A benchmark runs each case three times, and a case whose decision differs between runs fails.
 
 ## 5. Step contracts
@@ -222,11 +217,11 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Parameters to tune first.** Crawl cadence, per-source concurrency, and the Workday rolling pace.
 
-### 5.3 Preferred employers
+### 5.3 Companies to cover
 
-**Contract.** A preferred company saved in Settings is a source to read, not a separate search. Source discovery looks it up first when no registered source names it, and the crawl reads the source it adds. Matching treats the employer's openings like any other, so a preferred employer never widens or narrows the settings.
+**Contract.** A company the user names under Companies to cover is a source to read, not a separate search. Source discovery looks it up first when no registered source names it, and the crawl reads the source it adds. When a lookup finds nothing Rolewatch can read, the list asks the user for the careers page; a supported board they give becomes a watched board (5.4). Matching treats the company's openings like any other, so covering a company never widens or narrows the settings.
 
-**Structure.** `index_store.unread_preferred_employers` lists preferred employers that no source names. Source discovery reads the board or site a lookup returns before it registers it, and an employer whose lookup finds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time.
+**Structure.** `index_store.uncovered_companies` lists named companies that no active source names. Source discovery reads the board or site a lookup returns before it registers it, and an employer whose lookup finds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time.
 
 **Benchmark.** Covered by `source_discovery` (5.12).
 
@@ -305,11 +300,11 @@ These are product contracts over the screening result, checked through the worke
 **Contract.** Each crawl fills missing embeddings for current open postings
 under the daily spend cap. It embeds the title and the configured start of the
 description, and stores one half-precision vector per version. Matching embeds
-only the Search Brief's titles and target work, and returns a scored list of
-open index IDs. The match step reads that ranking in pages, checks each
-candidate's board and saved facts with `check`, and keeps the
-`MATCH_CANDIDATES` best-ranked openings that continue. Openings without
-embedding coverage follow the ranked pool. Unknown facts never exclude here.
+only the Search Brief's titles and target work. It ranks open index IDs in
+pages, checks each candidate's board and saved facts with `check`, and returns
+the posting records for the `MATCH_CANDIDATES` best-ranked openings that
+continue. Openings without embedding coverage follow the ranked pool. Unknown
+facts never exclude here.
 The cut is the same on every run over the whole open index, so a repeat run
 screens only openings that newly entered the set; candidates with a current
 assessment keep it and openings the workspace decided never return. New
@@ -344,6 +339,14 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
+
+Private reports made before this change use different input fingerprints.
+To refresh a report, replay the retained cases with `--out` and omit
+`--baseline`. If the effective replay settings override `index_match.RRF_K`,
+rename it to `evals.targets.index_match.RRF_K` in a private copy of those
+settings. Keep the original runner and artifacts together for historical
+paired comparisons or replay of the retired half- and double-length cases.
+
 The [offline backtest](OPERATIONS.md#index-matching) measures recall at each
 cut and reports positives dropped by eligibility checks. A positive is an open
 opening the workspace applied to, restored, saved, or hand-labeled. Dismissed
@@ -354,7 +357,7 @@ each figure rests on.
 
 **Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery adds sources the index lacks: boards on the supported ATS hosts and employers' own careers sites. It looks for sources, never for jobs, because every source it adds is read on every crawl after. A registered source that publishes no jobs is the primary error. A day that ends with budget left while searches still add sources is the secondary error.
 
-**Structure.** Employer lookups come first: preferred employers no registered source names (5.3), then each employer in the latest `audit` misses whose board or site the index does not read. For a miss, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
+**Structure.** Employer lookups come first: companies to cover that no registered source names (5.3), then each employer in the latest `audit` misses whose board or site the index does not read. For a miss, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
 
 **Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
 

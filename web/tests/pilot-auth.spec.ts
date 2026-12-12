@@ -713,7 +713,12 @@ test.describe('open signup', () => {
     await page.getByRole('button', { name: 'Read my résumé' }).click();
     await page.getByLabel('Skills or focus').fill('Build data pipelines');
     await page.getByRole('button', { name: 'Continue' }).click();
+    // Continue stays visible on the location step and asks for the missing country.
+    await page.getByRole('button', { name: 'Continue' }).click();
+    const needsCountry = page.getByText('Choose the country where you live to continue.');
+    await expect(needsCountry).toBeVisible();
     await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
+    await expect(needsCountry).toBeHidden();
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('button', { name: 'Show my matches' }).click();
 
@@ -747,6 +752,31 @@ test.describe('open signup', () => {
       residence: 'BR',
       work_arrangements: ['remote'],
     });
+  });
+
+  test('signup carries preview answers when the match response is lost', async ({
+    page,
+    baseURL,
+  }) => {
+    const answers = {
+      titles: ['Preview response lost'],
+      residence: 'BR',
+      work_arrangements: ['remote'],
+    };
+    const preview = await page.request.post('/preview/matches', {
+      data: answers,
+      headers: { origin: new URL(baseURL!).origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
+    });
+    expect(preview.status()).toBe(502);
+
+    await page.goto('/sign-in?mode=register&signup_entry=preview');
+    await fillSignupDetails(page, `preview-lost-response-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    const claimed = await page.request.get('/api/guest-preview/claim');
+    expect(await claimed.json()).toMatchObject(answers);
   });
 
   test('switches to Portuguese and records the verified signup once', async ({ page, context }) => {
@@ -1022,6 +1052,8 @@ test('the auth start route rejects other providers', async ({ request }) => {
 test('filters Admin workspaces by status', async ({ page }) => {
   await signIn(page);
   await page.goto('/admin');
+  const seats = page.getByText('Workspaces', { exact: true }).locator('..').getByRole('definition');
+  await expect(seats).toHaveText('1');
   const status = page.getByRole('combobox', { name: 'Status', exact: true });
   await chooseOption(status, 'Blocked');
   await expect(page.getByText('No workspaces match.')).toBeVisible();
@@ -1043,7 +1075,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     blocked_at: null as string | null,
     is_self: false,
     last_admin_action: null,
-    searches: 0,
     matches: 0,
     applications: 0,
     opened_posts: 0,
@@ -1076,7 +1107,11 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await signIn(page);
   await page.goto('/admin');
 
-  const seats = page.getByRole('definition').filter({ hasText: 'Invite-only' });
+  const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
+  await expect(usage.getByRole('columnheader', { name: 'Matches', exact: true })).toBeVisible();
+  await expect(usage.getByRole('columnheader', { name: 'Searches', exact: true })).toHaveCount(0);
+
+  const seats = page.getByText('Workspaces', { exact: true }).locator('..').getByRole('definition');
   const sendEmail = page.getByRole('button', { name: 'Send email to pending@example.test' });
   const warning = page.getByText('You can send more invitations when a workspace slot opens.');
   await page.getByRole('button', { name: 'pilot@example.test' }).click();
@@ -1093,7 +1128,7 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(dialog).toBeHidden();
   expect(patches).toEqual([{ blocked: true, reason: 'Abuse report' }]);
 
-  await expect(seats).toContainText('1 of 2');
+  await expect(seats).toHaveText('1 of 2');
   await expect(sendEmail).toBeVisible();
   await expect(warning).toHaveCount(0);
 
@@ -1103,7 +1138,7 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await undo.getByRole('button', { name: 'Unblock workspace' }).click();
   await expect(undo).toBeHidden();
   expect(patches.at(-1)).toEqual({ blocked: false, reason: 'Resolved' });
-  await expect(seats).toContainText('2 of 2');
+  await expect(seats).toHaveText('2 of 2');
   await expect(warning).toBeVisible();
   await expect(sendEmail).toHaveCount(0);
 });
@@ -1278,9 +1313,7 @@ test('an invitation saved without a seat count stays visible after refresh', asy
   await expect(
     usage.getByRole('cell', { name: '73 calls $1,234.56 estimated', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('definition').filter({ hasText: 'Invite-only' })).toHaveText(
-    'Invite-only',
-  );
+  await expect(page.getByText('Workspaces', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;

@@ -142,15 +142,15 @@ def _read_by_index(sources):
 
 
 def due_employers():
-    """Employers to look up, one each and outside backoff: preferred employers no registered source names, first, then
+    """Employers to look up, one each and outside backoff: companies to cover that no registered source names, first, then
     bench misses at employers whose board or site the index does not read."""
     with db(control=True) as conn:
-        preferred = index_store.unread_preferred_employers(conn)
+        wanted = index_store.uncovered_companies(conn)
         misses = index_store.coverage_misses(conn, MISS_SAMPLES)
         waiting = index_store.employers_waiting(conn)
     candidates = []
-    for name in preferred:
-        if (key := employer_key(name)) not in waiting:
+    for key, name in wanted:
+        if key not in waiting:
             candidates.append({"key": key, "employer": name, "url": "", "own": None})
     for miss in misses:
         key = employer_key(miss.get("employer"))
@@ -159,7 +159,7 @@ def due_employers():
                                "own": _own_source(miss["url"])})
     read = _read_by_index(candidate["own"] for candidate in candidates if candidate["own"])
     # Where the index reads a miss's own source, that miss is a crawl failure, not a missing source, so the
-    # employer's first other miss stands for it. A preferred employer keeps its place and takes the first miss's link.
+    # employer's first other miss stands for it. A company to cover keeps its place and takes the first miss's link.
     employers = {}
     for candidate in candidates:
         if not (candidate["own"] and candidate["own"]["url"] in read):

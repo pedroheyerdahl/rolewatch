@@ -16,7 +16,7 @@ STEPS = {
     ),
     "index_match": (
         "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
-        "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
+        "index_version.EMBEDDING_INPUT_BYTES", "evals.targets.index_match.RRF_K",
         "index_match.CONFIRMED_BOOST",
     ),
     "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL",
@@ -50,7 +50,7 @@ STEPS = {
         "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
         "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
         "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
-        "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
+        "description_facts.HEADQUARTERS_WORDS",
         "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": (
@@ -123,12 +123,12 @@ GROUNDING_REFS = frozenset({
     "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
     "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
     "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
-    "description_facts.PREFERRED_WORDS", "description_facts.REQUIRED_WORDS", "description_facts.HEADQUARTERS_WORDS",
+    "description_facts.HEADQUARTERS_WORDS",
     "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
 })
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
-# The skill panel freezes batches, and the matching panel always compares every engine.
-FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
+# The skill panel freezes batches.
+FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE"}
 
 
 @lru_cache

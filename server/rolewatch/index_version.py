@@ -19,13 +19,14 @@ POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "
 # Reads never wait for it: board_facts_of reads a version the refresh has not reached with the running reader.
 # tests/unit/test_board_facts.py fails on any edit to the reader's files until its digest is updated, so each edit
 # decides whether the output changed.
-BOARD_FACTS_REVISION = "bcc259c61b623ed7094ace55d079db8ae3ee548624eb8382df1bd3495fd6d422"
+BOARD_FACTS_REVISION = "298fdec83e3810a0e5adb8cf7bb08190ccb0946c8102b2deefb3ec2f6bd46069"
 # A version's board facts as the running reader states them (see board_facts_of): the saved ones when this reader
 # wrote them, else the version's posting and source kind to read them from. Reads `v`, a posting_versions row.
 _STALE_BOARD = "v.board_facts_revision IS DISTINCT FROM %(board_revision)s"
 BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT ({_STALE_BOARD}) THEN v.board_facts END AS board_facts,
     CASE WHEN {_STALE_BOARD} THEN v.posting END AS board_posting,
     CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
+_SAVED_FACT_DEFAULTS = PostingFacts().model_dump(mode="json", exclude_computed_fields=True)
 
 
 def posting_text(posting, chars):
@@ -48,6 +49,9 @@ def posting_version(kind, posting):
 
 def saved_facts(value):
     """Saved facts that still fit the schema, or None for a value written before the schema changed."""
+    if isinstance(value, dict):
+        # Validating plain defaults avoids deep-copying a model for every omitted fact.
+        value = _SAVED_FACT_DEFAULTS | value
     try:
         return PostingFacts.model_validate(value)
     except ValidationError:

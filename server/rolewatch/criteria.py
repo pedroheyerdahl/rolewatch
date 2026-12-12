@@ -13,8 +13,6 @@ from .posting_facts import EmploymentType, PostingLanguage, RoleLevel, WorkArran
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
-# Preserve the shape of saved assessment versions and recorded model requests.
-LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 # The order of fields determines their order in the serialized model payload.
 STAGE_FIELDS = {
     "index_match": ("titles", "skills"),
@@ -24,7 +22,7 @@ STAGE_FIELDS = {
 }
 # Each saved setting: the eligibility.py rule that checks it, or the step outside the funnel that owns it,
 # and the PostingFacts fields it is compared with.
-NON_FUNNEL_OWNERS = ("title_triage", "discovery", "fit", "ranking")
+NON_FUNNEL_OWNERS = ("title_triage", "fit", "ranking")
 SETTING_FACTS = {
     "blocked_employers": ("blocked_employers", ("employer",)),
     "excluded_posting_languages": ("excluded_posting_languages", ("language",)),
@@ -38,14 +36,13 @@ SETTING_FACTS = {
     "exclude_local_payroll": ("exclude_local_payroll", ("local_payroll_only",)),
     "employer_locations": ("employer_locations", ("employer_hq_country",)),
     # The profile names languages without levels, so a contradiction can only come from its facts, which fit reads.
-    "languages": ("fit", ("required_languages",)),
-    "avoid_required_duties": ("fit", ("mandatory_duties",)),
-    "missing_skills": ("fit", ("required_skills", "preferred_skills")),
-    "skills": ("fit", ("primary_work", "required_skills", "preferred_skills")),
-    "avoid": ("fit", ("primary_work",)),
+    "languages": ("fit", ()),
+    "avoid_required_duties": ("fit", ()),
+    "missing_skills": ("fit", ()),
+    "skills": ("fit", ()),
+    "avoid": ("fit", ()),
     "target_levels": ("ranking", ("role_level",)),
     "titles": ("title_triage", ()),
-    "preferred_employers": ("discovery", ("employer",)),
 }
 TITLE_REVIEW_RULES = (
     "Use the target responsibilities and skills to recognize related work and alternate titles. "
@@ -74,7 +71,6 @@ class SearchCriteria(BaseModel):
     avoid: list[Term] = Field(default_factory=list, max_length=25)
     avoid_required_duties: list[Term] = Field(default_factory=list, max_length=25)
     target_levels: list[RoleLevel] = Field(default_factory=list)
-    preferred_employers: list[Term] = Field(default_factory=list, max_length=25)
     residence: Country | None = None
     authorized: list[Country] = Field(default_factory=list)
     employer_locations: list[str] = Field(default_factory=list)
@@ -104,7 +100,7 @@ class SearchCriteria(BaseModel):
     def unique_filters(cls, values):
         return list(dict.fromkeys(values))
 
-    @field_validator("titles", "skills", "avoid", "avoid_required_duties", "preferred_employers")
+    @field_validator("titles", "skills", "avoid", "avoid_required_duties")
     @classmethod
     def deduplicate(cls, terms):
         unique = {}
