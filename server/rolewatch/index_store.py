@@ -1421,20 +1421,17 @@ def unread_versions(conn, step_digest, limit=None):
                 ORDER BY v.seen_at DESC,v.opening_id DESC
                 LIMIT %(limit)s
             ), picked AS MATERIALIZED (
-                SELECT * FROM (
-                    SELECT opening_id,version,read_digest,true AS demanded,
-                           row_number() OVER (ORDER BY demanded_at DESC,opening_id DESC) AS position
-                    FROM demanded
-                    UNION ALL
-                    SELECT opening_id,version,read_digest,false,
-                           (SELECT count(*) FROM demanded)+row_number() OVER (ORDER BY seen_at DESC,opening_id DESC)
-                    FROM rest
-                ) ranked WHERE %(limit)s::bigint IS NULL OR position<=%(limit)s::bigint
+                SELECT opening_id,version,read_digest,true AS demanded,demanded_at,NULL::timestamptz AS seen_at
+                FROM demanded
+                UNION ALL
+                SELECT opening_id,version,read_digest,false,NULL,seen_at FROM rest
+                ORDER BY demanded DESC,demanded_at DESC,seen_at DESC,opening_id DESC
+                LIMIT %(limit)s
             )
             SELECT p.opening_id,p.version,p.read_digest,p.demanded,
                    CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts
             FROM picked p JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-            ORDER BY p.position
+            ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
         """, {"step": step_digest, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
