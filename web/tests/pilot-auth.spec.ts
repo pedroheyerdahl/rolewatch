@@ -701,6 +701,9 @@ test.describe('open signup', () => {
     );
     const attempts: unknown[] = [];
     await page.route('**/preview/matches', async (route) => {
+      if (route.request().method() === 'PUT' && attempts.length === 1) {
+        return route.fulfill({ status: 405 });
+      }
       if (route.request().method() !== 'POST') return route.continue();
       attempts.push(route.request().postDataJSON());
       if (attempts.length === 1) {
@@ -708,6 +711,9 @@ test.describe('open signup', () => {
       }
       if (attempts.length === 2) {
         return route.fulfill({ status: 409, json: {} });
+      }
+      if (attempts.length === 3) {
+        return route.fulfill({ status: 422, json: { focus_limit: 2 } });
       }
       return route.continue();
     });
@@ -734,6 +740,8 @@ test.describe('open signup', () => {
     await focus.getByRole('button', { name: 'Remove SQL' }).click();
     const newFocus = focus.getByRole('textbox', { name: 'Add a skill or focus area' });
     await newFocus.fill('Build data pipelines');
+    await newFocus.press('Enter');
+    await newFocus.fill('dbt');
     await newFocus.press('Enter');
     await page.getByRole('button', { name: 'Continue' }).click();
     // Continue stays visible on the location step and asks for the missing country.
@@ -780,8 +788,24 @@ test.describe('open signup', () => {
     ).toBeFocused();
     await tryAgain.click();
 
+    const focusError = page.getByText(
+      'Remove extra skills or focus areas to continue. The limit is 2.',
+    );
+    await expect(focusError).toBeVisible();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(focusError).toBeVisible();
+    await focus.getByRole('button', { name: 'Remove dbt' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('combobox', { name: 'Country' })).toContainText('Brazil');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(hybrid).toBeChecked();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(minimum).toHaveValue('500');
+    await showMatches.click();
+
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your best matches today');
-    expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
+    expect(attempts.slice(0, 3)).toEqual([attempts[0], attempts[0], attempts[0]]);
+    expect(attempts[3]).toMatchObject({ skills: ['Python', 'Build data pipelines'] });
     const matches = page.getByRole('listitem').filter({ has: page.getByRole('heading') });
     await expect(matches).toHaveCount(2);
     await expect(matches.first()).toContainText('Remote · Brazil · R$ 18,000 a month');

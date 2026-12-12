@@ -88,7 +88,7 @@ export async function guestPreviewStep(
   const response = await fetch(`${apiOrigin()}/internal/${path}`, {
     method: 'POST',
     cache: 'no-store',
-    signal: timeout,
+    signal: path === 'guest-preview/resume' ? AbortSignal.any([timeout, request.signal]) : timeout,
     ...init(session.previewId),
   }).catch(() => null);
   const result = await response?.json().catch(() => null);

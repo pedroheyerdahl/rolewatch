@@ -186,7 +186,8 @@ export function GuestPreview({
     setAnswers(next);
     go('checking');
     const prepared = await fetch('/preview/matches', { method: 'PUT' }).catch(() => null);
-    if (!prepared?.ok) {
+    // An already-open form may reach the previous web release during rollback.
+    if (!prepared?.ok && prepared?.status !== 405) {
       go('failed');
       return setError(failure(prepared?.status));
     }

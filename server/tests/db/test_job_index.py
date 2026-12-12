@@ -1553,6 +1553,9 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
 
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=1) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        workspace, _ = store.provision_workspace("user_retry", "retry@example.test")
+        with store.db(control=True) as conn:
+            resume_started_at = conn.execute("SELECT clock_timestamp() AS started").fetchone()["started"]
         original = requests.submit(post)
         try:
             assert matching.wait(timeout=10)
@@ -1562,6 +1565,11 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
                 assert conn.execute("""SELECT criteria->'titles' AS titles FROM rolewatch_control.guest_previews
                                        WHERE id=%s AND match_lease_expires_at>now()""",
                                     (preview_id,)).fetchone() == {"titles": ["Data Engineer"]}
+                assert guest_preview._save(conn, preview_id, profile={"facts": [{}]},
+                                           resume_started_at=resume_started_at) is None
+            with store.bind_workspace(workspace):
+                assert guest_preview.claim(preview_id)
+            assert post().status_code == 409
             assert calls == [["Data Engineer"]]
         finally:
             finish.set()

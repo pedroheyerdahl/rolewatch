@@ -1121,6 +1121,8 @@ def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
 
 
 def test_pools_fit_the_database_connection_limit():
+    # Keep the signed-in and background pool budget with room for unpooled callers.
+    assert 2 * store.API_POOL_SIZE + worker.WORKER_POOL_SIZE + 1 + 10 <= 97
     # Two API pool pairs, one worker pool and heartbeat, and both workers' slot sessions during rollout.
     api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE
     assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 + 2 < 97

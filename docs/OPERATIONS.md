@@ -215,9 +215,10 @@ cookie. Signing in with a new account, or one with no profile or preferences yet
 carries them into the account. Its first search starts at once when the visitor
 described the work they want; otherwise the account confirms it first.
 
-The browser gets its preview cookie before starting a match. Each preview holds
-a database lease that returns 409 to a duplicate attempt. It clears when the
-match finishes and expires after ten minutes if the API stops first. Deploy the
+The browser gets its preview cookie before starting a match. Starting a match
+refreshes the preview's one-day retention period and takes a database lease.
+A duplicate attempt returns 409. The lease clears when the match finishes and
+expires after ten minutes if the API stops first. Deploy the
 expanded focus-area API before the web release. The web reads both limits from
 `GET /internal/guest-preview` and asks the visitor to trim their focus areas if
 the API rolls back while they are filling in the form.
@@ -315,7 +316,7 @@ for up to 90 seconds, while the new one starts, so a worker holds the worker slo
 own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (67 connections, plus 1 for the lease heartbeat)
 exists. Each overlapping API can use eight workspace and five guest connections.
 Two API instances, the worker pool and heartbeat, and both workers' slot sessions
-use up to 96 connections. The connection-budget test leaves one slot for startup or migration.
+use up to 96 connections before other unpooled sessions, such as skill analysis.
 A process that finds no free connection while starting (the pre-deploy migration, the API's schema check)
 retries for 60 seconds before it fails, so a burst of deploys queues instead of failing the release. A worker's wait
 for the slot logs nothing and ends when its deploy is replaced. Each Railway service has watch paths set on the

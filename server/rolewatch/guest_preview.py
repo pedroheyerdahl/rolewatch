@@ -64,15 +64,17 @@ def guest_spend():
         yield
 
 
-def _save(conn, preview_id, *, profile=None, criteria=None):
+def _save(conn, preview_id, *, profile=None, criteria=None, resume_started_at=None):
     """Save to the cookie's preview. Expired answers are discarded before reusing the ID."""
-    params = {"id": preview_id, "profile": profile and Jsonb(profile), "criteria": criteria and Jsonb(criteria)}
+    params = {"id": preview_id, "profile": profile and Jsonb(profile), "criteria": criteria and Jsonb(criteria),
+              "resume_started_at": resume_started_at}
     saved = conn.execute("""
         INSERT INTO rolewatch_control.guest_previews AS saved (id, profile, criteria)
         VALUES (COALESCE(%(id)s, gen_random_uuid()), COALESCE(%(profile)s, '{}'::jsonb), %(criteria)s)
         ON CONFLICT (id) DO UPDATE SET profile=COALESCE(%(profile)s, saved.profile),
                                        criteria=COALESCE(%(criteria)s, saved.criteria)
-        WHERE saved.created_at >= now() - interval '1 day' OR saved.match_lease_expires_at > now()
+        WHERE (saved.created_at >= now() - interval '1 day' OR saved.match_lease_expires_at > now())
+          AND (%(resume_started_at)s::timestamptz IS NULL OR saved.created_at <= %(resume_started_at)s)
         RETURNING id, profile
     """, params).fetchone()
     if saved is None:
@@ -81,18 +83,27 @@ def _save(conn, preview_id, *, profile=None, criteria=None):
             UPDATE rolewatch_control.guest_previews
             SET profile=COALESCE(%(profile)s, '{}'::jsonb), criteria=%(criteria)s, created_at=now(),
                 match_lease_expires_at=NULL
-            WHERE id=%(id)s RETURNING id, profile
+            WHERE id=%(id)s AND created_at < now() - interval '1 day'
+              AND (match_lease_expires_at IS NULL OR match_lease_expires_at <= now())
+              AND (%(resume_started_at)s::timestamptz IS NULL OR created_at <= %(resume_started_at)s)
+            RETURNING id, profile
         """, params).fetchone()
     return saved
 
 
 def read_resume(text: str, filename: str, preview_id: UUID | None):
     """Save the résumé profile and return starting job titles and skills for the search."""
+    started = None
+    if preview_id is not None:
+        with db(control=True) as conn:
+            started = conn.execute("SELECT clock_timestamp() AS started").fetchone()["started"]
     with guest_spend():
         draft = resume.preview(EMPTY_PROFILE, text, filename)
     profile = resume.merge(EMPTY_PROFILE, resume.ResumeImport.model_validate(draft), datetime.now(UTC).isoformat())
     with db(control=True) as conn:
-        saved = _save(conn, preview_id, profile=profile)
+        saved = _save(conn, preview_id, profile=profile, resume_started_at=started)
+        if saved is None:
+            raise ValueError("A newer match started while reading this résumé.")
     titles = {}
     for role in profile.get("work_history", []):
         if (title := role["title"].strip()) and len(title) <= 100:
@@ -153,7 +164,8 @@ def preview(answers: Answers, preview_id: UUID | None):
     with db(control=True) as conn:
         saved = _save(conn, preview_id, criteria=criteria)
         lease = conn.execute("""
-            UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=clock_timestamp()+%s
+            UPDATE rolewatch_control.guest_previews
+            SET match_lease_expires_at=clock_timestamp()+%s, created_at=clock_timestamp()
             WHERE id=%s AND (match_lease_expires_at IS NULL OR match_lease_expires_at<=clock_timestamp())
             RETURNING match_lease_expires_at
         """, (MATCH_LEASE, saved["id"])).fetchone()
@@ -182,9 +194,16 @@ def claim(preview_id: UUID):
     """Carry a preview's answers and résumé profile into the bound account, if it has none of its own yet. Its first search
     starts now when the guest described the work they want. Otherwise the account confirms it first. Returns whether the account took them."""
     with db(control=True) as conn:
-        saved = conn.execute("""DELETE FROM rolewatch_control.guest_previews
-                                WHERE id=%s AND created_at >= now() - interval '1 day' RETURNING profile, criteria""",
+        saved = conn.execute("""SELECT profile, criteria, match_lease_expires_at>now() AS matching
+                                FROM rolewatch_control.guest_previews
+                                WHERE id=%s AND created_at >= now() - interval '1 day' FOR UPDATE""",
                              (preview_id,)).fetchone()
+        if saved is not None:
+            if saved["matching"]:
+                conn.execute("""UPDATE rolewatch_control.guest_previews SET profile='{}', criteria=NULL WHERE id=%s""",
+                             (preview_id,))
+            else:
+                conn.execute("DELETE FROM rolewatch_control.guest_previews WHERE id=%s", (preview_id,))
     if saved is None or saved["criteria"] is None:
         return False
     with db() as conn:
