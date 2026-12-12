@@ -36,9 +36,8 @@ def unread_backlogs(conn, step_digest, limit):
     Reads drop a version out of the unread set as they save, so the next selection continues where this one stopped,
     and a restart costs one window's scan, not the whole index's."""
     demanded, undetermined, board_tagged = {}, {}, {}
-    for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest)):
-        if number >= limit:
-            break
+    window = None if limit == math.inf else limit
+    for number, (row, board) in enumerate(index_store.unread_versions(conn, step_digest, window)):
         if number % 500 == 0:
             store.check_worker_stopping()
         if row["demanded"]:
