@@ -48,8 +48,6 @@ FOREGROUND_BUDGETS = (SHARED_READS_BUDGET, GUEST_PREVIEW_BUDGET)
 # Reasons a ceiling stopped every account's calls, not one account's.
 INFERENCE_CEILING = "shared_inference"
 BACKGROUND_CEILING = "shared_background"
-# Each row's dollars, settled or still held.
-LEDGER_DOLLARS = "COALESCE(estimated_dollars,0)+unreported_dollars+reserved_dollars"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
 OPENAI_BATCH_RATE = Decimal("0.5")
@@ -220,16 +218,15 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
                 )
         # Every account's calls and the index's share the ceiling. Background calls stop at their share, so the
         # screening people wait on keeps the rest.
-        used = conn.execute(f"""SELECT COALESCE(sum({LEDGER_DOLLARS}),0) AS total,
-                COALESCE(sum(calls) FILTER (WHERE provider=%(provider)s),0) AS calls
-            FROM rolewatch_control.provider_usage WHERE day=%(day)s""", {"provider": provider, "day": day}).fetchone()
-        if used["total"] + maximum_cost > total_ceiling:
+        total, background_total = spend_today(conn, day)
+        if total + maximum_cost > total_ceiling:
             raise PaidUsageLimit("Rolewatch reached its daily AI spending limit. It resumes after midnight UTC.",
                                  day, reason=INFERENCE_CEILING)
-        if background and background_used(conn, day) + maximum_cost > background_ceiling:
+        if background and background_total + maximum_cost > background_ceiling:
             raise PaidUsageLimit("Index work reached its share of the daily AI spending limit. It resumes after "
                                  "midnight UTC.", day, reason=BACKGROUND_CEILING)
-        if limit is not None and used["calls"] + count > limit:
+        if limit is not None and conn.execute("""SELECT COALESCE(sum(calls),0) AS calls FROM rolewatch_control.provider_usage
+                WHERE day=%s AND provider=%s""", (day, provider)).fetchone()["calls"] + count > limit:
             raise PaidUsageLimit(f"Rolewatch reached its daily {provider} call limit. Try again after midnight UTC.",
                                  day, reason=f"shared_{provider}")
         if budget is not None:
@@ -253,24 +250,26 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
     return workspace, day, provider, maximum_cost, budget and (budget[0], maximum_cost)
 
 
-def background_used(conn, day):
-    """The index's background dollars of the UTC day, settled or held: its whole ledger less the reads it pays for
-    people waiting on them. Read from the index's own workspace."""
-    return conn.execute(f"""SELECT
-            (SELECT COALESCE(sum({LEDGER_DOLLARS}),0) FROM rolewatch_control.provider_usage
-             WHERE workspace_id=%(index)s AND day=%(day)s)
+def spend_today(conn, day):
+    """The UTC day's (total, background) dollars, settled or held. Background is the index's whole ledger less the reads
+    it pays for people waiting on them. The connection must see the index's own budget rows."""
+    row = conn.execute("""SELECT
+            (SELECT COALESCE(sum(COALESCE(estimated_dollars,0)+unreported_dollars+reserved_dollars),0)
+             FROM rolewatch_control.provider_usage WHERE day=%(day)s) AS total,
+            (SELECT COALESCE(sum(COALESCE(estimated_dollars,0)+unreported_dollars+reserved_dollars),0)
+             FROM rolewatch_control.provider_usage WHERE workspace_id=%(index)s AND day=%(day)s)
           - (SELECT COALESCE(sum(reserved_dollars+spent_dollars),0) FROM rolewatch_control.daily_budgets
-             WHERE workspace_id=%(index)s AND day=%(day)s AND budget=ANY(%(foreground)s)) AS used""",
-                        {"index": INDEX_WORKSPACE_ID, "day": day, "foreground": list(FOREGROUND_BUDGETS)}).fetchone()["used"]
+             WHERE workspace_id=%(index)s AND day=%(day)s AND budget=ANY(%(foreground)s)) AS background""",
+                       {"index": INDEX_WORKSPACE_ID, "day": day, "foreground": list(FOREGROUND_BUDGETS)}).fetchone()
+    return row["total"], row["background"]
 
 
 def remaining_background(conn):
     """A sizing snapshot of the background dollars left today. The reservation rechecks the ceilings under the lock."""
     day = datetime.now(UTC).date()
     total_ceiling, background_ceiling = daily_ceilings(day)
-    total = conn.execute(f"SELECT COALESCE(sum({LEDGER_DOLLARS}),0) AS used FROM rolewatch_control.provider_usage "
-                         "WHERE day=%s", (day,)).fetchone()["used"]
-    return max(Decimal(0), min(background_ceiling - background_used(conn, day), total_ceiling - total))
+    total, background = spend_today(conn, day)
+    return max(Decimal(0), min(background_ceiling - background, total_ceiling - total))
 
 
 def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0):

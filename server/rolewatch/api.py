@@ -30,7 +30,7 @@ from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
-from .paid_usage import LEDGER_DOLLARS, PaidUsageLimit, background_used
+from .paid_usage import PaidUsageLimit, spend_today
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
@@ -1023,9 +1023,7 @@ def admin_workspaces(request: Request):
             ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
         """, (request.state.auth_subject, INDEX_WORKSPACE_ID)).fetchall()
         day = datetime.now(UTC).date()
-        spent_today = conn.execute(f"""SELECT COALESCE(sum({LEDGER_DOLLARS}),0) AS dollars
-            FROM rolewatch_control.provider_usage WHERE day=%s""", (day,)).fetchone()["dollars"]
-        background_today = background_used(conn, day)
+        spent_today, background_today = spend_today(conn, day)
         ceiling, background_ceiling = daily_ceilings(day)
         pending_invitations = conn.execute("""
             SELECT i.email, i.approved_at, i.email_sent_at, r.source
