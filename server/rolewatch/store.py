@@ -288,11 +288,11 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
     reading they were grounded from when the step keeps it. A later save replaces the earlier one, except a save that
     carries an earlier read, which passes `replace=False`."""
     reading_digest, reply = reading if reading and reading[1] is not None else (None, None)
+    payload = facts.model_dump(mode="json", exclude_defaults=True, exclude_computed_fields=True)
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute(f"""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
                          VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
-                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json")), reading_digest,
-                      None if reply is None else Jsonb(reply)))
+                     (step_digest, read_digest, Jsonb(payload), reading_digest, None if reply is None else Jsonb(reply)))
 
 
 def saved_reply(step_digest: str, input_digest: str) -> dict | None:
