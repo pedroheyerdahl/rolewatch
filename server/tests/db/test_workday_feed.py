@@ -83,6 +83,9 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     (pharmacist,) = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
                                   JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Pharmacist'""")
     pharmacist = pharmacist["posting"]
+    assert pharmacist["raw"].keys().isdisjoint(("title", "url", "applyUrl"))
+    assert pharmacist["raw"]["first_published"] == "2026-12-01"
+    assert pharmacist["application_url"] == pharmacist["url"] + "/apply"
     index_store.record_source_read(claim(SLOT), site, [pharmacist], complete=False, fetched=set())
 
     # The next day's file, with the same text, only sights the postings again, and updates the pharmacist.
