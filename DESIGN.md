@@ -89,7 +89,7 @@ known API messages. The language choice lives in the locale cookie.
 ## Admin
 
 Show **Admin** in the workspace menu for the operator. Present activity and
-usage in one framed table, with counts for searches, matches, posts opened,
+usage in one framed table, with counts for matches, posts opened,
 applications, and skips. Count each opened post once across application decisions.
 Mute blocked account rows and label them inline. On phones, use a labeled
 two-column layout per account.

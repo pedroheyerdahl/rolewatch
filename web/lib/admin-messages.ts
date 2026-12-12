@@ -82,7 +82,6 @@ export const adminMessages = {
   Descending: ['Decrescente', 'Descendente'],
   Joined: ['Entrou em', 'Fecha de ingreso'],
   'Last active': ['Última atividade', 'Última actividad'],
-  Searches: ['Buscas', 'Búsquedas'],
   Matches: ['Vagas compatíveis', 'Ofertas compatibles'],
   'Post opened': ['Link da vaga aberto', 'Enlace de la oferta abierto'],
   Applied: ['Candidaturas', 'Postuladas'],

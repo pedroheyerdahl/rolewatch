@@ -1043,7 +1043,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     blocked_at: null as string | null,
     is_self: false,
     last_admin_action: null,
-    searches: 0,
     matches: 0,
     applications: 0,
     opened_posts: 0,
@@ -1075,6 +1074,10 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   });
   await signIn(page);
   await page.goto('/admin');
+
+  const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
+  await expect(usage.getByRole('columnheader', { name: 'Matches', exact: true })).toBeVisible();
+  await expect(usage.getByRole('columnheader', { name: 'Searches', exact: true })).toHaveCount(0);
 
   const seats = page.getByRole('definition').filter({ hasText: 'Invite-only' });
   const sendEmail = page.getByRole('button', { name: 'Send email to pending@example.test' });
