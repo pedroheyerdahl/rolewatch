@@ -3,7 +3,7 @@ import gc
 import logging
 import os
 import signal
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
@@ -84,7 +84,7 @@ def process_rescreen(run):
                 return
 
 
-def process_run(run):
+def process_run(run, watch_pool=None):
     if run["kind"] == "rescreen":
         process_rescreen(run)
         return
@@ -94,10 +94,18 @@ def process_run(run):
     try:
         if not matched:  # A resumed run keeps the matching it already committed.
             with stage("collection"):
-                failed = index_crawl.refresh_watched(run)
+                if watch_pool is None:
+                    failed = index_crawl.refresh_watched(run)
+                else:
+                    refresh = watch_pool.submit(copy_context().run, index_crawl.refresh_watched, run)
+                    while not wait((refresh,), timeout=1).done:
+                        with db() as conn:
+                            check_run_cancelled(conn, run["id"])
+                    failed = refresh.result()
             with db() as conn:
                 check_run_cancelled(conn, run["id"], lock=True)
                 if failed:
+                    event("watched_refresh_incomplete", level="warn")
                     screening_runs.save_run_step(conn, run["id"], "watched_boards", "Watched boards",
                                                  state="partial", error="Some watched boards could not be read.")
                 else:
@@ -291,7 +299,7 @@ def maintenance_tick():
             maintain_workspace()
 
 
-def run_claimed(run):
+def run_claimed(run, watch_pool=None):
     with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
@@ -307,7 +315,7 @@ def run_claimed(run):
             with db() as conn:
                 check_run_cancelled(conn, run["id"])
             with stage("run", kind=run["kind"]):
-                process_run(run)
+                process_run(run, watch_pool)
         except CancelledError:
             pass
         except WorkspaceBlocked:
@@ -419,7 +427,7 @@ def lease_heartbeat(worker_id):
         thread.join()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails):  # noqa: C901
+def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=None):  # noqa: C901
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = final_attempt = draining_since = None
@@ -502,7 +510,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails):  # noqa: C901
                 run = screening_runs.claim_run(conn, worker_id)
             if not run:
                 break
-            active_runs.add(runs.submit(copy_context().run, run_claimed, run))
+            active_runs.add(runs.submit(copy_context().run, run_claimed, run, watch_pool))
 
         # Refill free slots as calls finish, except while isolating a final attempt.
         slots = screening_runs.CONCURRENT_ASSESSMENTS - len(active_assessments)
@@ -574,12 +582,13 @@ def main():
                   bind_connection_pool(connections),
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
+                  ThreadPoolExecutor(max_workers=CONCURRENT_RUNS) as watch_pool,
                   stop_worker_work_on_exit()):
                 if not slot:
                     return
                 worker_id = uuid4()
                 with lease_heartbeat(worker_id):
-                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails)
+                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, watch_pool)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise

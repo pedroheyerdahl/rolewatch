@@ -6,7 +6,6 @@ from openai import APIError
 from psycopg.types.json import Jsonb
 
 from . import graph, index_match, index_store, screening_runs, store, title_triage
-from .boards import ats_lead, board_identity
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit
 from .telemetry import failure_reason
@@ -70,14 +69,11 @@ def live_run(run):
         rank_error = failure_reason(error)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
-        watched = index_store.watched_refs(conn)
-        sources = index_store.watched_sources(conn)
+        subscribed, watched, reposts = index_store.watched_ads(conn)
     with store.db(control=True) as conn:
-        candidates.extend(index_store.match_postings(conn, [ref for ref in watched if ref[0] not in ranked]))
-        listings = index_store.watched_listings(conn, sources) if watched else {}
+        candidates.extend(index_store.match_postings(conn, [(id, version) for id, version in watched.items() if id not in ranked]))
         # Prioritize closure checks on candidates missing from the daily Workday file. Screening never waits for them.
         index_store.request_closure_checks(conn, [row["id"] for row in candidates])
-    watched_ids = {opening for opening, _ in watched}
     snapshot = store.screening_profile(profile)
     triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
@@ -124,12 +120,10 @@ def live_run(run):
                             links.append((known["job_id"], row["id"], True))
                         matched_jobs.append(known["job_id"])
                         continue
-                    if row["id"] not in watched_ids and known is None and posting["title"] in skipped:
+                    if row["id"] not in watched and known is None and posting["title"] in skipped:
                         continue
-                    lead = ats_lead(posting["url"]) if row["id"] in watched_ids else None
-                    board = board_identity(lead[0]["kind"], lead[0]["url"]) if lead else None
                     job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"],
-                                                               listed_urls=listings.get(board),
+                                                               reposts=reposts.get(row["id"], ()),
                                                                allow_new=known is not None or posting["title"] not in skipped)
                     if job_id:
                         links.append((job_id, row["id"], row["id"] in ranked))
@@ -150,7 +144,7 @@ def live_run(run):
     state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
-        if sources and index_store.retire_watched_sightings(conn):
+        if subscribed and index_store.retire_watched_sightings(conn):
             screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
                                      seen=saved, category=issue, error=rank_error)

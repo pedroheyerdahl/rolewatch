@@ -118,7 +118,7 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
     ]
     urls = {post["url"] for post in posts}
     run = enqueue_run(conn, "search")
-    ids = [ingest_posting(conn, post, profile, run, listed_urls=urls)[0] for post in posts]
+    ids = [ingest_posting(conn, post, profile, run, reposts=[(post, urls)])[0] for post in posts]
     record_presence(conn, "review-board", ids)
     outcomes = ("strong", "needs_review", "plausible")
     for i, job_id in enumerate(ids):

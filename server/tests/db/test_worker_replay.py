@@ -227,13 +227,16 @@ def test_worker_process_death_resumes_after_a_shared_board_read(workspace_databa
             url = f"https://api.lever.co/v0/postings/{name}"
             index_store.watch_board(conn, name, "lever", url, url)
     first_log = tmp_path / "original.log"
-    with worker_process("""
+    interrupted = tmp_path / "interrupted-read"
+    with worker_process(f"""
 from datetime import timedelta
+from pathlib import Path
 from time import sleep
 from rolewatch import screening_runs, worker
 
 def collect(source):
     if source["url"].endswith("/interrupted"):
+        Path({str(interrupted)!r}).touch()
         sleep(60)
     return []
 
@@ -242,7 +245,7 @@ worker.SCHEDULE_CHECK_SECONDS = 1
 worker.index_crawl.collect = collect
 worker.main()
 """, first_log) as original:
-        wait_for_database(lambda conn: conn.execute(
+        wait_for_database(lambda conn: interrupted.exists() and conn.execute(
             "SELECT 1 FROM rolewatch_index.sources WHERE url LIKE '%%/finished' AND last_complete_read IS NOT NULL"
         ).fetchone(), first_log)
         original.kill()

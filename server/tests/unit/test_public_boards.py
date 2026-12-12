@@ -270,6 +270,22 @@ def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
     assert collector.collect(board, known_urls=[public, public.replace("JR1234", "JR1235")]) == []
 
 
+def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closure_evidence():
+    board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234")
+    failures = iter([
+        collector.PartialBoardRead([{"key": "earlier"}], HTTPError(board["url"], 429, "Throttled", None, None),
+                                   closed_keys=["closed-on-first-attempt"]),
+        collector.PartialBoardRead([{"key": "later"}], TimeoutError("Alternate page unavailable")),
+    ])
+
+    def read(_board):
+        raise next(failures)
+
+    (_, _, postings, failure), = collector.collect_boards([(board, {})], read)
+    assert postings == [{"key": "earlier"}, {"key": "later"}]
+    assert not failure.closed_keys
+
+
 @pytest.mark.parametrize("exact", [False, True], ids=["listing-alias", "saved-alias"])
 def test_workday_preserves_opening_when_an_alternate_link_cannot_be_read(monkeypatch, exact):
     public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"

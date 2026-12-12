@@ -1,7 +1,7 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
 import contextlib
 import os
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import CancelledError
 from datetime import datetime, time, timedelta, UTC
 from time import monotonic
@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_name,
                      is_jobgether_repost_board,
-                     validate_source)
+                     validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
 from . import content_hash, description_facts, employers, index_version
@@ -473,7 +473,7 @@ def greenhouse_pay_revisions(conn, source_id):
                v.posting->'raw'->'pay_input_ranges' AS ranges
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-        WHERE p.source_id=%s AND p.present AND v.posting->'raw' ? 'pay_input_ranges'
+        WHERE p.source_id=%s AND v.posting->'raw' ? 'pay_input_ranges'
     """, (source_id,))
     return {row["posting_key"]: (row["revision"], row["ranges"]) for row in rows}
 
@@ -689,6 +689,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
             pending = omitted
     elif held:
         _pause(conn, source_id)
+        pending = ""  # A later watch may retry a large drop, starting confirmation from a fresh read.
     if complete_read and pending != complete_read["pending_closure"]:
         conn.execute("UPDATE rolewatch_index.sources SET pending_closure=%s WHERE id=%s", (pending, source_id))
     closed = "present=false,feed_missing_since=NULL,feed_misses=0,check_due_at=NULL"
@@ -901,6 +902,11 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     A feed ad that links a supported board registers that board. The openings an employer's board already publishes
     for the feed's ads are its leads."""
     kind = source["kind"]
+    if kind == "greenhouse" and postings:
+        known = greenhouse_pay_revisions(conn, source["id"])
+        postings = [with_greenhouse_pay(posting, known[posting["key"]][1])
+                    if "pay_input_ranges" not in posting["raw"] and (revision := posting["raw"].get("updated_at"))
+                    and revision == known.get(posting["key"], (None, None))[0] else posting for posting in postings]
     counts, feed = Counter(new_openings=0, new_versions=0, new_sources=0), kind in FEEDS
     keys = [posting["key"] for posting in postings]
     versions = {posting["key"]: index_version.posting_version(kind, posting) for posting in postings
@@ -1224,6 +1230,9 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             # No step, so a run the worker's drain stopped reads the source again, reusing the details saved here.
             check_crawl_claim(conn, run, lock=True)
             return {**step, "held_for_review": held}
+        if source.get("watched"):
+            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=clock_timestamp() WHERE id=%s",
+                         (source["id"],))
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
                      count_failure=not (extractor_drift or extractor_terminal))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
@@ -1400,23 +1409,16 @@ def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
     return {row["job_id"] for row in rows}
 
 
-def watched_sources(conn, *, stale_for=None):
-    return [row["id"] for row in conn.execute(f"""
-        SELECT DISTINCT i.id FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
-        WHERE w.watched AND i.state='active'
-          AND (%(started)s::timestamptz IS NULL OR i.read_started_at IS NULL
-               OR GREATEST(i.read_started_at,i.last_complete_read) < LEAST(now()-interval '1 minute',%(started)s))
+def watched_refresh_state(conn, started):
+    rows = conn.execute(f"""
+        SELECT i.id,
+               (i.state='paused' AND i.pending_closure='') OR (i.state='active' AND
+                   (i.last_watched_read IS NULL OR i.last_watched_read < LEAST(now()-interval '1 minute',%s))) AS due,
+               i.state='paused' OR i.read_started_at>i.last_complete_read OR i.last_complete_read IS NULL AS failed
+        FROM rolewatch_index.sources i WHERE EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})
         ORDER BY i.id
-    """, {"started": stale_for})]
-
-
-def watched_read_failed(conn):
-    return conn.execute(f"""
-        SELECT 1 FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
-        WHERE w.watched AND i.read_started_at IS NOT NULL
-          AND (i.last_complete_read IS NULL OR i.last_complete_read<i.read_started_at)
-        LIMIT 1
-    """).fetchone() is not None
+    """, (started,)).fetchall()
+    return [row["id"] for row in rows if row["due"]], any(row["failed"] for row in rows)
 
 
 def watched_application_urls(conn, source):
@@ -1433,27 +1435,27 @@ def watched_application_urls(conn, source):
             for row in urls if public_url(row["url"])]
 
 
-def watched_refs(conn):
-    return [(row["id"], row["current_version"]) for row in conn.execute(f"""
-        SELECT DISTINCT o.id,o.current_version FROM sources w
-        JOIN rolewatch_index.sources i ON {SAME_BOARD}
-        JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.present
-        JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-        WHERE w.watched ORDER BY o.id
-    """)]
-
-
-def watched_listings(conn, sources):
-    """Repost identity may use absence only from the latest complete board read."""
-    listings = {}
-    for row in conn.execute("""
-        SELECT s.kind,s.url AS board,v.posting->>'url' AS url FROM rolewatch_index.sources s
-        JOIN rolewatch_index.posting_presence p ON p.source_id=s.id AND p.present
-        JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-        WHERE s.id=ANY(%s) AND s.state='active' AND s.last_complete_read>=s.read_started_at
-    """, (sources,)):
-        listings.setdefault(board_identity(row["kind"], row["board"]), set()).add(row["url"])
-    return listings
+def watched_ads(conn):
+    """Include every watched opening. Only a complete board read supplies repost evidence."""
+    ads = conn.execute(f"""
+        SELECT i.id AS source_id,o.id,o.current_version,v.posting->>'url' AS url,
+               CASE WHEN p.version<>o.current_version THEN v.posting END AS alternate
+        FROM rolewatch_index.sources i
+        LEFT JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.present
+        LEFT JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
+        LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,p.version)
+            AND i.state='active' AND i.last_complete_read>=i.read_started_at
+        WHERE EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})
+        ORDER BY o.id
+    """).fetchall()
+    watched = {ad["id"]: ad["current_version"] for ad in ads if ad["id"] is not None}
+    listings, reposts = defaultdict(set), defaultdict(list)
+    for ad in ads:
+        if ad["url"]:
+            urls = listings[ad["source_id"]]
+            urls.add(ad["url"])
+            reposts[ad["id"]].append((ad["alternate"], urls))
+    return bool(ads), watched, reposts
 
 
 def retire_watched_sightings(conn):

@@ -564,7 +564,7 @@ def review_fingerprint(posting):
     return f"{terms_key}:{body_key}"
 
 
-def matching_repost(conn, posting, listed_urls):
+def matching_repost(conn, posting, listed_urls, opening_id):
     """Replace a missing exact ad only after a complete read of its board."""
     if listed_urls is None or not (fingerprint := review_fingerprint(posting)):
         return None
@@ -576,11 +576,12 @@ def matching_repost(conn, posting, listed_urls):
         return workplace, {place.strip() for place in (location or "").split("|")}
 
     location = location_terms(posting)
-    rows = conn.execute("""SELECT id,status,url,posting->>'key' AS key,posting FROM jobs
-        WHERE duplicate_of IS NULL AND lower(company)=lower(%s) AND lower(title)=lower(%s)
-          AND md5(posting->>'description')=md5(%s)
-        ORDER BY (status='Not applied yet'), (status <> ALL(%s)), id""",
-        (posting["company"], posting["title"], posting["description"], list(APPLIED_STATUSES)))
+    rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting FROM jobs j
+        WHERE duplicate_of IS NULL AND lower(company)=lower(%(company)s) AND lower(title)=lower(%(title)s)
+          AND md5(posting->>'description')=md5(%(description)s)
+          AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))
+        ORDER BY (status='Not applied yet'), (status <> ALL(%(stages)s)), id""",
+        {**posting, "opening": opening_id, "stages": list(APPLIED_STATUSES)})
     replacement = None
     for row in rows:
         ad = row["posting"]
@@ -1162,7 +1163,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=(), aliases=(), opening_id=None):
+def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, redirect_sources=(), aliases=(), opening_id=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
@@ -1183,7 +1184,9 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
         raw = posting.get("raw") or {}
         if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
             posting = {**posting, "raw": {**raw, "publisher": match["publisher"]}}
-    repost = matching_repost(conn, posting, listed_urls) if not match else None
+    replacements = {item["id"]: item for ad, urls in reposts
+                    if (item := matching_repost(conn, ad or posting, urls, opening_id))} if not match else {}
+    repost = next(iter(replacements.values())) if len(replacements) == 1 else None
     if repost and repost["id"] != native:
         if repost["status"] != "Not applied yet":
             if repost["status"] in APPLICATION_STAGES:

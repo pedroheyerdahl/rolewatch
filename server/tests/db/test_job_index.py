@@ -48,6 +48,15 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert all(not row["compliance"] and row["published_at"] == datetime(2026, 11, 1, tzinfo=UTC)
                for row in (before, after))
 
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
+                         {key: value for key, value in paid.items() if key != "pay_input_ranges"}]
+    crawl(18)
+    assert index_rows("""SELECT v.posting->'raw'->'pay_input_ranges' AS pay
+                         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                         ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.title='Engineer 2'""") == [
+        {"pay": [{**pay, "max_cents": 14000000}]},
+    ]
+
     boards.rows[BOARD] = OSError("Board unavailable")
     crawl(24)
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
@@ -205,7 +214,9 @@ def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boa
     boards.rows[BOARD] = [listing(n) for n in (1, 2, 3)]
     crawl()
 
-    for hours, result in ((12, []), (24, [listing(1)]), (36, []), (48, TimeoutError("board unavailable"))):
+    known = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")[0]["posting"]
+    partial = PartialBoardRead([known], TimeoutError("board unavailable"))
+    for hours, result in ((12, []), (24, [listing(1)]), (36, []), (48, partial)):
         boards.rows[BOARD] = result
         crawl(hours)
         assert set(openings().values()) == {"open"}
@@ -225,8 +236,19 @@ def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boa
     crawl(60)
     assert set(openings().values()) == ({"open"} if unwatch else {"closed"})
     assert index_rows("SELECT state,pending_closure FROM rolewatch_index.sources WHERE url=%s", BOARD) == [
-        {"state": "paused" if unwatch else "active", "pending_closure": None},
+        {"state": "paused" if unwatch else "active", "pending_closure": "" if unwatch else None},
     ]
+    if unwatch:
+        monkeypatch.setattr(index_store, "record_source_read", save)
+        boards.rows[BOARD] = [listing(n) for n in (1, 2, 3, 4)]
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
+            store.enqueue_run(conn, "live")
+        with store.db(control=True) as conn:
+            run = screening_runs.claim_run(conn, uuid4())
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            assert not index_crawl.refresh_watched(run)
+        assert openings()["Engineer 4"] == "open"
 
 
 def test_five_failed_reads_pause_a_source(boards):

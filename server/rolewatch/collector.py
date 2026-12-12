@@ -65,27 +65,24 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
                 postings, failure = _board_result(future)
                 cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
                 if _throttled(source, cause):
-                    closed = failure.closed_keys if isinstance(failure, PartialBoardRead) else frozenset()
-                    deferred.append((getattr(cause, "attempted", True), source, options, started, postings, closed))
+                    deferred.append((getattr(cause, "attempted", True), source, options, started, postings))
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
 
         # The whole pass shares one wait, so retrying many boards, or one board's many requests, stays bounded.
         retry = workday.request_context(check_cancelled, max_wait=None, wait_in_all=workday.RETRY_WAIT)
         # Check boards that found their lane resting before retrying the boards that drew the 429.
-        for _, source, options, started, earlier, closed in sorted(deferred, key=lambda item: item[0]):
+        for _, source, options, started, earlier in sorted(deferred, key=lambda item: item[0]):
             if check_cancelled:
                 check_cancelled()
             postings, failure = _board_result(pool.submit(retry.run, collect_board, source, **options))
-            if isinstance(failure, (OSError, ValueError, PartialBoardRead)):
-                if earlier:
-                    # An incomplete retry cannot invalidate openings verified before the cooldown.
-                    postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
-                if earlier or closed:
-                    if isinstance(failure, PartialBoardRead):
-                        closed |= failure.closed_keys
-                        failure = failure.__cause__
-                    failure = PartialBoardRead(postings, failure, closed_keys=closed)
+            if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
+                # Keep earlier postings. Only the retry can confirm a closure because it may see alternate pages.
+                postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
+                if isinstance(failure, PartialBoardRead):
+                    failure = PartialBoardRead(postings, failure.__cause__, closed_keys=failure.closed_keys)
+                else:
+                    failure = PartialBoardRead(postings, failure)
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 

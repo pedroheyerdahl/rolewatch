@@ -283,8 +283,8 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
         checked.append(title := path.rsplit("/", 1)[1].split("_")[0])
         if title == "Nurse" and restore_on_read:
             with store.db(control=True) as conn:
-                conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=NULL WHERE opening_id=%s",
-                             (nurse,))
+                conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s WHERE opening_id=%s",
+                             (snapshot + timedelta(hours=1), nurse))
         return pages[title]
 
     restore_on_read = True

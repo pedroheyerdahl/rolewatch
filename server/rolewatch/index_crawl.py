@@ -17,7 +17,7 @@ from uuid import uuid4
 import psycopg
 
 from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, with_greenhouse_pay, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
@@ -108,20 +108,13 @@ def read_source(source, *, outcomes):
     outcomes.setdefault("started", datetime.now(UTC))
     if source["kind"] == "extracted":
         return read_extractor(source, outcomes)
-    if source["kind"] == "greenhouse":
+    if source["kind"] == "greenhouse" and source.get("watched"):
         postings = collect(source)
         with _known_reads, db(control=True) as conn:
             known = index_store.greenhouse_pay_revisions(conn, source["id"])
-        unchecked = []
-        for i, posting in enumerate(postings):
-            if "pay_input_ranges" in posting["raw"]:
-                continue
-            saved_revision, ranges = known.get(posting["key"], (None, None))
-            revision = posting["raw"].get("updated_at")
-            if revision and revision == saved_revision:
-                postings[i] = with_greenhouse_pay(posting, ranges)
-            elif revision and source.get("watched"):
-                unchecked.append(i)
+        unchecked = [i for i, posting in enumerate(postings) if "pay_input_ranges" not in posting["raw"]
+                     and (revision := posting["raw"].get("updated_at"))
+                     and revision != known.get(posting["key"], (None, None))[0]]
         attempt = outcomes["started"].isoformat()
         for i in nsmallest(5, unchecked, key=lambda i: content_hash.digest([attempt, postings[i]["key"]])):
             try:
@@ -506,12 +499,13 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
 
 def refresh_watched(run):
     """Use the shared crawl, coalescing concurrent workspace requests for the same sources."""
+    started = run["collection_started_at"]
     while True:
         with db() as workspace:
             store.check_run_cancelled(workspace, run["id"])
-            sources = index_store.watched_sources(workspace, stale_for=run["collection_started_at"])
+            sources, failed = index_store.watched_refresh_state(workspace, started)
             if not sources:
-                return index_store.watched_read_failed(workspace)
+                return failed
         with db(control=True) as conn:
             locked = conn.execute("""SELECT bool_and(acquired) AS acquired FROM (
                 SELECT pg_try_advisory_xact_lock(hashtextextended('watch:' || id, 0)) AS acquired
@@ -520,14 +514,17 @@ def refresh_watched(run):
             if locked:
                 with db() as workspace:
                     store.check_run_cancelled(workspace, run["id"])
-                    due = set(sources).intersection(
-                        index_store.watched_sources(workspace, stale_for=run["collection_started_at"]))
+                    due, failed = index_store.watched_refresh_state(workspace, started)
+                due = set(sources).intersection(due)
                 if due:
+                    with db(control=True) as index:
+                        index.execute("""UPDATE rolewatch_index.sources SET state='active',pending_closure=NULL
+                                         WHERE id=ANY(%s) AND state='paused' AND pending_closure=''""", (list(due),))
                     _, totals = crawl_subset(source_ids=due)
-                    if totals is None or totals.get("failed_sources"):
-                        return True
-                with db() as workspace:
-                    return index_store.watched_read_failed(workspace)
+                    with db() as workspace:
+                        _, failed = index_store.watched_refresh_state(workspace, started)
+                    return failed or totals is None or bool(totals.get("failed_sources"))
+                return failed
         sleep(1)
 
 

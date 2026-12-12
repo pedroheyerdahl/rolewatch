@@ -18,7 +18,7 @@ from rolewatch import (
 )
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, workday
+from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, with_greenhouse_pay, workday
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets import index_match as match_target
@@ -525,6 +525,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         }
         conn.execute("UPDATE sources SET url=%s WHERE url=%s", (BOARD.replace("/acme/", "/Acme/"), BOARD))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
+        conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=56")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
@@ -556,8 +557,12 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
     boards.rows[BOARD] = [listing(n, title="Data Engineer", content=description) for n in (1, 2)] + [listing(3)]
     monkeypatch.setattr(index_match, "match", lambda *_args, evidence, **_kw: evidence.update(postings=[]))
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
-    pay = Mock(side_effect=lambda _source, posting: {**posting, "salary": "$130,000"})
+    ranges = [{"min_cents": 13000000, "max_cents": 13000000, "currency_type": "USD"}]
+    pay = Mock(side_effect=lambda _source, posting: with_greenhouse_pay(posting, ranges))
     monkeypatch.setattr(index_crawl, "enrich_greenhouse_pay", pay)
+    crawl()
+    assert not pay.called
+    boards.reads.clear()
     claims, subscriptions = [], []
     for name, url in (("alice", BOARD), ("bob", BOARD.replace("/acme/", "/Acme/"))):
         email, subject = f"{name}@example.test", f"user_{name}"
@@ -585,7 +590,7 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
     for workspace, headers, _ in subscriptions:
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] == 3
-            assert {row["salary"] for row in conn.execute("SELECT posting->>'salary' AS salary FROM jobs")} == {"$130,000"}
+            assert {row["salary"] for row in conn.execute("SELECT posting->>'salary' AS salary FROM jobs")} == {"USD 130,000"}
             conn.execute("""UPDATE assessments SET state='complete',result=
                 '{"outcome":"strong","work_location":{"arrangement":"remote","places":["Latin America"]}}'""")
             ads = conn.execute("SELECT id FROM jobs WHERE title='Data Engineer' ORDER BY id").fetchall()
@@ -646,6 +651,68 @@ def test_cancelled_search_leaves_the_shared_refresh_wait(boards, monkeypatch):
         assert BOARD not in boards.reads
 
 
+@pytest.mark.parametrize("prior_open", [False, True])
+def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, monkeypatch, prior_open):
+    store.migrate(provision_local=True)
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    monkeypatch.setattr(index_match, "match", lambda *_args, evidence, **_kw: evidence.update(postings=[]))
+    title = "Data Engineer"
+    description = ("Build production data pipelines, investigate data quality incidents, and maintain reliable reporting for customers. "
+                   "Design warehouse models and collaborate with finance, operations, and product teams to improve daily decisions.")
+    boards.rows[BOARD] = [listing(2, title=title, content=description)]
+    crawl()
+    indexed, = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions")
+    previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1"}
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        job, _, _ = store.ingest_posting(conn, previous, {}, run_id)
+        store.record_status(conn, job, "Submitted")
+        store.add_source(conn, "Acme", "greenhouse", BOARD)
+    with store.db(control=True) as conn:
+        group = indexed["opening_id"]
+        alternate = list_posting(conn, OTHER_BOARD, index_posting(3, title=title, company="Globex"))
+        assert index_store.merge_openings(conn, alternate, group, "model", {})
+        conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
+            SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'company'='Globex')
+            WHERE id=%s""", (group, group))
+        if prior_open:
+            distinct = list_posting(conn, OTHER_BOARD, index_posting(4))
+            conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
+                         (LOCAL_WORKSPACE_ID, job, distinct))
+        claimed = screening_runs.claim_run(conn, uuid4())
+    worker.run_claimed(claimed)
+    link, = index_rows("SELECT job_id FROM index_job_openings WHERE opening_id=%s", group)
+    assert (link["job_id"] == job) is not prior_open
+    assert index_rows("SELECT url,status FROM jobs WHERE id=%s", job) == [{"url": previous["url"], "status": "Submitted"}]
+
+
+def test_cancelling_a_search_does_not_hold_its_slot_or_stop_an_admitted_crawl(boards, monkeypatch):
+    store.migrate(provision_local=True)
+    started, release = Event(), Event()
+
+    def collect(_source):
+        started.set()
+        assert release.wait(10)
+        return []
+
+    monkeypatch.setattr(index_crawl, "collect", collect)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
+        store.enqueue_run(conn, "live")
+    with store.db(control=True) as conn:
+        run = screening_runs.claim_run(conn, uuid4())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(worker.run_claimed, run, pool)
+        try:
+            assert started.wait(5)
+            with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+                conn.execute("UPDATE runs SET state='cancelled' WHERE id=%s", (run["id"],))
+            future.result(timeout=4)
+        finally:
+            release.set()
+    assert index_rows("SELECT url FROM rolewatch_index.sources WHERE url=%s AND last_watched_read IS NOT NULL", BOARD)
+
+
 @pytest.mark.parametrize(("kind", "legacy_open"), [("greenhouse", False), ("workday", False), ("greenhouse", True)])
 def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, monkeypatch, kind, legacy_open):
     store.migrate(provision_local=True)
@@ -701,7 +768,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         boards.rows[BOARD] = result
         state.update(result=result, partial=partial)
         with store.db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_index.sources SET read_started_at=NULL WHERE url=%s", (board_url,))
+            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=NULL WHERE url=%s", (board_url,))
             if partial:
                 conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-interval '6 days'
                                 WHERE posting_key LIKE '%%:jr3'""")

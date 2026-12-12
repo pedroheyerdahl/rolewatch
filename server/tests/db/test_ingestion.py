@@ -798,11 +798,11 @@ def test_reposts_share_application_history_only_when_terms_match(conn, profile, 
     job_id, queued, _ = ingest_posting(conn, main, profile, run)
     assert queued
     record_status(conn, job_id, status)
-    assert ingest_posting(conn, duplicate, profile, run, listed_urls={duplicate["url"]}) == (job_id, False, "tracked")
+    assert ingest_posting(conn, duplicate, profile, run, reposts=[(duplicate, {duplicate["url"]})]) == (job_id, False, "tracked")
     changed = {**duplicate, "key": "repost-different", "url": "https://jobs.ashbyhq.com/repostfixture/different",
                field: {**duplicate[field], **change}}
     other = posting_id(changed)
-    assert ingest_posting(conn, changed, profile, run, listed_urls={changed["url"]}) == (other, True, "verified")
+    assert ingest_posting(conn, changed, profile, run, reposts=[(changed, {changed["url"]})]) == (other, True, "verified")
     rows = conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)", ([job_id, other],))
     assert {row["id"]: row["status"] for row in rows} == {job_id: status, other: "Not applied yet"}
 
@@ -816,7 +816,7 @@ def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack,
         posting = {**repost_fixture(), "key": f"teamtailor:regionalfixture:{req}", "location": location,
                    "url": f"https://regionalfixture.teamtailor.com/jobs/{req}-data-engineer",
                    "raw": {"screening_locations": [], "place_labels": [location], "workplaceType": "Remote"}}
-        jobs.append(ingest_posting(conn, posting, profile_data(conn), run, listed_urls={posting["url"]})[0])
+        jobs.append(ingest_posting(conn, posting, profile_data(conn), run, reposts=[(posting, {posting["url"]})])[0])
     assert len(set(jobs)) == 2
 
 

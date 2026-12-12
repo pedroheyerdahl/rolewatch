@@ -5,7 +5,8 @@ from ..queues import SAME_BOARD
 
 def migrate(conn, _from_version):
     conn.execute("ALTER TABLE index_job_openings ADD COLUMN ranked boolean NOT NULL DEFAULT true")
-    conn.execute("ALTER TABLE rolewatch_index.sources ADD COLUMN pending_closure text")
+    conn.execute("""ALTER TABLE rolewatch_index.sources ADD COLUMN pending_closure text,
+                    ADD COLUMN last_watched_read timestamptz""")
     conn.execute(LINK_EXISTING_POSTINGS)
     conn.execute("ALTER TABLE sources DROP COLUMN IF EXISTS title_triage")
 

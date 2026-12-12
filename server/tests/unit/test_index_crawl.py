@@ -38,7 +38,8 @@ def test_watched_greenhouse_pay_rotates_failed_details_and_reuses_success(monkey
         attempted.append(posting["key"])
         if posting["key"] != "posting-5":
             raise TimeoutError("detail timeout")
-        return posting | {"raw": {**posting["raw"], "pay_input_ranges": []}}
+        pay = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD", "title": "US"}]
+        return posting | {"raw": {**posting["raw"], "pay_input_ranges": pay}}
 
     monkeypatch.setattr(index_crawl, "enrich_greenhouse_pay", enrich)
     first, second = (datetime(2026, 12, 12, 0, 0, n, tzinfo=UTC) for n in (0, 1))
@@ -47,8 +48,8 @@ def test_watched_greenhouse_pay_rotates_failed_details_and_reuses_success(monkey
     enriched = index_crawl.read_source(source, outcomes={"started": second})[-1]
     assert attempted.count("posting-5") == 1 and len(attempted) == 10
     known[enriched["key"]] = (enriched["raw"]["updated_at"], enriched["raw"]["pay_input_ranges"])
-    assert "pay_input_ranges" in index_crawl.read_source(source | {"watched": False}, outcomes={"started": second})[-1]["raw"]
-    assert len(attempted) == 10
+    index_crawl.read_source(source, outcomes={"started": second})
+    assert attempted.count("posting-5") == 1
 
 
 @pytest.mark.parametrize("kind", ["workday", "extracted"])

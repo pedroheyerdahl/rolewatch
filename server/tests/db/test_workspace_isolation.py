@@ -567,7 +567,7 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         assert all(ready.wait(5) for ready in started.values())
         raise RuntimeError("Matching database read failed")
 
-    def collect(run):
+    def collect(run, _watch_pool):
         workspace_id = store.current_workspace_id()
         call = reserve_call("openai", Decimal("0.05"))
         started[workspace_id].set()
@@ -628,7 +628,7 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
     completed = set()
     lock = Lock()
 
-    def collect(run):
+    def collect(run, _watch_pool):
         with lock:
             active.add(run["workspace_id"])
             assert len(active) <= worker.CONCURRENT_RUNS
