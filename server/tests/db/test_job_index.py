@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -1323,10 +1323,12 @@ def test_workday_postings_join_only_by_requisition(index_conn):
 
 def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answers_into_a_new_account(
         boards, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.002")
     text = "This is a remote role. Applicants must live in the United States."
     us_only, unread, brazil = (index_posting(number, title=f"Engineer {number}", description=f"{text} {number}")
                                for number in (1, 2, 3))
-    location = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    location, detail = digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
     with store.db(control=True) as conn:
         for posting in (us_only, unread, brazil):
             list_posting(conn, BOARD, posting)
@@ -1335,10 +1337,28 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
                            ref="description", quote=posting["description"])
             store.save_posting_facts(location, description_facts.read_key(posting),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
-    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    monkeypatch.setattr(description_facts, "extract", lambda posting, step: (PostingFacts(), None))
-    answers = guest_preview.Answers(titles=["Data Engineer"], residence="BR", work_arrangements=["remote"])
-    preview_id, matches = guest_preview.preview(answers, None)
+        store.save_posting_facts(detail, description_facts.read_key(brazil), PostingFacts(), conn=conn)
+
+    def query_vectors(*_):
+        matching_cost = Decimal("0.001")
+        paid_usage.record_usage(paid_usage.reserve_call("embedding", matching_cost), estimated_dollars=matching_cost)
+        return []
+
+    def unexpected_dispatch(*_, **__):
+        pytest.fail("Matching was funded, but there is no budget left for a model call")
+
+    monkeypatch.setattr(index_match, "query_vectors", query_vectors)
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: nullcontext(
+        SimpleNamespace(responses=SimpleNamespace(create=unexpected_dispatch))))
+    monkeypatch.setattr(paid_usage, "count_response_input", lambda *_: 4096)
+    monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", unexpected_dispatch)
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        response = TestClient(api.app).post("/internal/guest-preview", json={"answers": {
+            "titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}})
+    assert response.status_code == 200
+    preview_id = response.json()["preview_id"]
+    matches = response.json()["matches"]
     # The US-only opening never reaches screening. The unread one stays, flagged, and the Brazil one is not.
     assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
         ("Engineer 2", None, True), ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False)]

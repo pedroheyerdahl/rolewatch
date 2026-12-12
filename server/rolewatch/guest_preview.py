@@ -98,6 +98,7 @@ def _card(posting, result):
 def _screen(envelope):
     attempt = ScreeningAttempt(
         saved_facts=read_reuse.SAVED_FACTS,
+        show_deferred_facts=True,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
