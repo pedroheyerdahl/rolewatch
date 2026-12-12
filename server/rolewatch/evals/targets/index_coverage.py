@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from ... import index_harvest, store
 from ...boards import ats_lead, career, jsonld
+from ...content_hash import digest
 from ...index_coverage import (AUDIT_ENGINES, UNKNOWN, audit_engines, audit_references, lookup_all, reference,
                                scorecard, scored, user_finds_references)
 from ...paid_usage import provider_observer
@@ -38,7 +39,7 @@ AUDIT_MAX_USD = Decimal("25")
 
 
 def write_miss(ref):
-    path = MISSES_ROOT / ref["sample"] / f"{store.digest(ref['url'])[:24]}.json"
+    path = MISSES_ROOT / ref["sample"] / f"{digest(ref['url'])[:24]}.json"
     write_json(path, {key: ref[key] for key in ("employer", "url", "title", "location", "country", "family",
                                                      "sample", "source_kind")})
 
@@ -54,7 +55,7 @@ def cases(args):
         for ref in data["references"]:
             if ref["sample"] not in SAMPLES:
                 raise ValueError(f"Unknown sample {ref['sample']!r} in {path}.")
-            yield {"id": f"{ref['sample']}:{store.digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
+            yield {"id": f"{ref['sample']}:{digest(ref['url'])[:16]}", "group": ref["employer"].casefold(),
                    "split": "test", "input": ref, "expected": {}, "steps": (), "providers": ()}
         # What the sample could not score reaches the scorecard as one notes case, so the report names it.
         if notes := {key: data[key] for key in SAMPLE_NOTES if data.get(key)}:

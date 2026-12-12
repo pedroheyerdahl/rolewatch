@@ -7,12 +7,13 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from rolewatch import api, application_stats, store
+from rolewatch.content_hash import digest
 
 
 def add_job(conn, job_id, *, title="Data Engineer", status=None, description="Build pipelines in Python."):
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
         VALUES (%s,%s,'Example','https://example.test',%s,%s,%s)""",
-        (job_id, title, store.digest(job_id), Jsonb({"description": description}), status or "Not applied yet"))
+        (job_id, title, digest(job_id), Jsonb({"description": description}), status or "Not applied yet"))
     if status is None:
         store.record_status(conn, job_id, "Submitted")
 
@@ -134,7 +135,7 @@ def test_undoing_a_skip_preserves_the_original_application_cohort(conn, api_clie
     add_job(conn, "undo-skip")
     store.record_status(conn, "undo-skip", "Technical interview")
     conn.execute("UPDATE application_events SET recorded_at=now()-interval '60 days' WHERE job_id='undo-skip'")
-    version = store.digest("undo-skip")
+    version = digest("undo-skip")
     skipped = api_client.post("/api/jobs/undo-skip/skip", json={"version": version, "expected_status": "Technical interview"})
     assert skipped.status_code == 200
     restored = api_client.post("/api/jobs/undo-skip/undo", json={"version": version, "decision_id": skipped.json()["decision_id"]})

@@ -19,6 +19,7 @@ from pathlib import Path
 from ... import store
 from ...boards import ats_lead, posting_key, url_identity_key, workday
 from ...boards.common import opening_path, url_parts
+from ...content_hash import digest
 from ...index_coverage import FOUND_WINDOW, user_finds_references
 from ...workday_feed import file_rows, file_sha256, row_site
 from ..recordings import write_json
@@ -75,9 +76,9 @@ def cases(args):
     panel, files = load(directory)
     pins = {"files": [{key: file[key] for key in ("published", "sha256")} for file in files],
             "references": panel["references"], "checked_drops": panel.get("checked_drops", [])}
-    pins = {"version": files[-1]["published"] if files else None, "digest": store.digest(pins)}
+    pins = {"version": files[-1]["published"] if files else None, "digest": digest(pins)}
     for ref in panel["references"]:
-        yield {"id": store.digest(ref["url"])[:16], "group": ref["employer"].casefold(), "split": "test",
+        yield {"id": digest(ref["url"])[:16], "group": ref["employer"].casefold(), "split": "test",
                "panel": pins, "input": {"directory": directory, **ref}, "expected": {}, "steps": (), "providers": ()}
 
 

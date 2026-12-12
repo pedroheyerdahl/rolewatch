@@ -1,42 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { adminMessages } from '../lib/admin-messages';
-import { apiQuery, countRefreshOptions, send } from '../lib/api-client';
+import { send } from '../lib/api-client';
+import { AdminHeader, productFeedbackQuery } from './admin-header';
 import { useLocale, useT } from './locale-provider';
 import { RetryAlert } from './workflow-feedback';
-
-type ProductFeedbackPage = {
-  entries: { id: number; message: string; received_at: string }[];
-  next_before: number | null;
-  new_count: number;
-};
-
-function productFeedbackQuery(before?: number) {
-  return {
-    ...apiQuery<ProductFeedbackPage>(`admin/product-feedback${before ? `?before=${before}` : ''}`),
-    ...countRefreshOptions,
-  };
-}
-
-export function AdminFeedbackLink() {
-  const t = useT(adminMessages);
-  const { data, isSuccess } = useQuery(productFeedbackQuery());
-  const count = data?.new_count;
-
-  return (
-    <Link className="pilot-feedback-link" href="/admin/feedback">
-      <span>{t('User feedback')}</span>
-      {isSuccess && count !== undefined && (
-        <span className="pilot-feedback-count" data-has-messages={count > 0}>
-          {count ? t(count === 1 ? '1 new' : '{count} new', { count }) : 0}
-        </span>
-      )}
-    </Link>
-  );
-}
 
 export function AdminFeedbackInbox() {
   const t = useT(adminMessages);
@@ -70,11 +40,8 @@ export function AdminFeedbackInbox() {
   }, [markSeen, newestUnseen]);
 
   return (
-    <section className="pilot-product-feedback" aria-labelledby="pilot-feedback-title">
-      <header className="app-toolbar pilot-admin-toolbar">
-        <h1 id="pilot-feedback-title">{t('User feedback')}</h1>
-        <Link href="/admin">{t('Back to Admin')}</Link>
-      </header>
+    <section className="pilot-product-feedback" aria-label={t('User feedback')}>
+      <AdminHeader />
       {isLoading && <p role="status">{t('Loading feedback…')}</p>}
       {error && (
         <RetryAlert error={t('Couldn’t load product feedback.')} onRetry={() => void refetch()} />

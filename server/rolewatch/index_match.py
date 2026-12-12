@@ -54,11 +54,13 @@ OPEN_POSTINGS = """
     WHERE o.state = 'open'
 """
 
-# Keys follow the rules and the facts they read: the board reader, the location read and the detail read. A change
-# to any of them recomputes every key.
+# Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
+# the rules call on worksite labels (which change keys without changing saved facts). A change to any recomputes
+# every key; the keys table is small, so this is cheap.
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                            for name in ("eligibility.py", "posting_facts.py", "countries.json", "utc_offsets.json")),
+                            for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
+                                         "countries.json", "city_countries.json", "utc_offsets.json")),
 ]).encode()).hexdigest()
 
 
@@ -455,8 +457,12 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
             "CREATE INDEX CONCURRENTLY posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key)"),
         "openings_role": sql.SQL("CREATE INDEX CONCURRENTLY openings_role ON rolewatch_index.openings "
                                  "(employer_key, role_key, id) WHERE state<>'merged'"),
-        "openings_role_places": sql.SQL("CREATE INDEX CONCURRENTLY openings_role_places ON rolewatch_index.openings "
-                                        "(employer_key, role_key, city_keys, country_keys, id) WHERE state<>'merged'"),
+        # Keyed on each side's first place, not the whole lists: one posting can name hundreds of stores, more than
+        # an index row holds. dedup_pairs compares the full lists on the rows it finds.
+        "openings_role_first_places": sql.SQL(
+            "CREATE INDEX CONCURRENTLY openings_role_first_places ON rolewatch_index.openings "
+            "(employer_key, role_key, (COALESCE(city_keys[1], '')), (COALESCE(country_keys[1], '')), id) "
+            "WHERE state<>'merged'"),
         "openings_unsigned": sql.SQL("CREATE INDEX CONCURRENTLY openings_unsigned ON rolewatch_index.openings (id) "
                                      "WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged'"),
         # Retention keeps a saved read while any kept posting has its text (index_retention).
@@ -465,9 +471,14 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     }
 
 
+# Search indexes a later definition replaced. openings_role_places held whole place lists, and a posting naming
+# hundreds of stores made its row too big to save, which failed every dedup signing pass.
+RETIRED_SEARCH_INDEXES = ("openings_role_places",)
+
+
 def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
-    """Build each missing search index, replacing one an interrupted build left invalid. Returns the names built.
-    One process builds at a time; another finds the lock held and leaves the build to it."""
+    """Drop retired search indexes, then build each missing one, replacing one an interrupted build left invalid.
+    Returns the names built. One process builds at a time; another finds the lock held and leaves the build to it."""
     built = []
     with connect(current_conninfo(), autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
@@ -476,6 +487,8 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
         conn.execute("SET statement_timeout = 0")
         conn.execute("SET maintenance_work_mem = '2GB'")
         conn.execute("SET max_parallel_maintenance_workers = 0")
+        for name in RETIRED_SEARCH_INDEXES:
+            conn.execute(sql.SQL("DROP INDEX CONCURRENTLY IF EXISTS rolewatch_index.{}").format(sql.Identifier(name)))
         for name, create in search_indexes(dimensions).items():
             row = conn.execute("""SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
                                   WHERE c.relname = %s AND c.relnamespace = 'rolewatch_index'::regnamespace""",
@@ -543,13 +556,14 @@ def check_labels(openings, settings):
 
 
 def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
-    """Fill the cut from the ranked index. An audit includes jobs with saved decisions."""
+    """Fill the cut from the ranked index. An audit includes jobs with saved decisions. A guest has no workspace, so
+    nothing is left out for a decision."""
     limit = MATCH_CANDIDATES if limit is None else limit
     if limit <= 0:
         return []
     audit = watched is not None
     excluded = []
-    if not audit:
+    if not audit and workspace is not None:
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief, RANKING_ENGINE)

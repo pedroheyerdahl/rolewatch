@@ -6,7 +6,7 @@ from datetime import datetime, UTC
 from typing import Annotated, Literal
 from urllib.parse import unquote
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
@@ -19,12 +19,13 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
-from . import application_stats, resume, screening_runs, stops, web_bot_auth
+from . import application_stats, guest_preview, resume, screening_runs, stops, web_bot_auth
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
+from .content_hash import digest
 from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
@@ -37,7 +38,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, inbox_onboarding, employer_blocked, employer_keys, profile_data,
+                    db, decline_invite_request, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria,
                     SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _normalize_invite_email, _pilot_at_capacity)
@@ -51,12 +52,14 @@ async def lifespan(app):
         workos_config()
     require_database_schema(local=local is not None)
     activate_board_facts_reader()
-    with connection_pool() as pool, stops.recording():
-        app.state.connection_pool = pool
+    # Signed-out previews screen on a pool of their own, so a burst of guests can't hold signed-in requests.
+    with (connection_pool() as pool, connection_pool(max_size=guest_preview.POOL_SIZE) as guests,
+          stops.recording()):
+        app.state.connection_pool, app.state.guest_pool = pool, guests
         try:
             yield
         finally:
-            app.state.connection_pool = None
+            app.state.connection_pool = app.state.guest_pool = None
 
 
 async def use_connection_pool(request: Request):
@@ -1045,12 +1048,12 @@ def admin_workspaces(request: Request):
             WHERE {PENDING_INVITE_REQUEST}
             ORDER BY r.requested_at, r.email
         """).fetchall()
-        index = index_summary(conn)
+        seats = occupied_seats(conn)
     return {
-        "index": index,
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "invite_only": invite_only_enabled(),
+        "occupied_seats": seats,
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
@@ -1109,13 +1112,18 @@ ADMIN_ROWS = 100
 ADMIN_CRAWL_ROWS = 20
 
 
-@app.get("/api/admin/pipeline", dependencies=[Depends(require_admin)])
-def admin_pipeline():
-    """The index crawls and every account's matching passes, so the admin sees where each one stands and why."""
-    with db(control=True, read_snapshot=True) as conn:
-        crawls = conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()
-        runs = conn.execute(ADMIN_MATCH_RUNS, (ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
-    return {"crawls": crawls, "match_runs": runs}
+@app.get("/api/admin/crawls", dependencies=[Depends(require_admin)])
+def admin_crawls():
+    """The index's size and its latest crawls, so the admin sees how far each got and why sources failed."""
+    with db(control=True) as conn:
+        return {"index": index_summary(conn), "crawls": conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()}
+
+
+@app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)])
+def admin_match_passes():
+    """Every account's matching passes, so the admin sees where each one stands and why."""
+    with db(control=True) as conn:
+        return {"match_runs": conn.execute(ADMIN_MATCH_RUNS, (ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()}
 
 
 @app.post("/api/admin/workspaces/{workspace_id}/runs/{run_id}/cancel", dependencies=[Depends(require_admin)])
@@ -1452,8 +1460,8 @@ def preview_resume(text: str, filename: str):
     return resume.preview(current, text, filename)
 
 
-@app.post("/api/profile/resume/preview")
-async def create_resume_preview(request: Request):
+async def _resume_text(request: Request):
+    """The text and file name of the résumé in the request body."""
     content_type = request.headers.get("content-type", "").split(";")[0]
     docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     if content_type not in ("application/pdf", docx, "text/plain"):
@@ -1465,31 +1473,77 @@ async def create_resume_preview(request: Request):
             request.state.reason = "resume_too_large"
             raise HTTPException(413, "Choose a résumé file that is 5 MB or smaller.")
         body.extend(chunk)
-    phase = "parse"
     try:
         if content_type == "application/pdf":
             text = await run_in_threadpool(resume.pdf_text, bytes(body))
-            filename = unquote(request.headers.get("x-resume-name", "Résumé.pdf"))
+            default = "Résumé.pdf"
         elif content_type == docx:
             text = await run_in_threadpool(resume.docx_text, bytes(body))
-            filename = unquote(request.headers.get("x-resume-name", "Résumé.docx"))
+            default = "Résumé.docx"
         else:
             try:
                 text = bytes(body).decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise ValueError("Save the TXT file with UTF-8 encoding and upload it again.") from exc
-            filename = unquote(request.headers.get("x-resume-name", "Résumé.txt"))
-        phase = "preview"
-        with stage("resume_preview"):
-            draft = await run_in_threadpool(preview_resume, text, filename)
-        # Remove this field after pilot users have refreshed or closed their pre-#134 tabs.
-        return {**draft, "unassigned_candidates": []}
+            default = "Résumé.txt"
     except RuntimeError as exc:
         request.state.reason = "resume_dependency_unavailable"
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
-        request.state.reason = "resume_parse_invalid" if phase == "parse" else "resume_invalid"
+        request.state.reason = "resume_parse_invalid"
         raise HTTPException(422, str(exc)) from exc
+    return text, unquote(request.headers.get("x-resume-name", default))
+
+
+async def _read_resume(request: Request, read, *args):
+    text, filename = await _resume_text(request)
+    try:
+        with stage("resume_preview"):
+            return await run_in_threadpool(read, text, filename, *args)
+    except RuntimeError as exc:
+        request.state.reason = "resume_dependency_unavailable"
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        request.state.reason = "resume_invalid"
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/profile/resume/preview")
+async def create_resume_preview(request: Request):
+    draft = await _read_resume(request, preview_resume)
+    # Remove this field after pilot users have refreshed or closed their pre-#134 tabs.
+    return {**draft, "unassigned_candidates": []}
+
+
+@app.post("/internal/guest-preview/resume")
+async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
+    with bind_connection_pool(request.app.state.guest_pool):
+        preview_id, titles = await _read_resume(request, guest_preview.read_resume, x_preview_id)
+    return {"preview_id": preview_id, "titles": titles}
+
+
+class GuestPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: UUID | None = None
+    answers: guest_preview.Answers
+
+
+@app.post("/internal/guest-preview")
+def guest_matches(request: GuestPreviewRequest, http: Request):
+    with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
+        preview_id, matches = guest_preview.preview(request.answers, request.preview_id)
+    if matches is None:
+        return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)
+    return {"preview_id": preview_id, "matches": matches}
+
+
+class GuestPreviewClaim(BaseModel):
+    preview_id: UUID
+
+
+@app.post("/api/guest-preview/claim")
+def claim_guest_preview(request: GuestPreviewClaim):
+    return {"claimed": guest_preview.claim(request.preview_id)}
 
 
 @app.put("/api/profile/resume")

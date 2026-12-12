@@ -43,6 +43,8 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       search: 'Résumé import and AI search',
       resume:
         'When you import a résumé, Rolewatch extracts its text and sends it to OpenAI to draft your profile. This can include contact details in the file. You can review and edit the draft before saving it. You can also enter your profile yourself.',
+      preview:
+        'Before you sign up, you can preview your matches. Cloudflare Turnstile checks that you’re a person. Rolewatch keeps your answers, and the profile drafted from a résumé you upload, for one day so your account can start with them, then deletes them.',
       searchText:
         'Rolewatch sends relevant profile and search information to OpenAI to suggest search targets and assess jobs. Rolewatch uses Exa to find sources for the shared job index and check employer information. Queries can include preferred employer names or a job title from a posting. When an administrator replays title screening with Jev, Rolewatch sends job titles, job descriptions, and search preferences to Jev through Vercel AI Gateway.',
       choices: 'Your choices',
@@ -71,6 +73,8 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       search: 'Importação de currículo e busca com IA',
       resume:
         'Quando você importa um currículo, o Rolewatch extrai o texto e o envia à OpenAI para criar um rascunho do seu perfil. Isso pode incluir os dados de contato presentes no arquivo. Você pode revisar e editar o rascunho antes de salvá-lo. Também pode preencher seu perfil por conta própria.',
+      preview:
+        'Antes de criar sua conta, você pode ver uma prévia das suas vagas. O Cloudflare Turnstile confirma que você é uma pessoa. O Rolewatch guarda suas respostas, e o perfil criado a partir de um currículo enviado, por um dia para que sua conta comece com elas, e depois as apaga.',
       searchText:
         'O Rolewatch envia informações relevantes do perfil e da busca à OpenAI para sugerir onde procurar e avaliar vagas. O Rolewatch usa a Exa para encontrar fontes para a base de vagas compartilhada e consultar informações sobre as empresas. As consultas podem incluir nomes de empresas que você indicou como preferidas ou o cargo que consta em um anúncio. Quando um administrador refaz a triagem de títulos com o Jev, o Rolewatch envia ao Jev, pelo Vercel AI Gateway, títulos e descrições de vagas e preferências de busca.',
       choices: 'Suas opções',
@@ -99,6 +103,8 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       search: 'Importación de currículum y búsqueda con IA',
       resume:
         'Cuando importas un currículum, Rolewatch extrae su texto y lo envía a OpenAI para crear un borrador de tu perfil. Esto puede incluir los datos de contacto del archivo. Puedes revisar y editar el borrador antes de guardarlo. También puedes completar tu perfil tú mismo.',
+      preview:
+        'Antes de crear tu cuenta, puedes ver una vista previa de tus empleos. Cloudflare Turnstile confirma que eres una persona. Rolewatch guarda tus respuestas, y el perfil creado a partir de un currículum que subas, durante un día para que tu cuenta empiece con ellas, y luego las borra.',
       searchText:
         'Rolewatch envía información relevante del perfil y la búsqueda a OpenAI para sugerir dónde buscar y evaluar empleos. Rolewatch usa Exa para encontrar fuentes para el índice compartido de vacantes y consultar información sobre las empresas. Las consultas pueden incluir nombres de empresas que marcaste como preferidas o el título de una vacante publicada. Cuando un administrador repite el filtrado de títulos con Jev, Rolewatch envía a Jev mediante Vercel AI Gateway títulos y descripciones de ofertas y preferencias de búsqueda.',
       choices: 'Tus opciones',
@@ -136,6 +142,7 @@ export default async function Privacy({ searchParams }: PageProps<'/privacy'>) {
       <section aria-labelledby="privacy-search">
         <h2 id="privacy-search">{c.search}</h2>
         <p>{c.resume}</p>
+        <p>{c.preview}</p>
         <p>{c.searchText}</p>
       </section>
       <section aria-labelledby="privacy-choices">

@@ -952,10 +952,10 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
     row, not its oldest, tells one file from the next.
 
     A left-out posting is a closure candidate, and the third file in a row to leave it out closes it, until a newer
-    file lists it again, with or without usable content. A posting our own reads closed stays closed, and one they saw
-    after the snapshot is no candidate. A file that would leave out most of
-    the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file the
-    site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
+    file lists it again, with usable content or, unless retention trimmed its saved text, without. A posting our own
+    reads closed stays closed, and one they saw after the snapshot is no candidate. A file that would leave out most
+    of the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file
+    the site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
     candidates, closed and reopened postings, or None for a site the file did not read."""
     present = conn.execute("""
         SELECT p.posting_key,p.last_seen,p.feed_missing_since,v.posting->>'url' AS url
@@ -972,10 +972,13 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
         (read_at, source_id)).fetchone()["counted"]
     if counted:
         return {"new_candidates": 0, "feed_closed": 0, "feed_reopened": 0}
+    # One whose saved text retention trimmed waits for a row with usable content, which restores it.
     reopening = [row["opening_id"] for row in conn.execute("""
-        UPDATE rolewatch_index.posting_presence SET present=true,last_seen=GREATEST(last_seen,%s),feed_missing_since=NULL,
-            feed_misses=0
-        WHERE source_id=%s AND NOT present AND feed_misses>0 AND posting_key=ANY(%s) RETURNING opening_id""",
+        UPDATE rolewatch_index.posting_presence p SET present=true,last_seen=GREATEST(last_seen,%s),
+            feed_missing_since=NULL,feed_misses=0
+        FROM rolewatch_index.posting_versions v
+        WHERE (v.opening_id,v.version)=(p.opening_id,p.version) AND NOT v.posting ? 'trimmed'
+          AND p.source_id=%s AND NOT p.present AND p.feed_misses>0 AND p.posting_key=ANY(%s) RETURNING p.opening_id""",
         (snapshot_at, source_id, list(listed)))]
     # A posting the file lists only by its URL, under another key, was seen: its misses are no longer in a row.
     conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=NULL,feed_misses=0,check_due_at=NULL
@@ -1390,23 +1393,46 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def unread_versions(conn, step_digest):
-    """Stream the open index's current versions with no saved read at the step: the ones a search ranked first, most
-    recently demanded first, then the rest newest first, with whether each was demanded and the board facts that order
-    the reads. Each version stores its read key, so this never loads posting text: a version whose saved board facts
-    an older reader wrote orders as if it had none, until the refresh reaches it."""
+def unread_versions(conn, step_digest, limit=None):
+    """Stream the first `limit` (all when None) of the open index's current versions with no saved read at the step:
+    the ones a search ranked, most recently demanded first, then every one newest first, with whether each was
+    demanded and the board facts that order the reads. A demanded version comes again in the second part; callers
+    keep its first appearance. Each version stores its read key, so this never loads posting text: a version whose
+    saved board facts an older reader wrote orders as if it had none, until the refresh reaches it.
+
+    The planner estimates one row for the join of openings to their current versions, so the demand is never joined
+    to that join (it would rescan read_demand once per open opening); and only the narrow sort keys are ordered
+    before board facts join back by primary key, so the sort spills keys, not board facts, to temporary files."""
+    unread = """o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
+                                            WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)"""
     with conn.cursor("unread_versions") as cursor:
-        cursor.execute("""
-            SELECT v.opening_id,v.version,v.read_digest,
-                   CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts,
-                   d.demanded_at IS NOT NULL AS demanded
-            FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            LEFT JOIN rolewatch_index.read_demand d ON (d.opening_id,d.version)=(v.opening_id,v.version)
-            WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                                                 WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
-            ORDER BY d.demanded_at DESC NULLS LAST,v.seen_at DESC,v.opening_id DESC
-        """, {"step": step_digest, "board_revision": index_version.BOARD_FACTS_REVISION})
+        cursor.execute(f"""
+            WITH demanded AS MATERIALIZED (
+                SELECT v.opening_id,v.version,v.read_digest,d.demanded_at
+                FROM rolewatch_index.read_demand d
+                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(d.opening_id,d.version)
+                JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
+                WHERE {unread}
+            ), rest AS MATERIALIZED (
+                SELECT v.opening_id,v.version,v.read_digest,v.seen_at
+                FROM rolewatch_index.openings o
+                JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+                WHERE {unread}
+                ORDER BY v.seen_at DESC,v.opening_id DESC
+                LIMIT %(limit)s
+            ), picked AS MATERIALIZED (
+                SELECT opening_id,version,read_digest,true AS demanded,demanded_at,NULL::timestamptz AS seen_at
+                FROM demanded
+                UNION ALL
+                SELECT opening_id,version,read_digest,false,NULL,seen_at FROM rest
+                ORDER BY demanded DESC,demanded_at DESC,seen_at DESC,opening_id DESC
+                LIMIT %(limit)s
+            )
+            SELECT p.opening_id,p.version,p.read_digest,p.demanded,
+                   CASE WHEN v.board_facts_revision=%(board_revision)s THEN v.board_facts END AS board_facts
+            FROM picked p JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+            ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
+        """, {"step": step_digest, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
             yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
 
@@ -1812,19 +1838,24 @@ _UNREAD_POSTING = """CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_
 def unsigned_openings(conn, after, limit):
     """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
     company and any employer name the payload states, the account its source is listed under, and the work
-    options, or the payload the board reader reads them from when the version saved none."""
+    options, or the payload the board reader reads them from when the version saved none. The batch is picked
+    from openings alone first: joined straight to the versions, the planner misjudges how few rows match and reads
+    every version for each batch."""
     return conn.execute(f"""
+        WITH batch AS MATERIALIZED (
+            SELECT id,current_version FROM rolewatch_index.openings
+            WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged' AND id>%s
+            ORDER BY id LIMIT %s)
         SELECT o.id,o.current_version AS version,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
                {_UNREAD_POSTING},
                jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
                                   'raw',jsonb_strip_nulls(jsonb_build_object(
                                       'company_name',v.posting#>'{{raw,company_name}}','company',v.posting#>'{{raw,company}}'
                                   ))) AS posting
-        FROM rolewatch_index.openings o
+        FROM batch o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         JOIN rolewatch_index.sources s ON s.id=v.source_id
-        WHERE o.signed_version IS DISTINCT FROM o.current_version AND o.state<>'merged' AND o.id>%s
-        ORDER BY o.id LIMIT %s""", (after, limit)).fetchall()
+        ORDER BY o.id""", (after, limit)).fetchall()
 
 
 def opening_descriptions(conn, opening_ids):
@@ -1878,11 +1909,13 @@ def dedup_pairs(conn, opening_ids, closed_within):
         CROSS JOIN LATERAL (
             SELECT c.id FROM (
                 (SELECT o.id,0 AS rank FROM rolewatch_index.openings o
-                 WHERE (o.employer_key,o.role_key,o.city_keys,o.country_keys)=(n.employer_key,n.role_key,n.city_keys,n.country_keys)
-                   AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
+                 WHERE (o.employer_key,o.role_key,COALESCE(o.city_keys[1],''),COALESCE(o.country_keys[1],''))
+                       =(n.employer_key,n.role_key,COALESCE(n.city_keys[1],''),COALESCE(n.country_keys[1],''))
+                   AND (o.city_keys,o.country_keys)=(n.city_keys,n.country_keys) AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
                 UNION ALL
                 (SELECT o.id,1 FROM rolewatch_index.openings o
-                 WHERE (o.employer_key,o.role_key,o.city_keys,o.country_keys)=(n.employer_key,n.role_key,'{{}}','{{}}')
+                 WHERE (o.employer_key,o.role_key,COALESCE(o.city_keys[1],''),COALESCE(o.country_keys[1],''))
+                       =(n.employer_key,n.role_key,'','') AND (o.city_keys,o.country_keys)=('{{}}','{{}}')
                    AND cardinality(n.city_keys)+cardinality(n.country_keys)>0 AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
                 UNION ALL
                 (SELECT o.id,2 FROM (

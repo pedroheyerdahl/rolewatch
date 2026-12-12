@@ -1,0 +1,479 @@
+'use client';
+
+import Link from 'next/link';
+import Script from 'next/script';
+import { useMemo, useRef, useState } from 'react';
+import { TagList, toggleValue } from '../../../components/input-controls';
+import { useLocale, useT } from '../../../components/locale-provider';
+import { PayPreferences } from '../../../components/pay-preferences';
+import {
+  ResumeDropzone,
+  resumeDropzoneMessages,
+  type ResumeFile,
+  type ResumeFileError,
+} from '../../../components/resume-dropzone';
+import { WorkspaceSelect } from '../../../components/workspace-select';
+import type { GuestMatch } from '../../../lib/guest-preview';
+import { previewMessages } from '../../../lib/preview-messages';
+import '../../../components/settings.css';
+import './preview.css';
+
+type Step = 'start' | 'resume' | 'titles' | 'where' | 'pay' | 'checking' | 'results' | 'full';
+type Arrangement = 'remote' | 'hybrid' | 'onsite';
+const messages = { ...previewMessages, ...resumeDropzoneMessages };
+type Message = keyof typeof previewMessages | ResumeFileError;
+type Answers = {
+  titles: string[];
+  skills: string;
+  residence: string;
+  work_arrangements: Arrangement[];
+  salary_minimum: number | null;
+  pay_currency: string | null;
+  pay_period: 'annual' | 'monthly';
+};
+type Turnstile = {
+  render: (container: HTMLElement, options: Record<string, unknown>) => string;
+  reset: (widget: string) => void;
+};
+
+const arrangements = [
+  ['remote', 'Remote'],
+  ['hybrid', 'Hybrid'],
+  ['onsite', 'On-site'],
+] as const;
+const back: Partial<Record<Step, Step>> = {
+  resume: 'start',
+  titles: 'start',
+  where: 'titles',
+  pay: 'where',
+};
+
+export function GuestPreview({
+  siteKey,
+  countries,
+  signupHref,
+}: {
+  siteKey?: string;
+  countries: Record<string, string>;
+  signupHref: string;
+}) {
+  const t = useT(messages);
+  const locale = useLocale();
+  const [step, setStep] = useState<Step>('start');
+  const [answers, setAnswers] = useState<Answers>({
+    titles: [],
+    skills: '',
+    residence: '',
+    work_arrangements: ['remote'],
+    salary_minimum: null,
+    pay_currency: null,
+    pay_period: 'annual',
+  });
+  const [resume, setResume] = useState<ResumeFile | null>(null);
+  const [error, setError] = useState<Message>();
+  const [pending, setPending] = useState(false);
+  const [matches, setMatches] = useState<GuestMatch[]>([]);
+  const token = useRef<string | null>(null);
+  const widget = useRef<string | null>(null);
+  const widgetBox = useRef<HTMLDivElement>(null);
+  const signupHeading = useRef<HTMLHeadingElement>(null);
+
+  const countryOptions = useMemo(() => {
+    const names = new Intl.DisplayNames(locale, { type: 'region' });
+    return [
+      { value: '', label: t('Choose a country') },
+      ...Object.entries(countries)
+        .map(([code, name]) => ({ value: code, label: names.of(code) || name }))
+        .sort((a, b) => a.label.localeCompare(b.label, locale)),
+    ];
+  }, [countries, locale, t]);
+  const country = countryOptions.find(({ value }) => value === answers.residence)?.label ?? '';
+
+  function go(next: Step) {
+    setError(undefined);
+    setStep(next);
+  }
+
+  /** Each step's request carries a fresh Turnstile token until the server remembers this visitor. */
+  async function send(path: 'matches' | 'resume', init: RequestInit) {
+    const headers = new Headers(init.headers);
+    if (token.current) headers.set('x-turnstile-token', token.current);
+    const response = await fetch(`/preview/${path}`, { ...init, method: 'POST', headers }).catch(
+      () => null,
+    );
+    const turnstile = (window as { turnstile?: Turnstile }).turnstile;
+    if (widget.current && turnstile) {
+      token.current = null;
+      turnstile.reset(widget.current);
+    }
+    return response;
+  }
+
+  function failure(status: number | undefined): Message {
+    if (status === 429) return 'Too many tries. Try again later.';
+    if (status === 403) return 'We couldn’t confirm you’re a person. Try again.';
+    return 'We couldn’t finish your preview. Try again.';
+  }
+
+  async function readResume({ file, contentType }: ResumeFile) {
+    setPending(true);
+    setError(undefined);
+    const response = await send('resume', {
+      headers: { 'content-type': contentType, 'x-resume-name': encodeURIComponent(file.name) },
+      body: file,
+    });
+    setPending(false);
+    const result = response?.ok ? await response.json() : null;
+    if (!result) {
+      const status = response?.status;
+      if ((await response?.json().catch(() => null))?.full) return go('full');
+      return setError(
+        status === 413
+          ? 'Choose a résumé that’s 5 MB or smaller.'
+          : status === 415 || status === 422
+            ? 'We couldn’t read that résumé. Try another file or enter job titles yourself.'
+            : failure(status),
+      );
+    }
+    setAnswers((current) => ({ ...current, titles: result.titles }));
+    go('titles');
+    if (!result.titles.length)
+      setError('We found no job titles in your résumé. Enter the ones you want.');
+  }
+
+  async function findMatches(next = answers) {
+    setAnswers(next);
+    go('checking');
+    const { skills, ...rest } = next;
+    const response = await send('matches', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...rest, skills: skills.trim() ? [skills.trim()] : [] }),
+    });
+    const result = response?.ok ? await response.json() : null;
+    if (result) {
+      setMatches(result.matches);
+      return go('results');
+    }
+    if ((await response?.json().catch(() => null))?.full) return go('full');
+    setStep('pay');
+    setError(failure(response?.status));
+  }
+
+  function location(match: GuestMatch) {
+    const found = match.work_location;
+    if (!found) return match.location;
+    const mode = t(arrangements.find(([value]) => value === found.arrangement)?.[1] ?? 'Remote');
+    if (found.arrangement === 'remote' && found.places.join() === 'Anywhere')
+      return t('Remote anywhere');
+    return `${mode} · ${found.places.join(' / ') || t('Location unclear')}`;
+  }
+
+  const signup = (
+    <Link className="button-link" href={signupHref} prefetch={false}>
+      {t('Create a free account')}
+    </Link>
+  );
+  const question = (heading: Message, help?: Message) => (
+    <>
+      <h1 tabIndex={-1} ref={(node) => node?.focus()}>
+        {t(heading)}
+      </h1>
+      {help && <p>{t(help)}</p>}
+    </>
+  );
+  const canContinue =
+    (step === 'titles' && answers.titles.length > 0) ||
+    (step === 'where' && !!answers.residence) ||
+    step === 'pay';
+
+  return (
+    <div className="guest-preview">
+      {siteKey && (
+        <Script
+          src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+          onReady={() => {
+            const turnstile = (window as { turnstile?: Turnstile }).turnstile;
+            if (!turnstile || !widgetBox.current || widget.current) return;
+            widget.current = turnstile.render(widgetBox.current, {
+              sitekey: siteKey,
+              appearance: 'interaction-only',
+              callback: (value: string) => (token.current = value),
+              'expired-callback': () => (token.current = null),
+            });
+          }}
+        />
+      )}
+      {back[step] && (
+        <button type="button" className="quiet guest-back" onClick={() => go(back[step]!)}>
+          ← {t('Back')}
+        </button>
+      )}
+
+      {step === 'start' && (
+        <section>
+          {question(
+            'See today’s best jobs for you, before you sign up',
+            'Answer three quick questions. We check every open job in our index against them and show you the best fits in under a minute.',
+          )}
+          <div className="guest-choices">
+            <button type="button" className="guest-choice" onClick={() => go('resume')}>
+              <strong>{t('Start from my résumé')}</strong>
+              <span>{t('We suggest titles from your work history. PDF or Word, up to 5 MB.')}</span>
+            </button>
+            <button type="button" className="guest-choice" onClick={() => go('titles')}>
+              <strong>{t('Start with job titles')}</strong>
+              <span>{t('Tell us the roles you want. Takes about a minute.')}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {step === 'resume' && (
+        <section>
+          {question(
+            'Put your résumé to work',
+            'We read your work history and suggest job titles to search for. You can edit them next.',
+          )}
+          <ResumeDropzone
+            disabled={pending}
+            selected={!!resume}
+            describedBy="guest-resume-help"
+            onSelect={(selection) => {
+              setError(undefined);
+              setResume(selection);
+            }}
+            onError={setError}
+          />
+          {resume && <p className="guest-file">{resume.file.name}</p>}
+          <p id="guest-resume-help" className="field-help">
+            {t('Rolewatch sends the text to its AI provider to read it.')}{' '}
+            <Link href="/privacy" prefetch={false} target="_blank" rel="noreferrer">
+              {t('Privacy notice')}
+              <span className="sr-only"> {t('(opens in a new tab)')}</span>
+            </Link>
+          </p>
+          <div className="guest-actions">
+            <button
+              type="button"
+              disabled={!resume || pending}
+              aria-busy={pending || undefined}
+              onClick={() => resume && readResume(resume)}
+            >
+              {pending ? t('Reading your résumé…') : t('Read my résumé')}
+            </button>
+            <button type="button" className="quiet" onClick={() => go('titles')}>
+              {t('Enter job titles myself')}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {step === 'titles' && (
+        <section>
+          {question('Add up to 5 job titles you’d be glad to see in your inbox.')}
+          <fieldset className="guest-field">
+            <legend>{t('Job titles')}</legend>
+            <TagList
+              values={answers.titles}
+              disabled={answers.titles.length >= 5}
+              onChange={(titles) => setAnswers({ ...answers, titles: titles.slice(0, 5) })}
+              inputLabel={t('Add a job title')}
+              removeLabel={(value) => t('Remove {value}', { value })}
+            />
+          </fieldset>
+          <label className="guest-field">
+            {t('Skills or focus')}
+            <input
+              value={answers.skills}
+              maxLength={2000}
+              aria-describedby="guest-skills-help"
+              onChange={(event) => setAnswers({ ...answers, skills: event.target.value })}
+            />
+          </label>
+          <p id="guest-skills-help" className="field-help">
+            {t('Optional. Helps rank close matches.')}
+          </p>
+        </section>
+      )}
+
+      {step === 'where' && (
+        <section>
+          {question('Where are you based?', 'We only show jobs that can hire where you live.')}
+          <WorkspaceSelect
+            label={t('Country')}
+            value={answers.residence}
+            options={countryOptions}
+            onChange={(residence) => setAnswers({ ...answers, residence })}
+          />
+          <fieldset className="guest-field guest-modes">
+            <legend>{t('How do you want to work?')}</legend>
+            {arrangements.map(([value, label]) => (
+              <label className="check-option" key={value}>
+                <input
+                  type="checkbox"
+                  checked={answers.work_arrangements.includes(value)}
+                  onChange={(event) =>
+                    setAnswers({
+                      ...answers,
+                      work_arrangements: toggleValue(
+                        answers.work_arrangements,
+                        value,
+                        event.target.checked,
+                      ),
+                    })
+                  }
+                />
+                {t(label)}
+              </label>
+            ))}
+          </fieldset>
+        </section>
+      )}
+
+      {step === 'pay' && (
+        <section>
+          {question(
+            'What pay would make a move worthwhile?',
+            'Optional. Jobs that publish pay below this are left out. Jobs without published pay stay in.',
+          )}
+          <PayPreferences criteria={answers} onChange={setAnswers} saving={false} />
+        </section>
+      )}
+
+      {canContinue && (
+        <div className="guest-actions">
+          <button
+            type="button"
+            onClick={() =>
+              step === 'titles' ? go('where') : step === 'where' ? go('pay') : findMatches()
+            }
+          >
+            {step === 'pay' ? t('Show my matches') : t('Continue')}
+          </button>
+        </div>
+      )}
+
+      {step === 'checking' && (
+        <section aria-live="polite" aria-busy="true">
+          {question('Finding your best matches…')}
+          <ol className="guest-progress" role="list">
+            <li data-done>{t('Open jobs that can hire in {country}', { country })}</li>
+            <li data-done>{t('Ranked by your job titles')}</li>
+            <li aria-current="step">
+              {t('Reading the top 5 closely…')}
+              <span>{t('This takes about 20 seconds.')}</span>
+            </li>
+          </ol>
+        </section>
+      )}
+
+      {step === 'results' && matches.length > 0 && (
+        <section>
+          {question('Your best matches today')}
+          <p>
+            {t(
+              'We matched your answers against every open job in our index that can hire in {country} and read the top 5 closely. Here are the best.',
+              { country },
+            )}
+          </p>
+          <ol className="guest-matches" role="list">
+            {matches.map((match, index) => (
+              <li key={index}>
+                <h2>
+                  <button
+                    type="button"
+                    className="guest-match-title"
+                    aria-label={t('Open {title} after you sign up', { title: match.title })}
+                    onClick={() => signupHeading.current?.focus()}
+                  >
+                    {match.title}
+                  </button>
+                </h2>
+                <p className="guest-match-company">{match.company}</p>
+                <p className="guest-match-facts">
+                  {[location(match), match.salary].filter(Boolean).join(' · ')}
+                </p>
+                {match.needs_review && (
+                  <p className="guest-match-flag">
+                    <strong>{t('Check location')}</strong>{' '}
+                    {t(
+                      '{company} doesn’t say clearly where it hires. We kept it and flagged it so you can check.',
+                      { company: match.company },
+                    )}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+          <aside className="guest-signup" aria-labelledby="guest-signup-heading">
+            <h2 id="guest-signup-heading" tabIndex={-1} ref={signupHeading}>
+              {t('See all your matches and be first to know about new jobs')}
+            </h2>
+            <p>
+              {t(
+                'Create a free account to open these postings, save your preferences and track applications. Your answers carry over.',
+              )}
+            </p>
+            <div className="guest-actions">
+              {signup}
+              <button type="button" className="quiet" onClick={() => go('titles')}>
+                {t('Change my answers')}
+              </button>
+            </div>
+          </aside>
+        </section>
+      )}
+
+      {step === 'results' && matches.length === 0 && (
+        <section>
+          {question('Nothing fits closely yet')}
+          <p>
+            {t(
+              'None of today’s open jobs that can hire in {country} passed a close read for these titles. A related title or more work setups usually find more.',
+              { country },
+            )}
+          </p>
+          <div className="guest-actions">
+            <button type="button" onClick={() => go('titles')}>
+              {t('Edit job titles')}
+            </button>
+            {answers.work_arrangements.length > 0 && answers.work_arrangements.length < 3 && (
+              <button
+                type="button"
+                className="quiet"
+                onClick={() =>
+                  findMatches({ ...answers, work_arrangements: ['remote', 'hybrid', 'onsite'] })
+                }
+              >
+                {t('Add hybrid and on-site')}
+              </button>
+            )}
+          </div>
+          <p>
+            <Link href={signupHref} prefetch={false}>
+              {t('Or create an account and we’ll tell you when a match arrives.')}
+            </Link>
+          </p>
+        </section>
+      )}
+
+      {step === 'full' && (
+        <section>
+          {question(
+            'Previews are full for today',
+            'We cap free previews each day to keep Rolewatch free. Create an account and we’ll match your answers against every open job in the next refresh.',
+          )}
+          <div className="guest-actions">{signup}</div>
+          <p>{t('Or come back tomorrow to try the preview again.')}</p>
+        </section>
+      )}
+
+      {error && (
+        <p className="error" role="alert">
+          {t(error)}
+        </p>
+      )}
+      <div ref={widgetBox} className="guest-turnstile" />
+    </div>
+  );
+}

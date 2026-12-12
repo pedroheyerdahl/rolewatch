@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
 import { openSignupEnabled, signupEntryPath } from '../../lib/auth-mode';
+import { guestPreviewEnabled } from '../../lib/guest-preview';
 import { googleAdsSignupSettings } from '../../lib/google-ads';
 import {
   campaignPath,
@@ -66,16 +67,22 @@ export default async function Landing({
   const campaign = campaignQuery(query);
   const registrationPath = signupEntryPath(campaign, 'landing');
   const requestingInvite = !openWorkspace && !openSignup;
+  // Where signup is open, visitors see their best matches before they sign up.
+  const preview = !openWorkspace && !requestingInvite && guestPreviewEnabled();
   const landingEvent = openWorkspace
     ? undefined
     : requestingInvite
       ? 'invite-cta-clicked'
-      : 'signup-cta-clicked';
+      : preview
+        ? 'preview-cta-clicked'
+        : 'signup-cta-clicked';
   const matchesDestination = openWorkspace
     ? '/inbox'
     : requestingInvite
       ? campaignPath(inviteRequestPath, campaign)
-      : registrationPath;
+      : preview
+        ? campaignPath('/preview', campaign)
+        : registrationPath;
   const matchesLabel = requestingInvite ? copy.requestInvite : copy.findMatches;
   const websiteId = process.env.UMAMI_WEBSITE_ID;
   return (

@@ -11,11 +11,12 @@ from uuid import UUID
 from ... import application_facts, description_facts, employer, graph
 from ...boards.application import Form
 from ...config import exa_configured
+from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
-from ...store import (POLICY, bind_workspace, db, digest, posting_board_facts, profile_data, replay_workspace_id,
+from ...store import (POLICY, bind_workspace, db, posting_board_facts, profile_data, replay_workspace_id,
                       with_board_facts)
 from ..decision_set import LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
