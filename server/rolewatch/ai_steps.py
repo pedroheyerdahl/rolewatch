@@ -16,7 +16,7 @@ STEPS = {
     ),
     "index_match": (
         "index_match.EMBEDDING_MODEL", "index_match.EMBEDDING_DIMENSIONS", "index_match.BRIEF_TEXT",
-        "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "evals.targets.index_match.RRF_K",
+        "index_version.EMBEDDING_INPUT_BYTES", "evals.targets.index_match.RRF_K",
         "index_match.CONFIRMED_BOOST",
     ),
     "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL",
@@ -114,7 +114,6 @@ DIGESTED_AS = {
     "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",
     "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",
     "index_version.EMBEDDING_INPUT_BYTES": "index_match.EMBEDDING_INPUT_BYTES",
-    "evals.targets.index_match.RRF_K": "index_match.RRF_K",
 }
 # The refs that shape only how code grounds a step's reply, not the reply. A step that saves the model's reading digests
 # it without them, so a change to them grounds the saved readings again instead of buying new ones. MODE_WORDS is not
@@ -128,8 +127,8 @@ GROUNDING_REFS = frozenset({
     "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
 })
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
-# The skill panel freezes batches, and the matching panel always compares every engine.
-FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE", "index_match.RANKING_ENGINE"}
+# The skill panel freezes batches.
+FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE"}
 
 
 @lru_cache

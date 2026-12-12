@@ -56,7 +56,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
                                  PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
 
     def unranked(conn):
-        return index_match.unranked(conn, index_match._pool_params(conn, settings))
+        return list(index_match.unranked(conn, index_match._pool_params(conn, settings)))
 
     monkeypatch.setattr(index_match, "MATCH_PAGE", 1)
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)

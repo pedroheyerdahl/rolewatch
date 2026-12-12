@@ -55,13 +55,13 @@ def _triage(titles, brief):
 
 def live_run(run):
     profile, settings = workspace_settings()
-    brief = stage_brief(store.criteria_from(profile), "index_match")
-    candidates = index_match.match(run["workspace_id"], brief, settings, limit=candidate_limit())
+    criteria = store.criteria_from(profile)
+    candidates = index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit())
     # A candidate a daily dataset file left out is checked first by the next Workday run. Screening never waits for it.
     with store.db(control=True) as index:
         index_store.request_closure_checks(index, [row["id"] for row in candidates])
     snapshot = store.screening_profile(profile)
-    triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
+    triage_brief = stage_brief(criteria, "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
         reusable = {row["version"]: row for row in conn.execute("""

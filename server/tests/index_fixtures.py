@@ -89,7 +89,5 @@ def workday_posting(requisition, title, *, url_requisition=None, site="WVUH"):
 
 
 def ranked_scores(conn, vectors, settings, limit=None):
-    index_match.search_settings(conn)
-    params = index_match._pool_params(conn, settings)
-    depth = index_match.FIRST_DEPTH * (limit or index_match.MATCH_CANDIDATES)
-    return list(islice(index_match.boosted(conn, vectors, params, depth), limit))
+    order = index_match.ordered_candidates(conn, vectors, settings, limit or index_match.MATCH_CANDIDATES)
+    return list(islice(order, limit))

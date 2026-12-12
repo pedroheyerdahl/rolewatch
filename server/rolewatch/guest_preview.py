@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import graph, index_match, read_reuse, resume, screening_runs
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
-from .criteria import SearchCriteria, Term, WorkStatement, criteria_from, stage_brief
+from .criteria import SearchCriteria, Term, WorkStatement, criteria_from
 from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
@@ -113,7 +113,7 @@ def _screen_best(criteria, profile):
     """Match the index under the guest budget and screen the openings it ranks best."""
     settings = graph.settings({"profile": profile})
     with guest_spend():
-        candidates = index_match.match(None, stage_brief(criteria, "index_match"), settings, limit=SCREENED)
+        candidates = index_match.match(None, criteria, settings, limit=SCREENED)
         with db(control=True) as conn:
             envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
                          for row in candidates]

@@ -32,7 +32,6 @@ EMBEDDING_CONCURRENCY = 8
 # UTF-8 byte limits bound tokens for a single input and a provider request.
 EMBEDDING_REQUEST_BYTES = 280_000
 BRIEF_TEXT = "{title}\n{skills}"
-RANKING_ENGINE = "dense_per_title"
 EMBEDDING_STEP = "index_embedding"
 # The daily_budgets name embedding calls count under.
 EMBEDDING_BUDGET = "index_embedding"
@@ -335,12 +334,6 @@ def boosted(conn, vectors, params, depth):
             yield opening, -score
 
 
-def search_settings(conn):
-    """Bound the transaction's HNSW scans by the depth asked, not by pgvector's defaults."""
-    for name, value in ANN_SEARCH.items():
-        conn.execute("SELECT set_config(%s, %s, true)", (name, value))
-
-
 def _pool_params(conn, settings, *, excluded=()):
     return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": location_keys_revision(),
@@ -349,11 +342,15 @@ def _pool_params(conn, settings, *, excluded=()):
 
 def unranked(conn, params):
     """Openings without an embedding that the location keys keep."""
-    return [row["id"] for row in conn.execute(UNEMBEDDED, params)]
+    for row in conn.execute(UNEMBEDDED, params):
+        yield row["id"]
 
 
-def pool_order(conn, vectors, params, depth):
-    yield from boosted(conn, vectors, params, depth)
+def ordered_candidates(conn, vectors, settings, limit, excluded=()):
+    for name, value in ANN_SEARCH.items():
+        conn.execute("SELECT set_config(%s, %s, true)", (name, value))
+    params = _pool_params(conn, settings, excluded=excluded)
+    yield from boosted(conn, vectors, params, FIRST_DEPTH * limit)
     # Embedding backlogs must not hide verified openings.
     yield from ((opening, None) for opening in unranked(conn, params))
 
@@ -454,27 +451,20 @@ def fact_steps():
 
 def checked_openings(conn, openings, settings, steps):
     location, detail = steps
-    for row, board, saved in index_store.match_facts(conn, openings, steps):
-        facts = index_facts(board, saved, location, detail)
-        yield (row["id"], row["version"]), check(facts, settings), location not in saved
+    for page in batched(openings, MATCH_PAGE):
+        for row, board, saved in index_store.match_facts(conn, page, steps):
+            facts = index_facts(board, saved, location, detail)
+            yield (row["id"], row["version"]), check(facts, settings), location not in saved
 
 
-def candidate_pages(conn, vectors, settings, steps, limit, excluded=()):
-    """Yield each fetched ranking page and the checks needed to fill the cut."""
-    search_settings(conn)
-    params = _pool_params(conn, settings, excluded=excluded)
-    order = pool_order(conn, vectors, params, FIRST_DEPTH * limit)
-    for page in batched(order, MATCH_PAGE):
-        checked = []
-        for ref, result, unread in checked_openings(conn, [opening for opening, _ in page], settings, steps):
-            checked.append((ref, result, unread))
-            if result.outcome == "continue":
-                limit -= 1
-                if limit == 0:
-                    break
-        yield page, checked
-        if limit == 0:
-            return
+def candidate_checks(conn, openings, settings, steps, limit):
+    """Check ranked openings in pages, stopping as soon as the cut is full."""
+    for ref, result, unread in checked_openings(conn, openings, settings, steps):
+        yield ref, result, unread
+        if result.outcome == "continue":
+            limit -= 1
+            if limit == 0:
+                return
 
 
 def match(workspace, brief, settings, *, limit=None):
@@ -490,12 +480,13 @@ def match(workspace, brief, settings, *, limit=None):
     steps = fact_steps()
     candidates, unread = [], []
     with db(control=True, read_snapshot=True) as conn:
-        for _, checked in candidate_pages(conn, vectors, settings, steps, limit, excluded):
-            for ref, result, needs_location in checked:
-                if needs_location:
-                    unread.append(ref)
-                if result.outcome == "continue":
-                    candidates.append(ref)
+        order = ordered_candidates(conn, vectors, settings, limit, excluded)
+        openings = (opening for opening, _ in order)
+        for ref, result, needs_location in candidate_checks(conn, openings, settings, steps, limit):
+            if needs_location:
+                unread.append(ref)
+            if result.outcome == "continue":
+                candidates.append(ref)
         postings = index_store.match_postings(conn, candidates)
     if unread:
         # Read locations in demand before the backlog.
