@@ -26,7 +26,7 @@ from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
 from rolewatch import index_facts, title_triage
 from tests.index_fixtures import (
-    ACME_JOB, BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
+    ACME_JOB, BOARD, OTHER_BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
 )
 
 
@@ -496,7 +496,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
     posts = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions ORDER BY posting->>'url'")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
-        present, gone, _ = [read_in_run(conn, row["posting"], {}, run_id) for row in posts]
+        present, gone, split = [read_in_run(conn, row["posting"], {}, run_id) for row in posts]
         unknown = read_in_run(conn, index_posting(99), {}, run_id)
         store.record_status(conn, gone, "Submitted")
     boards.rows[BOARD] = [listing(1), listing(3)]
@@ -504,16 +504,20 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
     assert posting_status(gone) == {"status": None, "open": True}
     events = index_rows("SELECT * FROM application_events ORDER BY id")
     with store.db(control=True) as conn:
+        separate = list_posting(conn, OTHER_BOARD, index_posting(90))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
+                     (posts[2]["posting"]["key"], separate))
         conn.execute("ALTER TABLE index_job_openings DROP COLUMN ranked")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=55")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
         conn.execute(LINK_EXISTING_POSTINGS)
-    assert len(index_rows("SELECT * FROM index_job_openings")) == 3
+    assert {row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")} == {present, gone}
     assert index_rows("SELECT * FROM application_events ORDER BY id") == events
     assert posting_status(gone) == {"status": "Closed", "open": False}
     assert posting_status(unknown)["open"]
+    assert posting_status(split)["open"]
     assert posting_status(present)["open"]
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         board = conn.execute("SELECT id FROM sources WHERE url=%s", (BOARD,)).fetchone()
@@ -524,7 +528,10 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
 def test_watched_refresh_is_shared_and_carries_jobs_outside_ranking(boards, monkeypatch):
     store.migrate(provision_local=True)
     other, _ = store.provision_workspace("second-watch", "second@example.test")
-    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    description = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "
+                   "Experience administering databases, diagnosing failures, and communicating tradeoffs is required. "
+                   "Maintain reliable reporting and help teams understand changes to the data they use.")
+    boards.rows[BOARD] = [listing(n, title="Data Engineer", content=description) for n in (1, 2)] + [listing(3)]
     monkeypatch.setattr(index_match, "match", lambda *_args, evidence, **_kw: evidence.update(postings=[]))
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     pay = Mock(side_effect=lambda _source, posting: {**posting, "salary": "$130,000"})
@@ -549,6 +556,11 @@ def test_watched_refresh_is_shared_and_carries_jobs_outside_ranking(boards, monk
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] == 3
             assert {row["salary"] for row in conn.execute("SELECT posting->>'salary' AS salary FROM jobs")} == {"$130,000"}
+            conn.execute("""UPDATE assessments SET state='complete',result=
+                '{"outcome":"strong","work_location":{"arrangement":"remote","places":["Latin America"]}}'""")
+            assert conn.execute(api.JOB_QUEUE_COUNTS).fetchone()["review"] == 2
+            ads = conn.execute("SELECT id FROM jobs WHERE title='Data Engineer' ORDER BY id").fetchall()
+            assert [ad["id"] for ad in api.job_detail(conn, ads[0]["id"])["alternate_postings"]] == [ads[1]["id"]]
             if workspace == LOCAL_WORKSPACE_ID:
                 store.remove_watched_board(conn, subscriptions[workspace])
                 assert not any(row["open"] for row in conn.execute(f"SELECT {ON_BOARD} AS open FROM jobs j"))
