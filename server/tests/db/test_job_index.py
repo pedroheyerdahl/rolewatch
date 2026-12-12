@@ -1,18 +1,22 @@
 import json
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
-from threading import Event
+from threading import Barrier, BrokenBarrierError, Event
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl, index_dedup,
-                       index_match, index_retention, index_store, index_version, paid_usage, pilot, screening_runs,
-                       source_http, store)
+from rolewatch import (api, closure_audit, description_facts, employers, graph, guest_preview, index_crawl,
+                       index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
+                       screening_runs, source_http, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -1346,10 +1350,12 @@ def test_workday_postings_join_only_by_requisition(index_conn):
 
 def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answers_into_a_new_account(
         boards, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.002")
     text = "This is a remote role. Applicants must live in the United States."
     us_only, unread, brazil = (index_posting(number, title=f"Engineer {number}", description=f"{text} {number}")
                                for number in (1, 2, 3))
-    location = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    location, detail = digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
     with store.db(control=True) as conn:
         for posting in (us_only, unread, brazil):
             list_posting(conn, BOARD, posting)
@@ -1358,19 +1364,31 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
                            ref="description", quote=posting["description"])
             store.save_posting_facts(location, description_facts.read_key(posting),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
-    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    monkeypatch.setattr(description_facts, "extract", lambda posting, step: (PostingFacts(), None))
-    answers = guest_preview.Answers(titles=["Data Engineer"], residence="BR", work_arrangements=["remote"])
-    preview_id, matches = guest_preview.preview(answers, None)
+        store.save_posting_facts(detail, description_facts.read_key(brazil), PostingFacts(), conn=conn)
+
+    def query_vectors(*_):
+        matching_cost = Decimal("0.001")
+        paid_usage.record_usage(paid_usage.reserve_call("embedding", matching_cost), estimated_dollars=matching_cost)
+        return []
+
+    def unexpected_dispatch(*_, **__):
+        pytest.fail("Matching was funded, but there is no budget left for a model call")
+
+    monkeypatch.setattr(index_match, "query_vectors", query_vectors)
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: nullcontext(
+        SimpleNamespace(responses=SimpleNamespace(create=unexpected_dispatch))))
+    monkeypatch.setattr(paid_usage, "count_response_input", lambda *_: 4096)
+    monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", unexpected_dispatch)
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        response = TestClient(api.app).post("/internal/guest-preview", json={"answers": {
+            "titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}})
+    assert response.status_code == 200
+    preview_id = response.json()["preview_id"]
+    matches = response.json()["matches"]
     # The US-only opening never reaches screening. The unread one stays, flagged, and the Brazil one is not.
     assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
         ("Engineer 2", None, True), ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False)]
-    # A spent guest budget keeps the answers under the same preview.
-    def spent(*_):
-        raise paid_usage.PaidUsageLimit("Guest previews reached today's limit.", None)
-
-    monkeypatch.setattr(index_match, "query_vectors", spent)
-    assert guest_preview.preview(answers, preview_id) == (preview_id, None)
     # With the work they want described, signing up starts the account's first search.
     with store.db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_control.guest_previews
@@ -1387,3 +1405,107 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
 
+def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("GUEST_PREVIEW_DAILY_USD", "1")
+    quote = "Fluent German is mandatory."
+    previews = [str(uuid4()), str(uuid4())]
+    with store.db(control=True) as conn:
+        list_posting(conn, BOARD, index_posting(1, description=quote))
+        for preview_id in previews:
+            conn.execute("""INSERT INTO rolewatch_control.guest_previews (id, profile)
+                VALUES (%s, '{"languages":["German: beginner"]}')""", (preview_id,))
+
+    matching_cost = Decimal("0.001")
+
+    def query_vectors(*_):
+        paid_usage.record_usage(paid_usage.reserve_call("embedding", matching_cost), estimated_dollars=matching_cost)
+        return []
+
+    detail = description_facts.DetailReading.model_validate({
+        "application_requirements": [], "employment": {"employment_types": [], "local_payroll_only": None},
+        "pay": [], "employer_hq_country": None, "required_languages": [], "role_level": None,
+        "duties_and_skills": {"statements": []}, "primary_work": []})
+    fit = graph.FitAssessment(outcome="plausible", reason="Experience needs review.", evidence=[], uncertainties=[],
+                              primary_work="unclear", requirements_fit="unknown", central_duty=None,
+                              language_conflict=graph.LanguageConflict(quote=quote))
+    confirmation = graph.ConflictConfirmation(confirmed=False)
+    tokens = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
+    calls = []
+
+    def dispatch(model, _messages, *, config):
+        assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        assert store._pool.get() is pool
+        calls.append(model.schema)
+        config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens
+        if model.schema is description_facts.DetailReading:
+            return detail
+        parsed = fit if model.schema is graph.FitAssessment else confirmation
+        return {"parsed": parsed, "raw": None, "parsing_error": None}
+
+    monkeypatch.setattr(index_match, "query_vectors", query_vectors)
+    monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", dispatch)
+    answers = {"titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        client = TestClient(api.app)
+        for preview_id in previews:
+            response = client.post("/internal/guest-preview", json={"preview_id": preview_id, "answers": answers})
+            assert response.status_code == 200
+            assert response.json()["preview_id"] == preview_id
+            assert [card["title"] for card in response.json()["matches"]] == ["Data Engineer"]
+        # Today's spend still leaves room for matching, but the next fit reservation is too large.
+        monkeypatch.setenv("GUEST_PREVIEW_DAILY_USD", "0.004")
+        response = client.post("/internal/guest-preview", json={"preview_id": previews[-1], "answers": answers})
+        assert response.status_code == 429
+        assert response.json()["preview_id"] == previews[-1]
+
+    # The second guest reuses public facts and makes new private calls. The denied preview dispatches neither.
+    assert calls == [description_facts.DetailReading, *([graph.FitAssessment, graph.ConflictConfirmation] * 2)]
+    model_cost = paid_usage._openai_cost(graph.FIT_MODEL.partition(":")[2], tokens)
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT count(*) AS n FROM screening_replies").fetchone()["n"] == 0
+        assert conn.execute("SELECT criteria FROM rolewatch_control.guest_previews WHERE id=%s",
+                            (previews[-1],)).fetchone()["criteria"]["titles"] == answers["titles"]
+        assert [tuple(row.values()) for row in conn.execute("""SELECT budget, spent_dollars, reserved_dollars
+            FROM rolewatch_control.daily_budgets WHERE workspace_id=%s ORDER BY budget""", (INDEX_WORKSPACE_ID,))] == [
+            ("guest_preview", 3 * matching_cost + 4 * model_cost, 0), ("shared_reads", model_cost, 0)]
+        assert [tuple(row.values()) for row in conn.execute("""SELECT provider, calls, estimated_dollars,
+            reserved_dollars, unreported_dollars FROM rolewatch_control.provider_usage
+            WHERE workspace_id=%s ORDER BY provider""", (INDEX_WORKSPACE_ID,))] == [
+            ("embedding", 3, 3 * matching_cost, 0, 0), ("openai", 5, 5 * model_cost, 0, 0)]
+
+
+def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(boards, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    matching = Barrier(3, timeout=10)
+    all_connections_claimed = Barrier(guest_preview.POOL_SIZE, timeout=1)
+
+    def match(_workspace, brief, _settings, *, limit):
+        title, = brief["titles"]
+        matching.wait()
+        return [{"posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}")}
+                for number in (1, 2)]
+
+    @contextmanager
+    def claim(step, key):
+        with store.claim_posting_facts(step, key):
+            # Give overlapping cold reads a chance to hold every connection before they borrow a second one.
+            with suppress(BrokenBarrierError):
+                all_connections_claimed.wait()
+            yield
+
+    monkeypatch.setattr(guest_preview.read_reuse, "SAVED_FACTS", guest_preview.read_reuse.SAVED_FACTS._replace(claim=claim))
+    monkeypatch.setattr(index_match, "match", match)
+    monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), None))
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=3) as requests:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+
+        def preview(number):
+            return TestClient(api.app).post("/internal/guest-preview", json={"answers": {
+                "titles": [f"Data Engineer {number}"], "residence": "BR", "work_arrangements": ["remote"]}})
+
+        responses = list(requests.map(preview, (1, 2, 3)))
+
+    assert [response.status_code for response in responses] == [200] * 3
+    assert [len(response.json()["matches"]) for response in responses] == [2] * 3
