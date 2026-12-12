@@ -34,10 +34,6 @@ SourceKind = Literal["board_field", "application_form", "description", "research
 T = TypeVar("T")
 
 
-class Statement(BaseModel):
-    text: str = Field(min_length=1)
-
-
 class PayRange(BaseModel):
     minimum: Decimal | None = Field(default=None, gt=0)
     maximum: Decimal | None = Field(default=None, gt=0)
@@ -142,12 +138,7 @@ class PostingFacts(BaseModel):
     application_requirements: Fact[ApplicationRequirement] = Fact()
     local_payroll_only: Fact[bool] = Fact()
     employer_hq_country: Fact[Country] = Fact()
-    required_languages: Fact[Statement] = Fact()
     role_level: Fact[RoleLevel] = Fact()
-    mandatory_duties: Fact[Statement] = Fact()
-    required_skills: Fact[Statement] = Fact()
-    preferred_skills: Fact[Statement] = Fact()
-    primary_work: Fact[Statement] = Fact()
 
 
 # The facts a board's own fields can state.

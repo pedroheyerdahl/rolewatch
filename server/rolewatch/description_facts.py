@@ -11,7 +11,7 @@ from collections import Counter
 from decimal import Decimal
 from functools import lru_cache
 from hashlib import sha256
-from typing import Annotated, Any, Literal, NamedTuple
+from typing import Annotated, Any, NamedTuple
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langdetect import DetectorFactory, LangDetectException
@@ -25,7 +25,7 @@ from .content_hash import digest
 from .countries import state_countries, subdivision_country
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
 from .posting_facts import (ATTENDANCE_CADENCE, PASSAGE_MARK, ApplicationRequirement, AttendanceCadence, Claim,
-                            EmploymentType, Fact, PayRange, PostingFacts, Statement, WorkArrangement, WorkOption,
+                            EmploymentType, Fact, PayRange, PostingFacts, WorkArrangement, WorkOption,
                             matching_posting_quote)
 from .telemetry import event
 
@@ -211,31 +211,9 @@ class HeadquartersReading(BaseModel):
     quote: Quote
 
 
-class LanguageReading(BaseModel):
-    language: str = Field(min_length=1, max_length=40)
-    level: str | None = Field(max_length=40)
-    quote: Quote
-
-
 class RoleLevelReading(BaseModel):
     """The sentence that names the level. Code reads the level from its words, so the model returns no level."""
     quote: Quote
-
-
-class StatementReading(BaseModel):
-    quote: Quote
-
-
-class DutyOrSkillReading(BaseModel):
-    kind: Literal["duty", "skill"]
-    # The words the posting uses to make this required or preferred, copied exactly: the sentence's own word such
-    # as "required" or "nice to have", or the heading above it such as "Requirements". Null when it has none.
-    marker: str | None = Field(max_length=80)
-    quote: Quote
-
-
-class DutiesAndSkillsReading(BaseModel):
-    statements: list[DutyOrSkillReading] = Field(max_length=40)
 
 
 class Group(NamedTuple):
@@ -273,7 +251,8 @@ work_authorization for existing permission to work in a country, or a question a
 sponsorship; citizenship; sponsorship_declined when the employer states it will not sponsor a visa; residency
 when the applicant must already live in a country; relocation when the applicant must move; onsite_attendance
 when this role, though otherwise worked remotely, requires in-person work at a worksite on a regular schedule,
-even one day a week. A role offered only on-site is a work option instead. A company-wide description of office
+even one day a week. A hybrid label or a mention of home and office does not state an attendance schedule.
+A role offered only on-site is a work option instead. A company-wide description of office
 culture, occasional travel, team gatherings, and quarterly visits are not onsite_attendance. Your quote must state the
 requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from
 your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that applies only
@@ -286,10 +265,11 @@ report full-time or part-time for stated hours, and contract when the role offer
 relationship. local_payroll_only: true when the role requires employment on local payroll and states no
 contractor or other route, false when it offers a contractor or other route, and null when it says neither.""",
                         EmploymentReading, ("employment_types", "local_payroll_only")),
-    "pay": Group("""Each pay range the posting publishes for this role, one per range or market tier. A stated cap
-or maximum is a range with only a maximum. Report base pay only. Bonuses, equity, and benefits are not ranges. Copy minimum and maximum as written, with numeric
-punctuation and scale such as k, without the currency marker. Give currency as the marker written in the quote,
-such as USD, US$, € or R$, or null when it names none. Give market,
+    "pay": Group("""Each base-pay range the posting publishes for this role, one per range or market tier.
+Exclude bonuses, equity, and benefits. Fill minimum and maximum from the amounts stated, preserving numeric
+punctuation and scale such as k. For "annual base-pay cap of CAD 80,000", set minimum to null, maximum to
+"80,000", and currency to "CAD". A cap is a maximum even when it is the only amount. Copy the exact currency
+marker into currency, including a standalone "$"; leave currency null only when the quote gives no marker. Give market,
 the countries or regions the range applies to, copied exactly from your quote, or null when the quote names none. Quote the complete line or contiguous lines that state the range.""",
                  list[PayReading], ("pay",)),
     "employer_hq_country": Group("""The hiring company's headquarters or home country when the description states
@@ -297,10 +277,6 @@ it, with the country copied exactly from your quote. Use explicit wording such a
 head office. An office, a team, customers, the place the job is posted, and the job's own location are not
 headquarters. Return null when the description does not state it.""", HeadquartersReading | None,
                                  ("employer_hq_country",)),
-    "required_languages": Group("""Each spoken or written language the posting requires, with its level as
-stated, such as fluent or business, or null when it states none. A language described as preferred or a plus is
-not required. Programming languages are skills.""", list[LanguageReading],
-                                ("required_languages",)),
     "role_level": Group("""The one sentence in the description that names this role's own level with a level
 word. The ladder is closed: entry (junior, entry-level, graduate), mid (mid-level, intermediate), senior
 (senior), staff_principal (staff, principal, distinguished). Only a level word counts. Duties, scope, years of
@@ -309,21 +285,6 @@ holds the level word for this role. A sentence about another role, such as the m
 count. Return null when no sentence names a level word for this role, or when the sentences name different
 levels. Do not give the level itself, because code reads it from the quote.""", RoleLevelReading | None,
                    ("role_level",)),
-    "duties_and_skills": Group("""One entry per statement, and one statement is one whole sentence or one list
-line, quoted once. Never split a sentence into two quotes and never quote a part of it.
-kind: duty for something the person does in the role, such as an on-call rotation, travel, or shifts. skill
-for something the person has or knows, such as experience, knowledge, a credential, a certification, or a
-language. A sentence that only describes what the role builds or owns is neither, so leave it out.
-marker: the posting's own word that makes the statement required or preferred, copied exactly. Use the word in
-the sentence, such as "required", "must", "minimum", "nice to have", "a plus", "preferred", "optional", or the
-heading that sits above its list, such as "Requirements" or "Preferred qualifications". Use null when the
-posting has no such word for it. Leave out a statement without a marker. Code reads the marker and decides
-whether the statement is a required duty, a required skill, or a preferred skill.""", DutiesAndSkillsReading,
-                               ("mandatory_duties", "required_skills", "preferred_skills")),
-    "primary_work": Group("""The statements that describe what the role builds, owns, delivers, or operates as
-its main work. Supporting tasks, the employer's business, and team context are not primary work. One statement
-is one whole sentence or list line, quoted once. Never split a sentence into two quotes.""",
-                          list[StatementReading], ("primary_work",)),
 }
 LOCATION_GROUPS = ("work_options",)
 DETAIL_GROUPS = tuple(name for name in GROUPS if name not in LOCATION_GROUPS)
@@ -986,16 +947,6 @@ def pay_range(reading: PayReading, quote):
                     period=terms[1] if verified else None, market=market if isinstance(market, list) else None)
 
 
-def language(reading: LanguageReading, quote):
-    """The language and level the quote writes. A language the quote lacks, or a preferred one, is no claim."""
-    if not in_quote(reading.language, quote) or re.search(PREFERRED_WORDS, quote, re.I):
-        return None
-    level = (reading.level or "").strip()
-    # A level is a word of the quote, and "required" or "preferred" states that the language is needed, not a level.
-    level = level if in_quote(level, quote) and not re.search(rf"{REQUIRED_WORDS}|{PREFERRED_WORDS}", level, re.I) else ""
-    return Statement(text=f"{reading.language.strip()}, {level}" if level else reading.language.strip())
-
-
 # How each field's value is built from what the model returned and its grounded quote. None drops the claim.
 VALUES = {
     "work_options": work_option,
@@ -1003,13 +954,9 @@ VALUES = {
     "employment_types": lambda item, quote, description: employment_type(item, quote),
     "local_payroll_only": lambda item, quote, description: payroll(item, quote),
     "pay": lambda item, quote, description: pay_range(item, quote),
-    "required_languages": lambda item, quote, description: language(item, quote),
     "role_level": lambda item, quote, description: level_in(quote),
     "employer_hq_country": lambda item, quote, description: headquarters(item, quote),
 }
-# Every statement is widened to its whole sentence before its marker words decide its field.
-SENTENCES = {"duties_and_skills", "mandatory_duties", "required_skills", "preferred_skills", "primary_work"}
-
 
 LEVEL_WORDS = {
     "entry": r"\b(?:entry[- ]level|junior|jr|graduate|j[uú]nior)\b",
@@ -1019,7 +966,6 @@ LEVEL_WORDS = {
 }
 PREFERRED_WORDS = (r"\b(?:preferred|nice[- ]to[- ]have|a plus|bonus|desirable|ideally|advantages?|optional|"
                    r"not required|would be (?:great|helpful))\b")
-REQUIRED_WORDS = r"\b(?:required|requirements?|must|mandatory|minimum|essential|qualifications|you will need|need to)\b"
 
 
 def level_in(quote):
@@ -1028,49 +974,11 @@ def level_in(quote):
     return found[0] if len(found) == 1 else None
 
 
-def bucket(item: DutyOrSkillReading, sentence, description):
-    """The PostingFacts field a statement belongs to, decided by the marker words and never by the model.
-
-    The marker counts when it is a whole word of the description at or before the end of the sentence. A duty needs
-    a required marker, and a preferred or optional duty is not mandatory. A skill without any marker is dropped.
-    """
-    marker = (item.marker or "").strip()
-    held = in_quote(marker, description[:description.find(sentence) + len(sentence)])
-    text = f"{sentence} {marker}" if held else sentence
-    if re.search(PREFERRED_WORDS, text, re.I):
-        return None if item.kind == "duty" else "preferred_skills"
-    if re.search(REQUIRED_WORDS, text, re.I):
-        return "mandatory_duties" if item.kind == "duty" else "required_skills"
-    return None
-
-
-def whole_sentence(quote, description):
-    """The sentence or list line that holds the quote, so one sentence is never two statements.
-
-    shortcut: a full stop and a space end a sentence, so an abbreviation such as "Sr. " ends one early. The
-    quote then keeps the words from the abbreviation on, and two quotes of one sentence can still differ.
-    """
-    start, end = description.find(quote), description.find(quote) + len(quote)
-    left = max([description.rfind("\n", 0, start) + 1]
-               + [description.rfind(stop, 0, start) + 2 for stop in (". ", "! ", "? ") if stop in description[:start]])
-    stops = [description.find(stop, end) + 1 for stop in (". ", "! ", "? ", "\n") if description.find(stop, end) >= 0]
-    right = end if quote[-1] in ".!?" else min(stops, default=len(description))
-    if description[right:right + 1] in ".!?" and right < len(description):
-        right += 1
-    return re.sub(r"^[-•*\s]+", "", description[left:right]).strip() or quote
-
-
 def readings(reading: LocationReading | DetailReading):
-    """Each item the model returned, under the PostingFacts field it states.
-
-    A duty or skill has no field yet, because its marker words decide it once its quote is grounded.
-    """
+    """Each item the model returned, under the PostingFacts field it states."""
     for name in type(reading).model_fields:
         group = GROUPS[name]
         value = getattr(reading, name)
-        if name == "duties_and_skills":
-            yield from ((name, item) for item in value.statements)
-            continue
         for field in group.fields:
             items = value if field == name else getattr(value, field)
             yield from ((field, item) for item in (items if isinstance(items, list) else [items] if items else []))
@@ -1091,16 +999,12 @@ def ground(reading: LocationReading | DetailReading, description: str) -> tuple[
                 found[name].append(Claim(value=WorkOption(mode=item.mode, uncertain=True), source="description",
                                          ref="description", quote=item.quote))
             continue
-        if name in SENTENCES:
-            quote = whole_sentence(quote, description)
-        if name == "duties_and_skills" and not (name := bucket(item, quote, description)):
-            continue
-        value = VALUES[name](item, quote, description) if name in VALUES else Statement(text=quote)
+        value = VALUES[name](item, quote, description)
         if name == "work_options" and value and value.hiring_area and (passage := area_passage(item, description)) \
                 and written(item.hiring_area, passage[1]):
             # The claim cites the separate passage that states its hiring area too.
             quote = f"{quote}{PASSAGE_MARK}{passage[0]}"
-        if value is not None and not (name in SENTENCES and any(claim.quote == quote for claim in found[name])):
+        if value is not None:
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
     return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)

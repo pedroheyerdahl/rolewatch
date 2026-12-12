@@ -41,9 +41,7 @@ CombinedFixtureReading = create_model("CombinedFixtureReading", **{name: (group.
 def empty_reading(**groups):
     reading = {"work_options": [], "application_requirements": [],
                "employment": {"employment_types": [], "local_payroll_only": None}, "pay": [],
-               "employer_hq_country": None, "required_languages": [], "role_level": None,
-               "duties_and_skills": {"statements": []},
-               "primary_work": []}
+               "employer_hq_country": None, "role_level": None}
     return CombinedFixtureReading.model_validate(reading | groups)
 
 
@@ -148,7 +146,6 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
                       option("onsite", "Work from our\x00 Austin office.", hiring_area=None, worksites=["Austin"])],
         application_requirements=[requirement("work_authorization", "the United States",
                                               "authorized to work in the United States")],
-        primary_work=[{"quote": "You own our batch pipelines and the warehouse."}],
     )
 
     facts, dropped = description_facts.ground(reading, POSTING["description"])
@@ -162,7 +159,6 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
     assert remote.quote == "Fully remote within Brazil or Mexico."
     assert (remote.source, remote.ref) == ("description", "description")
     assert facts.application_requirements.claims[0].value.country == "US"
-    assert facts.primary_work.claims[0].value.text == "You own our batch pipelines and the warehouse."
     assert dropped == {"work_options": 1}
 
 
@@ -388,16 +384,6 @@ def test_the_employer_headquarters_needs_a_home_base_word_and_its_country_in_the
     assert [claim.value for claim in facts.employer_hq_country.claims] == ([expected] if expected else [])
 
 
-def test_a_language_level_is_a_word_of_the_quote_and_a_preferred_or_absent_language_is_no_claim():
-    quote = "German is required, fluent in speech."
-    readings = [{"language": "German", "level": "required", "quote": quote},
-                {"language": "German", "level": "fluent", "quote": quote},
-                {"language": "French", "level": None, "quote": quote},
-                {"language": "English", "level": None, "quote": "English is a plus."}]
-    facts, _ = description_facts.ground(empty_reading(required_languages=readings), quote + "\nEnglish is a plus.")
-    assert [claim.value.text for claim in facts.required_languages.claims] == ["German", "German, fluent"]
-
-
 def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     quote = "Contract rate: USD 10,000 - 20,000."
     reading = empty_reading(employment={"employment_types": [
@@ -497,9 +483,6 @@ def scripted_reading(case):
             elif field == "application_requirements":
                 name = next(iter(places([value["country"]], quote)), None)
                 reading[field].append(requirement(value["kind"], name, quote))
-            elif field == "required_languages":
-                language, _, level = value["text"].partition(", ")
-                reading[field].append({"language": language, "level": level or None, "quote": quote})
             elif field == "local_payroll_only":
                 reading["employment"][field] = {
                     field: value, "quote": quote}
@@ -509,11 +492,6 @@ def scripted_reading(case):
                                           market=places(value["market"], quote) or None))
             elif field == "role_level":
                 reading[field] = {"quote": quote}
-            elif field == "primary_work":
-                reading[field].append({"quote": quote})
-            else:
-                reading["duties_and_skills"]["statements"].append(
-                    {"kind": "duty" if field == "mandatory_duties" else "skill", "marker": None, "quote": quote})
     return reading
 
 
@@ -527,12 +505,11 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
         def reply():
             case = by_id[calls.case_id.partition("#")[0]]
             reading = scripted_reading(case)
-            # The model adds a statement it cannot quote in one case, and changes its answer on a repeat.
             if case["id"] == "rule-declined-duty-optional":
-                reading["primary_work"].append({"quote": "You also mentor the analytics team."})
-                if calls.case_id.endswith("#2"):
-                    reading["duties_and_skills"]["statements"].append(
-                        {"kind": "skill", "marker": None, "quote": "Joining the on-call rotation is optional."})
+                # A made-up quote fails grounding.
+                reading["role_level"] = {"quote": "We are hiring a Junior Engineer."}
+            if case["id"] == "rule-ranking-only-settings" and calls.case_id.endswith("#2"):
+                reading["role_level"] = None
             return {"parsed": reading, "raw": None, "raw_parsed_model": False, "parsing_error": None,
                     "raised": False, "dollars": 0.0004, "latency_ms": 900, "input_tokens": 1000,
                     "output_tokens": 200}
@@ -555,73 +532,11 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
         "rule-sponsorship-declined-in-description"}
     assert {name for name, field in quality["by_field"].items() if field["wrong"]} == {
         "application_requirements"}
-    assert quality["by_field"]["primary_work"]["dropped_quotes"] == 3
-    assert quality["agreement"]["duties_and_skills"]["differing"] == ["rule-declined-duty-optional"]
+    assert quality["by_field"]["role_level"]["dropped_quotes"] == 3
+    assert quality["agreement"]["role_level"]["differing"] == ["rule-ranking-only-settings"]
     assert quality["agreement"]["work_options"]["share"] == 1
     # Each posting takes a detail call, and a location call only when its description names a work mode.
     assert quality["tokens_per_posting"] == {"input_tokens": 1700, "output_tokens": 340}
-
-
-DUTIES = ("Responsibilities\n"
-          "As a Principal AI Engineer you own the agents, and you join customer demos a few times a quarter.\n"
-          "Requirements\n"
-          "- Three years of production Kotlin.\n"
-          "- On-call one week in six.\n"
-          "Nice to have: Rust.\n"
-          "Joining the guild is optional.\n"
-          "Native fluency in Spanish is required.")
-
-
-def statement(kind, quote, marker=None):
-    return {"kind": kind, "marker": marker, "quote": quote}
-
-
-def test_code_decides_the_duty_and_skill_bucket_from_the_marker_words_and_keeps_one_quote_per_sentence():
-    reading = empty_reading(duties_and_skills={"statements": [
-        # No marker: a description of the work, not a required duty or skill.
-        statement("duty", "you own the agents"),
-        statement("skill", "Three years of production Kotlin.", "Requirements"),
-        statement("duty", "On-call one week in six.", "Requirements"),
-        statement("skill", "Rust", "Nice to have"),
-        statement("duty", "Joining the guild is optional.", "optional"),
-        statement("skill", "Spanish is required"),
-        # A fragment of a sentence already reported widens to the same sentence and counts once.
-        statement("skill", "Native fluency in Spanish"),
-    ]}, role_level={"quote": "As a Principal AI Engineer you own the agents"},
-        primary_work=[{"quote": "you own the agents"}, {"quote": "you join customer demos a few times a quarter"}])
-
-    facts, dropped = description_facts.ground(reading, DUTIES)
-
-    texts = {name: [claim.quote for claim in getattr(facts, name).claims]
-             for name in ("mandatory_duties", "required_skills", "preferred_skills", "primary_work")}
-    assert texts["mandatory_duties"] == ["On-call one week in six."]
-    assert texts["required_skills"] == ["Three years of production Kotlin.", "Native fluency in Spanish is required."]
-    assert texts["preferred_skills"] == ["Nice to have: Rust."]
-    # One sentence stays one statement however the model cut it.
-    assert texts["primary_work"] == ["As a Principal AI Engineer you own the agents, and you join customer demos a few "
-                                     "times a quarter."]
-    assert facts.role_level.claims[0].value == "staff_principal"
-    assert not dropped
-
-
-@pytest.mark.parametrize("kind, quote, marker, description, field", [
-    # A marker word counts as a word, not as the letters inside another one.
-    ("skill", "You essentially own the pipelines.", None, "You essentially own the pipelines.", None),
-    ("skill", "Experience with Rust is an advantage.", None, "Experience with Rust is an advantage.",
-     "preferred_skills"),
-    ("duty", "You must join the on-call rotation.", None, "You must join the on-call rotation.", "mandatory_duties"),
-    # A quote without its sentence's marker word is the same statement as the whole sentence.
-    ("skill", "Fluent German", None, "Fluent German is required.", "required_skills"),
-    # A marker counts only when the description holds it at or before the sentence.
-    ("skill", "Kotlin", "Requirements", "Requirements\nKotlin", "required_skills"),
-    ("skill", "Kotlin", "Requirements", "Kotlin\nRequirements", None),
-])
-def test_a_marker_word_is_a_whole_word_of_the_sentence_or_of_the_text_before_it(kind, quote, marker, description,
-                                                                                field):
-    facts, _ = description_facts.ground(
-        empty_reading(duties_and_skills={"statements": [statement(kind, quote, marker)]}), description)
-    assert [name for name in ("mandatory_duties", "required_skills", "preferred_skills")
-            if getattr(facts, name).claims] == ([field] if field else [])
 
 
 @pytest.mark.parametrize("quote, level", [

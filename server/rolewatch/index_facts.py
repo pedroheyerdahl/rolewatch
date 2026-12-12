@@ -71,7 +71,7 @@ def carry_reads(step, backlogs, *, save=True):
                 del backlog[key]
             carried += len(kept)
     if carried:
-        event("index_location_reads_carried", reads=carried, saved=save)
+        event("index_reads_carried", step=step, reads=carried, saved=save)
     return carried
 
 
@@ -295,6 +295,11 @@ def run_index_facts(*, announce=None, select=False):
         failed = any(status not in (False, "completed") for status in settled)
         submit = room and (select or not jobs or ("completed" in settled and not failed))
         backlogs, carried, silent = ({}, {}, {}), 0, 0
+        # Matching and the detail reads below use detail facts at the current digest, so after a detail reader change
+        # the earlier reads of open postings carry here, free, before any is bought or a screening carries each one.
+        with db(control=True) as conn:
+            details = read_reuse.uncarried(conn, description_facts.STEP)
+        carry_reads(description_facts.STEP, [details], save=not (announce and budget <= 0))
         if submit or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
