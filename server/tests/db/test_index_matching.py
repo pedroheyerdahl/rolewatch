@@ -72,7 +72,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
-        assert index_store.prune_read_demand(conn, location) == 1
+        assert index_store.prune_read_demand(conn, [tagged_id, unknown_id], *index_match.fact_steps()) == 1
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",

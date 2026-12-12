@@ -563,7 +563,7 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief, RANKING_ENGINE)
     location, detail = fact_steps()
-    candidates, versions, rejected, unread = [], {}, {}, []
+    candidates, versions, rejected, unread, detail_candidates = [], {}, {}, [], {}
     with db(control=True, read_snapshot=True) as conn:
         search_settings(conn)
         # Ranking reads only as deep as the check needs. An embedding backlog must not hide verified openings.
@@ -583,7 +583,12 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
                 if result.outcome == "continue":
                     candidates.append(opening)
                     if not audit:
-                        versions[opening] = row["version"]
+                        ref = opening, row["version"]
+                        versions[opening] = ref[1]
+                        location_facts = saved.get(location)
+                        if (detail not in saved and (location_facts is None or not location_facts.work_options.claims)
+                                and description_facts.open_remote_hiring_area(board)):
+                            detail_candidates[ref] = board
                     if len(candidates) == limit:
                         break
                 elif audit and (opening in watched or checked <= max(RANK_DEPTHS)):
@@ -601,8 +606,12 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
                             pool_size=len(ranked), embedded_pool=counts["embedded"], ranked=True, check_drops=rejected)
         elif evidence is not None:
             evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
-    if unread and not audit:
+        postings = detail_candidates and index_store.postings_for_facts(conn, detail_candidates, active=True)
+        detail_due = [ref for ref, posting in postings.items()
+                      if description_facts.location_silent(posting) and
+                      description_facts.needs_detail_read(detail_candidates[ref], posting["description"])]
+    if (unread or detail_due) and not audit:
         # The location reads take what searches rank first, so the next match can tell these openings apart.
         with db(control=True) as conn:
-            index_store.demand_reads(conn, unread)
+            index_store.demand_reads(conn, unread, detail=detail_due)
     return candidates

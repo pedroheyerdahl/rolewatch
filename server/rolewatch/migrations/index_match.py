@@ -86,6 +86,8 @@ def incremental_location_keys(conn, _version):
     conn.execute("""
         ALTER TABLE rolewatch_index.location_keys ADD COLUMN snapshot_xmin xid8 NOT NULL DEFAULT '0';
         ALTER TABLE rolewatch_index.read_demand ADD COLUMN free_checked_at timestamptz;
+        ALTER TABLE rolewatch_index.read_demand ADD COLUMN detail_due boolean NOT NULL DEFAULT false;
         CREATE INDEX read_demand_free ON rolewatch_index.read_demand
             (free_checked_at NULLS FIRST, opening_id, version);
+        CREATE INDEX read_demand_detail ON rolewatch_index.read_demand (opening_id, version) WHERE detail_due;
     """)

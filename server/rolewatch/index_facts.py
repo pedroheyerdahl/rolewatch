@@ -84,9 +84,11 @@ def settle_silent(backlogs, *, save=True, funded=False):
     drop them from the backlogs. A board-remote one whose description states who may apply from where takes the detail
     read first, which screening then reuses, and stays unread when that read fails or the budget is spent. Returns how
     many settled."""
-    step = description_facts.LOCATION_STEP
-    location = ai_steps.digests([step])[step]
+    location, detail = index_match.fact_steps()
     settled, details = 0, {}
+    if funded:
+        with db(control=True) as conn:
+            details = index_store.detail_read_demand(conn, location, detail, DETAIL_READS_PER_SELECTION)
     for backlog in backlogs:
         for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
@@ -96,6 +98,9 @@ def settle_silent(backlogs, *, save=True, funded=False):
             silent = []
             for key, ref in page.items():
                 if (posting := postings.get(ref)) is None or not description_facts.location_silent(posting):
+                    continue
+                if key in details:
+                    del backlog[key]
                     continue
                 if description_facts.needs_detail_read(PostingFacts.model_validate(posting["board_facts"]),
                                                        posting["description"]):
@@ -196,7 +201,7 @@ def refresh_location_keys(opening_ids=None):
     return False
 
 
-def process_free_demand(step, step_digest):
+def process_free_demand(step, step_digest, detail_digest):
     try:
         with db(control=True) as conn:
             page = index_store.free_read_demand(conn, step_digest, DEMAND_PER_POLL)
@@ -204,14 +209,15 @@ def process_free_demand(step, step_digest):
             return
         backlog = {}
         for row in page:
-            if row["read_digest"] and not row["saved"]:
+            if row["read_digest"] and not row["saved"] and not row["detail_due"]:
                 backlog.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
         carry_reads(step, (backlog,))
         settle_silent((backlog,))
-        ready = {row["opening_id"] for row in page if row["read_digest"] and row["read_digest"] not in backlog}
+        ready = {row["opening_id"] for row in page if row["read_digest"] and (
+            row["saved"] or not row["detail_due"] and row["read_digest"] not in backlog)}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
-                index_store.finish_free_read_demand(conn, page, step_digest)
+                index_store.finish_free_read_demand(conn, page, step_digest, detail_digest)
     except CancelledError:
         raise
     except Exception as exc:
@@ -248,13 +254,13 @@ def run_index_facts(budget, *, announce=None, select=False):
     """Resolve a page of demand, then collect in-flight batches. On a selection or completion, submit new batches
     if funded and update crawl coverage. Only batch collection and submission hold the facts lease."""
     step = description_facts.LOCATION_STEP
-    step_digest = ai_steps.digests((step,))[step]
+    step_digest, detail_digest = index_match.fact_steps()
     preview = announce is not None and budget <= 0
     configured = not preview and model_configured()
     if announce and budget > 0 and not configured:
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     if not announce:
-        process_free_demand(step, step_digest)
+        process_free_demand(step, step_digest, detail_digest)
     with (OpenAI(timeout=60, max_retries=0) if configured else nullcontext()) as client, \
             paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
         jobs, settled = [], []
@@ -307,8 +313,6 @@ def run_index_facts(budget, *, announce=None, select=False):
             counts = coverage_counts(conn, step_digest)
         if not preview:
             refresh_location_keys()
-            with db(control=True) as conn:
-                index_store.prune_read_demand(conn, step_digest)
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},

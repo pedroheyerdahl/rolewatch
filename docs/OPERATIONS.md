@@ -105,7 +105,8 @@ With a zero budget, the command reports prospective reuse without saving facts,
 refreshing keys or calling the provider. Worker polls process up to 500 demanded
 versions for free, even when new paid reads are disabled or every batch slot is
 full. Demanded versions still waiting for a read can be checked again after an
-hour.
+hour. Remote hiring-area details still use the paid selection even when another
+opening has already supplied a location read for the same text.
 
 ```sh
 INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog
