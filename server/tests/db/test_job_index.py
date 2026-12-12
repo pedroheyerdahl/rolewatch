@@ -24,17 +24,29 @@ from tests.index_fixtures import (
     ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_rows, list_posting, listing, openings,
     workday_posting,
 )
+from tests.saved_feeds import ATS_FEEDS, saved_feed
+
 
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
-    boards.rows[BOARD] = [listing(1), listing(2)]
+    pay = {"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD", "title": "US"}
+    paid = listing(2, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}], pay_input_ranges=[pay])
+    boards.rows[BOARD] = [listing(1), paid]
     crawl()
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
 
-    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."), listing(2)]
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
+                         {**paid, "pay_input_ranges": [{**pay, "max_cents": 14000000}]}]
     crawl(12)
-    versions = index_rows("""SELECT o.title,count(*) AS n FROM rolewatch_index.posting_versions v
-                             JOIN rolewatch_index.openings o ON o.id=v.opening_id GROUP BY o.title""")
-    assert {row["title"]: row["n"] for row in versions} == {"Engineer 1": 2, "Engineer 2": 1}
+    versions = index_rows("""SELECT o.title,v.board_facts,v.embedding_key,v.read_digest,
+                                    (v.posting->'raw') ? 'data_compliance' AS compliance,o.published_at
+                             FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.openings o ON o.id=v.opening_id""")
+    assert Counter(row["title"] for row in versions) == {"Engineer 1": 2, "Engineer 2": 2}
+    before, after = [row for row in versions if row["title"] == "Engineer 2"]
+    assert before["board_facts"] != after["board_facts"]
+    assert before["embedding_key"] == after["embedding_key"] and before["read_digest"] == after["read_digest"]
+    assert all(not row["compliance"] and row["published_at"] == datetime(2026, 11, 1, tzinfo=UTC)
+               for row in (before, after))
 
     boards.rows[BOARD] = OSError("Board unavailable")
     crawl(24)
@@ -47,34 +59,6 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
-
-
-def test_index_storage_omits_board_metadata_without_changing_pay_or_the_posting_identity(boards):
-    pay = {"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD", "title": "US"}
-    boards.rows[BOARD] = [listing(1, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}],
-                                 pay_input_ranges=[pay])]
-    untrimmed, = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
-    assert "data_compliance" in untrimmed["raw"]
-    crawl()
-    boards.rows[BOARD][0]["data_compliance"] = []
-    crawl(12)
-
-    first, = index_rows("SELECT posting,version,board_facts,embedding_key,read_digest FROM rolewatch_index.posting_versions")
-    saved = first["posting"]
-    assert saved["raw"] == {key: value for key, value in untrimmed["raw"].items() if key != "data_compliance"}
-    assert first["version"] == index_version.posting_version("greenhouse", untrimmed)
-    assert first["board_facts"] == index_version.read_board_facts("greenhouse", saved)
-    assert index_rows("SELECT published_at FROM rolewatch_index.openings") == [
-        {"published_at": datetime(2026, 11, 1, tzinfo=UTC)}]
-
-    boards.rows[BOARD][0]["pay_input_ranges"] = [{**pay, "max_cents": 14000000}]
-    crawl(24)
-    latest, = index_rows("""SELECT v.posting,v.version,v.board_facts,v.embedding_key,v.read_digest
-                            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                            ON (v.opening_id,v.version)=(o.id,o.current_version)""")
-    assert latest["version"] != first["version"] and latest["board_facts"] != first["board_facts"]
-    assert latest["embedding_key"] == first["embedding_key"] and latest["read_digest"] == first["read_digest"]
-    assert latest["board_facts"] == index_version.read_board_facts("greenhouse", latest["posting"])
 
 
 def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards, monkeypatch):
@@ -368,19 +352,31 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
 
 
-def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
-    boards.rows[BOARD] = [listing(1)]
+@pytest.mark.parametrize(("kind", "body_field"), [("personio", "descriptions"), ("recruitee", "requirements")])
+def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
+    disposable_database, monkeypatch, profile, kind, body_field,
+):
+    case = next(case for case in ATS_FEEDS if case["kind"] == kind)
+    watched = next(posting for posting in saved_feed(monkeypatch, case) if posting["raw"].get(body_field))
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, kind, case["board"], watched["company"], "workspace")
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     crawl()
-    indexed, = index_rows("SELECT posting FROM rolewatch_index.posting_versions")
-    watched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})[0]
-    assert indexed["posting"] == json.loads(json.dumps(watched))
+    indexed, = index_rows("""SELECT posting,version,board_facts FROM rolewatch_index.posting_versions
+                             WHERE posting->>'key'=%s""", watched["key"])
+    expected = json.loads(json.dumps(watched))
+    expected["raw"].pop(body_field)
+    assert indexed["posting"] == expected
+    assert indexed["version"] == index_version.posting_version(kind, watched) == index_version.posting_version(kind, expected)
+    assert indexed["board_facts"] == index_version.read_board_facts(kind, expected)
 
     def ingest(posting):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             with conn.transaction(force_rollback=True):
                 run_id = store.enqueue_run(conn, "live")
                 job_id, _, _ = store.ingest_posting(conn, posting, profile, run_id)
-                return conn.execute("SELECT id,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
+                return conn.execute("""SELECT id,current_version,review_fingerprint,posting-'raw' AS posting
+                                       FROM jobs WHERE id=%s""", (job_id,)).fetchone()
 
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
