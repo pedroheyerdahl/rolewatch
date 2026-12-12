@@ -113,6 +113,9 @@ def merge_case_twins(conn, _version):
     kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
     # The worker keeps saving these boards during the deploy, so wait out a save's row locks, not only the usual 5 s.
     conn.execute("SET LOCAL lock_timeout = '45s'")
+    # The joins below read ~530k sightings and their versions, up to ~25 s each on production; the deploy's 60 s
+    # statement limit is too tight should one plan badly, and the pre-deploy step allows 20 minutes.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
     conn.execute("""
         CREATE TEMP TABLE board_twins ON COMMIT DROP AS
         SELECT id, keeper FROM (
@@ -123,11 +126,13 @@ def merge_case_twins(conn, _version):
                                       last_complete_read DESC NULLS LAST, id)
         ) ranked WHERE rank>1
     """, {"kinds": kinds})
+    # Without statistics the planner guesses thousands of twins and scans every posting version (16 GB) for one join.
+    conn.execute("ANALYZE board_twins")
     # A read the previous release saves after this commits is refused too: it only saves a read newer than the
     # source's read_started_at, and no read is newer than infinity.
     conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',read_started_at='infinity',updated_at=now()
                     FROM board_twins t WHERE s.id=t.id""")
-    # Each statement runs under the deploy's statement timeout, so each stays its own.
+    # Each step is its own statement, so a slow one shows in the deploy's error.
     moved = conn.execute("""
         UPDATE rolewatch_index.posting_presence p SET source_id=moved.keeper
         FROM (SELECT DISTINCT ON (t.keeper, lower(p.posting_key)) p.source_id, p.posting_key, t.keeper
@@ -167,3 +172,4 @@ def merge_case_twins(conn, _version):
     conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
                             WHERE kind IN ({}) AND state<>'retired'""").format(
         sql.SQL(",").join(map(sql.Literal, kinds))))
+    conn.execute("SET LOCAL statement_timeout = '60s'")  # Later migrations keep the deploy's limit.
