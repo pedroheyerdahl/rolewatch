@@ -316,6 +316,7 @@ createServer(async (request, response) => {
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
     const { preview_id = randomUUID(), answers } = await json(request);
     guestPreviews.set(preview_id, answers);
+    if (answers.titles.includes('Preview response lost')) return response.destroy();
     return sendJson(response, { preview_id, matches: guestMatches });
   }
   const authenticated = sessions.get(request.headers.authorization);

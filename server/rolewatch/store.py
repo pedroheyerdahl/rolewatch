@@ -27,7 +27,7 @@ from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
 from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
-                         index_board_facts, index_cascade, index_dedup, index_facts, index_match,
+                         index_board_facts, index_cascade, index_dedup, index_facts, index_match, inference_ceiling,
                          job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
                          screening_funnel,
@@ -59,7 +59,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
               (53, employer_registry.migrate), (54, guest_preview.migrate),
-              (55, companies_to_cover.migrate), (56, index_match.incremental_location_keys))
+              (55, companies_to_cover.migrate), (56, inference_ceiling.migrate),
+              (57, index_match.incremental_location_keys))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

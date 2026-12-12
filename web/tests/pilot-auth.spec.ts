@@ -749,6 +749,31 @@ test.describe('open signup', () => {
     });
   });
 
+  test('signup carries preview answers when the match response is lost', async ({
+    page,
+    baseURL,
+  }) => {
+    const answers = {
+      titles: ['Preview response lost'],
+      residence: 'BR',
+      work_arrangements: ['remote'],
+    };
+    const preview = await page.request.post('/preview/matches', {
+      data: answers,
+      headers: { origin: new URL(baseURL!).origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
+    });
+    expect(preview.status()).toBe(502);
+
+    await page.goto('/sign-in?mode=register&signup_entry=preview');
+    await fillSignupDetails(page, `preview-lost-response-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    const claimed = await page.request.get('/api/guest-preview/claim');
+    expect(await claimed.json()).toMatchObject(answers);
+  });
+
   test('switches to Portuguese and records the verified signup once', async ({ page, context }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
