@@ -27,7 +27,8 @@ from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_err
 from . import content_hash, index_version
 from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
-                         index_board_facts, index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
+                         index_board_facts, index_cascade, index_dedup, index_facts, index_match,
+                         job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
                          screening_funnel,
                          slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
@@ -70,7 +71,6 @@ API_POOL_SIZE = 8
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
 # processes wait for one this long instead of crashing, which a deploy would count as a failed release.
 CONNECT_RETRY_SECONDS = 60
-SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
