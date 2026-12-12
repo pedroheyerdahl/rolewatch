@@ -118,6 +118,18 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
     assert api_client.get("/api/companies").json()["cover"][0]["state"] == "not_found"
 
+    # Once an active source lists jobs under the company's employer key, the index covers it.
+    conn.execute("SET LOCAL ROLE NONE")
+    conn.execute("""
+        WITH source AS (INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                        VALUES ('lever','https://api.lever.co/v0/postings/existing','Existing Inc.','discovery') RETURNING id),
+             opening AS (INSERT INTO rolewatch_index.openings (identity_keys,title,current_version,employer_key)
+                         VALUES ('{}','Engineer','v1','existing') RETURNING id)
+        INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version,last_seen,present)
+        SELECT source.id,'lever:existing:1',opening.id,'v1',now(),true FROM source, opening""")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    assert api_client.get("/api/companies").json()["cover"][0] == {**existing, "state": "covered", "open_jobs": 1}
+
 
 def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, conn):
     named = [f"Company {i}" for i in range(25)]
@@ -125,6 +137,9 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
         assert api_client.put("/api/companies/cover", json={"name": name, "covered": True}).status_code == 200
     over = api_client.put("/api/companies/cover", json={"name": "Company 26", "covered": True})
     assert over.status_code == 422
+    # A name without letters or digits has no employer key to look up.
+    blank = api_client.put("/api/companies/cover", json={"name": "---", "covered": True})
+    assert (blank.status_code, blank.json()["detail"]) == (422, "Enter the company name.")
     # Naming a company again, or giving a board for a named one, needs no room.
     again = api_client.put("/api/companies/cover", json={"name": "company 3", "covered": True})
     assert again.status_code == 200, again.text

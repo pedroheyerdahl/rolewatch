@@ -1259,13 +1259,16 @@ def record_inbox_visit():
 
 # Each company to cover, with how far the index covers it. A company the workspace gave a job board for is covered by
 # that board's index source; a named one by any active source listing jobs under its employer key, which source
-# discovery looks for (a board it registered counts once its first read keys the jobs). A board the index stopped reading, or a name discovery looked up without finding a source, asks
-# the user for the careers page. Entries come keyed from Python, which owns the employer key.
+# discovery looks for (a board it registered counts once its first read keys the jobs). A board the index stopped
+# reading, or a name discovery looked up without finding a source, asks the user for the careers page. Entries come
+# keyed from Python, which owns the employer key; a board's inbox jobs also match the name its index source carries.
 COVERED_COMPANIES = f"""
     WITH entries AS (
-        SELECT * FROM jsonb_to_recordset(%s) AS e(key text, name text, url text)
+        SELECT * FROM jsonb_to_recordset(%s) AS e(key text, name text, url text, keys text[])
     ), companies AS (
         SELECT key, min(name) AS name, bool_or(url IS NOT NULL) AS board FROM entries GROUP BY key
+    ), matching AS (
+        SELECT DISTINCT key, unnest(keys) AS employer_key FROM entries
     ), covering AS (
         SELECT e.key, i.id, i.state FROM entries e JOIN rolewatch_index.sources i ON i.url=e.url
         UNION
@@ -1275,10 +1278,9 @@ COVERED_COMPANIES = f"""
         JOIN rolewatch_index.sources i ON i.id=p.source_id AND i.state='active'
         WHERE NOT c.board
     ), inbox AS (
-        SELECT j.employer_key AS key, count(DISTINCT {REVIEW_GROUP_KEY}) AS jobs
-        {JOBS} {REVIEW_AD_JOIN}
+        SELECT m.key, count(DISTINCT {REVIEW_GROUP_KEY}) AS jobs
+        {JOBS} {REVIEW_AD_JOIN} JOIN matching m ON m.employer_key=j.employer_key
         WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE} AND {INBOX_FILTER}
-          AND j.employer_key IN (SELECT key FROM companies)
         GROUP BY 1
     )
     SELECT c.name,
@@ -1307,8 +1309,12 @@ def watched_boards(conn, key: str | None = None):
 @app.get("/api/companies")
 def companies():
     with db() as conn:
-        entries = [{"key": board["key"], "name": board["name"], "url": board["url"]} for board in watched_boards(conn)]
-        entries += conn.execute("SELECT key,name,NULL AS url FROM covered_companies").fetchall()
+        boards = watched_boards(conn)
+        listed = {row["url"]: employer_key(row["employer"]) for row in conn.execute(
+            "SELECT url,employer FROM rolewatch_index.sources WHERE url=ANY(%s)", ([board["url"] for board in boards],))}
+        entries = [{"key": board["key"], "name": board["name"], "url": board["url"],
+                    "keys": [board["key"], listed.get(board["url"], board["key"])]} for board in boards]
+        entries += conn.execute("SELECT key,name,NULL AS url,ARRAY[key] AS keys FROM covered_companies").fetchall()
         cover = conn.execute(COVERED_COMPANIES, (Jsonb(entries),)).fetchall()
         blocked = conn.execute("SELECT label FROM employer_exclusions GROUP BY label ORDER BY lower(label)").fetchall()
     return {"cover": cover, "blocked": [row["label"] for row in blocked]}
@@ -1324,9 +1330,10 @@ class CoverCompanyRequest(BaseModel):
 def cover_company(conn, name: str, url: str | None, job_key: str | None = None):
     """Add a company to cover. A supported job board is watched, and matching runs again so its jobs arrive now;
     a name alone waits for source discovery. Raises ValueError for a page Rolewatch cannot read."""
+    if not (key := employer_key(name)):
+        raise HTTPException(422, "Enter the company name.")
     if employer_blocked(conn, [*employer_keys(conn, name), *([job_key] if job_key else [])]):
         raise HTTPException(409, "Remove this company from Companies to avoid before covering it.")
-    key = employer_key(name)
     if url:
         kind, board = watchable_board(url)
         watch_board(conn, name, kind, board, url)
