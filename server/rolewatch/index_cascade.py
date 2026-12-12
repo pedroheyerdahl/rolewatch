@@ -145,10 +145,9 @@ def live_run(run, *, collection_failed=False):
                     screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
                                                        inbox_changed=bool(links or repaired))
 
-    issue = triage.issue if triage else None
-    if not issue and saved != len(candidates):
-        issue = "posting_changed"
-    state = "error" if rank_error and not saved else "partial" if issue or rank_error or collection_failed else "ok"
+    issue = ((triage.issue if triage else None) or ("posting_changed" if saved != len(candidates) else None)
+             or ("watched_board_unread" if collection_failed else None))
+    state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
         if subscribed and index_store.retire_watched_sightings(conn):

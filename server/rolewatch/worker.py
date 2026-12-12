@@ -107,6 +107,8 @@ def process_run(run, submit_watch=None):
                         failed = refresh.result()
                 with db() as conn:
                     check_run_cancelled(conn, run["id"])
+                if failed:
+                    event("watched_refresh_incomplete", level="warn")
             with stage("index_match"):
                 index_cascade.live_run(run, collection_failed=failed)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:

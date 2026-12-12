@@ -930,8 +930,9 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         worker.run_claimed(claimed)
         assert posting_status(job) == expected
         failed = partial or isinstance(result, Exception)
-        assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='index_match'", claimed["id"]) == [
-            {"state": "partial" if failed else "ok"},
+        assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'",
+                          claimed["id"]) == [
+            {"state": "partial", "category": "watched_board_unread"} if failed else {"state": "ok", "category": None},
         ]
         if partial:
             assert index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c
