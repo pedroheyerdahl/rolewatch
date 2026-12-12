@@ -48,9 +48,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     index_crawl.embed_tick()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions") == [{"n": 2}]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
-    assert index_rows("""SELECT v.board_facts#>>'{employment_types,claims,0,value}' AS employment
-                         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                         ON (v.opening_id,v.version)=(o.id,o.current_version)""") == [{"employment": "part-time"}]
+    assert index_rows("""SELECT b.facts#>>'{employment_types,claims,0,value}' AS employment
+                         FROM rolewatch_index.openings o JOIN rolewatch_index.version_board_facts b
+                         ON (b.opening_id,b.version)=(o.id,o.current_version)""") == [{"employment": "part-time"}]
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
     crawl(24)
@@ -69,7 +69,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
             "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
     old_revision = index_version.BOARD_FACTS_REVISION
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts_revision='zzz' WHERE version=%s",
+        conn.execute("UPDATE rolewatch_index.version_board_facts SET revision='zzz' WHERE version=%s",
                      (row["version"],))
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     replacement = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field",
