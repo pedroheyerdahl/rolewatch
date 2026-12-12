@@ -35,3 +35,18 @@ def retry_pages(conn, _version):
             'The page''s last read failed in passing (network, 5xx, 429, a cut reply), so the next crawl retries it '
             'from a bounded share of the read''s new-page budget instead of waiting like a page without a posting.';
     """)
+
+
+def compact_leads(conn, _version):
+    # Convert both values in one table rewrite, reclaiming the old posting storage.
+    # Keep date-only expirations and timestamps in the original format used by the adapter.
+    conn.execute("""
+        ALTER TABLE rolewatch_index.leads ADD COLUMN valid_through text;
+        ALTER TABLE rolewatch_index.leads
+            ALTER COLUMN posting DROP NOT NULL,
+            ALTER COLUMN posting TYPE text USING (posting->>'application_url'),
+            ALTER COLUMN valid_through TYPE text USING (
+                CASE WHEN jsonb_typeof(posting #> '{raw,jobPosting,validThrough}') = 'string'
+                     THEN posting #>> '{raw,jobPosting,validThrough}' END);
+        ALTER TABLE rolewatch_index.leads RENAME COLUMN posting TO application_url;
+    """)

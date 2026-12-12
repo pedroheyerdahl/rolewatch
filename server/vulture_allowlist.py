@@ -9,10 +9,6 @@ avoid_required_duties
 target_levels
 preferred_employers
 pay_period
-required_languages
-mandatory_duties
-required_skills
-preferred_skills
 
 # LangGraph state keys are accessed by string.
 input

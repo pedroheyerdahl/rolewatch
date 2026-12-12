@@ -20,7 +20,6 @@ STEPS = (description_facts.LOCATION_STEP, STEP)
 DEFAULT_DATASET = "tests/fixtures/posting_facts_eval.json"
 GROUP_FIELDS = {name: group.fields for name, group in description_facts.GROUPS.items()}
 FIELDS = tuple(field for fields in GROUP_FIELDS.values() for field in fields)
-STATEMENTS = {"mandatory_duties", "required_skills", "preferred_skills", "primary_work"}
 SAMPLE_FIELDS = ("modes", "remote_hiring_area", "authorization_country")
 SAMPLE_GROUPS = {"work_options": ("modes", "remote_hiring_area"), "application_requirements": ("authorization_country",)}
 
@@ -35,12 +34,10 @@ def cases(args):
         posting = row["posting"]
         expected = {field: [claim["value"] for claim in fact.get("claims", []) if claim["source"] == "description"]
                     for field, fact in row["expected_facts"].items() if field in FIELDS}
-        quotes = {field: [claim["quote"] for claim in fact.get("claims", []) if claim["source"] == "description"]
-                  for field, fact in row["expected_facts"].items() if field in STATEMENTS}
         # A panel can limit the read to the steps it labels, such as the location read alone.
         case = case_input(row, panel, tuple(data.get("steps", STEPS)),
                           {"title": posting["title"], "description": posting["description"]},
-                          {"facts": expected, "quotes": quotes})
+                          {"facts": expected})
         # A panel built from production text is private, so the runner keeps its reports and recordings under data/evals/.
         yield case | {"private": True} if data.get("private") else case
 
@@ -90,8 +87,6 @@ def key(field, value):
         value = {name: float(value[name]) if value[name] is not None else None for name in ("minimum", "maximum")} | {
             "currency": value["currency"], "period": value["period"],
             "market": sorted(value["market"]) if value["market"] is not None else None}
-    elif field == "required_languages":
-        return text_key(value["text"])
     return json.dumps(value, sort_keys=True)
 
 
@@ -99,17 +94,8 @@ def produced(facts):
     return {field: [claim.model_dump(mode="json") for claim in getattr(facts, field).claims] for field in FIELDS}
 
 
-def overlaps(first, second):
-    first, second = text_key(first), text_key(second)
-    return first in second or second in first
-
-
-def field_errors(field, references, quotes, claims):
-    """Missed and wrong facts for one field. Statements are matched by quote, other facts by value."""
-    if field in STATEMENTS:
-        missed = sum(not any(overlaps(quote, claim["quote"]) for claim in claims) for quote in quotes)
-        # The reference lists the deciding statements, so only a statement where it states none is wrong.
-        return missed, 0 if references else len(claims)
+def field_errors(field, references, claims):
+    """Missed and wrong facts for one field."""
     wanted = {key(field, value) for value in references}
     got = {key(field, claim["value"]) for claim in claims}
     return len(wanted - got), len(got - wanted)
@@ -146,11 +132,9 @@ def score(case, output):
         expected = case["expected"]
         missed, wrong, references = {}, {}, {}
         for field, values in expected["facts"].items():
-            quotes = expected["quotes"].get(field, [])
-            missed[field], wrong[field] = field_errors(field, values, quotes, claims[field])
-            references[field] = len(quotes) if field in STATEMENTS else len(values)
-        found = {field: sorted(text_key(claim["quote"]) if field in STATEMENTS else str(key(field, claim["value"]))
-                               for claim in items) for field, items in claims.items()}
+            missed[field], wrong[field] = field_errors(field, values, claims[field])
+            references[field] = len(values)
+        found = {field: sorted(key(field, claim["value"]) for claim in items) for field, items in claims.items()}
     failed = {check: total for check, counts in (("missed_fact", missed), ("wrong_fact", wrong))
               if (total := sum(counts.values()))}
     return {"facts": found, "references": references, "missed": missed, "wrong": wrong,

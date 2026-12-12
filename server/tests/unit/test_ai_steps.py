@@ -66,3 +66,4 @@ def test_a_grounding_change_keeps_the_reading_digest_and_a_reply_change_does_not
     monkeypatch.setattr("rolewatch.description_facts.LOCATION_PROMPT", "Another prompt")
     replied = ai_steps.digests([step])[step], ai_steps.reading_digests([step])[step]
     assert replied[0] != grounded[0] and replied[1] != grounded[1]
+

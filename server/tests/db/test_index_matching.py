@@ -26,7 +26,7 @@ from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
-from rolewatch import index_facts, title_triage
+from rolewatch import index_facts, read_reuse, title_triage
 from tests.index_fixtures import (
     ACME_JOB, BOARD, OTHER_BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
 )
@@ -37,6 +37,39 @@ def settled_scan(conn):
     horizon back, which keeps keys stale and the opening in the pool."""
     keys = index_facts.location_keys_scan(conn)
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
+
+
+def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(boards, monkeypatch):
+    step = description_facts.STEP
+    description = "You must be authorized to work in the United States."
+    posting = index_posting(1, description=description, raw={"location": {"name": "Remote"}})
+    # A reply saved before the detail reader changed, with a group the current reply no longer asks for.
+    reply = {
+        "application_requirements": [{"kind": "work_authorization", "country": "United States", "cadence": None,
+                                      "quote": {"$at": [0, len(description)]}}],
+        "employment": {"employment_types": [], "local_payroll_only": None},
+        "pay": [], "employer_hq_country": None, "role_level": None, "primary_work": [],
+    }
+    location, detail = index_match.fact_steps()
+    key = description_facts.read_key(posting)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    with store.db(control=True) as conn:
+        list_posting(conn, BOARD, posting)
+        store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
+        store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    assert len(index_match.match(None, {}, settings)) == 1
+
+    # The index carries it to the current digest without a model read, so the requirement excludes the opening.
+    with store.db(control=True) as conn:
+        uncarried = read_reuse.uncarried(conn, step)
+    assert index_facts.carry_reads(step, [uncarried]) == 1
+    with store.db(control=True) as conn:
+        assert read_reuse.uncarried(conn, step) == {}
+        row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                           (detail, key)).fetchone()
+    assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
+    assert index_match.match(None, {}, settings) == []
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
@@ -561,7 +594,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
                      (posts[2]["posting"]["key"], separate))
         conn.execute("ALTER TABLE index_job_openings DROP COLUMN ranked")
-        # Migration 38 can move an existing link before migration 57 introduces ranking provenance.
+        # Migration 38 can move an existing link before migration 58 introduces ranking provenance.
         conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
                      (LOCAL_WORKSPACE_ID, present, posts[2]["opening_id"]))
         assert index_store.repair_split_links(conn, [posts[2]["opening_id"]], [], ranked_column=False) == {present}
@@ -571,7 +604,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("UPDATE sources SET url=%s WHERE url=%s", (BOARD.replace("/acme/", "/Acme/"), BOARD))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
-        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=57")
+        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=58")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:

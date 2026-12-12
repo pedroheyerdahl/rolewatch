@@ -11,7 +11,7 @@ import pytest
 from openai import APIStatusError
 
 from rolewatch import (
-    countries, description_facts, index_crawl, index_facts_batch, index_store, paid_usage, store,
+    countries, description_facts, index_crawl, index_facts_batch, index_store, paid_usage, read_reuse, store,
 )
 from rolewatch import index_facts
 from rolewatch.ai_steps import digests, reading_digests
@@ -364,39 +364,52 @@ def test_index_facts_poll_reads_one_window_at_a_time(boards, location_batch, mon
     assert index_rows("SELECT count(*) AS saved FROM rolewatch_index.saved_facts") == [{"saved": 1}]
 
 
-def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, location_batch, monkeypatch):
+def test_index_reads_each_description_once_and_carries_old_detail_replies(boards, location_batch, monkeypatch):
     monkeypatch.setattr(description_facts, "location_silent", LOCATION_SILENT)
     shared = "Remote role building data pipelines."
-    restricted = "Build data pipelines. Candidates must be authorized to work in the United States."
+    quote = "Candidates must be authorized to work in the United States."
+    restricted = "Build data pipelines. " + quote
     boards.rows[BOARD] = [listing(1), listing(2, title="Data Engineer", content=shared),
                           listing(3, title="Pipeline Engineer", content=shared),
-                          listing(4, title="Platform Engineer", content=restricted)]
-    detail, details = digests([description_facts.STEP])[description_facts.STEP], []
+                          listing(4, title="Platform Engineer", content=restricted),
+                          listing(5, title="Infra Engineer", content=quote)]
+    step = description_facts.STEP
+    detail, details = digests([step])[step], []
 
     def extract(posting, step):
         assert step == description_facts.STEP
         details.append(posting["title"])
         return PostingFacts(), {}
 
+    # Older replies kept long evidence as spans and included a primary-work group.
+    old_reading = {"application_requirements": [{"kind": "work_authorization", "country": "United States",
+                                                "cadence": None,
+                                                "quote": {"$at": [restricted.index(quote), len(restricted)]}}],
+                   "employment": {"employment_types": [], "local_payroll_only": None},
+                   "pay": [], "employer_hq_country": None, "role_level": None,
+                   "primary_work": [{"quote": "Build data pipelines."}]}
     monkeypatch.setattr(description_facts, "extract", extract)
     crawl()
     with store.db(control=True) as conn:  # A reader change leaves a silent posting's board facts to read from its payload.
         conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts_revision='stale'
                         WHERE posting->>'title'='Engineer 1'""")
+        key = description_facts.read_key({"title": "Platform Engineer", "description": restricted})
+        previous = read_reuse.KEPT[step][-1].step_digest
+        store.save_posting_facts(previous, key, PostingFacts(), ("old", old_reading), conn=conn)
     assert not index_facts.poll_index_facts(select=True)
-    # The two postings that share a description take one request. The silent ones take none, and the board-remote one
-    # that says who may apply takes the detail read that screening reuses.
     request, = (json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests)
     assert request["description"] == shared
-    assert details == ["Platform Engineer"]
-    assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail)) == 1
+    assert details == ["Infra Engineer"]
+    carried = store.saved_posting_facts(detail, key)
+    evidence, = carried.application_requirements.claims
+    assert (evidence.value.country, evidence.quote) == ("US", quote)
+    assert index_rows("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                      detail, key) == [{"reading": {k: v for k, v in old_reading.items() if k != "primary_work"}}]
     location_batch.terminal = True
-    summary = index_facts.run_index_facts()
-    assert summary["unread_share"] == 0
+    assert index_facts.run_index_facts()["unread_share"] == 0
     facts = [row["facts"] for row in index_rows(
-        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s", detail)]
-    assert facts.count({}) == 2
-    assert sorted(len(PostingFacts.model_validate(value).work_options.claims) for value in facts) == [0, 0, 1, 1]
+        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s", digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP])]
+    assert sorted(len(PostingFacts.model_validate(value).work_options.claims) for value in facts) == [0, 0, 0, 1, 1]
 
 
 def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):
