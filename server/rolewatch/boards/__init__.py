@@ -73,6 +73,10 @@ def board_identity(kind: str, url: str) -> str:
     return url.lower() if adapter and adapter.case_insensitive else url
 
 
+# The providers board_identity lower-cases, for SQL that compares board URLs the same way.
+CASE_INSENSITIVE_KINDS = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
+
+
 def board_name(kind: str, board_url: str, link: str | None = None) -> str:
     """The employer name a validated board's URL carries: the account in its host or path, or the one employer a
     single-company site serves. A job link on the board names its employer the way the board's adapter does. It labels

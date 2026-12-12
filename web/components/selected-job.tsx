@@ -344,10 +344,10 @@ function JobPanel({
       <button
         type="button"
         disabled={busy}
-        aria-busy={pendingAction === 'watch' || undefined}
-        onClick={() => onCompanyAction(job, 'watch')}
+        aria-busy={pendingAction === 'cover' || undefined}
+        onClick={() => onCompanyAction(job, 'cover')}
       >
-        {t('Watch company')}
+        {t('Cover company')}
       </button>
       <button
         type="button"
