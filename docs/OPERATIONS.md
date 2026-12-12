@@ -15,7 +15,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
-| Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
 | API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -771,7 +771,8 @@ page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
 the way. A pause for review, such as held closures, clears the failure count, so
-that source stays paused. To suspend an adapter, pause its sources by kind and clear
+that source stays paused. To suspend an adapter, stop scheduling and drain all
+in-flight reads before pausing its sources by kind. Clear
 both `consecutive_failures` (to zero) and `pending_closure` (to NULL).
 This keeps the weekly and watched retries from resuming the sources. To roll back
 a registry harvest, retire the affected sources with origin `harvest`.

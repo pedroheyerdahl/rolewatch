@@ -251,12 +251,20 @@ def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boa
     ]
     if unwatch:
         monkeypatch.setattr(index_store, "record_source_read", save)
-        boards.rows[BOARD] = [listing(n) for n in (1, 2, 3, 4)]
+        boards.rows[BOARD] = TimeoutError("Retry unavailable")
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
             store.enqueue_run(conn, "live")
         with store.db(control=True) as conn:
             run = screening_runs.claim_run(conn, uuid4())
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            reads = boards.reads.count(BOARD)
+            assert index_crawl.refresh_watched(run)
+            assert index_crawl.refresh_watched(run)
+            assert boards.reads.count(BOARD) == reads + 1
+        boards.rows[BOARD] = [listing(n) for n in (1, 2, 3, 4)]
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=NULL WHERE url=%s", (BOARD,))
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
             assert not index_crawl.refresh_watched(run)
         assert openings()["Engineer 4"] == "open"

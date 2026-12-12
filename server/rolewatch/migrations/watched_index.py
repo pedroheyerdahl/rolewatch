@@ -1,6 +1,6 @@
 """Transfer verified watched sightings to the index and retain unresolved state."""
 
-from ..queues import SAME_BOARD
+from ..queues import SAME_BOARD, SAME_NATIVE_KEY
 
 
 def migrate(conn, _from_version):
@@ -13,7 +13,7 @@ def migrate(conn, _from_version):
 
 LINK_EXISTING_POSTINGS = f"""
     WITH RECURSIVE sightings AS MATERIALIZED (
-        SELECT j.workspace_id,j.id,j.posting->>'key' AS key,p.opening_id,
+        SELECT j.workspace_id,j.id,p.posting_key AS key,p.opening_id,
                ('ats:' || lower(p.posting_key))=ANY(j.identity_keys)
                AND ('ats:' || lower(p.posting_key))=ANY(o.identity_keys)
                AND o.merged_into IS NULL AND p.feed_missing_since IS NULL
@@ -24,7 +24,7 @@ LINK_EXISTING_POSTINGS = f"""
         FROM sources w JOIN job_sources s ON (w.workspace_id,w.id)=(s.workspace_id,s.source_id)
         JOIN jobs j ON (j.workspace_id,j.id)=(s.workspace_id,s.job_id)
         LEFT JOIN rolewatch_index.sources i ON {SAME_BOARD} AND i.state='active' AND NOT i.aggregator
-        LEFT JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.posting_key=j.posting->>'key'
+        LEFT JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND {SAME_NATIVE_KEY}
         LEFT JOIN rolewatch_index.openings o ON o.id=p.opening_id
         WHERE w.watched AND s.on_board AND j.duplicate_of IS NULL
     ), owned AS MATERIALIZED (

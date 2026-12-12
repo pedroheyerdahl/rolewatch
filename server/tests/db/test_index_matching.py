@@ -617,6 +617,8 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
             "opening_id": posts[0]["opening_id"],
         }
         conn.execute("UPDATE sources SET url=%s WHERE url=%s", (BOARD.replace("/acme/", "/Acme/"), BOARD))
+        conn.execute("""UPDATE jobs SET posting=jsonb_set(posting,'{key}',
+                       to_jsonb(replace(posting->>'key',':acme:',':Acme:'))) WHERE id=%s""", (gone,))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=59")
@@ -753,8 +755,12 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
     description = ("Build production data pipelines, investigate data quality incidents, and maintain reliable reporting for customers. "
                    "Design warehouse models and collaborate with finance, operations, and product teams to improve daily decisions.")
     boards.rows[BOARD] = [listing(2, title=title, content=description)]
+    twice = not prior_open and saved_company == "Acme"
+    if twice:
+        boards.rows[BOARD].append(listing(4, title=title, content=description))
     crawl()
-    indexed, = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions")
+    indexed, = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions WHERE posting->>'url'=%s",
+                          ACME_JOB + "2")
     previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1", "company": saved_company}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
@@ -777,6 +783,8 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
     worker.run_claimed(claimed)
     link, = index_rows("SELECT job_id FROM index_job_openings WHERE opening_id=%s", group)
     assert (link["job_id"] == job) is not prior_open
+    if twice:
+        assert len(index_rows("SELECT DISTINCT job_id FROM index_job_openings")) == 2
     assert index_rows("SELECT url,status FROM jobs WHERE id=%s", job) == [{"url": previous["url"], "status": "Submitted"}]
 
 

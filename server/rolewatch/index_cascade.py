@@ -126,7 +126,8 @@ def live_run(run):
                         continue
                     job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"],
                                                                reposts=reposts.get(row["id"], ()) if row["id"] in current_watches else (),
-                                                               allow_new=known is not None or posting["title"] not in skipped)
+                                                               allow_new=known is not None or posting["title"] not in skipped,
+                                                               claimed=matched_jobs)
                     if job_id:
                         links.append((job_id, row["id"], row["id"] in ranked))
                         matched_jobs.append(job_id)

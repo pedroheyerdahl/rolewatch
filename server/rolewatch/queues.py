@@ -6,6 +6,8 @@ CANONICAL_JOB = "j.duplicate_of IS NULL"
 _CASELESS_BOARDS = ",".join(f"'{kind}'" for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
 SAME_BOARD = f"""i.kind=w.kind AND i.state<>'retired' AND
     (i.url=w.url OR i.kind IN ({_CASELESS_BOARDS}) AND lower(i.url)=lower(w.url))"""
+SAME_NATIVE_KEY = f"""(p.posting_key=j.posting->>'key' OR
+    i.kind IN ({_CASELESS_BOARDS}) AND lower(p.posting_key)=lower(j.posting->>'key'))"""
 
 # JOBS exposes j for the job, a for the saved result, and current_assessment for the active review.
 # The worker supplies its own a when evaluating the current assessment.

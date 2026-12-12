@@ -20,7 +20,7 @@ from .config import workday_feed_enabled
 from . import content_hash, description_facts, employers, index_version
 from .employers import employer_key
 from .posting_facts import PostingFacts
-from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SAME_BOARD, SKIPPED
+from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY, SKIPPED
 from .screening_runs import LEASE_DURATION
 from .store import APPLICATION_STAGES, MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
 from .telemetry import event
@@ -1238,7 +1238,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             if source["kind"] == "workday" and (gone_keys := list(set(gone) - set(keys))):
                 prefix = ats_identity_key(posting_key("workday", source["url"], ""))
                 conn.execute(f"""
-                    UPDATE job_sources s SET on_board=false,last_check_present=false
+                    WITH closed AS (UPDATE job_sources s SET on_board=false,last_check_present=false
                     FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
                     JOIN jobs j ON j.workspace_id=w.workspace_id
                     WHERE i.id=%s AND w.watched AND j.duplicate_of IS NULL AND j.status=ANY(%s)
@@ -1247,6 +1247,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                       AND NOT EXISTS (SELECT FROM unnest(j.identity_keys) k WHERE starts_with(k,%s)
                           AND k<>ALL(%s) AND k<>%s||regexp_replace(
                               regexp_replace(lower(j.url), '(/apply)?[?#].*|/apply$|/$', ''), '^.*/[^/]*_|^.*/', ''))
+                    RETURNING s.workspace_id)
+                    UPDATE inbox_revision SET revision=revision+1 WHERE workspace_id IN (SELECT workspace_id FROM closed)
                 """, (source["id"], list(APPLICATION_STAGES), gone_keys, read["read_started_at"], prefix,
                       [ats_identity_key(key) for key in gone_keys], prefix))
             _refresh_openings(conn, sorted(changed))
@@ -1262,8 +1264,9 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             check_crawl_claim(conn, run, lock=True)
             return {**step, "held_for_review": held}
         if source.get("watched"):
-            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=clock_timestamp() WHERE id=%s",
-                         (source["id"],))
+            conn.execute("""UPDATE rolewatch_index.sources SET last_watched_read=
+                         CASE WHEN %s AND state='paused' AND pending_closure='' THEN NULL ELSE clock_timestamp() END
+                         WHERE id=%s""", (complete, source["id"]))
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
                      count_failure=not (extractor_drift or extractor_terminal))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
@@ -1443,12 +1446,12 @@ def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
 def watched_refresh_state(conn, started):
     rows = conn.execute(f"""
         SELECT i.id,
-               (i.state='paused' AND i.pending_closure='') OR (i.state='active' AND
-                   (i.last_watched_read IS NULL OR i.last_watched_read < LEAST(now()-interval '1 minute',%s))) AS due,
+               (i.state='active' OR i.state='paused' AND i.pending_closure='') AND
+                   (i.last_watched_read IS NULL OR i.last_watched_read < LEAST(now()-interval '1 minute',%s)) AS due,
                i.state='paused' OR i.read_started_at>i.last_complete_read OR i.last_complete_read IS NULL AS failed
         FROM rolewatch_index.sources i WHERE EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})
     """, (started,)).fetchall()
-    return [row["id"] for row in rows if row["due"]], any(row["failed"] for row in rows)
+    return [row["id"] for row in rows if row["due"]], any(row["failed"] for row in rows if not row["due"])
 
 
 def watched_applications(conn, source):
@@ -1511,11 +1514,11 @@ def retire_watched_sightings(conn):
               WHERE other.posting_key=p.posting_key AND other.opening_id<>p.opening_id
           )
           AND (
-              (p.posting_key=j.posting->>'key' AND NOT p.present
+              ({SAME_NATIVE_KEY} AND NOT p.present
                   AND i.last_complete_read>=i.read_started_at AND i.last_complete_read>s.last_seen_at)
               OR (p.present AND o.state='open' AND EXISTS (
                       SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id,x.opening_id)=(j.workspace_id,j.id,o.id)
-                  ) AND (p.posting_key=j.posting->>'key' OR (
+                  ) AND ({SAME_NATIVE_KEY} OR (
                       i.last_complete_read>=i.read_started_at AND NOT EXISTS (
                           SELECT FROM rolewatch_index.posting_presence old
                           WHERE old.source_id=i.id AND old.posting_key=j.posting->>'key' AND old.present

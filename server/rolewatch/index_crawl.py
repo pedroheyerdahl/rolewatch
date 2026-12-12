@@ -137,8 +137,7 @@ def read_source(source, *, outcomes):
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
     try:
-        postings = collect(source, known_urls=[ad["url"] for _, ad in saved],
-                           history=DetailHistory(known, refresh, pages, saved), outcomes=outcomes)
+        postings = collect(source, history=DetailHistory(known, refresh, pages, saved), outcomes=outcomes)
     except PartialBoardRead as failure:
         outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
@@ -519,8 +518,6 @@ def refresh_watched(run):
                 if not due:
                     return failed
                 _, totals = crawl_subset(source_ids=due)
-                with db() as workspace:
-                    _, failed = index_store.watched_refresh_state(workspace, started)
                 return failed or totals is None or bool(totals.get("failed_sources"))
         sleep(1)
 

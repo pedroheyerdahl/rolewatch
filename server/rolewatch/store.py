@@ -561,7 +561,7 @@ def review_fingerprint(posting):
     return f"{terms_key}:{body_key}"
 
 
-def matching_repost(conn, posting, listed_urls, opening_id, display_company):
+def matching_repost(conn, posting, listed_urls, opening_id, display_company, claimed):
     """Replace a missing exact ad only after a complete read of its board."""
     if listed_urls is None or not (fingerprint := review_fingerprint(posting)):
         return None
@@ -575,11 +575,11 @@ def matching_repost(conn, posting, listed_urls, opening_id, display_company):
     location = location_terms(posting)
     rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting FROM jobs j
         WHERE duplicate_of IS NULL AND lower(company)=ANY(%(companies)s) AND lower(title)=lower(%(title)s)
-          AND md5(posting->>'description')=md5(%(description)s)
+          AND md5(posting->>'description')=md5(%(description)s) AND NOT (j.id=ANY(%(claimed)s))
           AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))
         ORDER BY (status='Not applied yet'), (status <> ALL(%(stages)s)), id""",
         {**posting, "companies": [posting["company"].lower(), display_company.lower()],
-         "opening": opening_id, "stages": list(APPLIED_STATUSES)})
+         "opening": opening_id, "stages": list(APPLIED_STATUSES), "claimed": list(claimed)})
     replacement = None
     for row in rows:
         ad = row["posting"]
@@ -1146,7 +1146,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, aliases=(), opening_id=None):
+def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, aliases=(), opening_id=None, claimed=()):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     tracked = conn.execute("SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone()
@@ -1166,24 +1166,23 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
         raw = posting.get("raw") or {}
         if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
             posting = {**posting, "raw": {**raw, "publisher": match["publisher"]}}
-    replacements = {item["id"]: item for ad, urls in reposts
-                    if (item := matching_repost(conn, ad, urls, opening_id, posting["company"]))} if not match else {}
-    repost = next(iter(replacements.values())) if len(replacements) == 1 else None
-    if repost and repost["id"] != native:
-        if repost["status"] != "Not applied yet":
-            if repost["status"] in APPLICATION_STAGES:
-                remember_identities(conn, repost["id"], keys)
-            return repost["id"], False, "tracked"
-        queued = version_posting(conn, {**posting, "key": repost["key"]}, profile, run_id)
-        return repost["id"], queued, "verified"
+    repost = False
+    if not match:
+        replacements = {item["id"]: item for ad, urls in reposts
+                        if (item := matching_repost(conn, ad, urls, opening_id, posting["company"], claimed))
+                        and item["id"] != native}
+        if len(replacements) == 1:
+            match = next(iter(replacements.values()))
+            repost = True
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
-    active_board = match and web_id and conn.execute(
+    active_board = match and not repost and web_id and conn.execute(
         "SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1",
         (match["id"],)).fetchone()
     if match and (active_board or match["id"] != native):
         job_id = match["id"]
-        remember_identities(conn, job_id, keys)
+        if not repost or match["status"] in APPLICATION_STAGES:
+            remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet":
             return job_id, False, "tracked"
         if active_board:
