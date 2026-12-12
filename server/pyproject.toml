@@ -22,6 +22,7 @@ dependencies = [
   "pyarrow>=18,<27",
   "rapidfuzz>=3.14,<4",
   "cleanco>=2.3,<3",
+  "cryptography>=50,<51",
 ]
 
 [dependency-groups]

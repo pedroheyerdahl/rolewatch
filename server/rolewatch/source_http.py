@@ -17,10 +17,12 @@ from zlib import crc32
 
 from protego import Protego
 
+from . import web_bot_auth
+
 MAX_RESPONSE_BYTES = 60_000_000
-# Names the crawler and a contact page. Sites match the "rolewatch" token in robots.txt.
+# Names the crawler and the page that describes it. Sites match the "rolewatch" token in robots.txt.
 ROBOTS_AGENT = "rolewatch"
-USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app)"
+USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app/crawler)"
 # The index crawl and the harvest set a per-host request slot (HostSlots). Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 # The index crawl sets when its reads stop: as its rolling run hands over, or as the worker drains for a deploy. Its
@@ -210,11 +212,15 @@ def opener(url):
     return OPENER if lane is None else PROXY_OPENERS[lane]
 
 
-def build_request(url, accept, payload=None, headers=()):
+def build_request(url, accept, payload=None, headers=(), *, crawler=True):
+    """A request through the shared controls. crawler=False marks a call to a provider's API (email, search), which
+    leaves without the crawler's Web Bot Auth identity."""
     headers = {"Accept": accept, "User-Agent": USER_AGENT, **dict(headers)}
     if payload is not None:
         headers["Content-Type"] = "application/json"
-    return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+    request = Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+    request.crawler = crawler
+    return request
 
 
 def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
@@ -230,6 +236,14 @@ def fetch_text(url: str, accept="text/html"):
     return fetch(url, accept).decode("utf-8", errors="replace")
 
 
+def _signed(request):
+    """The request with a fresh Web Bot Auth signature, made as it leaves after any wait in its slot."""
+    if getattr(request, "crawler", True):
+        for name, value in web_bot_auth.request_headers(request.full_url).items():
+            request.add_header(name, value)
+    return request
+
+
 @contextmanager
 def open_response(request, timeout):
     """Open a request through the caller's request slot, for a reader that streams the body.
@@ -241,7 +255,7 @@ def open_response(request, timeout):
         opened = False
         try:
             with (slot(request.full_url) if slot else nullcontext(),
-                  opener(request.full_url).open(request, timeout=timeout) as response):
+                  opener(request.full_url).open(_signed(request), timeout=timeout) as response):
                 opened = True
                 yield response
             return
