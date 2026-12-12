@@ -46,7 +46,7 @@ BACKGROUND_TASKS = len(periodic_jobs()) + len(index_store.CRAWL_SCOPES) + 6
 # its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
 # so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
 # file's writers and the board facts refresh, and the pages the embedding pass saves at once. The lease heartbeat
-# has a connection of its own.
+# has a connection of its own. The watch lock sessions reserve one each within this budget.
 WORKER_POOL_SIZE = (2 * CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
                     + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
@@ -586,7 +586,7 @@ def main():
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
     with stops.recording():
         try:
-            with (worker_slot() as slot, connection_pool(max_size=WORKER_POOL_SIZE) as connections,
+            with (worker_slot() as slot, connection_pool(max_size=WORKER_POOL_SIZE - CONCURRENT_RUNS) as connections,
                   bind_connection_pool(connections),
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
