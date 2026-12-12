@@ -160,7 +160,10 @@ def merge_case_twins(conn, _version):
     for table in ("posting_presence", "pages_without_posting", "leads"):
         conn.execute(sql.SQL("DELETE FROM rolewatch_index.{} r USING board_twins t WHERE r.source_id=t.id").format(
             sql.Identifier(table)))
-    _refresh_openings(conn, sorted(set(settled)))
+    # A dedup merge the old release committed meanwhile keeps its merged opening merged: re-read them under lock.
+    _refresh_openings(conn, [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings WHERE id=ANY(%s) AND state<>'merged' ORDER BY id FOR UPDATE""",
+        (sorted(set(settled)),))])
     conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
                             WHERE kind IN ({}) AND state<>'retired'""").format(
         sql.SQL(",").join(map(sql.Literal, kinds))))
