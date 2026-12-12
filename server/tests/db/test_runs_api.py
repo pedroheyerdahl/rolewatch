@@ -377,7 +377,8 @@ def test_cancelling_during_a_board_read_discards_the_late_postings(conn, monkeyp
     run_id = enqueue_run(conn, "search")
     add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker.index_cascade, "live_run", lambda *_: pytest.fail("Matching started after cancellation"))
+    monkeypatch.setattr(worker.index_cascade, "live_run",
+                        lambda *_args, **_kwargs: pytest.fail("Matching started after cancellation"))
 
     def cancel_refresh(_run):
         screening_runs.cancel_run(conn, run_id)

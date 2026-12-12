@@ -117,7 +117,7 @@ restored. Openings with an open question or unconfirmed location are marked
 Needs review. The inbox defaults to **Recommended** order. **Recent** sorts by
 posting date.
 
-Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
+Matching batches unseen titles against the workspace's Search Brief and caches those decisions. Only clearly off-target titles are filtered for new openings. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
 Saving search preferences updates the brief for subsequent collection. The
 worker uses the latest saved profile when it checks an opening. For an

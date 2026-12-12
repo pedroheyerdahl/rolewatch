@@ -97,21 +97,18 @@ def process_run(run, submit_watch=None):
                 if submit_watch is None:
                     failed = index_crawl.refresh_watched(run)
                 else:
-                    refresh = submit_watch(run)
-                    while not wait((refresh,), timeout=1).done:
-                        with db() as conn:
-                            check_run_cancelled(conn, run["id"])
-                    failed = refresh.result()
-            with db() as conn:
-                check_run_cancelled(conn, run["id"], lock=True)
-                if failed:
-                    event("watched_refresh_incomplete", level="warn")
-                    screening_runs.save_run_step(conn, run["id"], "watched_boards", "Watched boards",
-                                                 state="partial", error="Some watched boards could not be read.")
-                else:
-                    conn.execute("DELETE FROM run_steps WHERE run_id=%s AND step_id='watched_boards'", (run["id"],))
+                    with db() as conn:
+                        due, failed = index_store.watched_refresh_state(conn, run["collection_started_at"])
+                    if due:
+                        refresh = submit_watch(run)
+                        while not wait((refresh,), timeout=1).done:
+                            with db() as conn:
+                                check_run_cancelled(conn, run["id"])
+                        failed = refresh.result()
+                with db() as conn:
+                    check_run_cancelled(conn, run["id"])
             with stage("index_match"):
-                index_cascade.live_run(run)
+                index_cascade.live_run(run, collection_failed=failed)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
         with db() as conn:
             check_run_cancelled(conn, run["id"], lock=True)

@@ -422,9 +422,14 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
         # A subset of one paces its reads as the full crawl does.
         run = {"id": 0, "source_ids": None, "scope": "boards"}
         assert [source["platform"] for source in index_store.crawl_sources(conn, run)] == [True, True]
+        interrupted = index_store.start_crawl(conn, uuid4(), source_ids=[acme["id"]])
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=now() WHERE id=%s", (interrupted["id"],))
+        resumed = index_store.claim_crawl(conn, uuid4(), "boards")
+    assert resumed["id"] == interrupted["id"]
 
 
 @pytest.mark.parametrize(("kind", "body_field"), [("personio", "descriptions"), ("recruitee", "requirements")])

@@ -395,9 +395,9 @@ def check_closure_candidates(check_cancelled, stop_when, *, due):
             return index_store.record_closure_checks(source, {row["posting_key"]: row for row in rows}, live, gone)
         return {}
 
-    source_http.stop_reads.set(stop_when)
     with ThreadPoolExecutor(max_workers=CLOSURE_CHECK_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
         context = workday.request_context(check_cancelled, max_wait=None)
+        context.run(source_http.stop_reads.set, stop_when)
         for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
             totals.update(result)
     return dict(totals)

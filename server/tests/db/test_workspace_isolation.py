@@ -896,9 +896,6 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
             expire_claims(conn)
         assert process_next(None)
         with store.db() as conn:
-            assert conn.execute("SELECT greenhouse_pay_reads FROM runs WHERE id=%s", (run_id,)).fetchone() == {
-                'greenhouse_pay_reads': 5,
-            }
             with pytest.raises(InsufficientPrivilege), conn.transaction():
                 conn.execute("""INSERT INTO run_steps(workspace_id,run_id,step_id,position,name,state)
                     VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))

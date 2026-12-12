@@ -56,7 +56,7 @@ def _triage(titles, brief):
     return result
 
 
-def live_run(run):
+def live_run(run, *, collection_failed=False):
     profile, settings = workspace_settings()
     criteria = store.criteria_from(profile)
     rank_error = None
@@ -102,7 +102,9 @@ def live_run(run):
             )
             if batch:
                 subscribed_ids = [row["id"] for row in batch if row["id"] in watched]
-                current_watches = index_store.lock_watched_openings(conn, subscribed_ids) if subscribed_ids else set()
+                watches = index_store.lock_watched_openings(conn, subscribed_ids) if subscribed_ids else []
+                current_watches = {ad["opening_id"] for ad in watches}
+                complete_reads = {(ad["opening_id"], ad["source_id"], ad["complete_read"]) for ad in watches}
                 profile = store.profile_data(conn, lock=True)
                 if (store.screening_profile(profile) != snapshot
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
@@ -124,8 +126,10 @@ def live_run(run):
                         continue
                     if row["id"] not in current_watches and known is None and posting["title"] in skipped:
                         continue
+                    current_reposts = [(ad, urls) for ad, urls, source, read in reposts.get(row["id"], ())
+                                       if (row["id"], source, read) in complete_reads]
                     job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"],
-                                                               reposts=reposts.get(row["id"], ()) if row["id"] in current_watches else (),
+                                                               reposts=current_reposts,
                                                                allow_new=known is not None or posting["title"] not in skipped,
                                                                claimed=matched_jobs)
                     if job_id:
@@ -137,14 +141,14 @@ def live_run(run):
                         cursor.executemany("""INSERT INTO index_job_openings AS x(job_id,opening_id,ranked) VALUES (%s,%s,%s)
                                               ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
                                               WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
-                if matched_jobs:
+                if matched_jobs or repaired:
                     screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
-                                                       inbox_changed=bool(links))
+                                                       inbox_changed=bool(links or repaired))
 
     issue = triage.issue if triage else None
     if not issue and saved != len(candidates):
         issue = "posting_changed"
-    state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
+    state = "error" if rank_error and not saved else "partial" if issue or rank_error or collection_failed else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
         if subscribed and index_store.retire_watched_sightings(conn):

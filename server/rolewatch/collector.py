@@ -76,7 +76,7 @@ def collect_boards(checks, collect_board, *, check_cancelled, concurrency=4, wor
             postings, failure = _board_result(pool.submit(retry.run, collect_board, source, **options))
             if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
                 # Keep earlier postings. Only the retry can confirm a closure because it may see alternate pages.
-                closed = getattr(failure, "closed_keys", ())
+                closed = set(getattr(failure, "closed_keys", ())) - {posting["key"] for posting in postings}
                 failure = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
                 postings = list({posting["key"]: posting for posting in (*earlier, *postings)
                                  if posting["key"] not in closed}.values())

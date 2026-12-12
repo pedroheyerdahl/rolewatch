@@ -6,9 +6,10 @@ from ..queues import SAME_BOARD, SAME_NATIVE_KEY
 def migrate(conn, _from_version):
     conn.execute("ALTER TABLE index_job_openings ADD COLUMN ranked boolean NOT NULL DEFAULT true")
     conn.execute("""ALTER TABLE rolewatch_index.sources ADD COLUMN pending_closure text,
-                    ADD COLUMN last_watched_read timestamptz""")
+                    ADD COLUMN last_watched_read timestamptz, ADD COLUMN last_read_complete boolean""")
     conn.execute(LINK_EXISTING_POSTINGS)
     conn.execute("ALTER TABLE sources DROP COLUMN IF EXISTS title_triage")
+    conn.execute("ALTER TABLE runs DROP COLUMN IF EXISTS greenhouse_pay_reads")
 
 
 LINK_EXISTING_POSTINGS = f"""
@@ -28,8 +29,8 @@ LINK_EXISTING_POSTINGS = f"""
         LEFT JOIN rolewatch_index.openings o ON o.id=p.opening_id
         WHERE w.watched AND s.on_board AND j.duplicate_of IS NULL
     ), owned AS MATERIALIZED (
-        SELECT workspace_id,id,key,min(opening_id) AS opening_id
-        FROM sightings GROUP BY workspace_id,id,key
+        SELECT workspace_id,id,min(key) AS key,min(opening_id) AS opening_id
+        FROM sightings GROUP BY workspace_id,id
         HAVING bool_and(verified IS TRUE) AND count(DISTINCT opening_id)=1
     ), lineage AS (
         SELECT DISTINCT workspace_id,opening_id AS target,opening_id FROM owned

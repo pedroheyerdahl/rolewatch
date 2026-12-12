@@ -284,7 +284,7 @@ def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closur
     failures = iter([
         collector.PartialBoardRead([{"key": "earlier"}], HTTPError(board["url"], 429, "Throttled", None, None),
                                    closed_keys=["closed-on-first-attempt"]),
-        collector.PartialBoardRead([{"key": "later"}], TimeoutError("Alternate page unavailable")),
+        collector.PartialBoardRead([{"key": "later"}], TimeoutError("Alternate page unavailable"), closed_keys=["later"]),
     ])
 
     def read(_board):

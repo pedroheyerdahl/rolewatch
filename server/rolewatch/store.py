@@ -574,10 +574,12 @@ def matching_repost(conn, posting, listed_urls, opening_id, display_company, cla
         return workplace, {place.strip() for place in (location or "").split("|")}
 
     location = location_terms(posting)
-    rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting FROM jobs j
+    rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting,
+        (NOT (j.id=ANY(%(claimed)s)) AND
+         (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))) AS reusable
+        FROM jobs j
         WHERE duplicate_of IS NULL AND lower(company)=ANY(%(companies)s) AND lower(title)=lower(%(title)s)
-          AND md5(posting->>'description')=md5(%(description)s) AND NOT (j.id=ANY(%(claimed)s))
-          AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))
+          AND md5(posting->>'description')=md5(%(description)s)
         ORDER BY (status='Not applied yet'), (status <> ALL(%(stages)s)), id""",
         {**posting, "companies": [posting["company"].lower(), display_company.lower()],
          "opening": opening_id, "stages": list(APPLIED_STATUSES), "claimed": list(claimed)})
@@ -590,7 +592,7 @@ def matching_repost(conn, posting, listed_urls, opening_id, display_company, cla
             continue
         if row["url"] in listed_urls:
             return None
-        if replacement is None:
+        if replacement is None and row["reusable"]:
             replacement = row
     return replacement
 

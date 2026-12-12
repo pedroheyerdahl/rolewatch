@@ -775,10 +775,12 @@ page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
 the way. A pause for review, such as held closures, clears the failure count, so
-that source stays paused. To suspend an adapter, stop scheduling and drain all
-in-flight reads before pausing its sources by kind. Clear
+that source stays paused. To pause registered sources by adapter, stop new
+searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear
 both `consecutive_failures` (to zero) and `pending_closure` (to NULL).
-This keeps the weekly and watched retries from resuming the sources. To roll back
+This keeps the weekly and watched retries from resuming those sources. Keep
+workspace search admission stopped for a full adapter suspension because new
+subscriptions can register active sources. To roll back
 a registry harvest, retire the affected sources with origin `harvest`.
 To stop new deduplication merges, deploy a worker that skips
 `index_dedup.dedup_new_openings`. Reverse affected merges with `index_store.unmerge_opening`.

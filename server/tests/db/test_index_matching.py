@@ -592,15 +592,17 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
     from rolewatch.migrations.watched_index import LINK_EXISTING_POSTINGS
 
     store.migrate(provision_local=True)
-    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
+    boards.rows[BOARD] = [listing(1), listing(2), listing(3), listing(4)]
     crawl()
     posts = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions ORDER BY posting->>'url'")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
-        present, gone, split = [read_in_run(conn, row["posting"], {}, run_id) for row in posts]
+        present, gone, split, unverified = [read_in_run(conn, row["posting"], {}, run_id) for row in posts]
+        other = store.add_source(conn, "Other", "greenhouse", OTHER_BOARD)
+        record_presence(conn, other["id"], [unverified])
         unknown = read_in_run(conn, index_posting(99), {}, run_id)
         store.record_status(conn, gone, "Submitted")
-    boards.rows[BOARD] = [listing(1), listing(3)]
+    boards.rows[BOARD] = [listing(1), listing(3), listing(4)]
     crawl(12)
     assert posting_status(gone) == {"status": None, "open": True}
     events = index_rows("SELECT * FROM application_events ORDER BY id")
@@ -621,6 +623,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
                        to_jsonb(replace(posting->>'key',':acme:',':Acme:'))) WHERE id=%s""", (gone,))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
+        conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_read_complete")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=60")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
@@ -632,11 +635,14 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
     assert index_rows("SELECT * FROM application_events ORDER BY id") == events
     assert posting_status(gone) == {"status": "Closed", "open": False}
     assert posting_status(unknown)["open"]
+    assert index_rows("SELECT on_board FROM job_sources WHERE job_id=%s", unverified) == [
+        {"on_board": True}, {"on_board": True},
+    ]
     assert posting_status(split)["open"]
     assert posting_status(present)["open"]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.posting_presence WHERE opening_id=%s", (separate,))
-    boards.rows[BOARD] = [listing(1)]
+    boards.rows[BOARD] = [listing(1), listing(4)]
     crawl(24)
     monkeypatch.setattr(index_match, "match", lambda *_args, **_kw: [])
     with store.db(control=True) as conn:
@@ -691,11 +697,16 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
             ads = conn.execute("SELECT id FROM jobs WHERE title='Data Engineer' ORDER BY id").fetchall()
         detail = pilot_client.get(f"/api/jobs/{ads[0]['id']}", headers=headers).json()
         assert [ad["id"] for ad in detail["alternate_postings"]] == [ads[1]["id"]]
-    (_, alice, acme), (_, bob, _) = subscriptions
+    (alice_id, alice, acme), (bob_id, bob, _) = subscriptions
     assert pilot_client.put("/api/companies/cover", headers=alice, json={"name": acme, "covered": False}).status_code == 200
     for headers, expected in ((alice, 0), (bob, 2)):
         totals = pilot_client.get("/api/jobs/metadata?scope=queues", headers=headers).json()["totals"]
         assert totals["review"] == expected
+    revisions = {row["workspace_id"]: row["revision"] for row in index_rows("SELECT * FROM inbox_revision")}
+    boards.rows[BOARD].pop(0)
+    crawl(12)
+    for row in index_rows("SELECT * FROM inbox_revision WHERE workspace_id=ANY(%s)", [alice_id, bob_id]):
+        assert row["revision"] == revisions[row["workspace_id"]] + (row["workspace_id"] == bob_id)
 
     # A result already selected from the shared crawl cannot enter Alice's workspace after unwatch.
     boards.rows[OTHER_BOARD] = [listing(4, absolute_url="https://job-boards.greenhouse.io/globex/jobs/4")]
@@ -746,8 +757,11 @@ def test_cancelled_search_leaves_the_shared_refresh_wait(boards, monkeypatch):
         assert BOARD not in boards.reads
 
 
-@pytest.mark.parametrize(("prior_open", "saved_company"), [(False, "Acme"), (False, "Globex"), (True, "Acme")])
-def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, monkeypatch, prior_open, saved_company):
+@pytest.mark.parametrize(("case", "saved_company"), [
+    ("relist", "Acme"), ("relist", "Globex"), ("owned", "Acme"),
+    ("listed", "Acme"), ("superseded", "Acme"),
+])
+def test_watched_repost_uses_current_board_evidence_and_respects_distinct_openings(boards, monkeypatch, case, saved_company):
     store.migrate(provision_local=True)
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     monkeypatch.setattr(index_match, "match", lambda *_args, **_kw: [])
@@ -755,7 +769,7 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
     description = ("Build production data pipelines, investigate data quality incidents, and maintain reliable reporting for customers. "
                    "Design warehouse models and collaborate with finance, operations, and product teams to improve daily decisions.")
     boards.rows[BOARD] = [listing(2, title=title, content=description)]
-    twice = not prior_open and saved_company == "Acme"
+    twice = case == "listed" or (case == "relist" and saved_company == "Acme")
     if twice:
         boards.rows[BOARD].append(listing(4, title=title, content=description))
     crawl()
@@ -767,6 +781,9 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
         job, _, _ = store.ingest_posting(conn, previous, {}, run_id)
         store.record_status(conn, job, "Submitted")
         store.add_source(conn, "Acme", "greenhouse", BOARD)
+        if case == "listed":
+            listed = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "4"), "url": ACME_JOB + "4"}
+            store.ingest_posting(conn, listed, {}, run_id)
     with store.db(control=True) as conn:
         group = indexed["opening_id"]
         alternate = list_posting(conn, OTHER_BOARD, index_posting(3, title=title, company="Globex"))
@@ -775,14 +792,25 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
             SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'company'='Globex')
             WHERE id=%s""", (group, group))
         conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=now() WHERE url=%s", (BOARD,))
-        if prior_open:
+        if case == "owned":
             distinct = list_posting(conn, OTHER_BOARD, index_posting(4))
             conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
                          (LOCAL_WORKSPACE_ID, job, distinct))
         claimed = screening_runs.claim_run(conn, uuid4())
+    if case == "superseded":
+        triage = index_cascade._triage
+
+        def newer_partial(*args):
+            with store.db(control=True) as conn:
+                conn.execute("""UPDATE rolewatch_index.sources SET
+                             read_started_at=last_complete_read-interval '1 microsecond',last_read_complete=false
+                             WHERE url=%s""", (BOARD,))
+            return triage(*args)
+
+        monkeypatch.setattr(index_cascade, "_triage", newer_partial)
     worker.run_claimed(claimed)
     link, = index_rows("SELECT job_id FROM index_job_openings WHERE opening_id=%s", group)
-    assert (link["job_id"] == job) is not prior_open
+    assert (link["job_id"] == job) == (case == "relist")
     if twice:
         assert len(index_rows("SELECT DISTINCT job_id FROM index_job_openings")) == 2
     assert index_rows("SELECT url,status FROM jobs WHERE id=%s", job) == [{"url": previous["url"], "status": "Submitted"}]
@@ -817,6 +845,12 @@ def test_cancelling_a_search_does_not_hold_its_slot_or_stop_an_admitted_crawl(bo
         finally:
             release.set()
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE url=%s AND last_watched_read IS NOT NULL", BOARD)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("UPDATE sources SET watched=false")
+        store.enqueue_run(conn, "live")
+    with store.db(control=True) as conn:
+        without_watches = screening_runs.claim_run(conn, uuid4())
+    worker.run_claimed(without_watches, lambda _: pytest.fail("Search without watches joined the refresh pool"))
 
 
 @pytest.mark.parametrize("kind", ["greenhouse", "workday"])
@@ -896,9 +930,9 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         worker.run_claimed(claimed)
         assert posting_status(job) == expected
         failed = partial or isinstance(result, Exception)
-        assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='watched_boards'", claimed["id"]) == (
-            [{"state": "partial"}] if failed else []
-        )
+        assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='index_match'", claimed["id"]) == [
+            {"state": "partial" if failed else "ok"},
+        ]
         if partial:
             assert index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c
                                  JOIN rolewatch_index.sources s ON s.id=c.source_id WHERE s.url=%s

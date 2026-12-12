@@ -198,20 +198,20 @@ def queue_crawl(conn, slot, scope):
 
 
 def claim_crawl(conn, worker_id, scope):
-    """Claim the scope's oldest queued crawl, or resume one whose worker lost its lease. Each scope runs one at once."""
+    """Claim scheduled coverage or resume a crawl whose worker lost its lease."""
     # Workers overlap during a deploy. Serialize claims so the running check sees every committed claim.
     conn.execute("SELECT pg_advisory_xact_lock(111922)")
     return conn.execute("""
         WITH candidate AS (
-            SELECT id FROM rolewatch_index.crawl_runs
-            WHERE scope=%(scope)s AND (state='queued' OR (state='running' AND lease_expires_at<=clock_timestamp()))
-            ORDER BY slot LIMIT 1 FOR UPDATE SKIP LOCKED
+            SELECT q.id FROM rolewatch_index.crawl_runs q
+            WHERE q.scope=%(scope)s AND (q.state='queued' OR (q.state='running' AND q.lease_expires_at<=clock_timestamp()))
+              AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running' AND a.scope=q.scope
+                              AND (a.source_ids IS NULL)=(q.source_ids IS NULL) AND a.lease_expires_at>clock_timestamp())
+            ORDER BY (q.source_ids IS NOT NULL),q.slot LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE rolewatch_index.crawl_runs r SET state='running',started_at=COALESCE(r.started_at,now()),
             worker_id=%(worker)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
         FROM candidate WHERE r.id=candidate.id
-          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running' AND a.scope=r.scope
-                          AND a.id<>r.id AND a.lease_expires_at>clock_timestamp())
         RETURNING r.*
     """, {"scope": scope, "worker": worker_id, "lease": LEASE_DURATION}).fetchone()
 
@@ -694,7 +694,24 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
         conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
                          WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
         absent = set()
-    return _refresh_openings(conn, sorted(absent | gone)), held
+    affected = sorted(absent | gone)
+    count = _refresh_openings(conn, affected)
+    if affected:
+        conn.execute(f"""
+            WITH RECURSIVE lineage(id) AS (
+                SELECT unnest(%s::bigint[])
+                UNION
+                SELECT o.id FROM rolewatch_index.openings o JOIN lineage l ON o.merged_into=l.id
+                WHERE o.state='merged'
+            )
+            UPDATE inbox_revision r SET revision=revision+1
+            WHERE r.workspace_id IN (
+                SELECT x.workspace_id FROM lineage l JOIN index_job_openings x ON x.opening_id=l.id
+                JOIN sources w ON w.workspace_id=x.workspace_id AND w.watched
+                JOIN rolewatch_index.sources i ON i.id=%s AND {SAME_BOARD}
+            )
+        """, (affected, source_id))
+    return count, held
 
 
 def _pause(conn, source_id, reason="mass_closure_held"):
@@ -1200,13 +1217,15 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             step = {"state": "error", **empty}
             _record_step(conn, run, source, step, error, duration_ms, 0, count_failure=False)
             return {**step, "held_for_review": False}
-        read = conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
+        read = conn.execute("""UPDATE rolewatch_index.sources SET last_read_complete=%(complete)s,
+                               read_started_at=COALESCE(%(started)s,clock_timestamp())
                                WHERE id=%(id)s AND state<>'retired' AND (kind<>'extracted' OR (
                                  state='active' AND read_started_at IS NOT DISTINCT FROM %(revision)s))
                                  AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
                                RETURNING read_started_at,last_complete_read,pending_closure""",
-                            {"started": started, "id": source["id"], "revision": extractor_revision}).fetchone()
+                            {"started": started, "complete": complete, "id": source["id"],
+                             "revision": extractor_revision}).fetchone()
         if not read:
             step = {"state": "complete", **empty}
             if not stopped:
@@ -1451,7 +1470,7 @@ def watched_refresh_state(conn, started):
         SELECT i.id,
                (i.state='active' OR i.state='paused' AND i.pending_closure='') AND
                    (i.last_watched_read IS NULL OR i.last_watched_read < LEAST(now()-interval '1 minute',%s)) AS due,
-               i.state='paused' OR i.read_started_at>i.last_complete_read OR i.last_complete_read IS NULL AS failed
+               i.state='paused' OR i.last_read_complete IS NOT TRUE AS failed
         FROM rolewatch_index.sources i WHERE EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})
     """, (started,)).fetchall()
     return [row["id"] for row in rows if row["due"]], any(row["failed"] for row in rows if not row["due"])
@@ -1474,12 +1493,12 @@ def watched_applications(conn, source):
 def watched_ads(conn):
     """Include every watched opening. Only a complete board read supplies repost evidence."""
     ads = conn.execute(f"""
-        SELECT i.id AS source_id,o.id,o.current_version,v.posting
+        SELECT i.id AS source_id,i.read_started_at,o.id,o.current_version,v.posting
         FROM rolewatch_index.sources i
         LEFT JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.present
         LEFT JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
         LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,p.version)
-            AND i.state='active' AND i.last_complete_read>=i.read_started_at AND i.pending_closure IS NULL
+            AND i.state='active' AND i.last_read_complete AND i.pending_closure IS NULL
         WHERE EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})
         ORDER BY o.id
     """).fetchall()
@@ -1489,16 +1508,18 @@ def watched_ads(conn):
         if posting := ad["posting"]:
             urls = listings[ad["source_id"]]
             urls.add(posting["url"])
-            reposts[ad["id"]].append((posting, urls))
+            reposts[ad["id"]].append((posting, urls, ad["source_id"], ad["read_started_at"]))
     return bool(ads), watched, reposts
 
 
 def lock_watched_openings(conn, openings):
-    return {row["opening_id"] for row in conn.execute(f"""
-        SELECT p.opening_id FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
+    return conn.execute(f"""
+        SELECT p.opening_id,i.id AS source_id,CASE WHEN i.state='active' AND i.last_read_complete
+                 AND i.pending_closure IS NULL THEN i.read_started_at END AS complete_read
+        FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
         JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.present
         WHERE w.watched AND p.opening_id=ANY(%s) ORDER BY w.id FOR SHARE OF w
-    """, (openings,))}
+    """, (openings,)).fetchall()
 
 
 def retire_watched_sightings(conn):
@@ -1518,11 +1539,11 @@ def retire_watched_sightings(conn):
           )
           AND (
               ({SAME_NATIVE_KEY} AND NOT p.present
-                  AND i.last_complete_read>=i.read_started_at AND i.last_complete_read>s.last_seen_at)
+                  AND i.last_read_complete AND i.read_started_at>s.last_seen_at)
               OR (p.present AND o.state='open' AND EXISTS (
                       SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id,x.opening_id)=(j.workspace_id,j.id,o.id)
                   ) AND ({SAME_NATIVE_KEY} OR (
-                      i.last_complete_read>=i.read_started_at AND NOT EXISTS (
+                      i.last_read_complete AND i.pending_closure IS NULL AND NOT EXISTS (
                           SELECT FROM rolewatch_index.posting_presence old
                           WHERE old.source_id=i.id AND old.posting_key=j.posting->>'key' AND old.present
                       )
