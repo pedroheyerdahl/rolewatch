@@ -718,7 +718,7 @@ def _record_pages_without_posting(conn, source_id, keys, posting_keys, retry=())
 
 
 def save_leads(conn, source_id, postings, gone, fetched):
-    """Save fetched and reused leads, returning the keys still present after removing gone and old leads."""
+    """Save fetched and reused leads, returning the saved keys and confirmed removals."""
     details, reused, saved = [], [], set()
     for posting in postings:
         key = posting["key"]
@@ -729,6 +729,8 @@ def save_leads(conn, source_id, postings, gone, fetched):
         details.append((source_id, key, posting["url"], posting["company"], posting["title"],
                         posting.get("application_url"), expiry if isinstance(expiry, str) else None))
         saved.add(key)
+    # A fresh detail can verify a key even when another URL for the same key is gone.
+    gone = set(gone) - saved
     conn.cursor().executemany("""
         INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,application_url,valid_through)
         VALUES (%s,%s,%s,%s,%s,%s,%s)
@@ -743,7 +745,7 @@ def save_leads(conn, source_id, postings, gone, fetched):
         """, (source_id, reused)))
     conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
                  (source_id, LEAD_RETENTION, list(gone)))
-    return list(saved.difference(gone))
+    return list(saved - gone), gone
 
 
 def posting_hosts(conn):
@@ -1164,9 +1166,9 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             elif extractor_terminal:
                 _pause(conn, source["id"], "extractor_unsupported")
         if source.get("aggregator"):
-            keys = save_leads(conn, source["id"], postings, gone, fetched)
+            keys, confirmed_gone = save_leads(conn, source["id"], postings, gone, fetched)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
-            skipped = {*without_posting, *gone}
+            skipped = {*without_posting, *confirmed_gone}
             seen, counts = len(keys), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
             keys = [posting["key"] for posting in postings]

@@ -289,17 +289,24 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
                      (first[expiring]["key"],))
     crawl(36, "slow")
     assert openings()["Heftruckchauffeur"] == "open"
+    assert not index_rows("""
+        SELECT 1 FROM rolewatch_index.crawl_steps step
+        JOIN rolewatch_index.sources source ON source.id=step.source_id
+        WHERE source.url=%s AND step.run_id=(
+            SELECT id FROM rolewatch_index.crawl_runs WHERE scope='slow' ORDER BY slot DESC LIMIT 1)
+    """, aggregator_sitemap)
     partial = leads()
     assert partial[unchanged] == failed[unchanged]
     revived = partial[expiring]
     assert revived["key"] == first[expiring]["key"] and revived["valid_through"] is None
     assert revived["first_seen"] == revived["detail_read_at"] > first[expiring]["first_seen"]
 
-    # A successful refresh advances the detail timestamp. An old, unlisted lead is pruned.
+    # A live refresh wins over a redirect for the same key, and an old, unlisted lead is pruned.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.leads SET last_seen=now()-interval '31 days' WHERE url=%s", (unchanged,))
-    jsonld_site.pages[aggregator_sitemap] = jsonld_site.pages[aggregator_sitemap].replace(
-        f"<loc>{unchanged}</loc>", f"<loc>{expiring}</loc>")
+    redirect = expiring.replace("/junior-spuiter/", "/Junior-Spuiter/")
+    jsonld_site.pages[aggregator_sitemap] = jsonld_site.pages[aggregator_sitemap].replace(unchanged, redirect)
+    jsonld_site.pages[redirect] = (301, expiring)
     jsonld_site.pages[expiring] = ad_page.replace('"title": "(Junior) spuiter"', '"title": "Senior spuiter"')
     crawl(48, "slow")
     refreshed = leads()
@@ -307,6 +314,7 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
     assert refreshed[expiring]["title"] == "Senior spuiter"
     assert refreshed[expiring]["first_seen"] == revived["first_seen"]
     assert refreshed[expiring]["detail_read_at"] == refreshed[expiring]["last_seen"] > revived["detail_read_at"]
+    assert not index_rows("SELECT key FROM rolewatch_index.pages_without_posting WHERE key=%s", revived["key"])
 
 
 def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_database, jsonld_site, monkeypatch):
