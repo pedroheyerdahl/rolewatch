@@ -26,10 +26,16 @@ from tests.index_fixtures import (
 )
 
 
-def settled_scan(conn):
+def scan_keys(conn, opening_ids=None):
+    with store.db(control=True) as registry:
+        scan_id = index_store.start_location_keys_scan(registry)
+    return index_facts.location_keys_scan(conn, scan_id, opening_ids)
+
+
+def settled_scan(conn, opening_ids=None):
     """A facts scan whose horizon is past every read saved so far. Another test's open transaction can hold the real
     horizon back, which keeps keys stale and the opening in the pool."""
-    keys = index_facts.location_keys_scan(conn)
+    keys = scan_keys(conn, opening_ids)
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
 
 
@@ -105,22 +111,31 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
-        assert index_store.prune_read_demand(conn, location) == 1
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
+    with monkeypatch.context() as one_demand:
+        one_demand.setattr(index_facts, "DEMAND_PER_POLL", 1)
+        one_demand.setattr(index_facts, "model_configured", lambda: False)
+        assert not index_facts.poll_index_facts(select=False)
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
                      (location, description_facts.read_key(tagged)))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
-        index_store.save_location_keys(conn, settled_scan(conn), revision)
+        assert index_store.save_location_keys(conn, settled_scan(conn, [excluded_id]), revision)
+        assert conn.execute("SELECT snapshot_xmin = '0'::xid8 AS partial FROM rolewatch_index.location_keys_scan"
+                            ).fetchone()["partial"]
         assert without_embeddings(conn) == [tagged_id, unknown_id]
-        monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
-        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
-        monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
+        # A detail-only revision also invalidates the prefilter keys.
+        with monkeypatch.context() as new_step:
+            new_step.setattr(description_facts, "DETAIL_PROMPT", "new details prompt")
+            new_step.setattr(index_match, "location_keys_revision", index_match.location_keys_revision.__wrapped__)
+            assert index_match.fact_steps()[0] == location
+            assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
                    quote=text)
     # Replacing the location read itself keeps the opening, in ranking and in the unranked tail, until a scan reads the
@@ -144,13 +159,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         store.save_posting_facts(index_match.fact_steps()[1], description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=screening)
         with store.db(control=True) as scan:
-            stale = index_facts.location_keys_scan(scan)
+            stale = scan_keys(scan, [excluded_id])
             assert [row[0] for row in stale.rows] == [excluded_id]
             index_store.save_location_keys(scan, stale, revision)
     with store.db(control=True) as conn:
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
-        keys = index_facts.location_keys_scan(conn)
+        keys = scan_keys(conn)
         index_store.save_location_keys(conn, keys, revision)
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
@@ -160,14 +175,14 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         conn.execute("DELETE FROM rolewatch_index.location_keys")
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (detail,))
     with store.db(control=True) as conn:
-        slow = index_facts.location_keys_scan(conn)
+        slow = scan_keys(conn, [excluded_id])
     assert [row[0] for row in slow.rows] == [excluded_id]
     with store.db(control=True) as conn:
         store.save_posting_facts(detail, description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
     for _ in range(2):
         with store.db(control=True) as conn:
-            assert index_store.save_location_keys(conn, index_facts.location_keys_scan(conn), revision)
+            assert index_store.save_location_keys(conn, scan_keys(conn), revision)
     with store.db(control=True) as conn:
         assert not index_store.save_location_keys(conn, slow, revision)
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
@@ -294,7 +309,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
             rows = index_match.match(workspace, brief, settings, limit=2)
             assert [(row["id"], row["version"]) for row in rows] == refs
             hydrate.assert_called_once_with(ANY, refs)
-            demand.assert_called_once_with(ANY, refs)
+            demand.assert_called_once_with(ANY, refs, detail=[])
     assert index_rows("SELECT opening_id,version FROM rolewatch_index.read_demand ORDER BY opening_id") == [
         {"opening_id": opening, "version": version} for opening, version in expected
     ]

@@ -49,8 +49,7 @@ OPEN_POSTINGS = """
 """
 
 # Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
-# the rules call on worksite labels (which change keys without changing saved facts). A change to any recomputes
-# every key; the keys table is small, so this is cheap.
+# the rules call on worksite labels (which change keys without changing saved facts).
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
                             for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
@@ -60,13 +59,14 @@ KEYS_CODE_REVISION = sha256("\n".join([
 
 @cache
 def location_keys_revision():
+    # Detail reads supply residence and attendance requirements. A new detail digest may remove the only cached
+    # evidence for one of those requirements, even when the location step and its saved facts are unchanged.
     return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
 
 
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
-# saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
-# than its snapshot horizon, so the openings with a read saved since then (`stale`), even one that scan could not
-# see yet, keep no keys until the next scan.
+# saved location and detail read of the posting's text. A scan saw every read saved by a transaction older than
+# its snapshot horizon. A read beyond both the last complete scan and the key's own scan makes the key stale.
 CURRENT_KEYS = """(k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
       AND k.opening_id <> ALL(%(stale)s::bigint[])"""
 # A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys.
@@ -335,9 +335,10 @@ def boosted(conn, vectors, params, depth):
 
 
 def _pool_params(conn, settings, *, excluded=()):
+    revision = location_keys_revision()
     return {"model": embedding_model(),
-            "excluded": list(excluded), "keys_revision": location_keys_revision(),
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
+            "excluded": list(excluded), "keys_revision": revision,
+            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps(), revision)}
 
 
 def ordered_candidates(conn, vectors, settings, limit, excluded=()):
@@ -444,13 +445,19 @@ def fact_steps():
     return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
 
-def checked_openings(conn, openings, settings, steps, *, limit=None):
+def checked_openings(conn, openings, settings, steps, *, limit=None, detail_candidates=None):
     """Check pages in order, stopping once enough openings pass when a cut is set."""
     location, detail = steps
     for page in batched(openings, MATCH_PAGE):
         for row, board, saved in index_store.match_facts(conn, page, steps):
             result = check(index_facts(board, saved, location, detail), settings)
-            yield (row["id"], row["version"]), result, location not in saved
+            ref = row["id"], row["version"]
+            location_facts = saved.get(location)
+            if (detail_candidates is not None and result.outcome == "continue" and detail not in saved
+                    and (location_facts is None or not location_facts.work_options.claims)
+                    and description_facts.open_remote_hiring_area(board)):
+                detail_candidates[ref] = board
+            yield ref, result, location not in saved
             if limit is not None and result.outcome == "continue":
                 limit -= 1
                 if limit == 0:
@@ -468,18 +475,21 @@ def match(workspace, brief, settings, *, limit=None):
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief)
     steps = fact_steps()
-    candidates, unread = [], []
+    candidates, unread, detail_candidates = [], [], {}
     with db(control=True, read_snapshot=True) as conn:
         order = ordered_candidates(conn, vectors, settings, limit, excluded)
         openings = (opening for opening, _ in order)
-        for ref, result, needs_location in checked_openings(conn, openings, settings, steps, limit=limit):
+        for ref, result, needs_location in checked_openings(
+                conn, openings, settings, steps, limit=limit, detail_candidates=detail_candidates):
             if needs_location:
                 unread.append(ref)
             if result.outcome == "continue":
                 candidates.append(ref)
         postings = index_store.match_postings(conn, candidates)
-    if unread:
+    detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
+                  and description_facts.needs_detail_read(detail_candidates[ref], row["posting"]["description"])]
+    if unread or detail_due:
         # Read locations in demand before the backlog.
         with db(control=True) as conn:
-            index_store.demand_reads(conn, unread)
+            index_store.demand_reads(conn, unread, detail=detail_due)
     return postings
