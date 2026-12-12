@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .. import source_http
 from .common import Adapter, TENANT, exact_routes, match_opening, opening_path, url_parts
+from .facts import no_place
 
 _TEAMTAILOR_DOMAIN = "teamtailor.com"
 _FLYLANCE_HOST = "careers.flylance.com"
@@ -78,16 +79,21 @@ def _is_job_posting(item):
     return kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind)
 
 
-def page_job_postings(url):
-    """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
+def fetch_page(url):
+    """A page's text, or None when the page is gone."""
     try:
-        html = source_http.fetch_text(url)
+        return source_http.fetch_text(url)
     except HTTPError as exc:
         if exc.code in (404, 410):
             exc.close()
             return None
         raise
-    return job_postings_from_html(html)
+
+
+def page_job_postings(url):
+    """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
+    html = fetch_page(url)
+    return None if html is None else job_postings_from_html(html)
 
 
 def job_postings_from_html(html):
@@ -154,6 +160,18 @@ def employer_name(value):
     return " ".join(name.split()) if isinstance(name, str) else ""
 
 
+def address_parts(address):
+    """The place names of a JobPosting address, written as text or as a PostalAddress whose region or country may be
+    an object of its own, as `{"@type": "Country", "name": "US"}`."""
+    if isinstance(address, str):
+        return [address.strip()] if address.strip() else []
+    if not isinstance(address, dict):
+        return []
+    parts = [address.get(key) for key in ("addressLocality", "addressRegion", "addressCountry")]
+    return [" ".join(part.split()) for part in (part.get("name") if isinstance(part, dict) else part for part in parts)
+            if isinstance(part, str) and part.strip()]
+
+
 def schema_posting(job, req, url):
     """Map a validated JobPosting to the raw row every structured-data adapter returns."""
     requirements = job.get("applicantLocationRequirements") or []
@@ -166,11 +184,8 @@ def schema_posting(job, req, url):
         locations = [locations]
     for location in locations:
         if isinstance(location, dict):
-            address = location.get("address") or {}
-            if isinstance(address, dict):
-                label = ", ".join(str(address[k]) for k in ("addressLocality", "addressRegion", "addressCountry") if address.get(k))
-                if label:
-                    places.append(label)
+            if label := ", ".join(part for part in address_parts(location.get("address")) if not no_place(part)):
+                places.append(label)
     return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
             "company": employer_name(job.get("hiringOrganization")), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,

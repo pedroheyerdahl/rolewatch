@@ -36,6 +36,8 @@ dev = [
     "ruff==0.17.6",
     "vulture==2.14",
 ]
+# Regenerates rolewatch/city_countries.json: uv run --group gazetteer python -m rolewatch.city_names
+gazetteer = ["geonamescache==3.0.2"]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]
@@ -62,6 +64,8 @@ package_module_name_map = { beautifulsoup4 = "bs4", pyjwt = "jwt", psycopg = ["p
 [tool.deptry.per_rule_ignores]
 # The Dockerfile starts the API with uvicorn.
 DEP002 = ["uvicorn"]
+# Only the city-names generator imports it, outside the running app.
+DEP004 = ["geonamescache"]
 
 [tool.vulture]
 paths = ["rolewatch", "vulture_allowlist.py"]
