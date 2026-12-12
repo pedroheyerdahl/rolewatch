@@ -237,7 +237,7 @@ export function GuestPreview({
     step === 'titles' && !answers.titles.length
       ? 'Add at least one job title to continue.'
       : step === 'titles' && answers.skills.length > focusLimit
-        ? 'Keep at most {limit} skills or focus areas to continue.'
+        ? 'Remove extra skills or focus areas to continue. The limit is {limit}.'
         : step === 'where' && !answers.residence
           ? 'Choose the country where you live to continue.'
           : undefined;
