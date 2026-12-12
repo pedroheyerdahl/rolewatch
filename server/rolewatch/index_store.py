@@ -446,14 +446,10 @@ def known_postings(conn, source):
     if source.get("aggregator"):
         # Every read saves the leads it lists, so an older lead is no longer listed.
         rows = conn.execute("""
-            SELECT key,url,employer AS company,title,application_url,valid_through
-            FROM rolewatch_index.leads WHERE source_id=%s AND last_seen>now()-%s
+            SELECT key,valid_through FROM rolewatch_index.leads WHERE source_id=%s AND last_seen>now()-%s
         """, (source["id"], LISTED_LEAD_WINDOW))
-        postings = {}
-        for row in rows:
-            row["raw"] = {"jobPosting": {"validThrough": row.pop("valid_through")}}
-            postings[row["key"]] = row
-        return postings
+        return {row["key"]: {"key": row["key"], "raw": {"jobPosting": {"validThrough": row["valid_through"]}}}
+                for row in rows}
     rows = conn.execute("""
         SELECT v.posting FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
