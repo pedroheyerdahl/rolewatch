@@ -338,16 +338,20 @@ def locations(facts, settings) -> list[Location]:
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
         implied = [] if areas else questions
-        # Only an option known solely by worksites no rule places is unread: any other claim says something of it.
+        # Only an option known solely by worksites no rule places is unread. Another claim that states a place, or a
+        # remote option, says something of where it is worked; one that only names an office mode, as "This is an
+        # onsite role", does not.
         unplaced = [claim for claim in group if claim.source == "board_field" and unplaced_site(claim.value)
                     and not office_countries(claim.value, options)]
+        placing = [claim for claim in group if claim.value.mode == "remote" or claim.value.worksites
+                   or claim.value.hiring_area or claim.value.located_utc_range]
         result.append(Location(
             areas=[claim for claim, _ in areas], ranges=ranges, implied=implied,
             out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
             out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
             out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
             contradicted=contradicted(home, areas, ranges),
-            unplaced=unplaced if len(unplaced) == len(group) else [],
+            unplaced=unplaced if len(unplaced) == len(placing) else [],
         ))
     return result
 
