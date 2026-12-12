@@ -25,6 +25,9 @@ def test_a_saved_result_is_read_back_by_the_same_digests_and_missed_when_either_
     unread = unread_facts(["work_options"], "read_failed")
     assert store.saved_posting_facts(STEP, READ) is None
     store.save_posting_facts(STEP, READ, unread)
+    saved = store.saved_posting_facts(STEP, READ)
+    assert saved == unread
+    saved.employer.claims.extend(facts().employer.claims)
     assert store.saved_posting_facts(STEP, READ) == unread
     assert store.saved_posting_facts("c" * 64, READ) is None
     assert store.saved_posting_facts(STEP, "c" * 64) is None
