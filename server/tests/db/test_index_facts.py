@@ -523,7 +523,7 @@ def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, loc
     with store.db(control=True) as conn:
         opening = list_posting(conn, BOARD, remote)
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    assert opening in index_match.match(None, {}, settings)
+    assert opening in {row["id"] for row in index_match.match(None, {}, settings)}
 
     calls = []
     claim = Claim(value=ApplicationRequirement(kind="residency", country="US"), source="description",
@@ -547,7 +547,7 @@ def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, loc
     assert {row["step_digest"] for row in index_rows("SELECT step_digest FROM rolewatch_index.saved_facts")} == {
         location, detail,
     }
-    assert opening not in index_match.match(None, {}, settings)
+    assert opening not in {row["id"] for row in index_match.match(None, {}, settings)}
 
 
 def test_unfunded_free_poll_reuses_saved_remote_details(boards, monkeypatch):
@@ -561,7 +561,7 @@ def test_unfunded_free_poll_reuses_saved_remote_details(boards, monkeypatch):
     with store.db(control=True) as conn:
         opening = list_posting(conn, BOARD, posting)
         store.save_posting_facts(detail, key, PostingFacts(), conn=conn)
-    assert opening in index_match.match(None, {}, Settings(work_arrangements=["remote"]))
+    assert opening in {row["id"] for row in index_match.match(None, {}, Settings(work_arrangements=["remote"]))}
     assert not index_facts.poll_index_facts(select=False)
     assert index_rows("SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", location) == [
         {"read_digest": key},

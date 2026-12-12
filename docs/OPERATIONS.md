@@ -222,8 +222,8 @@ An Exa Contents request may include multiple pages. These limits cap calls,
 not the provider bill. At the OpenAI or Jev limit, queued screening waits until the
 next UTC day. Provider limits can leave discovery results partial.
 
-Admin counts current applications and searches. Workspace details show the
-latest search’s status and creation time. Last active updates on sign-in or
+Admin shows workspace activity, including current applications. The Matching
+passes tab shows run status and timing. Last active updates on sign-in or
 successful user writes.
 Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported

@@ -1686,17 +1686,6 @@ def postings_for_facts(conn, refs, *, active=False, board=False):
             for row in rows}
 
 
-def descriptions_for_facts(conn, refs):
-    """Read only the description for each candidate that might need a hiring-area detail read."""
-    opening_ids, versions = zip(*refs)
-    rows = conn.execute("""
-        SELECT v.opening_id,v.version,v.posting->>'description' AS description
-        FROM unnest(%s::bigint[],%s::text[]) p(opening_id,version)
-        JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-    """, (list(opening_ids), list(versions)))
-    return {(row["opening_id"], row["version"]): row["description"] for row in rows}
-
-
 def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
     conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,crawl_run_id,scorecard)
                     VALUES (%s,%s,%s)""", (sample, crawl_run_id, Jsonb(scorecard)))

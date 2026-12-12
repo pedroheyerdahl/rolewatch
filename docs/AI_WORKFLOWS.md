@@ -304,11 +304,11 @@ These are product contracts over the screening result, checked through the worke
 **Contract.** Each crawl fills missing embeddings for current open postings
 under the daily spend cap. It embeds the title and the configured start of the
 description, and stores one half-precision vector per version. Matching embeds
-only the Search Brief's titles and target work, and returns a scored list of
-open index IDs. The match step reads that ranking in pages, checks each
-candidate's board and saved facts with `check`, and keeps the
-`MATCH_CANDIDATES` best-ranked openings that continue. Openings without
-embedding coverage follow the ranked pool. Unknown facts never exclude here.
+only the Search Brief's titles and target work. It ranks open index IDs in
+pages, checks each candidate's board and saved facts with `check`, and returns
+the posting records for the `MATCH_CANDIDATES` best-ranked openings that
+continue. Openings without embedding coverage follow the ranked pool. Unknown
+facts never exclude here.
 The cut is the same on every run over the whole open index, so a repeat run
 screens only openings that newly entered the set; candidates with a current
 assessment keep it and openings the workspace decided never return. New
@@ -343,6 +343,14 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
+
+Private reports made before this change use different input fingerprints.
+To refresh a report, replay the retained cases with `--out` and omit
+`--baseline`. If the effective replay settings override `index_match.RRF_K`,
+rename it to `evals.targets.index_match.RRF_K` in a private copy of those
+settings. Keep the original runner and artifacts together for historical
+paired comparisons or replay of the retired half- and double-length cases.
+
 The [offline backtest](OPERATIONS.md#index-matching) measures recall at each
 cut and reports positives dropped by eligibility checks. A positive is an open
 opening the workspace applied to, restored, saved, or hand-labeled. Dismissed
