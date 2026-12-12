@@ -4,13 +4,11 @@ Each opening is signed once per current version with its employer's registry key
 and mode suffixes, gender tags or requisition numbers), and the places its board facts resolve. Only openings of one
 employer and one role whose places agree are compared. Code decides the pairs whose text settles them, a model the
 ones in between, and every decision is saved with its evidence."""
-import os
 import re
 import unicodedata
 from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import timedelta
-from decimal import Decimal
 from time import monotonic
 from typing import Literal
 
@@ -31,8 +29,8 @@ from .text import text_key
 DEDUP_MODEL = OPENAI_MODEL
 # Dedup runs in passes on the worker's own schedule, apart from the crawls. A pass makes at most these model calls (an
 # opening whose pair needs one after that waits for the next pass, while code still decides the others) and stops
-# after these seconds. The model calls also stop for the UTC day at the worker's INDEX_DEDUP_DAILY_USD, under the
-# daily_budgets name DEDUP_BUDGET.
+# after these seconds. Its model calls count under the daily_budgets name DEDUP_BUDGET, within the
+# background share of the inference ceiling.
 DEDUP_MODEL_CALLS_PER_PASS = 400
 DEDUP_PASS_SECONDS = 600
 DEDUP_BUDGET = "index_dedup"
@@ -437,7 +435,7 @@ def dedup_tick():
             raise PassSpent
 
     try:
-        with daily_budget(DEDUP_BUDGET, Decimal(os.getenv("INDEX_DEDUP_DAILY_USD", "1.00"))):
+        with daily_budget(DEDUP_BUDGET):
             totals = dedup_new_openings(check)
     except CancelledError:
         return 0  # The worker is stopping. The openings compared so far are saved.
