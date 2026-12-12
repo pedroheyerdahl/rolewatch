@@ -113,8 +113,8 @@ def merge_case_twins(conn, _version):
     kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
     # The worker keeps saving these boards during the deploy, so wait out a save's row locks, not only the usual 5 s.
     conn.execute("SET LOCAL lock_timeout = '45s'")
-    # The joins below read ~530k sightings and their versions (~4 s each on production with the twins counted); the
-    # deploy's 60 s statement limit is too tight should one plan badly, and the pre-deploy step allows 20 minutes.
+    # The joins below read ~530k sightings and their versions, up to ~25 s each on production; the deploy's 60 s
+    # statement limit is too tight should one plan badly, and the pre-deploy step allows 20 minutes.
     conn.execute("SET LOCAL statement_timeout = '10min'")
     conn.execute("""
         CREATE TEMP TABLE board_twins ON COMMIT DROP AS
