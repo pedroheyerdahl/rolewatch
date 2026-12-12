@@ -37,7 +37,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, inbox_onboarding, employer_blocked, employer_keys, profile_data,
+                    db, decline_invite_request, digest, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria,
                     SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _normalize_invite_email, _pilot_at_capacity)
@@ -1037,11 +1037,13 @@ def admin_workspaces(request: Request):
             ORDER BY r.requested_at, r.email
         """).fetchall()
         index = index_summary(conn)
+        seats = occupied_seats(conn)
     return {
         "index": index,
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "invite_only": invite_only_enabled(),
+        "occupied_seats": seats,
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}

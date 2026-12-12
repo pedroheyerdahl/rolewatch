@@ -213,6 +213,7 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
     assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
     assert admin["invite_only"] is False
+    assert admin["occupied_seats"] == admin["workspace_limit"] == 2
     assert sign_in("evan") == 409
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
     assert pilot_client.get("/api/admin/workspaces", headers=token()).json()["invite_only"] is True
@@ -236,6 +237,9 @@ def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypat
     bob_id = store.workspace_id_for_subject("user_bob")
     assert pilot_client.patch(f"/api/admin/workspaces/{bob_id}", headers=token(),
                               json={"blocked": True, "reason": "Pilot abuse"}).status_code == 200
+    overview = pilot_client.get("/api/admin/workspaces", headers=token()).json()
+    assert len(overview["workspaces"]) == 2
+    assert overview["occupied_seats"] == 1
     # The blocked seat is reclaimed, so a new account can take its place.
     assert pilot_client.get("/api/session", headers=chris).status_code == 200
     # Bob's seat is taken now, so unblocking him would exceed the cap.
