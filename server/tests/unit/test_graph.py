@@ -145,13 +145,15 @@ def test_a_board_location_conflict_stands_only_when_the_description_offers_no_ot
         assert model.calls == []
 
 
-@pytest.mark.parametrize("described", [[], ["onsite"], ["hybrid", "onsite"]])
+@pytest.mark.parametrize("described", [
+    [], [{"mode": "onsite"}], [{"mode": "hybrid"}, {"mode": "onsite"}],
+    [{"mode": "onsite", "worksites": ["JTC Summit"]}]])
 def test_a_worksite_no_rule_places_holds_the_job_out_of_the_inbox_without_the_fit_step(model, reads, described):
     """A label no place rule reads is a failed read, so the job is held as screened out, never shown as uncertain. A
-    description that names only office modes, one or both, places nothing."""
+    description that names only office modes, one or both, or repeats the same site places nothing."""
     if described:
         reads["facts"] = PostingFacts.model_validate({"work_options": {"claims": [
-            claim({"mode": mode}, f"This role can be {mode}.")["claims"][0] for mode in described]}})
+            claim(option, f"This role can be {option['mode']}.")["claims"][0] for option in described]}})
     office = {**REMOTE, "criteria": {**REMOTE["criteria"], "work_arrangements": ["hybrid", "onsite"]}}
     result = screen(opening({"categories": {"location": "JTC Summit"}}), office)["result"]
     assert (result["outcome"], result["screening_criterion"], result["location_scope"]) == (

@@ -477,13 +477,17 @@ _FACILITY_WORDS = frozenset({"office", "offices", "hub", "campus", "area", "metr
                              "support", "general", "main", "plant", "building", "tower", "park", "remote"})
 
 
-def _code_beside(word, country):
-    """Whether a short capitalized word beside a city, as `NSW` or `SHS`, leaves the city's country standing: a code
-    of another country, as `US` in `US_Paris_Office`, disputes it, unless it is also a state of the city's own."""
-    if not (word.isupper() and len(word) <= 4):
-        return False
-    named = country_code(word) or COUNTRIES["alpha3"].get(word)
-    return not named or named == country or subdivision_country(word) == country
+def _leaves_city(word, country, *, lone):
+    """Whether a word beside a city leaves the city's country standing. A word already read does. A short capitalized
+    one, as `NSW` or `SHS`, does unless it is a code of another country, as `US` in `US_Paris_Office`, that is no state
+    of the city's own. Any other word does beside a longer name, as `New York City`, but beside a lone one only when it
+    is a facility word, as `Office`."""
+    if not word:
+        return True
+    if word.isupper() and len(word) <= 4:
+        named = country_code(word) or COUNTRIES["alpha3"].get(word)
+        return not named or named == country or subdivision_country(word) == country
+    return not lone or word.casefold() in _FACILITY_WORDS
 
 
 def scanned_country(where):
@@ -496,7 +500,7 @@ def scanned_country(where):
     countries, or a region outside the one found, leave the place unplaced."""
     stated, cities, either = set(), set(), set()
     for piece in PLACE_PIECE.split(where):
-        words, start, lone = _WORD.findall(piece), 0, []
+        words, start, named = _WORD.findall(piece), 0, []
         while start < len(words):
             for size in range(min(_NAME_WORDS, len(words) - start), 0, -1):
                 name = " ".join(words[start:start + size])
@@ -512,9 +516,9 @@ def scanned_country(where):
                 elif len(key) > 3 and (state := subdivision_country(key)):
                     stated.add(state)
                 elif key in CITY_COUNTRIES and size > 1:
-                    cities.add(CITY_COUNTRIES[key][0])
+                    named.append((None, CITY_COUNTRIES[key][0]))
                 elif key in MAJOR_CITIES and key in CITY_COUNTRIES and key not in _FACILITY_WORDS:
-                    lone.append((start, CITY_COUNTRIES[key][0]))
+                    named.append((start, CITY_COUNTRIES[key][0]))
                 else:
                     continue
                 words[start:start + size] = [""] * size  # Read: no longer another word beside a lone city.
@@ -522,9 +526,8 @@ def scanned_country(where):
                 break
             else:
                 start += 1
-        cities.update(country for at, country in lone
-                      if all(not word or word.casefold() in _FACILITY_WORDS or _code_beside(word, country)
-                             for index, word in enumerate(words) if index != at))
+        cities.update(country for at, country in named if all(
+            _leaves_city(word, country, lone=at is not None) for index, word in enumerate(words) if index != at))
     found = list(stated or cities)
     # A piece that is a region outside the country, as in `Austin, Latin America, US`, disputes it.
     if len(found) != 1 or either and not set(found) <= either or any(
