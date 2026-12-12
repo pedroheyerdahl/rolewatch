@@ -1,8 +1,9 @@
 """Evaluate suggestions in three directions for each frozen synthetic profile."""
-from ... import config, jev, resume
+from ... import resume
+from ...text import text_key
+from .. import jev
 from ..scorecard import completed
 from ._panel import case_input, parsed_outputs, read_panel
-from ...text import text_key
 
 STEP = "search_suggestions"
 DEFAULT_DATASET = "tests/fixtures/suggestions_eval.json"
@@ -40,7 +41,7 @@ def judge_suggestions(inputs, suggestions):
         f"{kind}_{index}": {"type": "boolean", "instructions": instructions.format(index=index)}
         for index in range(len(suggestions)) for kind, instructions in JUDGE_INSTRUCTIONS.items()
     }
-    answers = jev.evaluate({**inputs, "suggestions": dict(enumerate(suggestions))}, questions, config.jev_api_key(),
+    answers = jev.evaluate({**inputs, "suggestions": dict(enumerate(suggestions))}, questions,
                            step="eval_judge")
     return {key: jev.read_probability(answers[key].get("probability")) for key in questions}
 

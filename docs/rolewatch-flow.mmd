@@ -39,22 +39,25 @@ config:
 ---
 flowchart TB
     accTitle: Rolewatch services and integrations
-    accDescr: Rolewatch service architecture. Next.js uses WorkOS for sign-in and sends requests to FastAPI. The API and Python worker use PostgreSQL for runs, assessments, and decisions. The worker's adaptive search agent uses earlier Exa leads and application or skip feedback to revise queries. The worker verifies employer postings before LangGraph screening, which checks evidence and looks up missing eligibility details. FastAPI and the worker use the OpenAI API.
+    accDescr: Source discovery uses Exa to find boards and careers sites for the shared job index. The worker checks watched boards and matches indexed openings against workspace preferences. Both paths feed evidence-based screening. PostgreSQL stores the index, assessments, and saved decisions.
 
     subgraph rolewatch[Rolewatch]
         web("Next.js<br/>Job search workspace") --> api("FastAPI<br/>Workspace API")
-        api --> db("PostgreSQL<br/>Runs, assessments, and decisions")
+        api --> db("PostgreSQL<br/>Profile, assessments, decisions")
 
         subgraph worker[Python worker]
-            search("Adaptive AI search agent<br/>Search leads and decision feedback"):::workflow
-            search -->|Verifies employer postings| screening("LangGraph screening<br/>Evidence checks · Eligibility follow-up"):::workflow
+            discovery("Source discovery"):::workflow -->|Registers sources| crawl("Index crawl"):::workflow
+            watched("Refresh watched boards"):::workflow --> screening("LangGraph screening<br/>Posting evidence and profile"):::workflow
+            match("Match workspace preferences"):::workflow --> screening
         end
 
-        db <-->|Run state and feedback| worker
+        crawl --> index("PostgreSQL<br/>Shared job index")
+        index --> match
+        db --> match
+        screening --> db
     end
 
     web --> workos("WorkOS<br/>Sign-in")
     api --> openai("OpenAI API<br/>Model inference")
     worker --> openai
-    search --> exa("Exa<br/>Lead retrieval")
-    worker --> employers("Employer sites<br/>Original postings")
+    discovery --> exa("Exa<br/>Source lookup")

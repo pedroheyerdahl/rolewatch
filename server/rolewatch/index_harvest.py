@@ -15,7 +15,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from . import index_store, source_http
-from .boards import ADAPTERS, ats_lead, board_name, jsonld, validate_source, watchable_board, workday
+from .boards import ADAPTERS, ats_lead, board_identity, board_name, jsonld, validate_source, watchable_board, workday
 from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .collector import collect
@@ -244,7 +244,7 @@ def register_boards(label, boards, listed, origin):
         counts = report[board["kind"]]
         counts["candidates"] += 1
         # A known site is validated again, so a job sitemap it added since is registered too.
-        if board["url"] in known:
+        if board_identity(board["kind"], board["url"]) in known:
             counts["known"] += 1
         elif board["url"] in rejected:
             counts["rejected_earlier"] += 1

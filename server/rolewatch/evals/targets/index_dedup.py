@@ -4,10 +4,10 @@ import json
 import random
 from collections import Counter
 from datetime import timedelta
+from itertools import batched
 from pathlib import Path
 
-from ... import index_dedup, index_store, store
-from ...queues import COMPANY_NAME_KEY_SQL
+from ... import index_dedup, index_store, index_version, store
 from ..recordings import PRIVATE_EVALS, private_path, write_json
 from ..scorecard import completed
 from ._panel import case_input, read_panel
@@ -16,7 +16,7 @@ STEP = "index_dedup"
 DEFAULT_DATASET = "tests/fixtures/index_dedup_eval.json"
 LABELS = ("same", "different")
 BANDS = {"same": "similarity_same", None: "model", "different": "similarity_different"}
-POSTING_FIELDS = ("title", "company", "location", "description", "workplace")
+POSTING_FIELDS = ("title", "company", "location", "description")
 
 
 def cases(args):
@@ -27,8 +27,16 @@ def cases(args):
         yield case_input(row, panel, STEP, row["input"], row["expected"], report_fields={"kind": row.get("kind")})
 
 
+def _comparable(posting):
+    """A labeled posting as dedup compares it, with the board facts production compared when the case saved them,
+    else its place read the way a Greenhouse board's location is."""
+    facts = posting.get("board_facts") or index_version.read_board_facts(
+        "greenhouse", {**posting, "raw": {"location": {"name": posting["location"]}}})
+    return index_dedup.comparable(posting, facts, posting.get("sources") or ())
+
+
 def run(case):
-    verdict, evidence = index_dedup.decide(case["input"]["first"], case["input"]["second"])
+    verdict, evidence = index_dedup.decide(_comparable(case["input"]["first"]), _comparable(case["input"]["second"]))
     return {"verdict": verdict, **evidence}
 
 
@@ -61,43 +69,48 @@ def markdown_details(report, _amount, _whole):
 def build(per_band, seed=0):
     """Sample candidate pairs from the index, the same number from each band, for the owner to label.
 
-    Pairs drop their boards. A pair one board lists at once then stands in for a repost, which the index sees only
-    across crawls."""
+    Pairs are the ones production compares, so a board never lists both at once. A pair one board has listed, the
+    older posting now closed, is a repost across crawls."""
     pairs = {band: [] for band in BANDS.values()}
+    groups = set()
     with store.db(control=True, read_snapshot=True) as conn:
-        employers = conn.execute(f"""
-            SELECT {COMPANY_NAME_KEY_SQL.format('o.employer')} AS employer,
-                   count(DISTINCT p.source_id)>1 AS boards
-            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
-            WHERE o.state<>'merged' GROUP BY 1 ORDER BY 1""").fetchall()
-        random.Random(seed).shuffle(employers)
-        # Employers on several boards come first, since only they yield pairs from two boards in one crawl.
-        for employer in (row["employer"] for row in sorted(employers, key=lambda row: not row["boards"])):
-            openings = index_store.employer_openings(conn, employer, timedelta(days=index_dedup.DEDUP_CLOSED_DAYS))
-            if len(openings) < 2:
-                continue
-            postings = index_dedup.employer_postings(conn, openings)
-            boards = {opening_id: set(posting.pop("sources")) for opening_id, posting in postings.items()}
-            # One pair per employer and band keeps the sample from leaning on the largest employers.
-            found = {}
-            for index, new in enumerate(openings):
-                # Same-board pairs are sampled too, so boards are left out of the check.
-                older = [postings[row["id"]] for row in openings[:index]
-                         if index_dedup.may_repeat({"title": new["title"]}, {"title": row["title"]})]
-                for scores, posting in index_dedup.ranked_candidates(postings[new["id"]], older):
-                    kind = "same_board" if boards[new["id"]] & boards[posting["opening_id"]] else "cross_board"
-                    found.setdefault(BANDS[index_dedup.similarity_verdict(scores)],
-                                     (postings[new["id"]], posting, scores, kind))
-            for band, (first, second, scores, kind) in found.items():
-                if len(pairs[band]) < per_band:
+        # One opening per employer and role, in a seeded order, so the sample does not lean on the largest employers.
+        openings = [row["id"] for row in conn.execute("""
+            SELECT DISTINCT ON (employer_key,role_key) id FROM rolewatch_index.openings
+            WHERE state<>'merged' AND employer_key IS NOT NULL AND role_key<>''
+            ORDER BY employer_key,role_key,md5(id::text||%s)""", (str(seed),))]
+        random.Random(seed).shuffle(openings)
+        for batch in batched(openings, index_dedup.DEDUP_BATCH):
+            found = index_store.dedup_pairs(conn, batch, timedelta(days=index_dedup.DEDUP_CLOSED_DAYS))
+            ids = sorted({opening_id for pair in found for opening_id in pair})
+            boards = {row["opening_id"]: set(row["boards"]) for row in conn.execute(
+                """SELECT opening_id,array_agg(DISTINCT source_id) AS boards FROM rolewatch_index.posting_presence
+                   WHERE opening_id=ANY(%s) GROUP BY opening_id""", (ids,))}
+            postings = {row["id"]: {**index_dedup.comparable(row["posting"], index_dedup.board_facts(row)),
+                                    "opening_id": row["id"], "boards": boards.get(row["id"], set()),
+                                    "board_facts": index_dedup.board_facts(row)}
+                        for row in index_store.dedup_postings(conn, ids)} if ids else {}
+            olders = {}
+            for new, old in found:
+                olders.setdefault(new, []).append(postings[old])
+            for new, older in olders.items():
+                first = postings[new]
+                for scores, second in index_dedup.ranked_candidates(first, older)[:1]:
+                    band = BANDS[index_dedup.similarity_verdict(scores)]
+                    group = (first["company"], first["role"])
+                    if len(pairs[band]) >= per_band or group in groups:
+                        continue
+                    groups.add(group)
                     pairs[band].append({
-                        "id": f"{first['opening_id']}:{second['opening_id']}", "group": employer, "split": "private",
-                        "kind": kind, "band": band, "expected": None, "scores": scores,
-                        "input": {"first": {field: first.get(field) or "" for field in POSTING_FIELDS},
-                                  "second": {field: second.get(field) or "" for field in POSTING_FIELDS}}})
+                        "id": f"{first['opening_id']}:{second['opening_id']}", "group": first["company"],
+                        "split": "private", "band": band, "expected": None, "scores": scores,
+                        "kind": "same_board" if first["boards"] & second["boards"] else "cross_board",
+                        "input": {side: {**{field: posting.get(field) or "" for field in POSTING_FIELDS},
+                                         "board_facts": posting["board_facts"]}
+                                  for side, posting in (("first", first), ("second", second))}})
             if all(len(rows) >= per_band for rows in pairs.values()):
                 break
-    return {"version": "index-dedup-private-v1", "cases": [case for band in BANDS.values() for case in pairs[band]]}
+    return {"version": "index-dedup-private-v2", "cases": [case for band in BANDS.values() for case in pairs[band]]}
 
 
 def main(argv=None):

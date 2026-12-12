@@ -23,9 +23,8 @@ EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contrac
 _MODE_TERMS = {
     **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in posting_facts.MODE_WORDS.items() for word in words},
     "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
-    "hybridwork": "hybrid", "hybridworking": "hybrid",
     # Oracle tenants' own names for its on-site and remote codes (ORA_ON_SITE, ORA_REMOTE).
-    "workfromoffice": "onsite", "onsitewithflexibility": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
+    "workfromoffice": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
     "remoteworkrw": "remote",
 }
 # A mode word inside a location label, before or after the place it describes. Each pattern runs on a trimmed part
@@ -44,6 +43,8 @@ _ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
+# Brackets, whose list belongs to the place before them, as in `United States (Austin, TX; Seattle, WA; NYC)`.
+_BRACKETS = re.compile(r"\([^()]*\)")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
 PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 _COMMA = re.compile(",")
@@ -87,7 +88,13 @@ class Unattributed(ValueError):
 
 
 def mode_term(value):
-    return _MODE_TERMS.get(re.sub(r"[\W\d_]", "", value.casefold()))
+    """A mode field's value: a term boards use for one mode, else the one mode its words name (`Hybrid Position`).
+    A value naming several modes (`Hybrid/Remote`) or none names no mode."""
+    letters = re.sub(r"[\W\d_]", "", value.casefold())
+    if letters in _MODE_TERMS:
+        return _MODE_TERMS[letters]
+    modes = {_MODE_TERMS[re.sub(r"[\W\d_]", "", word.casefold())] for word in _MODE_ANYWHERE.findall(value)}
+    return modes.pop() if len(modes) == 1 else None
 
 
 def claim(value, cites):
@@ -256,10 +263,26 @@ def trimmed(value):
 def label_parts(label):
     """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
     `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
-    `Austin, TX`."""
-    for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
+    `Austin, TX`. A list inside brackets names one part per place, each under the text around the brackets, so
+    `Remote (Austin, TX; Toronto, ON)` reads as `Austin, TX, Remote` and `Toronto, ON, Remote`."""
+    for part in filter(str.strip, _entries(label)):
         for side in own_mode_pieces(part, _OR):
             yield from map(label_part, own_mode_pieces(side, _COMMA))
+
+
+def _entries(label):
+    """The entries of a label, split at separators outside brackets, with a bracketed list spread over its places."""
+    hidden = _BRACKETS.sub(lambda brackets: brackets[0].replace(";", "\0").replace("|", "\1").replace("•", "\2")
+                           .replace("\n", "\3"), label)
+    for entry in _ENTRY_SEPARATOR.split(hidden):
+        entry = entry.translate({0: ";", 1: "|", 2: "•", 3: "\n"})
+        listed = next((brackets for brackets in _BRACKETS.finditer(entry) if _ENTRY_SEPARATOR.search(brackets[0])), None)
+        if listed is None:
+            yield entry
+            continue
+        around = " ".join(f"{entry[:listed.start()]} {entry[listed.end():]}".split()).replace(" ,", ",").strip(" ,-–—")
+        for place in filter(str.strip, _ENTRY_SEPARATOR.split(listed[0][1:-1])):
+            yield f"{place.strip()}, {around}" if around else place
 
 
 def own_mode_pieces(text, separator):

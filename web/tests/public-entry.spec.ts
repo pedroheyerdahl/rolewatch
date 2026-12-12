@@ -108,9 +108,6 @@ test('reduced motion keeps the landing animations still', async ({ page }) => {
   await walkthrough.scrollIntoViewIfNeeded();
   await expect(walkthrough.locator('video')).toHaveJSProperty('paused', true);
   await expect(walkthrough.locator('.demo-toggle')).toBeHidden();
-  const diagram = page.locator('.engine-flow');
-  await diagram.scrollIntoViewIfNeeded();
-  await expect(diagram.locator('.flow-pulse').first()).toHaveCSS('visibility', 'hidden');
 });
 
 test('the dot field fades into the landing page background at each edge', async ({ page }) => {
@@ -161,32 +158,20 @@ test('the root shows the landing page and opens the workspace at /inbox', async 
     page.getByRole('heading', { name: 'Spend less time looking for jobs.' }),
   ).toBeVisible();
   const diagram = page.getByRole('figure', {
-    name: /Recent applications and skip reasons help guide future searches/,
+    name: 'How openings reach your inbox',
   });
   await diagram.scrollIntoViewIfNeeded();
-  await expect(diagram.getByText('Recent decisions help guide future searches')).toBeVisible();
-  const decisions = diagram.locator('.decisions-node');
-  const matchIcon = (await diagram.locator('.inbox-node .flow-icon').boundingBox())!;
-  const decisionIcon = (await decisions.locator('.flow-icon').boundingBox())!;
-  const decisionTitle = (await decisions
-    .getByText('Apply or skip', { exact: true })
-    .boundingBox())!;
-  expect(decisionIcon, 'the decision and match icons are the same size').toMatchObject({
-    width: matchIcon.width,
-    height: matchIcon.height,
-  });
-  expect(
-    decisionIcon.y + decisionIcon.height,
-    'the decision icon is above its title',
-  ).toBeLessThanOrEqual(decisionTitle.y);
-  await expect
-    .poll(() =>
-      diagram
-        .locator('.flow-pulse')
-        .first()
-        .evaluate((path) => getComputedStyle(path).animationName),
-    )
-    .not.toBe('none');
+  await expect(
+    diagram.getByText(
+      'When matches refresh, your applications and skipped roles stay where you put them.',
+    ),
+  ).toBeVisible();
+  await expect(diagram.getByRole('listitem').locator('strong')).toHaveText([
+    'Shared job index',
+    'Match to your profile',
+    'Your inbox',
+    'Apply or skip',
+  ]);
   const matchLinks = page.getByRole('link', { name: 'Start my search', exact: true });
   await expect(matchLinks.last()).toHaveAttribute('href', '/inbox');
   await matchLinks.first().click();

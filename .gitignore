@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 .next/
+/web/next-env.d.ts
 *.tsbuildinfo
 .coverage
 coverage/
