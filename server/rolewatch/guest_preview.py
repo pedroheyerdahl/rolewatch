@@ -120,7 +120,8 @@ def _screen_best(criteria, profile):
             envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
                          for row in evidence["postings"]]
         with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-            results = list(pool.map(lambda envelope: copy_context().run(_screen, envelope), envelopes))
+            contexts = [copy_context() for _ in envelopes]
+            results = list(pool.map(lambda context, envelope: context.run(_screen, envelope), contexts, envelopes))
     return envelopes, results
 
 

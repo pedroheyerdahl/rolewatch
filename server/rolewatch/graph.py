@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from . import application_facts, description_facts, employer
 from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
-from .config import OPENAI_MODEL
+from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
@@ -52,9 +52,10 @@ SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requ
 def invoke_screening(schema, prompt, data, *, step, model):
     """One model call of a screening or title triage step, reserved against the workspace's screening allowance, or
     the workspace's saved reply to the same input, marked `saved`. A refusal raises like any other failed call."""
+    # Guest previews share the index workspace. Only signed-in workspaces can cache these private replies.
     # A benchmark or replay observes every call, so it always asks the model.
-    key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS and current_workspace_id() is not None
-           and provider_observer.get() is None else None)
+    key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS
+           and current_workspace_id() not in (None, INDEX_WORKSPACE_ID) and provider_observer.get() is None else None)
     if key and (saved := saved_reply(*key)) is not None:
         return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)

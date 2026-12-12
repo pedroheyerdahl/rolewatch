@@ -1,16 +1,18 @@
 import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl,
+from rolewatch import (api, closure_audit, description_facts, employers, graph, guest_preview, index_crawl,
                        index_dedup, index_match, index_retention, index_store, paid_usage, pilot, screening_runs, source_http, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
@@ -1358,5 +1360,86 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
             saved = store.profile_data(conn)
             assert conn.execute("SELECT count(*) AS total FROM runs WHERE kind='search'").fetchone()["total"] == 1
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
+
+
+@pytest.mark.parametrize("funded", [False, True], ids=["fit-denied", "fit-and-confirmation-funded"])
+def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, monkeypatch, funded):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("GUEST_PREVIEW_DAILY_USD", "1" if funded else "0.002")
+    monkeypatch.setenv("SHARED_READS_DAILY_USD", "1")
+    quote = "Fluent German is mandatory."
+    with store.db(control=True) as conn:
+        for number in (1, 2):
+            list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}", description=quote))
+        # Identical private inputs must still be assessed separately for each guest.
+        previews = [str(uuid4()), str(uuid4())] if funded else [str(uuid4())]
+        for preview_id in previews:
+            conn.execute("""INSERT INTO rolewatch_control.guest_previews (id, profile)
+                VALUES (%s, '{"languages":["German: beginner"]}')""", (preview_id,))
+
+    matching_cost = Decimal("0.001")
+
+    def query_vectors(*_):
+        call = paid_usage.reserve_call("embedding", matching_cost)
+        paid_usage.record_usage(call, estimated_dollars=matching_cost)
+        return []
+
+    calls = []
+    tokens = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
+    fit = graph.FitAssessment(outcome="plausible", reason="Experience needs review.", evidence=[], uncertainties=[],
+                              primary_work="unclear", requirements_fit="unknown", central_duty=None,
+                              language_conflict=graph.LanguageConflict(quote=quote))
+
+    def dispatch(model, _messages, *, config=None):
+        calls.append((model.schema, store.current_workspace_id(), store._pool.get()))
+        if config:
+            config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens
+        if model.schema is description_facts.DetailReading:
+            return model.schema.model_validate({
+                "application_requirements": [], "employment": {"employment_types": [], "local_payroll_only": None},
+                "pay": [], "employer_hq_country": None, "required_languages": [], "role_level": None,
+                "duties_and_skills": {"statements": []}, "primary_work": []})
+        parsed = fit if model.schema is graph.FitAssessment else graph.ConflictConfirmation(confirmed=False)
+        return {"parsed": parsed, "raw": None, "parsing_error": None}
+
+    monkeypatch.setattr(index_match, "query_vectors", query_vectors)
+    monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", dispatch)
+    answers = {"titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        client = TestClient(api.app)
+        responses = [client.post("/internal/guest-preview", json={"preview_id": preview_id, "answers": answers})
+                     for preview_id in previews]
+
+    assert [response.status_code for response in responses] == [200 if funded else 429] * len(previews)
+    assert [response.json()["preview_id"] for response in responses] == previews
+    if funded:
+        assert all(len(response.json()["matches"]) == 2 for response in responses)
+    expected_calls = Counter({description_facts.DetailReading: 2})
+    if funded:
+        expected_calls.update({graph.FitAssessment: 4, graph.ConflictConfirmation: 4})
+    assert Counter(schema for schema, _, _ in calls) == expected_calls
+    assert all(workspace == INDEX_WORKSPACE_ID and bound_pool is pool for _, workspace, bound_pool in calls)
+
+    with store.db(control=True) as conn:
+        budgets = conn.execute("""SELECT budget, spent_dollars, reserved_dollars
+            FROM rolewatch_control.daily_budgets WHERE workspace_id=%s ORDER BY budget""", (INDEX_WORKSPACE_ID,)).fetchall()
+        usage = conn.execute("""SELECT provider, calls, estimated_dollars, reserved_dollars, unreported_dollars
+            FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider""", (INDEX_WORKSPACE_ID,)).fetchall()
+        assert conn.execute("SELECT count(*) AS n FROM screening_replies").fetchone()["n"] == 0
+        assert all(row["criteria"]["titles"] == answers["titles"] for row in conn.execute(
+            "SELECT criteria FROM rolewatch_control.guest_previews"))
+    model_cost = paid_usage._openai_cost(graph.FIT_MODEL.partition(":")[2], tokens)
+    matching_spend = len(previews) * matching_cost
+    assert budgets == [
+        {"budget": "guest_preview", "spent_dollars": matching_spend + (8 * model_cost if funded else 0),
+         "reserved_dollars": 0},
+        {"budget": "shared_reads", "spent_dollars": 2 * model_cost, "reserved_dollars": 0},
+    ]
+    assert usage == [
+        {"provider": provider, "calls": count, "estimated_dollars": cost, "reserved_dollars": 0, "unreported_dollars": 0}
+        for provider, count, cost in (("embedding", len(previews), matching_spend),
+                                      ("openai", sum(expected_calls.values()), sum(expected_calls.values()) * model_cost))
+    ]
 
 
