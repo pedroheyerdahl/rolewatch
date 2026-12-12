@@ -21,7 +21,7 @@ from . import content_hash, description_facts, employers, index_version
 from .employers import employer_key
 from .posting_facts import PostingFacts
 from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SAME_BOARD, SKIPPED
-from .screening_runs import LEASE_DURATION, queue_match
+from .screening_runs import LEASE_DURATION
 from .store import APPLICATION_STAGES, MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
 from .telemetry import event
 
@@ -106,7 +106,6 @@ def watch_board(conn, name, kind, url, link):
     board link the user gave."""
     board = add_source(conn, name, kind, url)
     register_workspace_board(conn, kind, url, link)
-    queue_match(conn)
     return board
 
 
@@ -1353,7 +1352,7 @@ def matching_labels(conn):
 
 def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
     """Keep a workspace job with the exact posting that was returned to it by an index split."""
-    # Migration 38 repairs those same links before migration 55 adds their ranking provenance.
+    # Migration 38 repairs those same links before migration 56 adds their ranking provenance.
     ranked = ",ranked" if ranked_column else ""
     moved_rank = ",x.ranked" if ranked_column else ""
     rank = ",bool_or(m.ranked)" if ranked_column else ""
@@ -1744,21 +1743,25 @@ def recall_by_country(conn):
     return {country: cell["recall"] for country, cell in (row["countries"] or {}).items()} if row else {}
 
 
-def unread_preferred_employers(conn):
-    """Employers a workspace prefers that no active source names, read across workspaces in a control transaction.
+# The active sources that list an employer's jobs: any active source holding an opening under its registry key, open
+# or closed, so a board between openings still covers it. A board registered but not yet read covers it after its first
+# read. Format it with the SQL that gives the key.
+EMPLOYER_SOURCES = """
+    SELECT DISTINCT i.id FROM rolewatch_index.openings o
+    JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id
+    JOIN rolewatch_index.sources i ON i.id=p.source_id AND i.state='active'
+    WHERE o.employer_key={} AND o.state<>'merged'"""
+
+
+def uncovered_companies(conn):
+    """Companies a workspace asked to cover that no active source lists, read across workspaces in a control transaction.
 
     A paused board does not count: the crawl no longer reads it, so discovery may find its replacement."""
-    named = {employer_key(row["employer"]) for row in conn.execute(
-        "SELECT DISTINCT employer FROM rolewatch_index.sources WHERE state='active'")}
-    preferred = {}
-    for row in conn.execute("""
-            SELECT name.value AS employer
-            FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id AND w.blocked_at IS NULL
-            CROSS JOIN jsonb_array_elements_text(COALESCE(p.data#>'{criteria,preferred_employers}','[]')) AS name(value)
-            ORDER BY 1"""):
-        if (key := employer_key(row["employer"])) and key not in named:
-            preferred.setdefault(key, row["employer"])
-    return [preferred[key] for key in sorted(preferred)]
+    return [(row["key"], row["name"]) for row in conn.execute(f"""
+        SELECT DISTINCT ON (c.key) c.key, c.name FROM covered_companies c
+        JOIN rolewatch_control.workspaces w ON w.id=c.workspace_id AND w.blocked_at IS NULL
+        WHERE NOT EXISTS ({EMPLOYER_SOURCES.format("c.key")})
+        ORDER BY c.key, c.added_at""")]
 
 
 def employers_waiting(conn):

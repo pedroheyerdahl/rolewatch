@@ -23,8 +23,8 @@ Collection that already started can resume after interruption.
 
 Harvests and the [source discovery agent](../server/rolewatch/source_discovery.py)
 register sources for all workspaces. Discovery first looks for careers sites
-for preferred employers without a registered source and for employers missed
-by the coverage audit. It then searches the open web within a daily budget.
+for companies users asked to cover that no active source lists, and for
+employers missed by the coverage audit. It then searches the open web within a daily budget.
 A source joins the registry after Rolewatch verifies that it can read it.
 
 The [index crawl](../server/rolewatch/index_crawl.py) reads registered sources
@@ -63,11 +63,12 @@ linked to its index opening, and the index decides when it closes.
 
 ### Watched boards
 
-Watching a board queues matching. Subscribers reuse the same board read, and
-present openings on watched boards join the workspace candidates beyond the
-ranked cutoff. Removing a watch stops showing that board's subscription-only
-jobs. Linked applications and jobs also found by ranking continue to follow
-the shared opening.
+A company to cover with a board the user gave, or with a supported job link they
+covered it from, is a watched board. Adding it queues matching. Subscribers
+reuse the same board read, and present openings on watched boards join the
+workspace candidates beyond the ranked cutoff. Removing a watch stops showing
+that board's subscription-only jobs. Linked applications and jobs also found
+by ranking continue to follow the shared opening.
 
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment

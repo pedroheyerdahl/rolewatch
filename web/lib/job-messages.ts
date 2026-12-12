@@ -2,6 +2,81 @@ import { domainMessages } from './domain-messages';
 import type { Messages } from './locale';
 
 export const jobMessages = {
+  'No matches yet': ['Nenhuma vaga compatível ainda', 'Aún no hay coincidencias'],
+  'Rolewatch checked the {count} open jobs that best fit your preferences and none passed. It checks new jobs twice a day.':
+    [
+      'O Rolewatch verificou as {count} vagas abertas que mais combinam com suas preferências e nenhuma passou. Ele verifica vagas novas duas vezes por dia.',
+      'Rolewatch revisó las {count} ofertas abiertas que mejor encajan con tus preferencias y ninguna pasó. Revisa ofertas nuevas dos veces al día.',
+    ],
+  'Most jobs hire only in countries where you aren’t authorized to work ({count} of {total}). Add more countries if you’re authorized to work in them.':
+    [
+      'A maioria das vagas contrata só em países onde você não tem autorização para trabalhar ({count} de {total}). Adicione mais países se tiver autorização para trabalhar neles.',
+      'La mayoría de las ofertas contrata solo en países donde no tienes autorización para trabajar ({count} de {total}). Añade más países si tienes autorización para trabajar en ellos.',
+    ],
+  'Most jobs rule out working from your country of residence ({count} of {total}). Check where you can work.':
+    [
+      'A maioria das vagas não permite trabalhar do seu país de residência ({count} de {total}). Confira onde você pode trabalhar.',
+      'La mayoría de las ofertas no permite trabajar desde tu país de residencia ({count} de {total}). Revisa dónde puedes trabajar.',
+    ],
+  'Most jobs don’t offer the work arrangements you chose ({count} of {total}). Add hybrid or on-site if they work for you.':
+    [
+      'A maioria das vagas não oferece os formatos de trabalho que você escolheu ({count} de {total}). Adicione híbrido ou presencial se servirem para você.',
+      'La mayoría de las ofertas no ofrece las modalidades de trabajo que elegiste ({count} de {total}). Añade híbrido o presencial si te sirven.',
+    ],
+  'Most jobs require local payroll in your country ({count} of {total}). Allow local payroll if you can accept it.':
+    [
+      'A maioria das vagas exige contratação local no seu país ({count} de {total}). Permita a contratação local se puder aceitá-la.',
+      'La mayoría de las ofertas exige nómina local en tu país ({count} de {total}). Permite la nómina local si puedes aceptarla.',
+    ],
+  'Most employers are based outside the headquarters locations you chose ({count} of {total}). Add more locations if you’re open to them.':
+    [
+      'A maioria dos empregadores tem sede fora dos lugares que você escolheu ({count} de {total}). Adicione mais lugares se estiver aberto a eles.',
+      'La mayoría de los empleadores tiene sede fuera de los lugares que elegiste ({count} de {total}). Añade más lugares si estás abierto a ellos.',
+    ],
+  'Most jobs publish pay below your minimum ({count} of {total}). Lower your minimum if you’re flexible.':
+    [
+      'A maioria das vagas publica salário abaixo do seu mínimo ({count} de {total}). Reduza o mínimo se tiver flexibilidade.',
+      'La mayoría de las ofertas publica un salario por debajo de tu mínimo ({count} de {total}). Baja tu mínimo si tienes flexibilidad.',
+    ],
+  'Most jobs offer a different employment type ({count} of {total}). Add more employment types if they work for you.':
+    [
+      'A maioria das vagas oferece outro tipo de contratação ({count} de {total}). Adicione mais tipos de contratação se servirem para você.',
+      'La mayoría de las ofertas ofrece otro tipo de contrato ({count} de {total}). Añade más tipos de contrato si te sirven.',
+    ],
+  'Most postings are written in a language you excluded ({count} of {total}). Remove languages you can read.':
+    [
+      'A maioria das vagas está escrita em um idioma que você excluiu ({count} de {total}). Remova os idiomas que você consegue ler.',
+      'La mayoría de las ofertas está escrita en un idioma que excluiste ({count} de {total}). Quita los idiomas que puedes leer.',
+    ],
+  'Most jobs center on work outside what you target ({count} of {total}). Add the titles and work you’d also consider.':
+    [
+      'A maioria das vagas tem como foco um trabalho fora do que você busca ({count} de {total}). Adicione os cargos e atividades que você também consideraria.',
+      'La mayoría de las ofertas se centra en un trabajo fuera de lo que buscas ({count} de {total}). Añade los puestos y tareas que también considerarías.',
+    ],
+  'Most jobs require a duty you ruled out ({count} of {total}). Remove duties you could accept.': [
+    'A maioria das vagas exige uma atividade que você descartou ({count} de {total}). Remova as atividades que você poderia aceitar.',
+    'La mayoría de las ofertas exige una tarea que descartaste ({count} de {total}). Quita las tareas que podrías aceptar.',
+  ],
+  'Most jobs require a language your profile rules out ({count} of {total}). Add the languages you speak to your profile.':
+    [
+      'A maioria das vagas exige um idioma que seu perfil não inclui ({count} de {total}). Adicione ao perfil os idiomas que você fala.',
+      'La mayoría de las ofertas exige un idioma que tu perfil no incluye ({count} de {total}). Añade a tu perfil los idiomas que hablas.',
+    ],
+  'Most jobs ask for a qualification your saved experience conflicts with ({count} of {total}). Check the experience in your profile.':
+    [
+      'A maioria das vagas pede uma qualificação que conflita com a experiência salva ({count} de {total}). Confira a experiência no seu perfil.',
+      'La mayoría de las ofertas pide una cualificación que choca con tu experiencia guardada ({count} de {total}). Revisa la experiencia de tu perfil.',
+    ],
+  'Edit countries': ['Editar países', 'Editar países'],
+  'Edit work arrangements': ['Editar formatos de trabalho', 'Editar modalidades de trabajo'],
+  'Edit payroll setting': ['Editar contratação local', 'Editar nómina local'],
+  'Edit headquarters': ['Editar sedes', 'Editar sedes'],
+  'Edit minimum pay': ['Editar salário mínimo', 'Editar salario mínimo'],
+  'Edit employment types': ['Editar tipos de contratação', 'Editar tipos de contrato'],
+  'Edit languages': ['Editar idiomas', 'Editar idiomas'],
+  'Edit search targets': ['Editar objetivos da busca', 'Editar objetivos de búsqueda'],
+  'Edit profile': ['Editar perfil', 'Editar perfil'],
+  'See screened-out jobs': ['Ver vagas excluídas na triagem', 'Ver ofertas descartadas'],
   ...domainMessages,
   'Strong fit': ['Ótima compatibilidade', 'Buena compatibilidad'],
   'Plausible fit': ['Possível compatibilidade', 'Posible compatibilidad'],
@@ -297,10 +372,9 @@ export const jobMessages = {
   ],
   Filters: ['Filtros', 'Filtros'],
   'Filters, {count} selected': ['Filtros, {count} selecionados', 'Filtros, {count} seleccionados'],
-  'Watching {company}.': ['Acompanhando {company}.', 'Siguiendo a {company}.'],
-  'Added {company} to preferred employers.': [
-    '{company} adicionada às empresas preferidas.',
-    '{company} agregada a empresas preferidas.',
+  'Added {company} to companies to cover.': [
+    '{company} adicionada às empresas para acompanhar.',
+    '{company} agregada a las empresas para seguir.',
   ],
   'Jobs from {company} are now hidden from the Job inbox and Screened out.': [
     'As vagas de {company} estão ocultas da caixa de entrada e das descartadas na triagem.',

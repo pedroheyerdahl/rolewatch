@@ -516,7 +516,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
                      (posts[2]["posting"]["key"], separate))
         conn.execute("ALTER TABLE index_job_openings DROP COLUMN ranked")
-        # Migration 38 can move an existing link before migration 55 introduces ranking provenance.
+        # Migration 38 can move an existing link before migration 56 introduces ranking provenance.
         conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
                      (LOCAL_WORKSPACE_ID, present, posts[2]["opening_id"]))
         assert index_store.repair_split_links(conn, [posts[2]["opening_id"]], [], ranked_column=False) == {present}
@@ -525,7 +525,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         }
         conn.execute("UPDATE sources SET url=%s WHERE url=%s", (BOARD.replace("/acme/", "/Acme/"), BOARD))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
-        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=55")
+        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=56")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
@@ -568,9 +568,10 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
                 "criteria": {"residence": "BR", "titles": ["Data Engineer"], "skills": ["Build pipelines"]},
             }),))
         headers = token(subject, email)
-        watched = pilot_client.post("/api/companies/watch", headers=headers, json={"name": f"Private {name}", "url": url})
-        assert watched.status_code == 201, watched.text
-        subscriptions.append((workspace, headers, watched.json()["id"]))
+        label = f"Private {name}"
+        watched = pilot_client.put("/api/companies/cover", headers=headers, json={"name": label, "url": url, "covered": True})
+        assert watched.status_code == 200, watched.text
+        subscriptions.append((workspace, headers, label))
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
         assert (claimed["workspace_id"], claimed["kind"]) == (workspace, "search")
@@ -590,11 +591,31 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
             ads = conn.execute("SELECT id FROM jobs WHERE title='Data Engineer' ORDER BY id").fetchall()
         detail = pilot_client.get(f"/api/jobs/{ads[0]['id']}", headers=headers).json()
         assert [ad["id"] for ad in detail["alternate_postings"]] == [ads[1]["id"]]
-    (_, alice, board), (_, bob, _) = subscriptions
-    assert pilot_client.delete(f"/api/sources/{board}", headers=alice).status_code == 200
+    (_, alice, acme), (_, bob, _) = subscriptions
+    assert pilot_client.put("/api/companies/cover", headers=alice, json={"name": acme, "covered": False}).status_code == 200
     for headers, expected in ((alice, 0), (bob, 2)):
         totals = pilot_client.get("/api/jobs/metadata?scope=queues", headers=headers).json()["totals"]
         assert totals["review"] == expected
+
+    # A shared crawl can finish after the watch was removed. Its posting cannot enter Alice's workspace through it.
+    boards.rows[OTHER_BOARD] = [listing(4, absolute_url="https://job-boards.greenhouse.io/globex/jobs/4")]
+    collect = index_crawl.collect
+
+    def uncover_during_read(source, **kwargs):
+        assert source["url"] == OTHER_BOARD
+        response = pilot_client.put("/api/companies/cover", headers=alice, json={"name": "Globex", "covered": False})
+        assert response.status_code == 200
+        return collect(source, **kwargs)
+
+    monkeypatch.setattr(index_crawl, "collect", uncover_during_read)
+    assert pilot_client.put("/api/companies/cover", headers=alice, json={
+        "name": "Globex", "url": OTHER_BOARD, "covered": True,
+    }).status_code == 200
+    with store.db(control=True) as conn:
+        claimed = screening_runs.claim_run(conn, uuid4())
+    worker.run_claimed(claimed)
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title='Engineer 4'") == [{"n": 1}]
+    assert index_rows("SELECT id FROM jobs WHERE title='Engineer 4'") == []
 
 
 def test_cancelled_search_leaves_the_shared_refresh_wait(boards, monkeypatch):

@@ -12,7 +12,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
-| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
+| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
@@ -477,13 +477,13 @@ The applied changes persist across release rollbacks.
 
 ### Cut over watched boards to the shared index
 
-Drain the old worker before applying migration 55. The migration links
+Drain the old worker before applying migration 56. The migration links
 existing canonical jobs only when the active public board and native key
 identify one uncontested index opening. It retires the old sighting for a
 verified open posting or a closure newer than the workspace's last sighting
 and confirmed by a complete shared read. Unresolved sightings retain their
 last known state. Existing job IDs, saved application URLs and history carry
-over. Rehearse from schema 54 and keep a backup before the upgrade.
+over. Rehearse from schema 55 and keep a backup before the upgrade.
 The old worker also needs its board title cache column back if rolling back
 the release. Restore the pre-upgrade database for a rollback of the data.
 
@@ -574,6 +574,7 @@ apply to the documented target schema and release.
 | 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). After an eligible restore, [preview the posting hand-over](#hand-discovery-jobs-over-to-the-index). |
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
+| 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.

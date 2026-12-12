@@ -78,19 +78,18 @@ test('suggestion failures are alerts beside the suggestion action', async ({ pag
 });
 
 test('company failures appear in the section that failed', async ({ page }) => {
-  await page.route('**/api/companies/watch', (route) =>
-    route.fulfill({ status: 422, json: { detail: 'Watch failed' } }),
+  await page.route('**/api/companies/cover', (route) =>
+    route.fulfill({ status: 422, json: { detail: 'Cover failed' } }),
   );
   await page.route('**/api/companies/block', (route) =>
     route.fulfill({ status: 422, json: { detail: 'Block failed' } }),
   );
   await page.goto('/settings/search-preferences');
-  const watch = page.getByRole('region', { name: 'Companies to watch' });
+  const cover = page.getByRole('region', { name: 'Companies to cover' });
   const block = page.getByRole('region', { name: 'Companies to avoid' });
-  await watch.getByLabel('Company name').fill('Example');
-  await watch.getByLabel('Careers or job URL').fill('https://example.com');
-  await watch.getByRole('button', { name: 'Watch company' }).click();
-  await expect(watch.getByRole('alert')).toHaveText('Watch failed');
+  await cover.getByLabel('Company name').fill('Example');
+  await cover.getByRole('button', { name: 'Add company' }).click();
+  await expect(cover.getByRole('alert')).toHaveText('Cover failed');
   await block.getByLabel('Company to avoid').fill('Example');
   await block.getByRole('button', { name: 'Avoid company' }).click();
   await expect(block.getByRole('alert')).toHaveText('Block failed');
@@ -160,23 +159,31 @@ test('company removal failures appear by the affected row', async ({ page }) => 
   await page.route('**/api/companies', (route) =>
     route.fulfill({
       json: {
-        watched: [{ id: 'example', name: 'Watched Example', url: 'https://example.com' }],
+        cover: [
+          {
+            key: 'coveredexample',
+            name: 'Covered Example',
+            state: 'looking',
+            open_jobs: 0,
+            inbox_jobs: 0,
+          },
+        ],
         blocked: ['Blocked Example'],
       },
     }),
   );
-  await page.route('**/api/sources/example', (route) =>
+  await page.route('**/api/companies/cover', (route) =>
     route.fulfill({ status: 503, json: { detail: 'Remove failed' } }),
   );
   await page.route('**/api/companies/block', (route) =>
     route.fulfill({ status: 503, json: { detail: 'Unblock failed' } }),
   );
   await page.goto('/settings/search-preferences');
-  const watched = page
-    .getByRole('button', { name: 'Stop watching Watched Example' })
+  const covered = page
+    .getByRole('button', { name: 'Stop covering Covered Example' })
     .locator('xpath=ancestor::li');
-  await watched.getByRole('button').click();
-  await expect(watched.getByRole('alert')).toHaveText('Remove failed');
+  await covered.getByRole('button').click();
+  await expect(covered.getByRole('alert')).toHaveText('Remove failed');
   const blocked = page
     .getByRole('button', { name: 'Stop avoiding Blocked Example' })
     .locator('xpath=ancestor::li');
