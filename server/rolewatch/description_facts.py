@@ -251,7 +251,8 @@ work_authorization for existing permission to work in a country, or a question a
 sponsorship; citizenship; sponsorship_declined when the employer states it will not sponsor a visa; residency
 when the applicant must already live in a country; relocation when the applicant must move; onsite_attendance
 when this role, though otherwise worked remotely, requires in-person work at a worksite on a regular schedule,
-even one day a week. A role offered only on-site is a work option instead. A company-wide description of office
+even one day a week. A hybrid label or a mention of home and office does not state an attendance schedule.
+A role offered only on-site is a work option instead. A company-wide description of office
 culture, occasional travel, team gatherings, and quarterly visits are not onsite_attendance. Your quote must state the
 requirement in words such as authorized, citizen, reside, relocate, or office. Give the country copied exactly from
 your quote, or null when the quote names none. A statement that the employer may sponsor, a policy that applies only
@@ -264,10 +265,11 @@ report full-time or part-time for stated hours, and contract when the role offer
 relationship. local_payroll_only: true when the role requires employment on local payroll and states no
 contractor or other route, false when it offers a contractor or other route, and null when it says neither.""",
                         EmploymentReading, ("employment_types", "local_payroll_only")),
-    "pay": Group("""Each pay range the posting publishes for this role, one per range or market tier. A stated cap
-or maximum is a range with only a maximum. Report base pay only. Bonuses, equity, and benefits are not ranges. Copy minimum and maximum as written, with numeric
-punctuation and scale such as k, without the currency marker. Give currency as the marker written in the quote,
-such as USD, US$, € or R$, or null when it names none. Give market,
+    "pay": Group("""Each base-pay range the posting publishes for this role, one per range or market tier.
+Exclude bonuses, equity, and benefits. Fill minimum and maximum from the amounts stated, preserving numeric
+punctuation and scale such as k. For "annual base-pay cap of CAD 80,000", set minimum to null, maximum to
+"80,000", and currency to "CAD". A cap is a maximum even when it is the only amount. Copy the exact currency
+marker into currency, including a standalone "$"; leave currency null only when the quote gives no marker. Give market,
 the countries or regions the range applies to, copied exactly from your quote, or null when the quote names none. Quote the complete line or contiguous lines that state the range.""",
                  list[PayReading], ("pay",)),
     "employer_hq_country": Group("""The hiring company's headquarters or home country when the description states
