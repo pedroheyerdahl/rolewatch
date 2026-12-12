@@ -190,6 +190,8 @@ export function GuestPreview({
       : step === 'where' && !answers.residence
         ? 'Choose the country where you live to continue.'
         : undefined;
+  // One alert slot: a failed request, or the answer Continue still needs.
+  const problem = error ?? (showMissing ? missing : undefined);
   function next() {
     if (missing) return setShowMissing(true);
     if (step === 'titles') go('where');
@@ -358,11 +360,6 @@ export function GuestPreview({
           </button>
         </div>
       )}
-      {showMissing && missing && (
-        <p className="error" role="alert">
-          {t(missing)}
-        </p>
-      )}
 
       {step === 'checking' && (
         <section aria-live="polite" aria-busy="true">
@@ -479,9 +476,9 @@ export function GuestPreview({
         </section>
       )}
 
-      {error && (
+      {problem && (
         <p className="error" role="alert">
-          {t(error)}
+          {t(problem)}
         </p>
       )}
       <div ref={widgetBox} className="guest-turnstile" />
