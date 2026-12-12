@@ -125,8 +125,7 @@ def read_details(postings):
     def read(key, posting):
         with store.bind_workspace(INDEX_WORKSPACE_ID):
             with store.claim_posting_facts(detail, key):  # A screening or another poll reading it meanwhile wins.
-                if store.saved_posting_facts(detail, key) is None and \
-                        read_reuse.carry_posting(description_facts.STEP, key, posting) is None:
+                if store.saved_posting_facts(detail, key) is None:
                     facts, reading = description_facts.extract(posting, description_facts.STEP)
                     store.save_posting_facts(detail, key, facts, (reading_digest, reading))
             store.save_posting_facts(location, key, description_facts.silent_location_facts())
@@ -254,6 +253,11 @@ def run_index_facts(*, announce=None, select=False):
         failed = any(status not in (False, "completed") for status in settled)
         submit = room and (select or not jobs or ("completed" in settled and not failed))
         backlogs, carried, silent = ({}, {}, {}), 0, 0
+        # Matching and the detail reads below use detail facts at the current digest, so after a detail reader change
+        # the earlier reads of open postings carry here, free, before any is bought or a screening carries each one.
+        with db(control=True) as conn:
+            details = read_reuse.uncarried(conn, description_facts.STEP)
+        carry_reads(description_facts.STEP, [details], save=not (announce and budget <= 0))
         if submit or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
@@ -269,11 +273,6 @@ def run_index_facts(*, announce=None, select=False):
             return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
-        # Matching reads detail facts at the current digest, so a detail reader change carries the earlier reads of
-        # open postings here, free, instead of leaving their requirements unseen until a screening carries each one.
-        with db(control=True) as conn:
-            details = read_reuse.uncarried(conn, description_facts.STEP)
-        carry_reads(description_facts.STEP, [details], save=not (announce and budget <= 0))
         with db(control=True) as conn:
             keys = location_keys_scan(conn)
         with db(control=True) as conn:
