@@ -88,7 +88,8 @@ async def authenticated_workspace(request: Request):
             yield
         return
     if (request.method, request.url.path) in {
-        ("GET", "/api/health"), ("GET", "/api/countries"), ("POST", "/internal/invite-requests"),
+        ("GET", "/api/health"), ("GET", "/api/countries"), ("GET", "/api/web-bot-auth/directory"),
+        ("POST", "/internal/invite-requests"),
         ("POST", "/internal/product-feedback"),
         ("POST", "/internal/guest-preview"), ("POST", "/internal/guest-preview/resume"),
     }:

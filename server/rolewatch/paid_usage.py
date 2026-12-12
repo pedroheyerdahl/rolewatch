@@ -19,24 +19,22 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import ConfigurableField
 from langchain_openai.chat_models.base import OpenAIRefusalError
-from openai import ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
+from openai import APIStatusError, ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
-from .config import (INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit,
-                     replay_providers, shared_reads_daily_usd)
+from .config import (INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, daily_ceilings, provider_call_limit,
+                     replay_providers)
 from .store import WorkspaceBlocked, bind_workspace, check_worker_stopping, current_workspace_id, db, workspace_blocked
 from .telemetry import MONTHLY_BUDGET_ERROR, event
 
-# Global work can bound its paid calls by a dollar budget per UTC day: (name, dollars), set by daily_budget.
+# Index work names its paid calls for the daily spend report, and some cap them too: (name, dollars or None), set by
+# daily_budget.
 _daily_budget = ContextVar("daily_budget", default=None)
 # The observer receives (provider, step, request, maximum_cost, live_call).
 # live_call returns a JSON-ready reply; replay can return that reply without calling it.
 provider_observer = ContextVar("provider_observer", default=None)
 
-SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
-ACCOUNT_SCREENING = "account_screening"
-RUN_RECHECKS = "run_rechecks"
 # Each account's provider spend per calendar month (UTC). Reads saved for every account are billed to the index.
 MONTHLY_PROVIDER_BUDGET = Decimal("2.00")
 # The monthly budget replaced a lifetime one mid-month, after per-user discovery had already spent most accounts' first
@@ -44,8 +42,12 @@ MONTHLY_PROVIDER_BUDGET = Decimal("2.00")
 MONTHLY_BUDGET_SINCE = date(2026, 12, 11)
 MONTHLY_RESERVATION_PENDING = "account_monthly_pending"
 SHARED_READS_BUDGET = "shared_reads"
-# Index OpenAI work has its own budgets or crawl bounds. Keep metering it in the provider ledger.
-SHARED_PROVIDER_CALLS = "(provider <> 'openai' OR workspace_id <> %(index_workspace)s)"
+GUEST_PREVIEW_BUDGET = "guest_preview"
+# Index calls made for someone waiting: a user's screening or a visitor's preview. Every other index call is background.
+FOREGROUND_BUDGETS = (SHARED_READS_BUDGET, GUEST_PREVIEW_BUDGET)
+# Reasons a ceiling stopped every account's calls, not one account's.
+INFERENCE_CEILING = "shared_inference"
+BACKGROUND_CEILING = "shared_background"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
 OPENAI_BATCH_RATE = Decimal("0.5")
@@ -120,25 +122,13 @@ class PaidUsageLimit(Exception):
 
 
 _provider_claim_check = ContextVar("provider_claim_check", default=None)
-_system_work = ContextVar("system_work", default=False)
 
 
 @contextmanager
-def system_work():
-    """Calls inside are work Rolewatch re-runs on existing jobs, such as a re-screen. They count toward the shared
-    daily limit but take no user's share of it."""
-    token = _system_work.set(True)
-    try:
-        yield
-    finally:
-        _system_work.reset(token)
-
-
-@contextmanager
-def daily_budget(name, dollars: Decimal):
-    """Reserve each paid call inside at its worst-case cost against the bound workspace's budget for the UTC day.
-
-    A call that would take the day's reserved and spent dollars past the budget raises PaidUsageLimit."""
+def daily_budget(name, dollars: Decimal | None = None):
+    """Count each paid call inside under `name` in the bound workspace's spend for the UTC day, at its worst-case cost
+    until it settles. With `dollars`, a call that would take the name's reserved and spent dollars past them raises
+    PaidUsageLimit. Without, the inference ceilings alone bound it."""
     token = _daily_budget.set((name, dollars))
     try:
         yield
@@ -157,8 +147,8 @@ def bind_provider_claim_check(check):
 
 @contextmanager
 def shared_read():
-    """Bill the paid calls inside to the index, under its daily shared-reads budget: they read a posting once for every
-    account, so no account's own budget pays for them. The account's claim is checked once before the read."""
+    """Bill the paid calls inside to the index, counted as shared reads: they read a posting once for every account, so
+    no account's own budget pays for them. The account's claim is checked once before the read."""
     if current_workspace_id() is None:
         yield
         return
@@ -166,7 +156,7 @@ def shared_read():
         with db() as conn:
             check(conn)
     with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None),
-          daily_budget(SHARED_READS_BUDGET, shared_reads_daily_usd())):
+          daily_budget(SHARED_READS_BUDGET)):
         yield
 
 
@@ -189,69 +179,65 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
     if count < 1 or not maximum_cost.is_finite() or maximum_cost <= 0:
         raise ValueError("A positive provider reservation is required")
     day = datetime.now(UTC).date()
-    limit = None if workspace == INDEX_WORKSPACE_ID and provider == "openai" else provider_call_limit(provider)
+    limit = provider_call_limit(provider)
     budget = _daily_budget.get()
+    background = workspace == INDEX_WORKSPACE_ID and (budget is None or budget[0] not in FOREGROUND_BUDGETS)
+    total_ceiling, background_ceiling = daily_ceilings(day)
     with (db() if conn is None else nullcontext(conn)) as conn:
         # Order paid reservations and block changes on the same workspace row.
         access = conn.execute("""SELECT auth_subject, blocked_at FROM rolewatch_control.workspaces
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        # The monthly budget is per user.
-        limited = access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT)
-        # A budgeted call holds its worst case in the provider ledger too, so a failed call without usage is still counted.
-        reserved = maximum_cost if limited or budget else Decimal(0)
-        if limit is not None or reserved:
-            conn.execute("SELECT pg_advisory_xact_lock(111919)")
+        # Every call holds its worst case in the provider ledger until it settles, so a failed call without usage is
+        # still counted, and the ceilings see calls in flight.
+        conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if before_reserve is not None:
             before_reserve(conn=conn)
         if check_claim := _provider_claim_check.get():
             check_claim(conn)
-        if limited:
+        # The monthly budget is per user.
+        if access["auth_subject"] not in (LOCAL_SUBJECT, admin_subject(), INDEX_SUBJECT):
             month = day.replace(day=1)
             since = max(month, MONTHLY_BUDGET_SINCE)
             totals = conn.execute("""SELECT
                     COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,
                     COALESCE(sum(reserved_dollars),0) AS held
                 FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND day>=%s""", (workspace, since)).fetchone()
-            if totals["spent"] + reserved > MONTHLY_PROVIDER_BUDGET:
+            if totals["spent"] + maximum_cost > MONTHLY_PROVIDER_BUDGET:
                 next_month = (month + timedelta(days=32)).replace(day=1)
                 raise PaidUsageLimit(
                     f"This request would exceed your workspace's ${MONTHLY_PROVIDER_BUDGET} monthly provider budget. "
                     "It resumes on the 1st (UTC).",
                     day, reason=MONTHLY_BUDGET_ERROR, resumes=datetime.combine(next_month, time(), UTC),
                 )
-            if totals["spent"] + totals["held"] + reserved > MONTHLY_PROVIDER_BUDGET:
+            if totals["spent"] + totals["held"] + maximum_cost > MONTHLY_PROVIDER_BUDGET:
                 raise PaidUsageLimit(
                     "Other requests are holding the remaining monthly provider budget. Try again shortly.",
                     None, reason=MONTHLY_RESERVATION_PENDING,
                 )
-        if limit is not None:
-            usage = conn.execute(f"""SELECT COALESCE(sum(calls),0) AS total,
-                    COALESCE(sum(calls) FILTER (WHERE workspace_id=%(workspace)s),0) AS workspace_calls,
-                    (SELECT count(*) FROM rolewatch_control.workspaces
-                     WHERE blocked_at IS NULL AND id<>%(index_workspace)s) AS workspaces
-                FROM rolewatch_control.provider_usage
-                WHERE provider=%(provider)s AND day=%(day)s AND {SHARED_PROVIDER_CALLS}""",
-                {"workspace": workspace, "index_workspace": INDEX_WORKSPACE_ID, "provider": provider, "day": day}).fetchone()
-            seats = max(usage["workspaces"], open_signup_cap() or 1)
-            shared_limit_reached = usage["total"] + count > limit
-            # Global work, system work and the admin's own account hold no seat, so only the shared limit bounds them.
-            seat_limit_reached = (limited and not _system_work.get()
-                                  and usage["workspace_calls"] + count > max(1, limit // seats))
-            if shared_limit_reached or seat_limit_reached:
-                scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
-                raise PaidUsageLimit(
-                    f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",
-                    day, reason=f"{scope}_{provider}",
-                )
+        # Every account's calls and the index's share the ceiling. Background calls stop at their share, so the
+        # screening people wait on keeps the rest.
+        total, background_total = spend_today(conn, day)
+        if total + maximum_cost > total_ceiling:
+            raise PaidUsageLimit("Rolewatch reached its daily AI spending limit. It resumes after midnight UTC.",
+                                 day, reason=INFERENCE_CEILING)
+        if background and background_total + maximum_cost > background_ceiling:
+            raise PaidUsageLimit("Index work reached its share of the daily AI spending limit. It resumes after "
+                                 "midnight UTC.", day, reason=BACKGROUND_CEILING)
+        if limit is not None and conn.execute("""SELECT COALESCE(sum(calls),0) AS calls FROM rolewatch_control.provider_usage
+                WHERE day=%s AND provider=%s""", (day, provider)).fetchone()["calls"] + count > limit:
+            raise PaidUsageLimit(f"Rolewatch reached its daily {provider} call limit. Try again after midnight UTC.",
+                                 day, reason=f"shared_{provider}")
         if budget is not None:
             name, dollars = budget
-            used = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars FROM rolewatch_control.daily_budgets
-                WHERE workspace_id=%s AND day=%s AND budget=%s""", (workspace, day, name)).fetchone()
-            if (used["dollars"] if used else 0) + maximum_cost > dollars:
-                raise PaidUsageLimit(f"The daily {name} budget of ${dollars} is spent. It resumes after midnight UTC.",
-                                     day, reason=f"budget_{name}")
+            if dollars is not None:
+                spent = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars
+                    FROM rolewatch_control.daily_budgets WHERE workspace_id=%s AND day=%s AND budget=%s""",
+                                     (workspace, day, name)).fetchone()
+                if (spent["dollars"] if spent else 0) + maximum_cost > dollars:
+                    raise PaidUsageLimit(f"The daily {name} budget of ${dollars} is spent. It resumes after midnight UTC.",
+                                         day, reason=f"budget_{name}")
             conn.execute("""INSERT INTO rolewatch_control.daily_budgets(workspace_id,day,budget,reserved_dollars)
                 VALUES (%s,%s,%s,%s) ON CONFLICT (workspace_id,day,budget)
                 DO UPDATE SET reserved_dollars=daily_budgets.reserved_dollars+excluded.reserved_dollars""",
@@ -260,17 +246,30 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
             VALUES (%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,day,provider)
             DO UPDATE SET calls=provider_usage.calls+excluded.calls,
                           reserved_dollars=provider_usage.reserved_dollars+excluded.reserved_dollars""",
-                     (workspace, day, provider, count, reserved))
-    return workspace, day, provider, reserved, budget and (budget[0], maximum_cost)
+                     (workspace, day, provider, count, maximum_cost))
+    return workspace, day, provider, maximum_cost, budget and (budget[0], maximum_cost)
 
 
-def remaining_index_budget(conn):
-    """A sizing snapshot. The reservation rechecks the dollar budget under the provider lock."""
+def spend_today(conn, day):
+    """The UTC day's (total, background) dollars, settled or held. Background is the index's whole ledger less the reads
+    it pays for people waiting on them. The connection must see the index's own budget rows."""
+    row = conn.execute("""SELECT
+            (SELECT COALESCE(sum(COALESCE(estimated_dollars,0)+unreported_dollars+reserved_dollars),0)
+             FROM rolewatch_control.provider_usage WHERE day=%(day)s) AS total,
+            (SELECT COALESCE(sum(COALESCE(estimated_dollars,0)+unreported_dollars+reserved_dollars),0)
+             FROM rolewatch_control.provider_usage WHERE workspace_id=%(index)s AND day=%(day)s)
+          - (SELECT COALESCE(sum(reserved_dollars+spent_dollars),0) FROM rolewatch_control.daily_budgets
+             WHERE workspace_id=%(index)s AND day=%(day)s AND budget=ANY(%(foreground)s)) AS background""",
+                       {"index": INDEX_WORKSPACE_ID, "day": day, "foreground": list(FOREGROUND_BUDGETS)}).fetchone()
+    return row["total"], row["background"]
+
+
+def remaining_background(conn):
+    """A sizing snapshot of the background dollars left today. The reservation rechecks the ceilings under the lock."""
     day = datetime.now(UTC).date()
-    name, dollars = _daily_budget.get()
-    used = conn.execute("""SELECT reserved_dollars+spent_dollars AS used FROM rolewatch_control.daily_budgets
-                         WHERE workspace_id=%s AND day=%s AND budget=%s""", (INDEX_WORKSPACE_ID, day, name)).fetchone()
-    return dollars - (used["used"] if used else 0)
+    total_ceiling, background_ceiling = daily_ceilings(day)
+    total, background = spend_today(conn, day)
+    return max(Decimal(0), min(background_ceiling - background, total_ceiling - total))
 
 
 def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0):
@@ -283,8 +282,6 @@ def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
     workspace, day, provider, reserved, budget_hold = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
-    if not (reserved or input_tokens or output_tokens or budget_hold) and cost is None:
-        return
     # A completed attempt without usage can still be billed at up to its reservation.
     unreported = reserved if cost is None else Decimal(0)
     with (db() if conn is None else nullcontext(conn)) as conn:
@@ -439,13 +436,13 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
     def invoke():
         call = reserve_call("openai", maximum_cost)
         usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
+        refused = False
         try:
             if usage is None:
                 return model.invoke(messages)
-            config = {"callbacks": [usage]}
-            if observer is not None or (call is not None and call[3]):
-                config["configurable"] = {"rolewatch_openai_request": "budgeted"}
-            return model.invoke(messages, config=config)
+            # Every call holds its worst case, so it caps the output that the hold was priced at.
+            return model.invoke(messages, config={"callbacks": [usage],
+                                                  "configurable": {"rolewatch_openai_request": "budgeted"}})
         except ContentFilterFinishReasonError as error:
             # The SDK can raise before LangChain has a response or runs its usage callback.
             filtered_usage = completion_usage(error.completion)
@@ -456,6 +453,9 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
             if observer is not None and not usage.usage_metadata and (tokens := completion_usage(error.completion)):
                 usage.usage_metadata[error.completion.model or ""] = tokens
             raise
+        except APIStatusError:
+            refused = True  # OpenAI bills no error response, so it settles at nothing, not at the hold.
+            raise
         finally:
             if usage is not None:
                 reported = usage.usage_metadata.values()
@@ -465,6 +465,8 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                 estimates = [cost for name, tokens in usage.usage_metadata.items()
                              if (cost := _openai_cost(name, tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
+                if refused and not reported:
+                    estimated_dollars = Decimal(0)
                 if call is not None:
                     record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
                 if reported:
@@ -544,11 +546,15 @@ def response_text(body):
                        for part in item["content"] if part["type"] == "output_text")
 
 
-def response_maximum_cost(body, input_tokens):
+def response_cost(body, input_tokens, output_tokens):
     # The explicit cache breakpoint uses the 30-minute write rate, the highest input price for this request.
-    usage = {"input_tokens": input_tokens, "output_tokens": body["max_output_tokens"],
+    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens,
              "input_token_details": {"cache_creation": input_tokens}}
     return _openai_cost(body["model"], usage)
+
+
+def response_maximum_cost(body, input_tokens):
+    return response_cost(body, input_tokens, body["max_output_tokens"])
 
 
 def invoke_openai_responses(body, *, step):
@@ -563,6 +569,9 @@ def invoke_openai_responses(body, *, step):
                 if answer.get("usage"):
                     tokens = response_usage(answer["usage"])
                     dollars = _openai_cost(answer["model"], tokens)
+            except APIStatusError:
+                dollars = Decimal(0)  # OpenAI bills no error response.
+                raise
             finally:
                 if call is not None:
                     record_usage(call, input_tokens=tokens["input_tokens"] if tokens else 0,

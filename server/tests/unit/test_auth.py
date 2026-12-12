@@ -1,6 +1,7 @@
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from rolewatch import auth, worker
-from rolewatch.config import validate_pilot_limits
+from rolewatch.config import daily_ceilings
 
 
 def test_railway_requires_workos_mode(monkeypatch):
@@ -20,38 +21,29 @@ def test_railway_requires_workos_mode(monkeypatch):
     assert auth.local_workspace_id() is None
 
 
-@pytest.mark.parametrize(("invite_only", "cap", "missing_limit"), [
-    ("", "", "OPENAI"),
-    ("false", "", "EXA"),
-    ("true", "2", "EXA"),
+@pytest.mark.parametrize(("variables", "message"), [
+    ({"INFERENCE_DAILY_USD": "-1"}, "INFERENCE_DAILY_USD"),
+    ({"INFERENCE_BACKLOG_USD": "60"}, "INFERENCE_BACKLOG_UNTIL"),
+    ({"INFERENCE_BACKLOG_USD": "lots", "INFERENCE_BACKLOG_UNTIL": "2026-12-14"}, "INFERENCE_BACKLOG_USD"),
 ])
-def test_workos_worker_checks_signup_limits_at_startup(monkeypatch, invite_only, cap, missing_limit):
-    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", invite_only)
-    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", cap)
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
-    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "100")
-    variable = f"ROLEWATCH_{missing_limit}_DAILY_CALL_LIMIT"
-    monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setattr(worker, "require_database_schema", lambda **_: pytest.fail("Worker opened the database"))
-
-    with pytest.raises(RuntimeError, match="both OpenAI and Exa"):
-        worker.main()
-
-    monkeypatch.setenv(variable, "100")
-    validate_pilot_limits()
-
-
-def test_hosted_worker_requires_facts_budget_before_dispatch(monkeypatch):
+def test_worker_checks_the_inference_ceiling_at_startup(monkeypatch, variables, message):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.delenv("INDEX_FACTS_DAILY_USD", raising=False)
-    monkeypatch.setattr(worker, "validate_pilot_limits", lambda: None)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(worker, "require_database_schema", lambda **_: pytest.fail("Worker opened the database"))
 
-    with pytest.raises(RuntimeError, match="INDEX_FACTS_DAILY_USD"):
+    with pytest.raises(RuntimeError, match=message):
         worker.main()
+
+
+def test_a_backlog_allowance_raises_both_ceilings_through_its_last_day(monkeypatch):
+    monkeypatch.delenv("INFERENCE_DAILY_USD", raising=False)
+    monkeypatch.setenv("INFERENCE_BACKLOG_USD", "60")
+    monkeypatch.setenv("INFERENCE_BACKLOG_UNTIL", "2026-12-14")
+
+    assert daily_ceilings(date(2026, 12, 14)) == (Decimal(80), Decimal(75))
+    assert daily_ceilings(date(2026, 12, 15)) == (Decimal(20), Decimal(15))
 
 
 @pytest.fixture

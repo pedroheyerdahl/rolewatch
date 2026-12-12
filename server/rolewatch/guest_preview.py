@@ -19,12 +19,11 @@ from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
 from .criteria import SearchCriteria, Term, WorkStatement, criteria_from, stage_brief
 from .graph import ScreeningAttempt
-from .paid_usage import PaidUsageLimit, daily_budget
+from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
 from .telemetry import event, failure_reason
 from .store import (bind_workspace, db, normalize_screening_posting, profile_data, save_profile, screening_envelope)
 
-BUDGET = "guest_preview"
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
 SCREENED = 5
 SHOWN = 3
@@ -54,7 +53,7 @@ class Answers(BaseModel):
 
 @contextmanager
 def guest_spend():
-    with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(BUDGET, guest_preview_daily_usd()):
+    with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(GUEST_PREVIEW_BUDGET, guest_preview_daily_usd()):
         yield
 
 
