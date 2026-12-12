@@ -55,8 +55,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
 
-    def unranked(conn):
-        return list(index_match.unranked(conn, index_match._pool_params(conn, settings)))
+    def without_embeddings(conn):
+        order = index_match.ordered_candidates(conn, (), settings, index_match.MATCH_CANDIDATES)
+        return [opening for opening, _ in order]
 
     monkeypatch.setattr(index_match, "MATCH_PAGE", 1)
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)
@@ -80,9 +81,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
         index_store.save_location_keys(conn, settled_scan(conn), revision)
-        assert unranked(conn) == [tagged_id, unknown_id]
+        assert without_embeddings(conn) == [tagged_id, unknown_id]
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
-        assert unranked(conn) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
     brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
                    quote=text)
@@ -93,13 +94,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         with store.db(control=True) as conn:
             store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
-            assert excluded_id in unranked(conn)
+            assert excluded_id in without_embeddings(conn)
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
             # The page check, which reads the facts directly, decides it.
             assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)]) == kept
         with store.db(control=True) as conn:
             index_store.save_location_keys(conn, settled_scan(conn), revision)
-            assert (excluded_id in unranked(conn)) == kept
+            assert (excluded_id in without_embeddings(conn)) == kept
     # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys")
@@ -111,11 +112,11 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             assert [row[0] for row in stale.rows] == [excluded_id]
             index_store.save_location_keys(scan, stale, revision)
     with store.db(control=True) as conn:
-        assert unranked(conn) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
         keys = index_facts.location_keys_scan(conn)
         index_store.save_location_keys(conn, keys, revision)
-        assert unranked(conn) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
     # keys are discarded instead of hiding the opening.
     detail = index_match.fact_steps()[1]
@@ -133,7 +134,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             assert index_store.save_location_keys(conn, index_facts.location_keys_scan(conn), revision)
     with store.db(control=True) as conn:
         assert not index_store.save_location_keys(conn, slow, revision)
-        assert unranked(conn) == sorted([excluded_id, tagged_id, unknown_id])
+        assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
 
 
 @pytest.fixture

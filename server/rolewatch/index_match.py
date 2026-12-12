@@ -340,19 +340,14 @@ def _pool_params(conn, settings, *, excluded=()):
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
-def unranked(conn, params):
-    """Openings without an embedding that the location keys keep."""
-    for row in conn.execute(UNEMBEDDED, params):
-        yield row["id"]
-
-
 def ordered_candidates(conn, vectors, settings, limit, excluded=()):
     for name, value in ANN_SEARCH.items():
         conn.execute("SELECT set_config(%s, %s, true)", (name, value))
     params = _pool_params(conn, settings, excluded=excluded)
     yield from boosted(conn, vectors, params, FIRST_DEPTH * limit)
     # Embedding backlogs must not hide verified openings.
-    yield from ((opening, None) for opening in unranked(conn, params))
+    for row in conn.execute(UNEMBEDDED, params):
+        yield row["id"], None
 
 
 def ann_index_name(model):
@@ -449,22 +444,17 @@ def fact_steps():
     return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
 
-def checked_openings(conn, openings, settings, steps):
+def checked_openings(conn, openings, settings, steps, *, limit=None):
+    """Check pages in order, stopping once enough openings pass when a cut is set."""
     location, detail = steps
     for page in batched(openings, MATCH_PAGE):
         for row, board, saved in index_store.match_facts(conn, page, steps):
-            facts = index_facts(board, saved, location, detail)
-            yield (row["id"], row["version"]), check(facts, settings), location not in saved
-
-
-def candidate_checks(conn, openings, settings, steps, limit):
-    """Check ranked openings in pages, stopping as soon as the cut is full."""
-    for ref, result, unread in checked_openings(conn, openings, settings, steps):
-        yield ref, result, unread
-        if result.outcome == "continue":
-            limit -= 1
-            if limit == 0:
-                return
+            result = check(index_facts(board, saved, location, detail), settings)
+            yield (row["id"], row["version"]), result, location not in saved
+            if limit is not None and result.outcome == "continue":
+                limit -= 1
+                if limit == 0:
+                    return
 
 
 def match(workspace, brief, settings, *, limit=None):
@@ -482,7 +472,7 @@ def match(workspace, brief, settings, *, limit=None):
     with db(control=True, read_snapshot=True) as conn:
         order = ordered_candidates(conn, vectors, settings, limit, excluded)
         openings = (opening for opening, _ in order)
-        for ref, result, needs_location in candidate_checks(conn, openings, settings, steps, limit):
+        for ref, result, needs_location in checked_openings(conn, openings, settings, steps, limit=limit):
             if needs_location:
                 unread.append(ref)
             if result.outcome == "continue":

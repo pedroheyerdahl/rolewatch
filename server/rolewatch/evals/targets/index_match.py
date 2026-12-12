@@ -410,7 +410,7 @@ def _audit_ranking(conn, vectors, settings, steps, labels):
             yield opening
 
     for position, ((opening, _), result, _) in enumerate(
-        index_match.candidate_checks(conn, observed_openings(), settings, steps, limit), 1
+        index_match.checked_openings(conn, observed_openings(), settings, steps, limit=limit), 1
     ):
         pending.discard(opening)
         if result.outcome == "continue":
