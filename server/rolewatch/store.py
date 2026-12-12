@@ -109,6 +109,10 @@ class ProfileTooLarge(ValueError):
     """The submitted profile exceeds the per-workspace storage and model-input bound."""
 
 
+class BoardFactsUnavailable(LookupError):
+    """An index posting whose board facts no stored version gives yet, as before the board-facts refresh reaches it."""
+
+
 class WorkspaceNotFound(LookupError):
     """The authenticated account has no usable workspace."""
 
@@ -1020,7 +1024,8 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
                 ORDER BY rank LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
                                            "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
             if row is None:
-                raise LookupError(f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
+                raise BoardFactsUnavailable(
+                    f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
             board = index_version.board_facts_of(row)
         return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
     if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):

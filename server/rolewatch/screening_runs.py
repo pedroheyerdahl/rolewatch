@@ -369,10 +369,20 @@ def finish_rescreen(conn, run_id, seen):
 
 def rescreen_postings(conn, profile, postings, *, reuse=True):
     """Queue a rescreen run that assesses these postings now, and return how many assessments it queued. Without
-    reuse, a result saved under an earlier policy is screened again instead of carried over."""
+    reuse, a result saved under an earlier policy is screened again instead of carried over. A posting whose index
+    board facts can't be read yet keeps its saved result and is counted in an alert, so it blocks no other posting;
+    a later rescreen or match reaches it."""
     run_id = enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
-    queued = sum(version_posting(conn, posting, profile, run_id, reuse=reuse) for posting in postings)
+    queued = deferred = 0
+    for posting in postings:
+        try:
+            with conn.transaction():
+                queued += version_posting(conn, posting, profile, run_id, reuse=reuse)
+        except store.BoardFactsUnavailable:
+            deferred += 1
+    if deferred:
+        event("rescreen_deferred", level="warn", reason=f"{deferred} of {len(postings)} jobs")
     finish_rescreen(conn, run_id, len(postings))
     return queued
 
