@@ -10,8 +10,9 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl,
-                       index_dedup, index_match, index_retention, index_store, paid_usage, pilot, screening_runs, source_http, store)
+from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl, index_dedup,
+                       index_match, index_retention, index_store, index_version, paid_usage, pilot, screening_runs,
+                       source_http, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -46,6 +47,34 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
+
+
+def test_index_storage_omits_board_metadata_without_changing_pay_or_the_posting_identity(boards):
+    pay = {"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD", "title": "US"}
+    boards.rows[BOARD] = [listing(1, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}],
+                                 pay_input_ranges=[pay])]
+    untrimmed, = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
+    assert "data_compliance" in untrimmed["raw"]
+    crawl()
+    boards.rows[BOARD][0]["data_compliance"] = []
+    crawl(12)
+
+    first, = index_rows("SELECT posting,version,board_facts,embedding_key,read_digest FROM rolewatch_index.posting_versions")
+    saved = first["posting"]
+    assert saved["raw"] == {key: value for key, value in untrimmed["raw"].items() if key != "data_compliance"}
+    assert first["version"] == index_version.posting_version("greenhouse", untrimmed)
+    assert first["board_facts"] == index_version.read_board_facts("greenhouse", saved)
+    assert index_rows("SELECT published_at FROM rolewatch_index.openings") == [
+        {"published_at": datetime(2026, 11, 1, tzinfo=UTC)}]
+
+    boards.rows[BOARD][0]["pay_input_ranges"] = [{**pay, "max_cents": 14000000}]
+    crawl(24)
+    latest, = index_rows("""SELECT v.posting,v.version,v.board_facts,v.embedding_key,v.read_digest
+                            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                            ON (v.opening_id,v.version)=(o.id,o.current_version)""")
+    assert latest["version"] != first["version"] and latest["board_facts"] != first["board_facts"]
+    assert latest["embedding_key"] == first["embedding_key"] and latest["read_digest"] == first["read_digest"]
+    assert latest["board_facts"] == index_version.read_board_facts("greenhouse", latest["posting"])
 
 
 def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards, monkeypatch):
@@ -152,13 +181,15 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert "description" not in record["posting"]
 
     # Listed again with the same text, the posting gets its full text back.
-    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    boards.rows[BOARD] = [listing(1, content=long_text),
+                         listing(2, content=long_text + " Now hiring.", data_compliance=[])] + stay
     crawl(36)
     reopened, = index_rows("""SELECT o.state,v.posting FROM rolewatch_index.openings o
                               JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                               WHERE o.title='Engineer 2'""")
     assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
     assert reopened["posting"]["description"].endswith("Now hiring.")
+    assert "data_compliance" not in reopened["posting"]["raw"]
 
     # The worker's daily run is a dry run until retention is turned on, and saves what it would remove.
     index_retention.retention_tick()
