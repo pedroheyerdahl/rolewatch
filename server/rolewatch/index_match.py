@@ -440,10 +440,10 @@ def ann_index_name(model):
     return f"embeddings_ann_{sha256(model.encode()).hexdigest()[:12]}"
 
 
-# Indexes on the index's big tables: the HNSW index on the current model's embeddings ranking reads, and the lookups
-# from an embedded text and from a read text to the versions that carry them. Each builds CONCURRENTLY outside the
-# migrations, since an HNSW build over the index's embeddings outlasts their statement timeout and a plain build would
-# block the crawl's writes.
+# Indexes on the index's big tables: the HNSW index on the current model's embeddings ranking reads, the lookups
+# from an embedded text and from a read text to the versions that carry them, and dedup's lookups by employer, role
+# and places. Each builds CONCURRENTLY outside the migrations, since a build over millions of rows can outlast their
+# statement timeout and a plain build would block the crawl's writes.
 def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     model = embedding_model()
     return {
@@ -453,6 +453,12 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
         ).format(name=sql.Identifier(ann_index_name(model)), dims=sql.Literal(dimensions), model=sql.Literal(model)),
         "posting_versions_embedding_key": sql.SQL(
             "CREATE INDEX CONCURRENTLY posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key)"),
+        "openings_role": sql.SQL("CREATE INDEX CONCURRENTLY openings_role ON rolewatch_index.openings "
+                                 "(employer_key, role_key, id) WHERE state<>'merged'"),
+        "openings_role_places": sql.SQL("CREATE INDEX CONCURRENTLY openings_role_places ON rolewatch_index.openings "
+                                        "(employer_key, role_key, city_keys, country_keys, id) WHERE state<>'merged'"),
+        "openings_unsigned": sql.SQL("CREATE INDEX CONCURRENTLY openings_unsigned ON rolewatch_index.openings (id) "
+                                     "WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged'"),
         # Retention keeps a saved read while any kept posting has its text (index_retention).
         "posting_versions_read_digest": sql.SQL(
             "CREATE INDEX CONCURRENTLY posting_versions_read_digest ON rolewatch_index.posting_versions (read_digest)"),

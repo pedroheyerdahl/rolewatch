@@ -445,6 +445,20 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, run_id)
 
 
+def test_a_registry_name_change_reuses_the_assessment_by_the_saved_employer_key(conn, profile):
+    posting = {**POSTING, "company": "artefactlinkedin", "employer_key": "artefactlinkedin"}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, run)
+    job_id = posting_id(posting)
+    saved = conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s RETURNING input",
+                         (job_id,)).fetchone()["input"]
+    assert saved["employer_key"] == "artefactlinkedin"
+    # The index matches a posting with its board's saved facts and the registry's name for the employer.
+    renamed = {**posting, "company": "LinkedIn Job Wrapping", "board_facts": saved["posting"]["board_facts"]}
+    assert not version_posting(conn, renamed, profile, run)
+    assert version_posting(conn, {**renamed, "company": "Other Co", "employer_key": "otherco"}, profile, run)
+
+
 def test_board_team_change_updates_review_group_without_rescreening(conn, profile):
     posting = {**repost_fixture(), "url": "https://jobs.lever.co/example/first",
                "raw": {"categories": {"team": "Platform"}}}
@@ -1181,15 +1195,13 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
     assert (row["finished_at"] is not None) == (expected in ("complete", "partial"))
 
 
-def test_exact_employer_or_domain_exclusions_suppress_without_blocking_tracked_refresh(conn):
-    from rolewatch.store import employer_suppression, lead_suppression, posting_id
+def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn):
+    from rolewatch.store import employer_suppression, posting_id
 
-    posting = {"key": "feed:role", "company": "Acme", "url": "https://jobs.example.org/role"}
+    posting = {"key": "feed:role", "company": "Acme Inc.", "url": "https://jobs.example.org/role"}
     job_id = posting_id(posting)
-    conn.execute("INSERT INTO employer_exclusions(name) VALUES ('acme'), ('domain:example.org')")
-    assert employer_suppression(conn, {**posting, "url": "https://somewhere.test"}) == "excluded"
-    assert lead_suppression(conn, "https://careers.example.org/role") == "excluded"
-    assert lead_suppression(conn, "https://notexample.org/role") is None
+    conn.execute("INSERT INTO employer_exclusions(key,label) VALUES ('acme','Acme')")
+    assert employer_suppression(conn, posting) == "excluded"
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
                     VALUES (%s,'Engineer','Acme',%s,'v1','{}','Submitted')""", (job_id, posting["url"]))
     assert employer_suppression(conn, posting) == "tracked"

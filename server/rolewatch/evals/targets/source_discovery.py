@@ -115,7 +115,7 @@ def run(case):
                      WHERE budget=%s) AS discovery,
                     (SELECT COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0)
                      FROM rolewatch_control.provider_usage) AS total""", (source_discovery.BUDGET,)).fetchone()
-            saved = conn.execute("""SELECT count(*) AS openings, count(DISTINCT lower(employer)) AS employers,
+            saved = conn.execute("""SELECT count(*) AS openings, count(DISTINCT employer_key) AS employers,
                                            (SELECT count(*) FROM rolewatch_index.leads) AS leads,
                                            (SELECT count(*) FROM rolewatch_index.crawl_steps WHERE new_openings>0)
                                                AS yielding

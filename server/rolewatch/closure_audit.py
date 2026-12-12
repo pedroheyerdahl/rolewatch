@@ -15,7 +15,7 @@ from . import index_store, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
-from .queues import AWAITING_DECISION, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
+from .queues import AWAITING_DECISION, CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -54,7 +54,7 @@ def sample(conn):
                 WHERE {CANONICAL_JOB} AND {AWAITING_DECISION} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)
                   AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)
                   AND NOT EXISTS (SELECT FROM employer_exclusions e WHERE e.workspace_id=j.workspace_id
-                                  AND e.name={COMPANY_NAME_KEY_SQL.format('j.company')})
+                                  AND e.key=j.employer_key)
             ) inbox ORDER BY random() LIMIT %s
         )
         SELECT DISTINCT ON (p.opening_id) 'inbox' AS sample, {READ_BUCKET} AS bucket, true AS held_open, {POSTING}

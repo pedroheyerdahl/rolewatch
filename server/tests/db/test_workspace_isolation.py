@@ -16,6 +16,7 @@ from tests.search_fixtures import expire_claims, process_next, refresh_index, ru
 from rolewatch import screening_runs
 from rolewatch import api, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
+from rolewatch.employers import employer_key
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import PaidUsageLimit, record_usage, reserve_call, system_work
 from datetime import UTC
@@ -47,16 +48,27 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
     with store.bind_workspace(new_workspace('user_company_block')):
         company = '  Straße\t Labs  '
         insert_job('existing', company)
+        with store.db() as conn:
+            conn.execute('UPDATE jobs SET employer_key=%s', (employer_key(company),))
         alias = api.block_company(api.BlockCompanyRequest(name='Straße Labs', blocked=True))['name']
         with store.db() as conn:
             assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-            assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
+            assert store.employer_blocked(conn, [employer_key(company)])
         api.block_company(api.BlockCompanyRequest(name=alias, blocked=False))
         with store.db() as conn:
             assert conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-            assert store.lead_suppression(conn, 'https://example.test/job', company) is None
-            conn.execute('INSERT INTO employer_exclusions(name) VALUES (%s)', ('strasse labs',))
-            assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
+            assert not store.employer_blocked(conn, [employer_key(company)])
+        # Another spelling of the employer, with its legal form, blocks it too, and so does the name the inbox shows.
+        api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=True))
+        with store.db() as conn:
+            assert store.employer_blocked(conn, [employer_key(company)])
+        api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=False))
+        with store.db(control=True) as conn:
+            conn.execute("INSERT INTO rolewatch_index.employers VALUES ('strasselabs','Strasse Laboratories',2)")
+        api.block_company(api.BlockCompanyRequest(name='strasse laboratories', blocked=True))
+        with store.db() as conn:
+            assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
+        assert api.companies()['blocked'] == ['strasse laboratories']
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])
@@ -182,7 +194,7 @@ def test_workspace_role_blocks_private_registry_reads_and_cross_workspace_writes
             with pytest.raises(InsufficientPrivilege), conn.transaction():
                 conn.execute("SELECT email FROM rolewatch_control.workspaces WHERE id=%s", (alice,))
             with pytest.raises(InsufficientPrivilege), conn.transaction():
-                conn.execute("INSERT INTO employer_exclusions(workspace_id,name) VALUES (%s,'blocked')", (alice,))
+                conn.execute("INSERT INTO employer_exclusions(workspace_id,key,label) VALUES (%s,'blocked','Blocked')", (alice,))
             with pytest.raises(ForeignKeyViolation), conn.transaction():
                 conn.execute("INSERT INTO application_events(job_id,status) VALUES ('alice-job','Submitted')")
             with pytest.raises(ForeignKeyViolation), conn.transaction():
@@ -340,7 +352,7 @@ def test_company_watch_block_isolation(pilot_client, pilot_accounts):
     assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
     assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
-    assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == ['example']
+    assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == ['Example']
     assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=bob).json()['watched'])
     assert pilot_client.get('/api/companies', headers=bob).json()['blocked'] == []
     assert pilot_client.delete(f"/api/sources/{watched['id']}", headers=alice).status_code == 200
@@ -728,6 +740,9 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     with monkeypatch.context() as version_nine:
         version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
         assert store.migrate(provision_local=True) == 2
+    # Today's writer saves each job's employer key, a column migration 53 adds, so it is there only while it writes.
+    with store.db(control=True) as conn:
+        conn.execute("ALTER TABLE jobs ADD COLUMN employer_key text")
     with store.db() as conn, monkeypatch.context() as old_inputs:
         old_inputs.setattr(store, "queue_assessment", queue_with_profile)
         collecting = store.enqueue_run(conn, "live")
@@ -765,6 +780,8 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         conn.execute("UPDATE runs SET state='screening' WHERE id IN (%s,%s)", (screening, exhausted_search))
         previous = conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall()
         applications = conn.execute("SELECT id,job_id,status FROM application_events").fetchall()
+    with store.db(control=True) as conn:
+        conn.execute("ALTER TABLE jobs DROP COLUMN employer_key")
 
     with store.db(control=True) as old_worker:
         old_worker.execute("SELECT pg_advisory_lock(111918)")

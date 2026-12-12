@@ -445,6 +445,36 @@ slow-site runs publish so newly indexed openings can link. The command keeps
 existing links and checks that confirmed a page was gone. Repeating it is safe.
 The applied changes persist across release rollbacks.
 
+### Employer registry and dedup recheck
+
+Migration 53 adds the employer registry, drops `openings.employer`, keys
+`jobs` and blocked companies by employer key, and adds the dedup decision log.
+It backfills `jobs.employer_key` and rekeys blocked companies and source
+discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
+the deploy outside crawl windows so the `openings` changes don't wait on crawl
+writes. After the deploy, the worker builds the dedup indexes
+(`openings_role`, `openings_role_places`, `openings_unsigned`) concurrently,
+with the search indexes. Openings start unsigned: the worker's dedup passes sign
+every opening (employer key, role, places) in batches, then compare every
+opening never compared before. Measured locally with a pool, signing takes
+about 0.25 ms and comparing up to about 2 ms per opening, so the backlog takes
+a few chained passes of `DEDUP_PASS_SECONDS`; later passes sign and compare only
+new and changed openings. Until a version is signed, workspaces see the
+posting's own company name and coverage lookups don't find it by employer and
+role. A rollback release that knows only migration 52 refuses to start on the
+migrated database.
+
+After the deploy, report which past merges today's rules would not make:
+
+```sh
+python -m rolewatch.pilot recheck-merges
+```
+
+It prints how many merges stay and how many would be reversed, with examples,
+and changes nothing. With the owner's approval, run it again with `--apply`
+outside crawl windows. Each reversal is saved as a `different` dedup decision.
+Rolling the release back does not merge the openings again.
+
 ### Versioned index board facts
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`

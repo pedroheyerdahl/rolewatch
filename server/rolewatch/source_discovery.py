@@ -16,6 +16,7 @@ from openai import LengthFinishReasonError
 from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
+from .employers import employer_key
 from .boards import ats_lead, board_identity
 from .boards.common import host_of
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
@@ -149,10 +150,10 @@ def due_employers():
         waiting = index_store.employers_waiting(conn)
     candidates = []
     for name in preferred:
-        if (key := text_key(name)) not in waiting:
+        if (key := employer_key(name)) not in waiting:
             candidates.append({"key": key, "employer": name, "url": "", "own": None})
     for miss in misses:
-        key = text_key(miss.get("employer") or "")
+        key = employer_key(miss.get("employer"))
         if key and key not in waiting:
             candidates.append({"key": key, "employer": miss["employer"], "url": miss["url"],
                                "own": _own_source(miss["url"])})

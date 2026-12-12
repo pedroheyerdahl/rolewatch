@@ -1,15 +1,17 @@
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 
-from rolewatch import index_dedup
+from rolewatch import employers, index_dedup, index_version, store
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
 
 
 def posting(title="Senior Backend Engineer", location="Berlin, Germany", description=TEXT, sources=(1,)):
-    return {"title": title, "company": "Northwind", "location": location, "description": description,
-            "sources": list(sources)}
+    """A posting as dedup compares it, its place read the way a Greenhouse board's location is."""
+    fields = {"title": title, "company": "Northwind", "location": location, "description": description}
+    facts = index_version.read_board_facts("greenhouse", {**fields, "raw": {"location": {"name": location}}})
+    return index_dedup.comparable(fields, facts, sources)
 
 
 @pytest.fixture
@@ -48,14 +50,13 @@ def test_code_decides_clear_pairs_without_the_model(model, second, verdict, meth
 
 
 @pytest.mark.parametrize("first, second", [
-    (posting(title="Sr. Backend Engineer"), posting(sources=(2,))),
-    (posting(location="Remote, Austria"), posting(location="Remote, Switzerland", sources=(2,))),
+    (posting(location="Berlin, Germany"), posting(location="Germany", sources=(2,))),
     (posting(description=TEXT.replace("Five", "Eight")), posting(sources=(2,))),
     # Near-identical text can share every shingle and still name another shift.
     (posting(description="Working hours: Morning shift"), posting(description="Training hours: Evening shift",
                                                                    sources=(2,))),
-], ids=["title differs", "country differs", "one word differs", "other shift"])
-def test_only_identical_title_place_and_text_merge_without_the_model(model, first, second):
+], ids=["place less precise", "one word differs", "other shift"])
+def test_only_identical_role_place_and_text_merge_without_the_model(model, first, second):
     calls = model("different")
     assert index_dedup.decide(first, second)[1]["method"] == "model"
     assert len(calls) == 1
@@ -80,7 +81,7 @@ def test_a_posting_without_a_description_goes_to_the_model(model):
 
 def test_close_pairs_stay_separate_without_a_model_key(monkeypatch):
     monkeypatch.setattr(index_dedup, "model_configured", lambda: False)
-    verdict, evidence = index_dedup.decide(posting(title="Sr. Backend Engineer", sources=(2,)), posting())
+    verdict, evidence = index_dedup.decide(posting(description=TEXT[:90], sources=(2,)), posting())
     assert (verdict, evidence["method"]) == ("unclear", "model_unavailable")
 
 
@@ -111,42 +112,103 @@ def test_the_model_sees_the_named_number_of_description_characters(monkeypatch):
     assert payload["second"]["location"] == ""
 
 @pytest.mark.parametrize("first, second, can_repeat", [
-    ({"workplace": "remote"}, {"workplace": "onsite"}, False),
-    ({"workplace": "hybrid"}, {"workplace": "remote"}, False),
-    ({"workplace": None}, {"workplace": "onsite"}, True),
-    ({"workplace": "unknown"}, {"workplace": "remote"}, True),
-    ({"location": "Not disclosed"}, {}, True),
-], ids=["remote and onsite", "hybrid and remote", "one mode unstated", "unknown mode", "one place undisclosed"])
-def test_only_work_modes_and_places_both_boards_state_can_conflict(first, second, can_repeat):
-    assert index_dedup.candidate({**posting(), **first}, {**posting(sources=(2,)), **second}) is can_repeat
+    ("Remote, Austria", "Berlin, Germany", False),
+    ("Remote, Austria", "Remote, Switzerland", False),
+    ("Berlin, Germany", "Germany", True),
+    ("Berlin, Germany", "Not disclosed", True),
+    ("London, UK | Manchester, UK", "Manchester, United Kingdom", True),
+    ("Portland, OR, USA", "Portland, ME", False),
+    ("Portland, OR, USA", "Portland, Oregon, United States", True),
+    ("Portland, OR", "Portland, United States", True),
+    ("London, United Kingdom", "London, ON, Canada", False),
+    ("London", "London, United Kingdom", True),
+], ids=["remote and onsite", "other country", "city within country", "one place undisclosed", "one of several cities",
+        "same city name in two states", "one state spelled two ways", "state within its country",
+        "same city name in two countries", "bare city"])
+def test_only_modes_and_places_both_boards_state_can_conflict(first, second, can_repeat):
+    assert index_dedup.candidate(posting(location=first), posting(location=second, sources=(2,))) is can_repeat
+
+
+def test_work_modes_two_titles_state_can_conflict():
+    assert not index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer - Onsite", sources=(2,)))
+    assert index_dedup.candidate(posting(title="Engineer - Remote"), posting(title="Engineer", sources=(2,)))
+    assert not index_dedup.candidate(posting(title="Engineer - Portland, OR", location=""),
+                                     posting(title="Engineer - Portland, ME", location="", sources=(2,)))
+    assert not index_dedup.candidate(posting(title="Engineer - London, United Kingdom", location=""),
+                                     posting(title="Engineer - London, Canada", location="", sources=(2,)))
+    assert index_dedup.candidate(posting(title="Engineer - Canada and United States", location=""),
+                                 posting(title="Engineer - Canada", location="", sources=(2,)))
+
+
+@pytest.mark.parametrize("title, role, cities, countries", [
+    ("Senior Backend Engineer (m/w/d)", "senior backend engineer", set(), set()),
+    ("Sr. Backend Engineer - Remote", "senior backend engineer", set(), set()),
+    ("Backend Engineer R01571847", "backend engineer", set(), set()),
+    ("Software Engineering Intern 2027", "software engineering intern 2027", set(), set()),
+    ("Data Engineer | Hybrid, Lisbon", "data engineer", {"lisbon"}, set()),
+    ("Platform Engineer - DK", "platform engineer", set(), {"DK"}),
+    ("Registered Nurse - ICU", "registered nurse icu", set(), set()),
+    ("C# Developer", "c# developer", set(), set()),
+    ("Software Engineer (AI/ML)", "software engineer ai ml", set(), set()),
+    ("Software Engineer (m/w/div)", "software engineer", set(), set()),
+    ("ISO 27001 Auditor", "iso 27001 auditor", set(), set()),
+    ("Engineer (Req ID: 4412)", "engineer", set(), set()),
+], ids=["gender tag", "abbreviation and mode", "requisition", "cohort year", "city part", "country part", "unit",
+        "language sign", "specialty", "div gender tag", "standard number", "labelled reference"])
+def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
+    assert index_dedup.title_role(title) == (role, cities, countries)
+
+
+@pytest.mark.parametrize("name, key", [
+    ("Vattenfall AB", "vattenfall"), ("Mars, Inc.", "mars"), ("CVS Health", "cvshealth"), ("cvshealth", "cvshealth"),
+    ("AB", "ab"), ("  ", ""),
+], ids=["legal suffix", "comma suffix", "spaces", "slug", "only a legal form", "blank"])
+def test_every_spelling_of_an_employer_shares_one_key(name, key):
+    assert employers.employer_key(name) == key
+
+
+def test_descriptions_that_differ_only_by_a_language_sign_are_different_text():
+    assert not index_dedup.similarity(posting(description="Build services in C++."),
+                                      posting(description="Build services in C#."))["same_text"]
+
+
+def test_a_registry_name_for_the_same_employer_is_no_new_screening_content():
+    saved = store.screening_content({"company": "artefactlinkedin"})
+    assert saved == store.screening_content({"company": "LinkedIn Job Wrapping"}, "artefactlinkedin")
+    assert saved != store.screening_content({"company": "LinkedIn"}, "linkedin")
+
+
+@pytest.mark.parametrize("fields, board, claim", [
+    ({"company": "artefactlinkedin", "raw": {"company_name": "LinkedIn Job Wrapping"}}, "artefactlinkedin",
+     ("artefactlinkedin", "LinkedIn Job Wrapping", 2)),
+    ({"company": "Not disclosed", "raw": {"company": {"name": "Rime GmbH"}}}, "feed", ("rime", "Rime GmbH", 2)),
+    ({"company": "cvshealth", "description": "Join CVS  Health today. cvshealth.com"}, "cvshealth",
+     ("cvshealth", "CVS  Health", 1)),
+    ({"company": "cvshealth", "description": "Apply at cvshealth.com"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
+    ({"company": "cvshealth", "description": "Join CVS/Health"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
+    ({"company": "Acme Corp"}, "acme-careers", ("acme", "Acme Corp", 2)),
+    ({"company": "Not disclosed"}, "feed", None),
+], ids=["a board's own label keeps the slug's key", "stated object without company",
+        "spelled in description", "slug", "split by a slash", "company differs from account", "undisclosed"])
+def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, claim):
+    assert employers.name_claim(fields, board) == claim
 
 
 def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
     calls = model("different")
     monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_PASS", 1)
     totals = {"dedup_model_calls": 0}
-    pair = posting(title="Sr. Backend Engineer"), posting(sources=(2,))
+    pair = posting(description=TEXT[:90]), posting(sources=(2,))
     assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"
-    with pytest.raises(index_dedup.PassSpent):
+    with pytest.raises(index_dedup.ModelCallsSpent):
         index_dedup.decide(*pair, totals=totals)
     assert (len(calls), totals["dedup_model_calls"]) == (1, 1)
 
 
 def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkeypatch):
     monkeypatch.setattr(index_dedup, "DEDUP_CANDIDATE_LIMIT", 2)
-    older = [posting(title="Senior Backend Engineer II", description=OTHER_TEAM, sources=(2,)),
+    older = [posting(title="Senior Backend Engineer", description="Bakery shift lead, weekends.", sources=(2,)),
              posting(title="Senior Backend Engineer", description=OTHER_TEAM, sources=(3,)),
              posting(sources=(4,))]
     ranked = index_dedup.ranked_candidates(posting(), older)
     assert [candidate["sources"] for _, candidate in ranked] == [[4], [3]]
-
-
-def test_a_new_opening_meets_only_older_openings_on_other_boards_at_its_places_or_none():
-    def opening(opening_id, sources, location):
-        return {"id": opening_id, "sources": sources, "location": location}
-    older = [opening(1, [1], "Berlin, Germany"), opening(2, [2], "Berlin, Germany"), opening(3, [2], "Paris, France"),
-             opening(4, [3], ""), opening(5, [], "Paris, France|Berlin, Germany"), opening(9, [2], "Berlin")]
-    new = opening(6, [1], "Berlin")
-    groups = index_dedup._comparison_groups([*older, new])
-    assert [row["id"] for row in index_dedup._comparable(new, groups)] == [2, 4, 5]
-    assert [row["id"] for row in index_dedup._comparable(opening(7, [1], ""), groups)] == [2, 3, 4, 5]
