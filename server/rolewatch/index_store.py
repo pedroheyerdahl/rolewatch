@@ -1471,18 +1471,33 @@ def free_read_demand(conn, step_digest, detail_digest, limit):
 
 
 def detail_read_demand(conn, location, detail, limit):
-    """Fetch demanded postings with detail work outstanding, even when the shared location read exists."""
+    """Rotate the selected versions to the back even if their paid detail read fails or shares another version's read."""
     rows = conn.execute("""
+        WITH picked AS MATERIALIZED (
+            SELECT d.opening_id,d.version,d.detail_selected_at
+            FROM rolewatch_index.read_demand d
+            JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
+            JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+            WHERE d.detail_due AND (NOT EXISTS (
+                SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(location)s)
+                OR NOT EXISTS (
+                SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s))
+            ORDER BY d.detail_selected_at NULLS FIRST,d.opening_id,d.version
+            LIMIT %(limit)s
+        ), locked AS MATERIALIZED (
+            SELECT d.opening_id,d.version FROM picked
+            JOIN rolewatch_index.read_demand d USING (opening_id,version)
+            ORDER BY d.opening_id,d.version
+            FOR UPDATE OF d
+        ), marked AS (
+            UPDATE rolewatch_index.read_demand d SET detail_selected_at=now() FROM locked
+            WHERE (d.opening_id,d.version)=(locked.opening_id,locked.version)
+            RETURNING d.opening_id,d.version
+        )
         SELECT v.read_digest,v.posting->'title' AS title,v.posting->'description' AS description
-        FROM rolewatch_index.read_demand d
-        JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
+        FROM marked JOIN picked USING (opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-        WHERE d.detail_due AND (NOT EXISTS (
-            SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(location)s)
-            OR NOT EXISTS (
-            SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s))
-        ORDER BY d.opening_id,d.version
-        LIMIT %(limit)s
+        ORDER BY picked.detail_selected_at NULLS FIRST,picked.opening_id,picked.version
     """, {"location": location, "detail": detail, "limit": limit})
     return {row["read_digest"]: row for row in rows}
 

@@ -313,8 +313,9 @@ def run_index_facts(*, announce=None, select=False):
             return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
-        if not preview:
-            refresh_location_keys()
+        if not preview and not refresh_location_keys() and announce:
+            if not refresh_location_keys():
+                announce("Another scan superseded both refresh attempts. This run did not publish location keys.")
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},

@@ -435,6 +435,24 @@ def test_zero_budget_backlog_cli_leaves_reads_demand_and_reports_untouched(board
     assert index_rows("SELECT summary FROM rolewatch_index.crawl_runs") == before
 
 
+@pytest.mark.parametrize("superseded", [1, 2])
+def test_funded_backlog_retries_superseded_key_publication(boards, location_batch, monkeypatch, capsys, superseded):
+    publish = index_store.save_location_keys
+    scans = []
+
+    def publish_after_another_scan(conn, keys, revision):
+        if len(scans) < superseded:
+            with store.db(control=True) as registry:
+                index_store.start_location_keys_scan(registry)
+        scans.append(publish(conn, keys, revision))
+        return scans[-1]
+
+    monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
+    index_crawl.main(["facts-backlog"])
+    assert scans == [False, superseded == 1]
+    assert ("This run did not publish location keys." in capsys.readouterr().out) == (superseded == 2)
+
+
 def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards, monkeypatch):
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     crawl()
@@ -515,6 +533,42 @@ def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, loc
         location, detail,
     }
     assert opening not in index_match.match(None, {}, settings)
+
+
+def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, location_batch, monkeypatch):
+    monkeypatch.setattr(index_facts, "DETAIL_READS_PER_SELECTION", 2)
+    location, detail = index_match.fact_steps()
+    refs, keys = [], []
+    with store.db(control=True) as conn:
+        for number, text in enumerate(("First requirement.", "First requirement.", "Later requirement."), 1):
+            posting = index_posting(number, title="Remote Engineer", description=text)
+            opening = list_posting(conn, BOARD, posting)
+            version = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
+                                   (opening,)).fetchone()["current_version"]
+            refs.append((opening, version))
+            keys.append(description_facts.read_key(posting))
+        for key in set(keys):
+            store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
+        index_store.demand_reads(conn, [], detail=refs)
+
+    attempts = []
+
+    def read(posting, step):
+        assert step == description_facts.STEP
+        attempts.append(posting["description"])
+        if posting["description"] == "First requirement.":
+            raise RuntimeError("fixture detail read failure")
+        return PostingFacts(), {}
+
+    monkeypatch.setattr(description_facts, "extract", read)
+    assert not index_facts.poll_index_facts(select=True)
+    assert attempts == ["First requirement."]
+    assert not index_facts.poll_index_facts(select=True)
+    assert "Later requirement." in attempts[1:]
+    assert index_rows("SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail) == [
+        {"read_digest": keys[-1]},
+    ]
+    assert len(index_rows("SELECT 1 FROM rolewatch_index.read_demand WHERE detail_due")) == 3
 
 
 def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, location_batch, monkeypatch):
