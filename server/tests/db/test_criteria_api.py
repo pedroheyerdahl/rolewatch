@@ -102,18 +102,21 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.put("/api/companies/block", json={**company, "blocked": False}).status_code == 200
     # The registry signed the job under a key its display name does not derive, and a named company keeps that key.
     conn.execute("UPDATE jobs SET employer_key='fixturegroup' WHERE id=%s", (job_id,))
+    if supported_board:
+        # A company typed earlier by this name gives its slot back once the job's board covers it.
+        assert api_client.put("/api/companies/cover", json={**company, "covered": True}).status_code == 200
     for _ in range(2):
         response = api_client.post(path)
         assert response.status_code == 200, response.text
     indexed = conn.execute("SELECT url FROM rolewatch_index.sources").fetchall()
+    assert conn.execute("SELECT key FROM covered_companies WHERE key<>'existing'").fetchall() == (
+        [] if supported_board else [{"key": "fixturegroup"}])
     assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
     # A board the index registered covers the company at once. A name waits for source discovery to find one.
     fixture = {"key": "fixture" if supported_board else "fixturegroup", "name": "Fixture", "state": "covered" if supported_board else "looking", "open_jobs": 0, "inbox_jobs": 0}
     assert api_client.get("/api/companies").json()["cover"] == [existing, fixture]
     assert indexed == ([{"url": "https://api.ashbyhq.com/posting-api/job-board/fixture"}] if supported_board else [])
     assert api_client.get("/api/criteria").json()["skills"] == ["Build data platforms"]
-    named = conn.execute("SELECT key FROM covered_companies WHERE name='Fixture'").fetchall()
-    assert named == ([] if supported_board else [{"key": "fixturegroup"}])
     # Giving its board replaces the entry the list showed, by its key, however the name is spelled.
     entry = {"key": fixture["key"], "name": "fixture"}
     board = api_client.put("/api/companies/cover", json={**entry, "url": POSTING["url"], "covered": True})
@@ -155,6 +158,8 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     # A typed name has a length limit. A longer one covered from a job keeps its name, and its entry can still change.
     long_name = {"name": "x" * 121, "covered": True}
     assert api_client.put("/api/companies/cover", json=long_name).status_code == 422
+    # A key names an entry the list shows, never a new one.
+    assert api_client.put("/api/companies/cover", json={**long_name, "key": "unlisted"}).status_code == 404
     conn.execute("UPDATE covered_companies SET name=%s WHERE key='company3'", (long_name["name"],))
     entry = {**long_name, "key": "company3"}
     assert api_client.put("/api/companies/cover", json={**entry, "url": "https://jobs.lever.co/x"}).status_code == 200

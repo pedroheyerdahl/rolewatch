@@ -130,7 +130,7 @@ export function CompanySettings() {
                   <span className="covered-company-name">{company.name}</span>
                   {removeButton(
                     'cover',
-                    company.name,
+                    company.key,
                     t('Stop covering {name}', { name: company.name }),
                     () =>
                       send('companies/cover', 'PUT', {
@@ -150,15 +150,15 @@ export function CompanySettings() {
                         if (busy) return;
                         change.mutate({
                           section: 'page',
-                          row: company.name,
+                          row: company.key,
                           perform: async () => {
                             await send('companies/cover', 'PUT', {
                               key: company.key,
                               name: company.name,
-                              url: pages[company.name],
+                              url: pages[company.key],
                               covered: true,
                             });
-                            setPages((current) => ({ ...current, [company.name]: '' }));
+                            setPages((current) => ({ ...current, [company.key]: '' }));
                           },
                         });
                       }}
@@ -168,25 +168,25 @@ export function CompanySettings() {
                         maxLength={1000}
                         required
                         readOnly={busy}
-                        value={pages[company.name] ?? ''}
+                        value={pages[company.key] ?? ''}
                         aria-label={t('{name} careers page URL', { name: company.name })}
                         placeholder={t('Paste their careers or job board URL')}
                         onChange={(event) => {
                           if (!busy) change.reset();
-                          setPages({ ...pages, [company.name]: event.target.value });
+                          setPages({ ...pages, [company.key]: event.target.value });
                         }}
                       />
                       <button
                         className="quiet"
                         disabled={busy}
-                        aria-busy={(busy && matchesAction('page', company.name)) || undefined}
+                        aria-busy={(busy && matchesAction('page', company.key)) || undefined}
                       >
                         {t('Use this page')}
                       </button>
                     </form>
                   )}
-                  {failure('cover', company.name)}
-                  {failure('page', company.name)}
+                  {failure('cover', company.key)}
+                  {failure('page', company.key)}
                 </li>
               ))}
             </ul>

@@ -1369,6 +1369,10 @@ def update_covered_company(company: CoverCompanyRequest):
     if not (name := " ".join(company.name.split())):
         raise HTTPException(422, "Enter the company name.")
     with db() as conn:
+        # A key names an entry the list shows, never a new one.
+        if company.key and not (company.key in {board["key"] for board in watched_boards(conn)} or conn.execute(
+                "SELECT 1 FROM covered_companies WHERE key=%s", (company.key,)).fetchone()):
+            raise HTTPException(404, "This company is no longer in your list.")
         if company.covered:
             try:
                 cover_company(conn, name, company.url and company.url.strip(), company.key)
@@ -1394,6 +1398,8 @@ def cover_job_company(job_id: str):
             raise HTTPException(422, "This posting has no company name.")
         try:
             cover_company(conn, name, job["url"], job["employer_key"])
+            # The board also stands for a company the workspace had typed by this name.
+            conn.execute("DELETE FROM covered_companies WHERE key=%s", (employer_key(name),))
         except ValueError:
             cover_company(conn, name, None, job["employer_key"])
     return {"covered": True}
