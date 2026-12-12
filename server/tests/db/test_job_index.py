@@ -1481,11 +1481,11 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
     matching = Barrier(3, timeout=10)
     all_connections_claimed = Barrier(guest_preview.POOL_SIZE, timeout=1)
 
-    def match(_workspace, brief, _settings, *, evidence, limit):
+    def match(_workspace, brief, _settings, *, limit):
         title, = brief["titles"]
-        evidence["postings"] = [{"posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}")}
-                                for number in (1, 2)]
         matching.wait()
+        return [{"posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}")}
+                for number in (1, 2)]
 
     @contextmanager
     def claim(step, key):
