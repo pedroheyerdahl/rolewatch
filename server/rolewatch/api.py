@@ -16,7 +16,7 @@ from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, resume, screening_runs, stops
@@ -1325,10 +1325,17 @@ def companies():
 
 
 class CoverCompanyRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    # A company covered from a job keeps the job's full name, so removal takes any name the list shows.
+    name: str = Field(min_length=1, max_length=1000)
     covered: bool
     # A careers page or job link, when the index has no source for the company.
     url: str | None = Field(default=None, min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def typed_name_fits(self):
+        if self.covered and len(self.name) > 120:
+            raise ValueError("Company names can be up to 120 characters.")
+        return self
 
 
 def cover_company(conn, name: str, url: str | None, job_key: str | None = None):
@@ -1342,7 +1349,8 @@ def cover_company(conn, name: str, url: str | None, job_key: str | None = None):
     if url:
         kind, board = watchable_board(url)
         watch_board(conn, name, kind, board, url)
-        conn.execute("DELETE FROM covered_companies WHERE key=%s", (key,))
+        # The named entry this board replaces may be stored under a job's signed key, which the name does not derive.
+        conn.execute("DELETE FROM covered_companies WHERE key=%s OR name=%s", (key, name))
         if run_id := screening_runs.queue_match(conn):
             event("run_queued", run_id=str(run_id), kind="search", outcome="company_covered")
         return

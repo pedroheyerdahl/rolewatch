@@ -114,6 +114,10 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.get("/api/criteria").json()["skills"] == ["Build data platforms"]
     named = conn.execute("SELECT key FROM covered_companies WHERE name='Fixture'").fetchall()
     assert named == ([] if supported_board else [{"key": "fixturegroup"}])
+    # Giving its board replaces the named entry, whichever key it was stored under.
+    board = api_client.put("/api/companies/cover", json={**company, "url": POSTING["url"], "covered": True})
+    assert board.status_code == 200, board.text
+    assert [row["name"] for row in api_client.get("/api/companies").json()["cover"]] == ["Existing", "Fixture"]
     assert api_client.put("/api/companies/cover", json={**company, "covered": False}).status_code == 200
     assert [row["name"] for row in api_client.get("/api/companies").json()["cover"]] == ["Existing"]
 
@@ -146,6 +150,10 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     # A name without letters or digits has no employer key to look up.
     blank = api_client.put("/api/companies/cover", json={"name": "---", "covered": True})
     assert (blank.status_code, blank.json()["detail"]) == (422, "Enter the company name.")
+    # A typed name has a length limit, but a longer one covered from a job can still be removed.
+    long_name = {"name": "x" * 121, "covered": True}
+    assert api_client.put("/api/companies/cover", json=long_name).status_code == 422
+    assert api_client.put("/api/companies/cover", json={**long_name, "covered": False}).status_code == 200
     # Naming a company again, or giving a board for a named one, needs no room.
     again = api_client.put("/api/companies/cover", json={"name": "company 3", "covered": True})
     assert again.status_code == 200, again.text
