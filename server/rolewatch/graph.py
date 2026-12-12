@@ -50,7 +50,7 @@ SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requ
 
 
 def invoke_screening(schema, prompt, data, *, step, model):
-    """One model call of a screening or title triage step, reserved against the workspace's screening allowance, or
+    """One model call of a screening or title triage step, reserved against the daily inference ceiling, or
     the workspace's saved reply to the same input, marked `saved`. A refusal raises like any other failed call."""
     # A benchmark or replay observes every call, so it always asks the model.
     key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS and current_workspace_id() is not None
@@ -58,7 +58,7 @@ def invoke_screening(schema, prompt, data, *, step, model):
     if key and (saved := saved_reply(*key)) is not None:
         return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)
-    reserve_screening_call()
+    check_screening_call()
     with stage("model_call", provider="model", step=step):
         reply = invoke_openai(structured, prompt, data, step=step)
         if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
@@ -68,7 +68,7 @@ def invoke_screening(schema, prompt, data, *, step, model):
     return reply
 
 
-def reserve_screening_call():
+def check_screening_call():
     if guard := screening_call_guard.get():
         guard()
 
@@ -241,7 +241,7 @@ def saved_read(runtime, step, read_digest, read, posting=None):
     store = attempt_of(runtime).saved_facts
     step_digest = digests([step])[step]
     if not store:
-        reserve_screening_call()
+        check_screening_call()
         return read()[0], 1
     if (saved := store.load(step_digest, read_digest)) is not None:
         return saved, 0
@@ -251,7 +251,7 @@ def saved_read(runtime, step, read_digest, read, posting=None):
             return saved, 0
         if posting is not None and (kept := store.carry(step, read_digest, posting)) is not None:
             return kept, 0
-        reserve_screening_call()
+        check_screening_call()
         with shared_read():
             facts, reading = read()
         store.save(step_digest, read_digest, facts,

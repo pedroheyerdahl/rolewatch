@@ -1,13 +1,13 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
 import heapq
-import os
 from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from functools import cache
 from hashlib import sha256
 from itertools import batched, islice
-from decimal import Decimal, InvalidOperation
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from time import monotonic
 
@@ -16,7 +16,7 @@ from psycopg import sql
 
 from . import description_facts, index_store, index_version
 from .ai_steps import digests
-from .config import INDEX_WORKSPACE_ID
+from .config import INDEX_WORKSPACE_ID, daily_ceilings
 from .criteria import stage_brief
 from .eligibility import check, confirmed_keys, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
@@ -37,7 +37,7 @@ RANKING_ENGINE = "dense_per_title"
 ENGINES = ("dense", "dense_per_title", "fused")
 RRF_K = 60
 EMBEDDING_STEP = "index_embedding"
-# The daily_budgets name INDEX_EMBEDDING_DAILY_USD bounds.
+# The daily_budgets name embedding calls count under.
 EMBEDDING_BUDGET = "index_embedding"
 QUERY_STEP = "index_match"
 MATCH_PAGE = 250
@@ -211,20 +211,13 @@ def _versions_to_embed(conn, after, model):
 
 def embed_openings(check_cancelled):
     """Fill missing current embeddings for open postings, saving each request before advancing."""
-    try:
-        dollars = Decimal(os.getenv("INDEX_EMBEDDING_DAILY_USD", "1.00"))
-        if not dollars.is_finite() or dollars < 0:
-            raise InvalidOperation
-    except InvalidOperation:
-        event("index_embedding_failed", level="warn", reason="invalid_daily_budget")
-        return 0
-    if not dollars:
+    if not daily_ceilings(datetime.now(UTC).date())[1]:
         return 0
 
     after, total, error = 0, 0, None
     model = embedding_model()
     pending = set()
-    with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET, dollars),
+    with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET),
           ThreadPoolExecutor(max_workers=EMBEDDING_CONCURRENCY) as pool):
         while error is None:
             check_cancelled()
@@ -606,10 +599,9 @@ def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None
                             pool_size=len(ranked), embedded_pool=counts["embedded"], ranked=True, check_drops=rejected)
         elif evidence is not None:
             evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
-        postings = detail_candidates and index_store.postings_for_facts(conn, detail_candidates, active=True)
-        detail_due = [ref for ref, posting in postings.items()
-                      if description_facts.location_silent(posting) and
-                      description_facts.needs_detail_read(detail_candidates[ref], posting["description"])]
+        descriptions = detail_candidates and index_store.descriptions_for_facts(conn, detail_candidates)
+        detail_due = [ref for ref, description in descriptions.items()
+                      if description_facts.needs_detail_read(detail_candidates[ref], description)]
     if (unread or detail_due) and not audit:
         # The location reads take what searches rank first, so the next match can tell these openings apart.
         with db(control=True) as conn:

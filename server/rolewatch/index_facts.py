@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
+from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import batched
 from uuid import uuid4
@@ -14,7 +15,7 @@ from openai import OpenAI
 
 from . import (ai_steps, description_facts, index_facts_batch, index_match, index_store, index_version, paid_usage,
                read_reuse, store)
-from .config import INDEX_WORKSPACE_ID, model_configured
+from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
 from .store import db
 from .telemetry import event, failure_reason
@@ -204,20 +205,20 @@ def refresh_location_keys(opening_ids=None):
 def process_free_demand(step, step_digest, detail_digest):
     try:
         with db(control=True) as conn:
-            page = index_store.free_read_demand(conn, step_digest, DEMAND_PER_POLL)
+            page = index_store.free_read_demand(conn, step_digest, detail_digest, DEMAND_PER_POLL)
         if not page:
             return
         backlog = {}
         for row in page:
-            if row["read_digest"] and not row["saved"] and not row["detail_due"]:
+            if row["read_digest"] and not (row["saved"] or row["detail_pending"]):
                 backlog.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
         carry_reads(step, (backlog,))
         settle_silent((backlog,))
-        ready = {row["opening_id"] for row in page if row["read_digest"] and (
-            row["saved"] or not row["detail_due"] and row["read_digest"] not in backlog)}
+        ready = {row["opening_id"] for row in page if row["read_digest"] and
+                 not row["detail_pending"] and row["read_digest"] not in backlog}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
-                index_store.finish_free_read_demand(conn, page, step_digest, detail_digest)
+                index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest)
     except CancelledError:
         raise
     except Exception as exc:
@@ -250,11 +251,12 @@ def description_facts_claim():
                 index_store.release_description_facts(conn, claim_id)
 
 
-def run_index_facts(budget, *, announce=None, select=False):
+def run_index_facts(*, announce=None, select=False):
     """Resolve a page of demand, then collect in-flight batches. On a selection or completion, submit new batches
     if funded and update crawl coverage. Only batch collection and submission hold the facts lease."""
     step = description_facts.LOCATION_STEP
     step_digest, detail_digest = index_match.fact_steps()
+    budget = daily_ceilings(datetime.now(UTC).date())[1]
     preview = announce is not None and budget <= 0
     configured = not preview and model_configured()
     if announce and budget > 0 and not configured:
@@ -262,7 +264,7 @@ def run_index_facts(budget, *, announce=None, select=False):
     if not announce:
         process_free_demand(step, step_digest, detail_digest)
     with (OpenAI(timeout=60, max_retries=0) if configured else nullcontext()) as client, \
-            paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
+            paid_usage.daily_budget(index_facts_batch.BUDGET):
         jobs, settled = [], []
         if client:
             with description_facts_claim() as claim_id:
@@ -282,7 +284,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         with db(control=True) as conn:
             capacity = in_flight < index_facts_batch.MAX_BATCHES
             funded = budget > 0 and client is not None and \
-                paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
+                paid_usage.remaining_background(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
             # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
@@ -329,7 +331,7 @@ def run_index_facts(budget, *, announce=None, select=False):
             announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
                      f"{silent:,} descriptions with no work mode {'settled' if budget > 0 else 'would settle'}. "
                      f"{count:,} location reads due. Estimated full cost "
-                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
+                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Background ceiling ${budget:,.2f} a day.")
         return report
 
 
@@ -360,11 +362,11 @@ def submit_reads(client, step_digest, backlogs, announce):
             submitted_any = True
 
 
-def poll_index_facts(budget, *, select):
+def poll_index_facts(*, select):
     """Run one facts poll. Returns True when a lost lease cut a step short, or another process held the lease, so the
     next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that selection."""
     try:
-        if run_index_facts(budget, select=select) is RETRY:
+        if run_index_facts(select=select) is RETRY:
             return True
     except CancelledError:
         # A lost lease, or the worker stopping. The traceback's last frame names which one.

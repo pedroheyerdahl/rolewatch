@@ -420,7 +420,8 @@ def needs_detail_read(board: PostingFacts, description: str) -> bool:
     """Whether the board offers remote work with no hiring area and the description, read for location only when it
     names a work mode, states who may apply from where, as in "must be authorized to work in the US". The detail read
     turns that line into an application requirement that limits where the role hires."""
-    return open_remote_hiring_area(board) and RESIDENCE_TEXT.search(description) is not None
+    return (open_remote_hiring_area(board) and RESIDENCE_TEXT.search(description) is not None
+            and MODE_TEXT.search(description) is None)
 
 
 def silent_location_facts() -> PostingFacts:

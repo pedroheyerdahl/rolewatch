@@ -131,6 +131,11 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(await (await request.get(guidePaths['pt-BR'], options)).text()).toContain(
     'href="/pt-br?utm_source=guide"',
   );
+  const crawler = await request.get('/crawler', options);
+  expect(await crawler.text()).toContain('rolewatch (+https://rolewatch.app/crawler)');
+  // Bot verifiers read the key directory without a session; tests run with signing off.
+  const keys = await request.get('/.well-known/http-message-signatures-directory', options);
+  expect(keys.status()).toBe(404);
   const entry = await request.get('/sign-in?request=invite', options);
   expect(await entry.text()).toContain('name="robots" content="noindex');
 });
@@ -1220,7 +1225,7 @@ test('an invitation saved without a seat count stays visible after refresh', asy
     const overview = await response.json();
     delete overview.occupied_seats;
     overview.workspace_limit = 2;
-    overview.providers.openai.calls = ++overviewReads;
+    overview.spend.today = ++overviewReads;
     overview.workspaces.push({
       ...overview.workspaces[0],
       id: 'first',
@@ -1285,8 +1290,8 @@ test('an invitation saved without a seat count stays visible after refresh', asy
   );
   await dialog.getByRole('button', { name: 'Create invitation' }).click();
   const overview = await (await refresh).json();
-  await expect(page.getByText('OpenAI calls today', { exact: true }).locator('..')).toContainText(
-    String(overview.providers.openai.calls),
+  await expect(page.getByText('AI spend today', { exact: true }).locator('..')).toContainText(
+    `$${overview.spend.today}.00`,
   );
   await expect(dialog).toBeHidden();
   const pending = page.getByRole('region', { name: 'Pending invitations' });

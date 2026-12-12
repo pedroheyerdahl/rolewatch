@@ -18,7 +18,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
-from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
 from rolewatch import index_facts, title_triage
 from tests.index_fixtures import (
@@ -72,7 +72,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
-        assert index_store.prune_read_demand(conn, [tagged_id, unknown_id], *index_match.fact_steps()) == 1
+        steps = index_match.fact_steps()
+        page = index_store.free_read_demand(conn, *steps, 2)
+        index_store.finish_free_read_demand(conn, page, {tagged_id}, *steps)
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
@@ -81,11 +83,16 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
     with store.db(control=True) as conn:
-        index_store.save_location_keys(conn, settled_scan(conn), revision)
+        assert index_store.save_location_keys(conn, settled_scan(conn, [excluded_id]), revision)
+        assert conn.execute("SELECT snapshot_xmin = '0'::xid8 AS partial FROM rolewatch_index.location_keys_scan"
+                            ).fetchone()["partial"]
         assert index_match.unranked(conn, settings, []) == [tagged_id, unknown_id]
-        monkeypatch.setattr(index_match, "location_keys_revision", lambda: "older")
-        assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
-        monkeypatch.setattr(index_match, "location_keys_revision", lambda: revision)
+        # A detail-only revision also invalidates the prefilter keys.
+        with monkeypatch.context() as new_step:
+            new_step.setattr(description_facts, "DETAIL_PROMPT", "new details prompt")
+            new_step.setattr(index_match, "location_keys_revision", index_match.location_keys_revision.__wrapped__)
+            assert index_match.fact_steps()[0] == location
+            assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
     brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
                    quote=text)
     # Replacing the location read itself keeps the opening, in ranking and in the unranked tail, until a scan reads the
@@ -136,39 +143,6 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     with store.db(control=True) as conn:
         assert not index_store.save_location_keys(conn, slow, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
-
-
-def test_targeted_keys_follow_detail_freshness_and_step_revision(boards, monkeypatch):
-    text = "Applicants must reside in the United States."
-    posting = index_posting(1, description=text, raw={"location": {"name": "Remote"}})
-    settings = Settings(residence="BR", work_arrangements=["remote"])
-    residence = Claim(value=ApplicationRequirement(kind="residency", country="US"), source="description",
-                      ref="description", quote=text)
-    location, detail = index_match.fact_steps()
-    read_key = description_facts.read_key(posting)
-    with store.db(control=True) as conn:
-        opening = list_posting(conn, BOARD, posting)
-        store.save_posting_facts(location, read_key, PostingFacts(), conn=conn)
-        store.save_posting_facts(detail, read_key, PostingFacts(application_requirements=Fact(claims=[residence])),
-                                 conn=conn)
-    revision = index_match.location_keys_revision()
-    with store.db(control=True) as conn:
-        assert index_store.save_location_keys(conn, settled_scan(conn, [opening]), revision)
-        assert conn.execute("SELECT snapshot_xmin::text AS xmin FROM rolewatch_index.location_keys_scan"
-                            ).fetchone()["xmin"] == "0"
-        assert opening not in index_match.unranked(conn, settings, [])
-        store.save_posting_facts(detail, read_key, PostingFacts(), conn=conn)
-        assert opening in index_match.unranked(conn, settings, [])
-        store.save_posting_facts(detail, read_key, PostingFacts(application_requirements=Fact(claims=[residence])),
-                                 conn=conn)
-    with store.db(control=True) as conn:
-        assert index_store.save_location_keys(conn, settled_scan(conn, [opening]), revision)
-        assert opening not in index_match.unranked(conn, settings, [])
-        # Even a prompt-only change makes the old detail evidence unavailable to matching.
-        monkeypatch.setattr(description_facts, "DETAIL_PROMPT", "new details prompt")
-        monkeypatch.setattr(index_match, "location_keys_revision", index_match.location_keys_revision.__wrapped__)
-        assert index_match.fact_steps()[0] == location
-        assert opening in index_match.unranked(conn, settings, [])
 
 
 @pytest.fixture
@@ -570,23 +544,21 @@ def test_live_index_triage_retries_after_the_limit_and_reuses_saved_decisions(ma
     reply = Mock(return_value={"raw": None, "parsed": {"excluded": [0, 1, 2]}})
     monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=reply))
 
-    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_screening")
+    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason=paid_usage.INFERENCE_CEILING)
     with monkeypatch.context() as capped:
-        capped.setattr(screening_runs, "reserve_screening_call", Mock(side_effect=limit))
+        capped.setattr(screening_runs, "check_screening_call", Mock(side_effect=limit))
         run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial", "category": "account_screening"},
+        {"state": "partial", "category": paid_usage.INFERENCE_CEILING},
     ]
     reply.assert_not_called()
 
     run()
     run()
     assert reply.call_count == 1
-    assert index_rows("SELECT used FROM screening_usage") == [{"used": 1}]
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 0}]
 
     profile["criteria"]["skills"] = ["Build streaming pipelines"]
     run()
     assert reply.call_count == 2
-    assert index_rows("SELECT used FROM screening_usage") == [{"used": 2}]

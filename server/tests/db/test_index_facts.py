@@ -16,7 +16,7 @@ from rolewatch import (
 from rolewatch import index_facts
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
-from rolewatch.config import INDEX_WORKSPACE_ID
+from rolewatch.config import BACKGROUND_SHARE, INDEX_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, merge
 from tests.index_fixtures import BOARD, crawl, index_posting, index_rows, list_posting, listing
@@ -28,13 +28,21 @@ LOCATION_SILENT = description_facts.location_silent
 @pytest.fixture
 def facts_boards(boards, monkeypatch):
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
-    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0")
     return boards
 
 
-def crawl_with_facts(hours=0, budget=Decimal(1)):
+@pytest.fixture(autouse=True)
+def background_ceiling(monkeypatch):
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "4")  # Index work may hold $3 a day.
+
+
+def ceiling_for_background(dollars):
+    return str(Decimal(dollars) / BACKGROUND_SHARE)
+
+
+def crawl_with_facts(hours=0):
     crawl(hours)
-    assert not index_facts.poll_index_facts(budget, select=True)
+    assert not index_facts.poll_index_facts(select=True)
 
 
 def test_description_facts_lease_recovers_without_releasing_another_worker(conn):
@@ -136,7 +144,7 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards
     assert len(location_batch.requests) == 1
     assert not index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")
     location_batch.terminal = True
-    index_facts.run_index_facts(Decimal(1))
+    index_facts.run_index_facts()
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 1
     crawl_with_facts(12)
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
@@ -153,7 +161,7 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards
 
     monkeypatch.setattr(description_facts, "LOCATION_PROMPT", "location rules have changed")
     crawl_with_facts(36)
-    index_facts.run_index_facts(Decimal(1))
+    index_facts.run_index_facts()
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 3
 
 
@@ -170,7 +178,7 @@ def test_index_reads_run_in_several_batches_at_once(boards, location_batch, monk
     assert len(batches) == 3 and len(set(keys)) == 3
     # The reads the batches hold are not submitted again while they run.
     location_batch.upload = lambda **_: pytest.fail("Submitted a read a batch already holds")
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     assert len(index_rows("SELECT id FROM rolewatch_index.description_batches")) == 3
 
 
@@ -202,11 +210,11 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
                 assert check(facts, settings).outcome == "excluded"
 
     location_batch.silent = {"Engineer 5"}
-    index_facts.run_index_facts(Decimal(1), announce=lambda _: None)
+    index_facts.run_index_facts(announce=lambda _: None)
     assert [json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests] == [
         "Engineer 2", "Engineer 1", "Engineer 5", "Engineer 4", "Engineer 3"]
     location_batch.terminal = True
-    summary = index_facts.run_index_facts(Decimal(1))
+    summary = index_facts.run_index_facts()
     assert summary["unread_share"] == 0
     assert summary["silent_share"] == 1 / 5
     assert summary["by_source_kind"]["ashby"]["silent_share"] == 1 / 2
@@ -281,9 +289,10 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(boards, loca
     boards.rows[BOARD] = [listing(1)]
     crawl()
     # Only a selecting poll scans. The worker selects hourly, so reads never wait for a crawl to finish.
-    assert not index_facts.poll_index_facts(Decimal(1), select=False)
-    # With no budget to read, a new crawl still gets its coverage report, once.
-    assert not index_facts.poll_index_facts(Decimal(0), select=True)
+    assert not index_facts.poll_index_facts(select=False)
+    # With no ceiling to read under, a new crawl still gets its coverage report, once.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
+    assert not index_facts.poll_index_facts(select=True)
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
     assert row["summary"]["description_facts"]["unread"] == 1
     select = index_facts.unread_backlogs
@@ -293,9 +302,10 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(boards, loca
         assert sum(map(len, select(conn, step, 0))) == 0
         assert sum(map(len, select(conn, step, 1))) == 1
     monkeypatch.setattr(index_facts, "unread_backlogs", lambda *_: pytest.fail("Selected without room for a read"))
-    # A budget below the output cap's cost alone cannot buy a read.
-    short = index_facts_batch.minimum_cost() - Decimal("0.000001")
-    assert not index_facts.poll_index_facts(short, select=True)
+    # A background share below the expected output's cost alone cannot buy a read.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background(index_facts_batch.minimum_cost() - Decimal("0.000001")))
+    assert not index_facts.poll_index_facts(select=True)
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "4")
     # A read another process saves after the unlocked selection is not submitted again.
     def select_then_read_elsewhere(conn, step_digest, limit):
         backlogs = select(conn, step_digest, limit)
@@ -304,7 +314,7 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(boards, loca
         return backlogs
 
     monkeypatch.setattr(index_facts, "unread_backlogs", select_then_read_elsewhere)
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     assert not location_batch.requests
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts")
@@ -313,7 +323,7 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(boards, loca
     # A poll that finds another process holding the lease asks the next poll to select, rather than losing the selection.
     with store.db(control=True) as conn:
         assert index_store.claim_description_facts(conn, uuid4())
-    assert index_facts.poll_index_facts(Decimal(1), select=True)
+    assert index_facts.poll_index_facts(select=True)
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.description_facts_lease")
 
@@ -326,16 +336,16 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(boards, loca
         renew(conn, claim_id)
 
     monkeypatch.setattr(index_store, "renew_description_facts", lose_lease)
-    assert index_facts.poll_index_facts(Decimal(1), select=True)
+    assert index_facts.poll_index_facts(select=True)
     assert not location_batch.requests and not index_rows("SELECT 1 FROM rolewatch_index.description_batches")
     monkeypatch.setattr(index_store, "renew_description_facts", renew)
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     assert len(location_batch.requests) == 1
     assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
     # A crawl that ends while the batch runs still gets its coverage report, and nothing else is submitted.
     location_batch.upload = lambda **_: pytest.fail("Submitted while a batch runs")
     crawl(12)
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs ORDER BY id DESC LIMIT 1")
     assert row["summary"]["description_facts"]["unread"] == 1
 
@@ -348,7 +358,7 @@ def test_index_facts_poll_reads_one_window_at_a_time(boards, location_batch, mon
     first, = (item["custom_id"] for item in location_batch.requests)
     # The batch in flight still counts as unread, so the next window reaches past it once the batch settles.
     location_batch.terminal = True
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     second, = (item["custom_id"] for item in location_batch.requests)
     assert second != first
     assert index_rows("SELECT count(*) AS saved FROM rolewatch_index.saved_facts") == [{"saved": 1}]
@@ -368,19 +378,20 @@ def test_worker_publishes_free_demand_without_a_paid_slot(boards, location_batch
     special = listing(2, content="Candidates must be authorized to work in the United States.")
     boards.rows[BOARD] = [paid, special, silent, carried, listing(5)]
     crawl(12)
-    rows = index_rows("""SELECT o.id,v.version,v.read_digest,o.title FROM rolewatch_index.openings o
+    rows = index_rows("""SELECT o.id,v.version,v.read_digest FROM rolewatch_index.openings o
                          JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                          ORDER BY o.id""")
-    paid, special, silent, carried, undemanded = rows
+    paid, special, silent, carried, _ = rows
     with store.db(control=True) as conn:
         index_store.demand_reads(conn, [(row["id"], row["version"]) for row in rows[:-1]])
         store.save_posting_facts("0" * 64, carried["read_digest"], PostingFacts(),
                                  (reading_digest(), {"work_options": []}), conn=conn)
-    budget = Decimal(0 if blocked == "zero" else 1)
+    if blocked == "zero":
+        monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     if blocked == "spent":
-        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
-            prior = paid_usage.reserve_call("openai", budget)
-            paid_usage.record_usage(prior, estimated_dollars=budget)
+        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget(index_facts_batch.BUDGET):
+            prior = paid_usage.reserve_call("openai", 4 * BACKGROUND_SHARE)
+            paid_usage.record_usage(prior, estimated_dollars=4 * BACKGROUND_SHARE)
     if blocked == "unconfigured":
         monkeypatch.delenv("OPENAI_API_KEY")
         monkeypatch.setattr(index_facts, "OpenAI", lambda **_: pytest.fail("Constructed a provider without a key"))
@@ -389,12 +400,12 @@ def test_worker_publishes_free_demand_without_a_paid_slot(boards, location_batch
     monkeypatch.setattr(index_facts, "DEMAND_PER_POLL", 2)
     monkeypatch.setattr(index_facts, "unread_backlogs", lambda *_: pytest.fail("Scanned the undemanded index"))
     with store.connection_pool(max_size=1) as pool, store.bind_connection_pool(pool):
-        assert not index_facts.poll_index_facts(budget, select=True)
+        assert not index_facts.poll_index_facts(select=True)
         assert not index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", step)
         # Simulate a new search re-demanding a paid posting. This does not put it ahead of unchecked work.
         with store.db(control=True) as conn:
             index_store.demand_reads(conn, [(paid["id"], paid["version"])])
-        assert not index_facts.poll_index_facts(budget, select=False)
+        assert not index_facts.poll_index_facts(select=False)
     assert {row["read_digest"] for row in index_rows(
         "SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", step
     )} == {silent["read_digest"], carried["read_digest"]}
@@ -404,12 +415,11 @@ def test_worker_publishes_free_demand_without_a_paid_slot(boards, location_batch
     assert {row["opening_id"] for row in index_rows("SELECT opening_id FROM rolewatch_index.read_demand")} == {
         paid["id"], special["id"],
     }
-    with store.db(control=True) as conn:
-        assert undemanded["id"] in index_match.unranked(conn, Settings(residence="BR", work_arrangements=["remote"]), [])
     assert len(index_rows("SELECT id FROM rolewatch_index.description_batches")) == (blocked == "full")
 
 
 def test_zero_budget_backlog_cli_leaves_reads_demand_and_reports_untouched(boards, monkeypatch, capsys):
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     boards.rows[BOARD] = [listing(1)]
     crawl()
     monkeypatch.setattr(index_facts, "OpenAI", lambda **_: pytest.fail("Constructed a client in a dry run"))
@@ -426,6 +436,7 @@ def test_zero_budget_backlog_cli_leaves_reads_demand_and_reports_untouched(board
 
 
 def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards, monkeypatch):
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     crawl()
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
     location, _ = index_match.fact_steps()
@@ -447,12 +458,12 @@ def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards,
 
     with monkeypatch.context() as fail_publication:
         fail_publication.setattr(index_store, "save_location_keys", fail_targeted_publish)
-        assert not index_facts.poll_index_facts(Decimal(0), select=True)
+        assert not index_facts.poll_index_facts(select=True)
     before = index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts ORDER BY read_digest")
     assert len(before) == 2
     assert index_rows("SELECT free_checked_at FROM rolewatch_index.read_demand") == [{"free_checked_at": None}]
     assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys") == [{"opening_id": other}]
-    assert not index_facts.poll_index_facts(Decimal(0), select=False)
+    assert not index_facts.poll_index_facts(select=False)
     assert index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts ORDER BY read_digest") == before
     assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys ORDER BY opening_id") == [
         {"opening_id": opening}, {"opening_id": other},
@@ -460,26 +471,24 @@ def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards,
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
 
 
-@pytest.mark.parametrize("already_cached", [False, True])
-def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, location_batch, monkeypatch, already_cached):
+def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, location_batch, monkeypatch):
     monkeypatch.setattr(description_facts, "location_silent", LOCATION_SILENT)
-    monkeypatch.setattr(index_facts, "DEMAND_PER_POLL", 1)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     monkeypatch.setattr(location_batch, "count_input", lambda **_: pytest.fail("Counted location tokens"))
     text = "Applicants must reside in the United States."
     onsite = index_posting(1, description=text, raw={"location": {"name": "Onsite - Austin, TX"}})
     remote = index_posting(2, description=text, raw={"location": {"name": "Remote"}})
     location, detail = index_match.fact_steps()
-    key = description_facts.read_key(onsite)
     with store.db(control=True) as conn:
-        office = list_posting(conn, BOARD, onsite)
+        list_posting(conn, BOARD, onsite)
+    index_match.match(None, {}, Settings())
+    with monkeypatch.context() as unfunded:
+        unfunded.setenv("INFERENCE_DAILY_USD", "0")
+        assert not index_facts.poll_index_facts(select=False)
+    assert index_rows("SELECT step_digest FROM rolewatch_index.saved_facts") == [{"step_digest": location}]
+
+    with store.db(control=True) as conn:
         opening = list_posting(conn, BOARD, remote)
-        if already_cached:
-            store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
-        else:
-            version = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
-                                   (office,)).fetchone()["current_version"]
-            index_store.demand_reads(conn, [(office, version)])
     settings = Settings(residence="BR", work_arrangements=["remote"])
     assert opening in index_match.match(None, {}, settings)
 
@@ -493,13 +502,14 @@ def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, loc
         return PostingFacts(application_requirements=Fact(claims=[claim])), {}
 
     monkeypatch.setattr(description_facts, "extract", read)
-    assert not index_facts.poll_index_facts(Decimal(0), select=False)
+    with monkeypatch.context() as unfunded:
+        unfunded.setenv("INFERENCE_DAILY_USD", "0")
+        assert not index_facts.poll_index_facts(select=False)
     assert not calls
-    assert index_rows("SELECT step_digest FROM rolewatch_index.saved_facts") == [{"step_digest": location}]
     assert index_rows("SELECT opening_id,detail_due FROM rolewatch_index.read_demand") == [
         {"opening_id": opening, "detail_due": True},
     ]
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     assert calls == [text]
     assert {row["step_digest"] for row in index_rows("SELECT step_digest FROM rolewatch_index.saved_facts")} == {
         location, detail,
@@ -526,7 +536,7 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, l
     with store.db(control=True) as conn:  # A reader change leaves a silent posting's board facts to read from its payload.
         conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts_revision='stale'
                         WHERE posting->>'title'='Engineer 1'""")
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     # The two postings that share a description take one request. The silent ones take none, and the board-remote one
     # that says who may apply takes the detail read that screening reuses.
     request, = (json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests)
@@ -534,30 +544,22 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, l
     assert details == ["Platform Engineer"]
     assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail)) == 1
     location_batch.terminal = True
-    summary = index_facts.run_index_facts(Decimal(1))
+    summary = index_facts.run_index_facts()
     assert summary["unread_share"] == 0
     claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
         "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s ORDER BY facts::text", detail)]
     assert sorted(map(len, claims)) == [0, 0, 1, 1]
 
 
-def test_index_location_batch_leaves_screening_call_capacity(boards, location_batch, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
+def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):
+    # Index work stops at $0.003 of a $0.004 day however large the backlog; accounts keep the rest.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.004")
     boards.rows[BOARD] = [listing(number, content=f"Build data pipelines {number}.") for number in range(1, 65)]
-    user = uuid4()
-    with store.db(control=True) as conn:
-        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')", (user,))
-    with store.bind_workspace(user):
-        paid_usage.reserve_call("openai", Decimal("0.01"))
-
     crawl_with_facts()
-    assert len(location_batch.requests) == 64
-
-    with store.bind_workspace(user):
-        paid_usage.reserve_call("openai", Decimal("0.01"), count=2)
-        with pytest.raises(paid_usage.PaidUsageLimit) as reached:
-            paid_usage.reserve_call("openai", Decimal("0.01"))
-        assert reached.value.reason == "shared_openai"
+    assert 0 < len(location_batch.requests) < 64
+    with store.bind_workspace(INDEX_WORKSPACE_ID), pytest.raises(paid_usage.PaidUsageLimit) as full:
+        paid_usage.reserve_call("openai", Decimal("0.0001"))
+    assert full.value.reason == paid_usage.BACKGROUND_CEILING
 
 
 @pytest.mark.parametrize("settlement,spend", [
@@ -571,26 +573,24 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
     boards.rows[BOARD] = [listing(1, content=first), listing(2, content="Board-tagged.",
                                                                 location={"name": "Remote - Canada"})]
-    budget = Decimal("0.0006")
-    with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("source_discovery", Decimal(3)):
-        prior = paid_usage.reserve_call("openai", Decimal(2))
-        paid_usage.record_usage(prior, estimated_dollars=Decimal(2))
+    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.0001"))  # Room for one read.
 
     def on_submit():
         assert index_rows("SELECT state FROM rolewatch_index.crawl_runs") == [{"state": "complete"}]
-        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_facts", budget):
+        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_facts"):
             # A different transaction sees the outstanding hold before the provider returns.
-            with pytest.raises(paid_usage.PaidUsageLimit, match="daily index_facts budget"):
-                paid_usage.reserve_call("openai", Decimal("0.0003"))
+            with pytest.raises(paid_usage.PaidUsageLimit) as full:
+                paid_usage.reserve_call("openai", Decimal("0.00005"))
+            assert full.value.reason == paid_usage.BACKGROUND_CEILING
 
     location_batch.on_submit = on_submit
     if settlement == "missing_write_usage":
         location_batch.response_details = {"cached_tokens": 20}
-    crawl_with_facts(budget=budget)
+    crawl_with_facts()
     assert len(location_batch.requests) == 1
     batch, = index_rows("SELECT hold_dollars,endpoint FROM rolewatch_index.description_batches")
-    # 100 counted input tokens at the cache-write rate and the complete 1,280 output cap.
-    assert batch == {"hold_dollars": Decimal("0.00032625"), "endpoint": "/v1/responses"}
+    # 100 counted input tokens at the cache-write rate and the expected output, at the batch rate.
+    assert batch == {"hold_dollars": Decimal("0.00007025"), "endpoint": "/v1/responses"}
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": 0, "reserved_dollars": batch["hold_dollars"]}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
@@ -606,13 +606,14 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     def fail_demand(*_):
         raise RuntimeError("fixture demand failure")
 
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     with monkeypatch.context() as unavailable_demand:
         unavailable_demand.setattr(index_store, "free_read_demand", fail_demand)
-        assert not index_facts.poll_index_facts(Decimal(0), select=False)
+        assert not index_facts.poll_index_facts(select=False)
     assert index_rows("SELECT batch_id FROM rolewatch_index.description_batches") == [{"batch_id": "batch-1"}]
     # Allow collection while paid submission is disabled, such as after a worker restart.
     location_batch.terminal = True
-    index_facts.run_index_facts(Decimal(0))
+    index_facts.run_index_facts()
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": spend, "reserved_dollars": 0}
     settled, = (event for event in caplog.records if event.message == "index_location_batch_finished")
@@ -639,7 +640,7 @@ def test_a_submit_cut_short_by_a_deploy_reuses_its_saved_input_counts(boards, lo
         raise CancelledError
 
     monkeypatch.setattr(location_batch, "upload", stop_worker)
-    assert index_facts.poll_index_facts(Decimal(1), select=True)
+    assert index_facts.poll_index_facts(select=True)
     assert len(index_rows("SELECT input_tokens FROM rolewatch_index.read_input_tokens")) == 2
     monkeypatch.setattr(location_batch, "upload", upload)
 
@@ -648,11 +649,12 @@ def test_a_submit_cut_short_by_a_deploy_reuses_its_saved_input_counts(boards, lo
         return SimpleNamespace(input_tokens=100)
 
     monkeypatch.setattr(location_batch, "count_input", count_shared_request_only)
-    assert not index_facts.poll_index_facts(Decimal(1), select=True)
+    assert not index_facts.poll_index_facts(select=True)
     assert len(location_batch.requests) == 2
     # Settling the batch drops its counts.
     location_batch.terminal = True
-    index_facts.run_index_facts(Decimal(0))
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
+    index_facts.run_index_facts()
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_input_tokens")
 
 
@@ -671,7 +673,8 @@ def test_batch_counts_other_reads_when_one_is_too_large_or_invalid(
         return SimpleNamespace(input_tokens=50_000 if posting["title"] == "Engineer 2" else 100)
 
     monkeypatch.setattr(location_batch, "count_input", count_input)
-    crawl_with_facts(budget=Decimal("0.0007"))
+    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.0003"))
+    crawl_with_facts()
     if rejected_title == "":
         assert not location_batch.requests
         assert "index_facts_failed" in caplog.messages
@@ -681,4 +684,4 @@ def test_batch_counts_other_reads_when_one_is_too_large_or_invalid(
     if rejected_title:
         assert "index_location_count_rejected" in caplog.messages
     batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
-    assert batch["hold_dollars"] == Decimal("0.0006525")
+    assert batch["hold_dollars"] == Decimal("0.0001405")

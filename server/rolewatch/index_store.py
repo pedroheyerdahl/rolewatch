@@ -1439,7 +1439,7 @@ def unread_versions(conn, step_digest, limit=None):
 
 def demand_reads(conn, versions, *, detail=()):
     """Prioritize versions a search ranked, including remote details still due after a shared location read.
-    Rows are written in key order, so concurrent matches lock overlapping rows in the same order and never deadlock."""
+    Acquire row locks in the same key order as the worker completing demand."""
     detail = set(detail)
     with conn.cursor() as cursor:
         cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version,detail_due) VALUES (%s,%s,%s)
@@ -1449,7 +1449,7 @@ def demand_reads(conn, versions, *, detail=()):
                             for opening, version in sorted(set(versions) | detail)])
 
 
-def free_read_demand(conn, step_digest, limit):
+def free_read_demand(conn, step_digest, detail_digest, limit):
     """Pick a bounded page before joining the current openings. Repeated ranking does not reset the free pass."""
     return conn.execute("""
         WITH page AS MATERIALIZED (
@@ -1457,14 +1457,17 @@ def free_read_demand(conn, step_digest, limit):
             ORDER BY free_checked_at NULLS FIRST,opening_id,version
             LIMIT %(limit)s
         )
-        SELECT p.opening_id,p.version,p.detail_due,v.read_digest,f.read_digest IS NOT NULL AS saved
+        SELECT p.opening_id,p.version,v.read_digest,f.read_digest IS NOT NULL AS saved,
+               p.detail_due AND NOT EXISTS (
+                   SELECT FROM rolewatch_index.saved_facts
+                   WHERE step_digest=%(detail)s AND read_digest=v.read_digest) AS detail_pending
         FROM page p
         LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(p.opening_id,p.version) AND o.state='open'
         LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         LEFT JOIN rolewatch_index.saved_facts f ON f.read_digest=v.read_digest AND f.step_digest=%(step)s
         WHERE p.free_checked_at IS NULL OR p.free_checked_at <= now() - interval '1 hour'
         ORDER BY p.free_checked_at NULLS FIRST,p.opening_id,p.version
-    """, {"step": step_digest, "limit": limit}).fetchall()
+    """, {"step": step_digest, "detail": detail_digest, "limit": limit}).fetchall()
 
 
 def detail_read_demand(conn, location, detail, limit):
@@ -1484,28 +1487,34 @@ def detail_read_demand(conn, location, detail, limit):
     return {row["read_digest"]: row for row in rows}
 
 
-def finish_free_read_demand(conn, page, step_digest, detail_digest):
-    opening_ids = [row["opening_id"] for row in page]
-    prune_read_demand(conn, opening_ids, step_digest, detail_digest)
-    conn.execute("""UPDATE rolewatch_index.read_demand d SET free_checked_at=now()
-                    FROM unnest(%s::bigint[],%s::text[]) p(opening_id,version)
-                    WHERE (d.opening_id,d.version)=(p.opening_id,p.version)""",
-                 (opening_ids, [row["version"] for row in page]))
-
-
-def prune_read_demand(conn, opening_ids, step_digest, detail_digest):
-    """Drop the demand for versions that are read at the step or are no longer an open opening's current version."""
-    return conn.execute("""
-        DELETE FROM rolewatch_index.read_demand d
-        WHERE d.opening_id=ANY(%(ids)s) AND NOT EXISTS (
-            SELECT FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open' AND (
-                NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                            WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)
-                OR d.detail_due AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                                               WHERE f.step_digest=%(detail)s AND f.read_digest=v.read_digest)))
-        """, {"step": step_digest, "detail": detail_digest, "ids": opening_ids}).rowcount
+def finish_free_read_demand(conn, page, ready, step_digest, detail_digest):
+    """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
+    conn.execute("""
+        WITH checked AS MATERIALIZED (
+            SELECT d.opening_id,d.version,d.detail_due
+            FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) p(opening_id,version)
+            JOIN rolewatch_index.read_demand d USING (opening_id,version)
+            ORDER BY d.opening_id,d.version
+            FOR UPDATE OF d
+        ), done AS MATERIALIZED (
+            SELECT d.opening_id,d.version FROM checked d
+            LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
+            LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            WHERE o.id IS NULL OR (
+                d.opening_id=ANY(%(ready)s) AND EXISTS (
+                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=v.read_digest)
+                AND (NOT d.detail_due OR EXISTS (
+                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest)))
+        ), removed AS (
+            DELETE FROM rolewatch_index.read_demand d USING done
+            WHERE (d.opening_id,d.version)=(done.opening_id,done.version)
+        )
+        UPDATE rolewatch_index.read_demand d SET free_checked_at=now()
+        FROM checked
+        WHERE (d.opening_id,d.version)=(checked.opening_id,checked.version)
+          AND NOT EXISTS (SELECT FROM done WHERE (done.opening_id,done.version)=(d.opening_id,d.version))
+    """, {"ids": [row["opening_id"] for row in page], "versions": [row["version"] for row in page],
+          "ready": list(ready), "step": step_digest, "detail": detail_digest})
 
 
 def coverage_rows(conn, step_digest):
@@ -1640,6 +1649,17 @@ def postings_for_facts(conn, refs, *, active=False, board=False):
     return {(row["opening_id"], row["version"]): {"title": row["title"], "description": row["description"],
                                                    "board_facts": index_version.board_facts_of(row)}
             for row in rows}
+
+
+def descriptions_for_facts(conn, refs):
+    """Read only the description for each candidate that might need a hiring-area detail read."""
+    opening_ids, versions = zip(*refs)
+    rows = conn.execute("""
+        SELECT v.opening_id,v.version,v.posting->>'description' AS description
+        FROM unnest(%s::bigint[],%s::text[]) p(opening_id,version)
+        JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+    """, (list(opening_ids), list(versions)))
+    return {(row["opening_id"], row["version"]): row["description"] for row in rows}
 
 
 def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
