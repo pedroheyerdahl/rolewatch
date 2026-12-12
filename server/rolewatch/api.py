@@ -21,7 +21,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs, stops
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
-from .boards import watchable_board
+from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
@@ -1264,13 +1264,15 @@ def record_inbox_visit():
 # inbox jobs also match the name its index source carries.
 COVERED_COMPANIES = f"""
     WITH entries AS (
-        SELECT * FROM jsonb_to_recordset(%s) AS e(key text, name text, url text, keys text[])
+        SELECT * FROM jsonb_to_recordset(%(entries)s) AS e(key text, name text, url text, keys text[])
     ), companies AS (
         SELECT key, min(name) AS name, bool_or(url IS NOT NULL) AS board FROM entries GROUP BY key
     ), matching AS (
         SELECT DISTINCT key, unnest(keys) AS employer_key FROM entries
     ), covering AS (
-        SELECT e.key, i.id, i.state FROM entries e JOIN rolewatch_index.sources i ON i.url=e.url
+        -- The index keeps one source per board, so a board is matched the way board_identity compares URLs.
+        SELECT e.key, i.id, i.state FROM entries e JOIN rolewatch_index.sources i
+            ON lower(i.url)=lower(e.url) AND (i.url=e.url OR i.kind=ANY(%(case_insensitive)s))
         UNION
         SELECT c.key, l.id, 'active' FROM companies c
         CROSS JOIN LATERAL ({EMPLOYER_SOURCES.format("c.key")}) l WHERE NOT c.board
@@ -1308,11 +1310,13 @@ def companies():
     with db() as conn:
         boards = watched_boards(conn)
         listed = {row["url"]: employer_key(row["employer"]) for row in conn.execute(
-            "SELECT url,employer FROM rolewatch_index.sources WHERE url=ANY(%s)", ([board["url"] for board in boards],))}
+            "SELECT lower(url) AS url,employer FROM rolewatch_index.sources WHERE lower(url)=ANY(%s)",
+            ([board["url"].lower() for board in boards],))}
         entries = [{"key": board["key"], "name": board["name"], "url": board["url"],
-                    "keys": [board["key"], listed.get(board["url"], board["key"])]} for board in boards]
+                    "keys": [board["key"], listed.get(board["url"].lower(), board["key"])]} for board in boards]
         entries += conn.execute("SELECT key,name,NULL AS url,ARRAY[key] AS keys FROM covered_companies").fetchall()
-        cover = conn.execute(COVERED_COMPANIES, (Jsonb(entries),)).fetchall()
+        cover = conn.execute(COVERED_COMPANIES, {"entries": Jsonb(entries),
+                                                 "case_insensitive": CASE_INSENSITIVE_KINDS}).fetchall()
         blocked = conn.execute("SELECT label FROM employer_exclusions GROUP BY label ORDER BY lower(label)").fetchall()
     return {"cover": cover, "blocked": [row["label"] for row in blocked]}
 

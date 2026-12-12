@@ -241,14 +241,19 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
   const firstSearchOwnsInbox = emptyInbox && showFirstSearch;
   const matchingNow = !!matching && matchingBusy(matching);
-  // An inbox that never had a match explains why, once a pass has finished.
+  // An inbox that never had a match explains why, once a pass has finished. Advice from an earlier pass is never shown
+  // while matching runs again.
+  const explainEmpty =
+    emptyInbox && !firstSearchOwnsInbox && !matchingNow && !!matching?.latest_pass?.finished_at;
   const screenOutsQuery = useQuery({
     ...apiQuery<ScreenOuts>('matching/screen-outs', ['matching', 'screen-outs']),
-    enabled:
-      emptyInbox && !firstSearchOwnsInbox && !matchingNow && !!matching?.latest_pass?.finished_at,
+    enabled: explainEmpty,
   });
   const noMatches =
-    screenOutsQuery.data && !screenOutsQuery.data.ever_matched && screenOutsQuery.data.checked
+    explainEmpty &&
+    screenOutsQuery.data &&
+    !screenOutsQuery.data.ever_matched &&
+    screenOutsQuery.data.checked
       ? screenOutsQuery.data
       : undefined;
   const emptyInboxTitle = matchingNow
@@ -482,7 +487,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     }}
                   />
                 ))
-              ) : noMatches && emptyInbox ? (
+              ) : noMatches ? (
                 <NoMatches screenOuts={noMatches} />
               ) : (
                 <div className="jobs-empty">

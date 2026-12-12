@@ -149,6 +149,16 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
         "name": "Company 26", "url": "https://jobs.lever.co/company-26", "covered": True}).status_code == 200
     covered = api_client.get("/api/companies").json()["cover"]
     assert len(covered) == 26 and {company["name"] for company in covered} >= {"Company 0", "Company 26"}
+    # Greenhouse ignores case, so the index keeps the board under the spelling it registered first, and the board the
+    # workspace gave in another case is still covered by it.
+    conn.execute("SET LOCAL ROLE NONE")
+    conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                    VALUES ('greenhouse','https://boards-api.greenhouse.io/v1/boards/casey/jobs','casey','harvest')""")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    cased = {"name": "Company 0", "url": "https://job-boards.greenhouse.io/Casey", "covered": True}
+    assert api_client.put("/api/companies/cover", json=cased).status_code == 200
+    assert {company["name"]: company["state"] for company in api_client.get("/api/companies").json()["cover"]}[
+        "Company 0"] == "covered"
     assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 24
 
     assert api_client.put("/api/companies/cover", json={"name": "COMPANY 0", "covered": False}).status_code == 200
