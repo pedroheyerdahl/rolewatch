@@ -26,11 +26,11 @@ can replace a separate spreadsheet or tracker.
 **Find and verify open jobs.**
 
 Build a shared index of openings from supported job boards, employers’ careers
-sites, and public employment feeds. Discover new sources, including for
-preferred employers, and verify openings at the source. Recognize the same role
-across sites and reposts. Check the user’s watched boards and match the shared
-index against their search preferences. Show when matching last updated and
-when it will check again.
+sites, and public employment feeds. Discover new sources, including for the
+companies a user asks to cover, and verify openings at the source. Recognize the
+same role across sites and reposts. Check the boards users gave and match the
+shared index against their search preferences. Show when matching last updated
+and when it will check again.
 
 **Build the search around the person.**
 

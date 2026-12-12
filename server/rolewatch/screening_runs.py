@@ -513,7 +513,7 @@ def prepare_assessment(conn, task):
         same_policy = snapshot.get("policy") == store.POLICY
         job = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
         posting = store.with_board_facts(snapshot["posting"], job, reread=not same_policy, conn=conn)
-        profile = snapshot["profile"]
+        profile = snapshot["profile"] if same_policy else store.screening_profile(snapshot["profile"])
         version = (task["version"] if same_policy and posting is snapshot["posting"] else
                    store.assessment_version(posting, profile, store.POLICY))
         if same_policy and version == task["version"]:

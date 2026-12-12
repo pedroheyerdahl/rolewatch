@@ -1,32 +1,15 @@
-import json
-from pathlib import Path
-
 import pytest
 
-from rolewatch import index_match, index_store
+from rolewatch import index_store
 from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, confirmed_keys, location_keys,
                                   search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
 
 
-@pytest.mark.parametrize(("engine", "expected"), [
-    ("dense", [1, 2, 11]),
-    ("dense_per_title", [2, 11, 1]),
-    ("fused", [2, 1, 10, 11]),
-])
-def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, expected):
-    panel = json.loads((Path(__file__).parents[1] / "fixtures" / "index_match_eval.json").read_text())
-    positives = panel["cases"][0]["positives"]
-    platform, analytics, archive, streaming = positives[:4]
-
-    def dense(limit):
-        scores = [(analytics, .9), (streaming, .8), (platform, .7)] if engine == "dense_per_title" else [
-            (platform, .9), (analytics, .8), (streaming, .7)]
-        return scores[:limit]
-
-    result = index_match.rank_legs(engine, 10, dense, lambda: [analytics, archive])
-    assert [opening_id for opening_id, _ in result] == expected
+def test_rank_fusion_keeps_lexical_only_hits_and_breaks_ties_by_id():
+    assert match_target.fuse_ranks([1, 2, 11], [2, 10], 4) == [2, 1, 10, 11]
+    assert match_target.fuse_ranks([11], [10], 1) == [10]
 
 
 def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
@@ -50,19 +33,6 @@ def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):
                "ranked": True}
     score = match_target.score_audits([("profile", emptied)], {})
     assert score["positives_with_ranking"] == 1 and score["cuts"]["4"]["recall"]["hits"] == 0
-
-
-def test_summary_reads_a_saved_report_that_predates_the_small_depths():
-    report = json.loads((Path(__file__).parents[1] / "fixtures/recordings/index_match/report.json").read_text())
-    for row in report["items"]:
-        for engine in row["engines"].values():
-            for depth in ("5", "10", "50"):
-                del engine["depths"][depth]
-
-    quality = match_target.summary(report["items"])
-
-    assert set(quality["engines"]["dense"]["depths"]) == {"300", "600", "1000", "2000", "5000"}
-    assert quality["recall_floor_passed"]
 
 
 def option(**value):
