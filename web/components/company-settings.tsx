@@ -126,13 +126,18 @@ export function CompanySettings() {
           {settings.cover.length ? (
             <ul className="company-list" data-pending-action={busy || undefined}>
               {settings.cover.map((company) => (
-                <li key={company.name} className="covered-company">
+                <li key={company.key} className="covered-company">
                   <span className="covered-company-name">{company.name}</span>
                   {removeButton(
                     'cover',
                     company.name,
                     t('Stop covering {name}', { name: company.name }),
-                    () => send('companies/cover', 'PUT', { name: company.name, covered: false }),
+                    () =>
+                      send('companies/cover', 'PUT', {
+                        key: company.key,
+                        name: company.name,
+                        covered: false,
+                      }),
                   )}
                   <span className="covered-company-state" data-state={company.state}>
                     {coverage(company)}
@@ -148,6 +153,7 @@ export function CompanySettings() {
                           row: company.name,
                           perform: async () => {
                             await send('companies/cover', 'PUT', {
+                              key: company.key,
                               name: company.name,
                               url: pages[company.name],
                               covered: true,

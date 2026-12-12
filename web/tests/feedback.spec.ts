@@ -159,7 +159,15 @@ test('company removal failures appear by the affected row', async ({ page }) => 
   await page.route('**/api/companies', (route) =>
     route.fulfill({
       json: {
-        cover: [{ name: 'Covered Example', state: 'looking', open_jobs: 0, inbox_jobs: 0 }],
+        cover: [
+          {
+            key: 'coveredexample',
+            name: 'Covered Example',
+            state: 'looking',
+            open_jobs: 0,
+            inbox_jobs: 0,
+          },
+        ],
         blocked: ['Blocked Example'],
       },
     }),

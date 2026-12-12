@@ -1285,7 +1285,7 @@ COVERED_COMPANIES = f"""
         WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE} AND {INBOX_FILTER}
         GROUP BY 1
     )
-    SELECT c.name,
+    SELECT c.key, c.name,
            CASE WHEN EXISTS (SELECT FROM covering x WHERE x.key=c.key AND x.state='active') THEN 'covered'
                 WHEN c.board OR EXISTS (SELECT FROM rolewatch_index.discovery_employers d WHERE d.employer_key=c.key)
                 THEN 'not_found' ELSE 'looking' END AS state,
@@ -1325,32 +1325,33 @@ def companies():
 
 
 class CoverCompanyRequest(BaseModel):
-    # A company covered from a job keeps the job's full name, so removal takes any name the list shows.
+    # A company covered from a job keeps the job's full name, so an entry the list shows may be longer than a typed one.
     name: str = Field(min_length=1, max_length=1000)
+    # The key /api/companies gave an entry the list shows. A typed name has none, and derives one.
+    key: str | None = Field(default=None, min_length=1, max_length=1000)
     covered: bool
     # A careers page or job link, when the index has no source for the company.
     url: str | None = Field(default=None, min_length=1, max_length=1000)
 
     @model_validator(mode="after")
     def typed_name_fits(self):
-        if self.covered and len(self.name) > 120:
+        if self.covered and not self.key and len(self.name) > 120:
             raise ValueError("Company names can be up to 120 characters.")
         return self
 
 
-def cover_company(conn, name: str, url: str | None, job_key: str | None = None):
+def cover_company(conn, name: str, url: str | None, key: str | None = None):
     """Add a company to cover. A supported job board is watched, and matching runs again so its jobs arrive now;
-    a name alone waits for source discovery. A job's signed employer key names its company better than the display
-    name does. Raises ValueError for a page Rolewatch cannot read."""
-    if not (key := job_key or employer_key(name)):
+    a name alone waits for source discovery. The key is the entry's stored one, or a job's signed employer key, which
+    names its company better than the display name does. Raises ValueError for a page Rolewatch cannot read."""
+    if not (key := key or employer_key(name)):
         raise HTTPException(422, "Enter the company name.")
-    if employer_blocked(conn, [*employer_keys(conn, name), *([job_key] if job_key else [])]):
+    if employer_blocked(conn, [*employer_keys(conn, name), key]):
         raise HTTPException(409, "Remove this company from Companies to avoid before covering it.")
     if url:
         kind, board = watchable_board(url)
         watch_board(conn, name, kind, board, url)
-        # The named entry this board replaces may be stored under a job's signed key, which the name does not derive.
-        conn.execute("DELETE FROM covered_companies WHERE key=%s OR name=%s", (key, name))
+        conn.execute("DELETE FROM covered_companies WHERE key=%s", (key,))
         if run_id := screening_runs.queue_match(conn):
             event("run_queued", run_id=str(run_id), kind="search", outcome="company_covered")
         return
@@ -1370,13 +1371,12 @@ def update_covered_company(company: CoverCompanyRequest):
     with db() as conn:
         if company.covered:
             try:
-                cover_company(conn, name, company.url and company.url.strip())
+                cover_company(conn, name, company.url and company.url.strip(), company.key)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
         else:
-            key = employer_key(name)
-            # A company covered from a job is stored under the job's signed key, which the name may not derive.
-            conn.execute("DELETE FROM covered_companies WHERE key=%s OR name=%s", (key, name))
+            key = company.key or employer_key(name)
+            conn.execute("DELETE FROM covered_companies WHERE key=%s", (key,))
             for board in watched_boards(conn, key):
                 remove_watched_board(conn, board["id"])
     return {"name": name, "covered": company.covered}

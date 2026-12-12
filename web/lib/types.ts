@@ -134,6 +134,8 @@ export type Profile = {
   resume?: { filename: string };
 };
 export type CoveredCompany = {
+  /** The entry's identity: send it back to change or remove the entry. */
+  key: string;
   name: string;
   state: 'covered' | 'looking' | 'not_found';
   open_jobs: number;
