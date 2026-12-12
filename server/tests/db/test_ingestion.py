@@ -13,12 +13,13 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next, run_issues
 
 from rolewatch import screening_runs
-from rolewatch import worker
+from rolewatch import title_triage, worker
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
+from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
-    digest, enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
-    record_status, review_fingerprint, version_posting,
+    enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
+    record_status, review_fingerprint, version_posting, web_source_id,
 )
 
 from tests.search_fixtures import POSTING
@@ -436,7 +437,7 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     run_id = enqueue_run(conn, "live")
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
     assert version_posting(conn, posting, profile, run_id)
-    job_id = digest(posting["key"])[:24]
+    job_id = posting_id(posting)
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
     visible = {**posting, "location": "Remote | Brazil | Brazil", "countries": ["AR", "BR"]}
     assert not version_posting(conn, visible, profile, run_id)
@@ -556,7 +557,7 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
            "url": "https://example.test/work", "description": "Build agent runtimes.",
            "location": "Brazil remote", "location_scope": "eligible"}
     new = {**old, "key": "fixture:incremental-new", "url": "https://example.test/new"}
-    old_id, new_id = (digest(p["key"])[:24] for p in (old, new))
+    old_id, new_id = (posting_id(p) for p in (old, new))
     profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
     first, repeat = (enqueue_run(conn, "live") for _ in range(2))
     assert version_posting(conn, old, profile, first)
@@ -1151,7 +1152,7 @@ def test_old_web_key_cannot_reclaim_opening_after_publisher_redirect(conn, profi
     moved = web_posting("https://fixture-careers.com/jobs/engineer", "https://fixture-careers.com/")
     run = enqueue_run(conn, "search")
     job_id, _, _ = ingest_posting(conn, original, profile, run)
-    source = "web:" + digest(original["url"])[:20]
+    source = web_source_id(original["url"])
     record_presence(conn, source, [job_id])
     assert ingest_posting(conn, moved, profile, run, redirect_sources=[source])[0] == job_id
 
@@ -1262,7 +1263,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         return {"id": raw["id"], "title": "Detail title", "pay_input_ranges": ranges}
 
     monkeypatch.setattr(worker, "collect", collector.collect)
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: ({"Sales Manager"}, {}))
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: ({"Sales Manager"}, {}))
     monkeypatch.setattr(source_http, "fetch_json", fetch)
 
     versions = []
@@ -1404,7 +1405,7 @@ def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack,
                    "url": "https://repostfixture.teamtailor.com/jobs/81232-data-engineer"}
     prior = enqueue_run(conn, "live")
     version_posting(conn, old, profile_data(conn), prior)
-    old_id = digest(old["key"])[:24]
+    old_id = posting_id(old)
     record_presence(conn, board["id"], [old_id])
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
 
@@ -1433,7 +1434,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
                "Engineer_JR3": "Staff AI Engineer", "Specialist_JR4": "Senior Specialist"}
     criteria = store.screening_profile(store.profile_data(conn))["criteria"]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
-    previous = {"context": digest([worker.RESULT_SALT, brief]), "titles": {"Compliance Lead": False}}
+    previous = {"context": digest([title_triage.RESULT_SALT, brief]), "titles": {"Compliance Lead": False}}
     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s", (Jsonb(previous), board["id"]))
     old = {**POSTING, "key": posting_key("workday", board["url"], "jr1"),
            "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
@@ -1488,6 +1489,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     from types import SimpleNamespace
     from unittest.mock import Mock
     from rolewatch import graph, paid_usage, store
+    from rolewatch.collector import PartialBoardRead
 
     client, _ = search_stack
     board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
@@ -1516,7 +1518,6 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
             budget.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
             screening_runs.reserve_screening_call()
         if quota == "shared-and-partial-read":
-            from rolewatch.collector import PartialBoardRead
             budget.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
         capped = refresh()
     assert capped["state"] == "partial" and capped["seen"] == len(postings)
@@ -1532,6 +1533,13 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
         "Compliance Lead": True, "Tax Accountant": True,
     }
     postings.remove(new)
+    if quota == "shared-and-partial-read":
+        with monkeypatch.context() as partial_read:
+            partial_read.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
+            assert refresh()["state"] == "partial"
+        assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
+            "Compliance Lead": True, "Tax Accountant": True,
+        }
     refresh()
     assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {"Compliance Lead": True}
 
@@ -1555,7 +1563,7 @@ def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack
     ]
     monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
     monkeypatch.setattr(worker, "collect", lambda source: postings if source["id"] == board["id"] else [])
-    monkeypatch.setattr(worker, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "enrich_board_pay", lambda _run, _board, values, _skipped: values)
     run = enqueue_run(conn, "live")
     worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run,)).fetchone())

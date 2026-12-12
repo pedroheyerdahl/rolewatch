@@ -1,5 +1,4 @@
 """Postgres persistence for sources, posting versions, and user actions."""
-import hashlib
 import json
 import os
 import re
@@ -25,7 +24,7 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from . import index_version
+from . import content_hash, index_version
 from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, index_board_facts,
                          index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
@@ -487,16 +486,12 @@ def record_workspace_activity(workspace_id: UUID, email: str | None, locale: str
                      (email, locale, workspace_id))
 
 
-def digest(data) -> str:
-    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
 def posting_id(posting: dict) -> str:
-    return digest(posting["key"])[:24]
+    return content_hash.digest(posting["key"])[:24]
 
 
 def web_source_id(url):
-    return "web:" + digest(url)[:20]
+    return "web:" + content_hash.digest(url)[:20]
 
 
 def identity_keys(posting):
@@ -522,7 +517,7 @@ def identity_keys(posting):
             uuid_path = path.removesuffix("/application").rstrip("/")
             uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", uuid_path, re.I)
             if uuid and company and title:
-                keys.add("uuid:" + digest([uuid.group(1).lower(), company, title]))
+                keys.add("uuid:" + content_hash.digest([uuid.group(1).lower(), company, title]))
         except ValueError:
             continue
         if lead:
@@ -537,7 +532,7 @@ def identity_keys(posting):
         if parts.scheme == "https" and host and parts.path not in ("", "/"):
             # A prior sighting may retain either alias after the board stops returning the link.
             paths = (shortlink, shortlink + "/apply") if shortlink else (path,)
-            keys.update("url:" + digest([host, path, query, company, title]) for path in paths)
+            keys.update("url:" + content_hash.digest([host, path, query, company, title]) for path in paths)
     return sorted(keys)
 
 
@@ -552,15 +547,15 @@ def review_fingerprint(posting):
     description = " ".join((posting.get("description") or "").split())
     if len(description) < 180 or len(set(description.split())) < 25:
         return None
-    body_key = digest(description.casefold())
+    body_key = content_hash.digest(description.casefold())
     title = re.findall(r"[\w+#]+", (posting.get("title") or "").casefold())
     company = text_key(posting.get("company"))
     if not company or not title:
         return None
     categories = raw["categories"] if isinstance(raw.get("categories"), dict) else {}
     options = board_facts(board["kind"], raw, posting).work_options.claims
-    hiring_areas = sorted({digest(claim.value.hiring_area) for claim in options if claim.value.hiring_area})
-    terms_key = digest([
+    hiring_areas = sorted({content_hash.digest(claim.value.hiring_area) for claim in options if claim.value.hiring_area})
+    terms_key = content_hash.digest([
         board["url"], company, title,
         raw.get("department") or categories.get("department"), raw.get("team") or categories.get("team"),
         (posting_employment(raw) or {}).get("types"), posting.get("salary"), posting.get("salary_cap"),
@@ -769,7 +764,7 @@ def add_source(conn, name: str, kind: str, url: str) -> dict:
     return conn.execute(
         """INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s)
            ON CONFLICT (workspace_id,url) DO UPDATE SET name=excluded.name,watched=true RETURNING id,name,kind,url""",
-        (digest(url)[:20], name, kind, url),
+        (content_hash.digest(url)[:20], name, kind, url),
     ).fetchone()
 
 
@@ -950,7 +945,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def assessment_version(posting, profile, policy):
     material = {key: value for key, value in posting.items() if key not in ASSESSMENT_POSTING_METADATA}
-    return digest([material, profile, policy, "model", RESULT_SALT])
+    return content_hash.digest([material, profile, policy, "model", RESULT_SALT])
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):

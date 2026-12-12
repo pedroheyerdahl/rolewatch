@@ -12,7 +12,6 @@ from functools import partial
 from threading import Event, Thread
 from time import monotonic, sleep
 from heapq import nsmallest
-from itertools import batched
 from uuid import uuid4
 
 from openai import APIError
@@ -20,31 +19,37 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import (closure_audit, employer, graph, index_cascade, index_crawl, index_dedup, index_harvest, index_match,
-               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, workday_feed)
+from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
+               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, title_triage, workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import (INDEX_WORKSPACE_ID, RESULT_SALT, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
+from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
+from .content_hash import digest
 from .criteria import criteria_from, stage_brief
-from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard, triage_titles
+from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, digest, drain_worker,
+                    check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, drain_worker,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
                     save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts,
                     refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, version_posting, worker_draining)
-from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
+from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
+
+
+def periodic_jobs():
+    return (workday_feed.feed_tick, index_harvest.harvest_tick, closure_audit.audit_tick, index_retention.retention_tick,
+            source_discovery.discovery_tick)
+
 
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, a crawl per scope, the Workday file, the harvest, source discovery, the closure audit,
-# the embedding pass, the dedup pass and the two facts jobs.
-BACKGROUND_TASKS = 10 + len(index_store.CRAWL_SCOPES)
+# Maintenance, email delivery, embeddings, the dedup pass and the two facts jobs each reserve one more slot.
+BACKGROUND_TASKS = len(periodic_jobs()) + len(index_store.CRAWL_SCOPES) + 6
 # Each background task holds a connection, plus one spare. A run saves its matches holding the index's openings and
 # its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
 # so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
@@ -61,68 +66,9 @@ READS_SELECTION_SECONDS = 3600
 # On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
 SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
-TITLE_TRIAGE_BATCH = 0
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
-
-
-def board_title_filter(source, brief):
-    if type(TITLE_TRIAGE_BATCH) is not int or TITLE_TRIAGE_BATCH < 0:
-        raise ValueError("TITLE_TRIAGE_BATCH must be a nonnegative integer")
-    context_key = digest([RESULT_SALT, graph.TITLE_TRIAGE_PROMPT, brief])
-    saved = source["title_triage"] or {}
-    decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
-    attempted = False
-    failed_titles = set()
-
-    def titles_to_skip(titles, *, complete=True):
-        nonlocal attempted
-        titles = set(filter(None, titles))
-        pending = sorted(titles - decisions.keys())
-        if pending and not attempted:
-            attempted = True
-            usage = {"model_calls": 0, "input_tokens": 0, "output_tokens": 0, "failed_batches": 0}
-            source["title_triage_usage"] = usage
-            for batch in batched(pending, TITLE_TRIAGE_BATCH or len(pending)):
-                try:
-                    excluded, batch_usage = triage_titles(batch, brief)
-                except PaidUsageLimit as error:
-                    source["triage_deferred"] = error.reason
-                    break
-                except (APIError, ValueError, TimeoutError) as error:
-                    if isinstance(error, (APIError, TimeoutError)):
-                        usage["model_calls"] += 1
-                    reason = failure_reason(error)
-                else:
-                    for field, amount in batch_usage.items():
-                        usage[field] += amount
-                    if excluded is not None:
-                        decisions.update({title: title in excluded for title in batch})
-                        source["title_triage"] = {"context": context_key, "titles": decisions}
-                        continue
-                    reason = "validation_error"
-                usage["failed_batches"] += 1
-                failed_titles.update(batch)
-                event("title_triage_unavailable", level="warn", reason=reason)
-                if reason == OPENAI_QUOTA_ERROR:
-                    source["triage_billing_blocked"] = True
-                    break
-        if complete:
-            active = {title: decisions[title] for title in titles & decisions.keys()}
-            source["title_triage"] = {"context": context_key, "titles": active} if active else None
-        skipped = {title for title in titles if decisions.get(title)}
-        if source.get("triage_deferred"):
-            skipped.update(titles - decisions.keys() - failed_titles)
-        return skipped
-
-    return titles_to_skip
-
-
-def save_board_step(conn, run_id, source, step):
-    if "title_triage_usage" in source:
-        step["payload"] = {"title_triage_usage": source["title_triage_usage"]}
-    screening_runs.save_run_step(conn, run_id, **step)
 
 
 def enrich_board_pay(run_id, source, postings, skipped):
@@ -159,6 +105,16 @@ def enrich_board_pay(run_id, source, postings, skipped):
     return [enriched.get(posting["key"], posting) for posting in postings]
 
 
+def skip_board_titles(triage, titles, *, complete=True):
+    return triage.select(titles, complete=complete).skipped
+
+
+def save_board_step(conn, run_id, triage, step):
+    if triage and triage.usage:
+        step["payload"] = {"title_triage_usage": triage.usage}
+    screening_runs.save_run_step(conn, run_id, **step)
+
+
 def source_run(run, *, tracked_board_keys=None):  # noqa: C901
     def check_cancelled():
         with db() as conn:
@@ -188,10 +144,9 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
 
         finished = {row["step_id"] for row in conn.execute(
             "SELECT step_id FROM run_steps WHERE run_id=%s", (run["id"],))}
-    brief = {field: sorted(values, key=str.casefold) for field, values in stage_brief(criteria, "title_triage").items()}
-    filters = {}
+    brief = title_triage.ordered_brief(stage_brief(criteria, "title_triage"))
+    board_triage = {}
     checks = []
-    saved_triage = {source['id']: source['title_triage'] for source in sources}
     for source in sources:
         source_id = source["id"]
         if source_id in finished or is_jobgether_repost_board(source["url"]):
@@ -200,13 +155,14 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
         if workday_urls[source_id]:
             options["saved_urls"] = workday_urls[source_id]
         if brief["titles"] or brief["skills"]:
-            filters[source_id] = board_title_filter(source, brief)
+            triage = board_triage[source_id] = title_triage.Triage(brief, source["title_triage"])
             if source["kind"] == "workday":
-                options.update(skip_titles=filters[source_id], known_keys=workday_keys[source_id])
+                options.update(skip_titles=partial(skip_board_titles, triage), known_keys=workday_keys[source_id])
         checks.append((source, options))
     for source, duration_ms, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
         check_cancelled()
         step = {"step_id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
+        triage = board_triage.get(source["id"])
         reason = None
         try:
             if failure is not None:
@@ -215,14 +171,12 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
                 step.update(state="partial", error=str(failure)[:ERROR_DETAIL_LIMIT],
                                category=source_failure_category(failure_reason(failure)))
             step["seen"] = len(postings)
-            title_filter = filters.get(source["id"])
             complete = failure is None
-            skipped = (title_filter((posting["title"] for posting in postings), complete=complete)
-                       if title_filter and source["kind"] != "workday" else set())
+            skipped = (skip_board_titles(triage, (posting["title"] for posting in postings), complete=complete)
+                       if triage and source["kind"] != "workday" else set())
             if source["kind"] == "greenhouse" and postings:
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
-            triage_issue = OPENAI_QUOTA_ERROR if source.get("triage_billing_blocked") else source.get("triage_deferred")
-            if triage_issue:
+            if triage and (triage_issue := triage.issue):
                 if failure is None:
                     step.update(state="partial", category=triage_issue)
                 else:
@@ -255,16 +209,16 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
             with db() as conn:
                 if not lock_board_for_write(conn, run["id"], source["id"]):
                     continue
-                if source["title_triage"] != saved_triage[source["id"]]:
+                if triage and triage.cache != source["title_triage"]:
                     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
-                                 (Jsonb(source["title_triage"]), source["id"]))
+                                 (Jsonb(triage.cache), source["id"]))
                 closed = 0
                 if complete:
                     closed = record_absences(conn, source["id"], seen_ids)
                 elif isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
                     closed = record_requisition_absences(conn, source, failure.closed_requisitions)
                 screening_runs.record_run_progress(conn, run["id"], seen=len(postings), inbox_changed=bool(closed))
-                save_board_step(conn, run["id"], source, step)
+                save_board_step(conn, run["id"], triage, step)
         except CancelledError:
             raise
         except Exception as exc:
@@ -273,7 +227,7 @@ def source_run(run, *, tracked_board_keys=None):  # noqa: C901
                            category=source_failure_category(reason))
             with db() as conn:
                 check_run_cancelled(conn, run["id"], lock=True)
-                save_board_step(conn, run["id"], source, step)
+                save_board_step(conn, run["id"], triage, step)
         event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
               reason=reason,
               kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
@@ -357,7 +311,7 @@ def process_run(run):
     try:
         if not matched:  # A resumed run keeps the matching it already committed.
             with stage("index_match"):
-                index_cascade.live_run(run, board_title_filter)
+                index_cascade.live_run(run)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
         with db() as conn:
             check_run_cancelled(conn, run["id"], lock=True)
@@ -480,7 +434,7 @@ def maintain_workspace():
           assessment_inputs_retired=assessment_inputs_retired)
 
 
-def schedule_check_period() -> int:
+def maintenance_tick_period() -> int:
     # Align polling with wall-clock boundaries so a new slot gets the first look.
     return int(datetime.now(UTC).timestamp()) // SCHEDULE_CHECK_SECONDS
 
@@ -678,7 +632,8 @@ def lease_heartbeat(worker_id):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
     active_runs = set()
     active_assessments = set()
-    maintenance = email_delivery = workday_file = harvest = closure_audit_run = retention = discovery = final_attempt = draining_since = None
+    maintenance = email_delivery = final_attempt = draining_since = None
+    periodic = dict.fromkeys(periodic_jobs())
     crawls = dict.fromkeys(index_store.crawl_scopes())
     facts = board_facts_refresh = embedding = dedup = None
     retry_reads, embedded, deduped = False, 0, 0
@@ -702,7 +657,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
         if maintenance is not None and maintenance.done():
             maintenance.result()
             maintenance = None
-        period = schedule_check_period()
+        period = maintenance_tick_period()
         if period != last_tick:
             if maintenance is None:
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
@@ -723,7 +678,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if facts is not None:
                     retry_reads = facts.result()
                 reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
-                facts = runs.submit(copy_context().run, index_crawl.poll_index_facts, facts_budget,
+                facts = runs.submit(copy_context().run, index_facts.poll_index_facts, facts_budget,
                                     select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
             # Embeddings fill in on their own schedule too: every hour, and at once again while a pass embedded some.
@@ -741,26 +696,11 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if deduped or embedding_hour != last_dedup_hour:
                     dedup = runs.submit(copy_context().run, index_dedup.dedup_tick)
                     last_dedup_hour = embedding_hour
-            if workday_file is None or workday_file.done():
-                if workday_file is not None:
-                    workday_file.result()
-                workday_file = runs.submit(copy_context().run, workday_feed.feed_tick)
-            if harvest is None or harvest.done():
-                if harvest is not None:
-                    harvest.result()
-                harvest = runs.submit(copy_context().run, index_harvest.harvest_tick)
-            if closure_audit_run is None or closure_audit_run.done():
-                if closure_audit_run is not None:
-                    closure_audit_run.result()
-                closure_audit_run = runs.submit(copy_context().run, closure_audit.audit_tick)
-            if retention is None or retention.done():
-                if retention is not None:
-                    retention.result()
-                retention = runs.submit(copy_context().run, index_retention.retention_tick)
-            if discovery is None or discovery.done():
-                if discovery is not None:
-                    discovery.result()
-                discovery = runs.submit(copy_context().run, source_discovery.discovery_tick)
+            for job, future in periodic.items():
+                if future is None or future.done():
+                    if future is not None:
+                        future.result()
+                    periodic[job] = runs.submit(copy_context().run, job)
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:

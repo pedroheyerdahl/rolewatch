@@ -352,7 +352,7 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
 
 
 def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
-    from rolewatch.store import digest, enqueue_run, record_presence, version_posting
+    from rolewatch.store import enqueue_run, posting_id, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
@@ -361,7 +361,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     run = enqueue_run(conn, 'live')
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run,))
     assert version_posting(conn, posting, profile, run)
-    job_id = digest(posting['key'])[:24]
+    job_id = posting_id(posting)
     record_presence(conn, 'criteria-fixture', [job_id])
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'""")
     conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))

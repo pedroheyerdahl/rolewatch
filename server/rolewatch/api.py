@@ -25,6 +25,7 @@ from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
+from .content_hash import digest
 from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
@@ -37,7 +38,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
+                    db, decline_invite_request, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria,
                     SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _normalize_invite_email, _pilot_at_capacity)
