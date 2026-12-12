@@ -20,6 +20,8 @@ dependencies = [
   "protego>=0.4,<1",
   "beautifulsoup4>=4.13,<5",
   "pyarrow>=18,<27",
+  "rapidfuzz>=3.14,<4",
+  "cleanco>=2.3,<3",
 ]
 
 [dependency-groups]

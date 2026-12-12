@@ -218,14 +218,13 @@ def _board_eligibility(conn, settings, positives):
     opening_ids, excluded_positives, excluded_by_rule = [], {}, Counter()
     with conn.cursor(name="index_match_board_facts") as cursor:
         cursor.execute(f"""
-            SELECT o.id,{index_version.CURRENT_BOARD_FACTS} AS board_facts
+            SELECT o.id,{index_version.BOARD_FACTS_COLUMNS}
             FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                 ON (v.opening_id,v.version)=(o.id,o.current_version)
             WHERE o.state='open' ORDER BY o.id
         """, {"board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:
-            facts = (PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None
-                     else index_version.UNREAD_BOARD_FACTS)
+            facts = PostingFacts.model_validate(index_version.board_facts_of(row))
             for rule in BOARD_ELIGIBILITY_RULES:
                 evidence, _ = rule(facts, settings)
                 if evidence:

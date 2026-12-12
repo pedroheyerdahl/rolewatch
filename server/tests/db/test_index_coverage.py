@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -14,6 +15,11 @@ from rolewatch.evals.targets import index_coverage as coverage_target
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 JOBS = "https://job-boards.greenhouse.io/acme/jobs"
 PUBLISHED = datetime.now(UTC).replace(microsecond=0) - timedelta(days=3)
+
+
+def sign():
+    """Sign the crawled openings with their employer and role keys, as the worker's dedup pass does."""
+    index_dedup.sign_openings(lambda: None, Counter())
 
 
 def listing(number):
@@ -42,6 +48,7 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
     index_crawl.crawl_tick(uuid4(), "boards", now=now)
+    sign()
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.sources SET created_at=%s", (PUBLISHED - timedelta(days=1),))
         for title, hours in (("Engineer 1", 2), ("Engineer 2", 10), ("Engineer 5", 4)):
@@ -83,6 +90,7 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
+    sign()
     with store.db(control=True) as conn:
         first_seen = conn.execute("SELECT first_seen FROM rolewatch_index.openings").fetchone()["first_seen"]
 
@@ -96,9 +104,9 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
         assert lookup(first_seen + timedelta(hours=2)) == {"found": False, "reason": "not_open_when_found"}
 
     # The employer reposts the job under a new requisition that dedup has not merged. The find counts against the repost.
-    monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: {})
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(2), "title": "Engineer 1"}]})
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC) + timedelta(hours=12))
+    sign()
     with store.db(control=True) as conn:
         assert lookup(first_seen + timedelta(hours=2)) == {"found": True, "matched_by": "employer_title",
                                                            "index_state": "open"}
@@ -225,6 +233,7 @@ def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
+    sign()
     find = index_coverage.reference("audit", "https://aggregator.example/1", "Acme", "İş Analisti", "Remote")
     with store.db(control=True) as conn:
         assert index_coverage.lookup_all(conn, [find])[0]["matched_by"] == "employer_title"

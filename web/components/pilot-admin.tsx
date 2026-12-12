@@ -6,9 +6,7 @@ import { useLocale, useT } from './locale-provider';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from '../lib/api-client';
-import { workspaceMessages } from '../lib/workspace-messages';
-import { AdminFeedbackLink } from './admin-feedback';
-import { AdminPipeline } from './admin-pipeline';
+import { AdminHeader } from './admin-header';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { WorkspaceSelect } from './workspace-select';
@@ -80,18 +78,12 @@ type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
   invite_only: boolean;
+  occupied_seats?: number;
   workspace_limit: number | null;
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
   invite_requests: { email: string; requested_at: string; source: string | null }[];
   providers: { openai: Usage; exa: Usage };
-  index: {
-    active_sources: number;
-    paused_sources: number;
-    open_openings: number;
-    new_on_last_crawl: number;
-  };
 };
-type AdminData = AdminOverview & { at_capacity: boolean };
 
 const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;
@@ -235,7 +227,6 @@ function InviteUser({
 
 export function PilotAdmin() {
   const t = useT(adminMessages);
-  const workspaceText = useT(workspaceMessages);
   const locale = useLocale();
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const dateTime = new Intl.DateTimeFormat(locale, {
@@ -258,17 +249,14 @@ export function PilotAdmin() {
   const client = useQueryClient();
   const { data, error, isPending, refetch } = useQuery({
     queryKey: adminQueryKey,
-    queryFn: async ({ signal }): Promise<AdminData> => {
-      const overview = await api<AdminOverview>(adminQueryKey[0], { signal });
-      return {
-        ...overview,
-        at_capacity:
-          overview.workspace_limit !== null &&
-          overview.workspaces.length >= overview.workspace_limit,
-      };
-    },
+    queryFn: ({ signal }) => api<AdminOverview>(adminQueryKey[0], { signal }),
     retry: false,
   });
+  const occupiedSeats = data?.occupied_seats;
+  const workspaceLimit = data?.workspace_limit;
+  const atCapacity =
+    occupiedSeats !== undefined && workspaceLimit != null && occupiedSeats >= workspaceLimit;
+  const canEmail = occupiedSeats !== undefined && !atCapacity;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>();
@@ -293,7 +281,7 @@ export function PilotAdmin() {
     mutationKey: declineInviteKey,
     mutationFn: (email: string) => send('admin/invite-requests/decline', 'POST', { email }),
     onSuccess: async (_, email) => {
-      const updated = client.setQueryData<AdminData>(
+      const updated = client.setQueryData<AdminOverview>(
         adminQueryKey,
         (current) =>
           current && {
@@ -388,21 +376,19 @@ export function PilotAdmin() {
   ];
 
   return (
-    <section className="pilot-admin" aria-labelledby="pilot-admin-title">
-      <header className="app-toolbar pilot-admin-toolbar">
-        <h1 id="pilot-admin-title">{workspaceText('Admin')}</h1>
+    <section className="pilot-admin" aria-label={t('Overview')}>
+      <AdminHeader>
         {data && (
           <button ref={inviteButton} type="button" onClick={() => setInviteEmail('')}>
             {t('Invite user')}
           </button>
         )}
-      </header>
-      <AdminFeedbackLink />
+      </AdminHeader>
       {inviteEmail !== null && (
         <InviteUser
           initialEmail={inviteEmail}
           onClose={() => setInviteEmail(null)}
-          emailOnApproval={!data?.at_capacity}
+          emailOnApproval={canEmail}
           onSaved={async (result) => {
             trackDelivery(result);
             if (cancelInvite.variables?.email === result.email) cancelInvite.reset();
@@ -431,7 +417,7 @@ export function PilotAdmin() {
             <div>
               <dt>{t('Workspaces')}</dt>
               <dd>
-                {limit(data.workspaces.length, data.workspace_limit)}
+                {occupiedSeats !== undefined && limit(occupiedSeats, data.workspace_limit)}
                 <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
               </dd>
             </div>
@@ -444,25 +430,6 @@ export function PilotAdmin() {
               <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
             </div>
           </dl>
-          <dl className="pilot-admin-limits" aria-label={t('Job index')}>
-            <div>
-              <dt>{t('Active index sources')}</dt>
-              <dd>{number.format(data.index.active_sources)}</dd>
-            </div>
-            <div>
-              <dt>{t('Paused index sources')}</dt>
-              <dd>{number.format(data.index.paused_sources)}</dd>
-            </div>
-            <div>
-              <dt>{t('Open openings')}</dt>
-              <dd>{number.format(data.index.open_openings)}</dd>
-            </div>
-            <div>
-              <dt>{t('New on the last crawl')}</dt>
-              <dd>{number.format(data.index.new_on_last_crawl)}</dd>
-            </div>
-          </dl>
-          <AdminPipeline />
           {decline.isSuccess && (
             <p className="pilot-admin-feedback" role="status">
               {t('Request declined.')}
@@ -758,7 +725,7 @@ export function PilotAdmin() {
                         {source && <small>{t('Source: {source}', { source: source })}</small>}
                       </div>
                       <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
-                        {!data.at_capacity && (
+                        {canEmail && (
                           <button
                             type="button"
                             className="quiet"
@@ -804,7 +771,7 @@ export function PilotAdmin() {
                   );
                 })}
               </ul>
-              {data.at_capacity && (
+              {atCapacity && (
                 <p>{t('You can send more invitations when a workspace slot opens.')}</p>
               )}
             </section>

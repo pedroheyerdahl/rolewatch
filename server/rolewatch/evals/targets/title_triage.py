@@ -8,8 +8,8 @@ from uuid import UUID
 
 from ...title_triage import Triage
 from ...boards import ADAPTERS, validate_source
+from ...content_hash import digest
 from ...collector import PartialBoardRead, collect
-from ...store import digest
 from ..recordings import private_path, write_json
 from ..scorecard import completed, index_cases, total
 

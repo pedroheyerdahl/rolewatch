@@ -33,13 +33,13 @@ def cancel_search(run_id):
 
 
 def match_runs():
-    """Every account's matching passes as the admin pipeline lists them, newest first."""
+    """Every account's matching passes as the admin Matching passes tab lists them, newest first."""
     with store.db(control=True) as conn:
         return conn.execute(api.ADMIN_MATCH_RUNS, (api.ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
 
 
 def run_issues(conn, run_id):
-    """The failed checks the admin pipeline shows for a matching pass."""
+    """The failed checks the admin Matching passes tab shows for a matching pass."""
     return conn.execute(f"SELECT {api.RUN_SOURCE_FAILURES} AS issues FROM runs r WHERE r.id=%s",
                         (run_id,)).fetchone()["issues"]
 

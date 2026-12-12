@@ -16,10 +16,10 @@ from . import exa_client
 from .boards import ats_lead
 from .boards.common import employer_brand, public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
+from .content_hash import digest
 from .description_facts import GROUPS, HeadquartersReading, WorkOptionReading, headquarters, work_option
 from .paid_usage import PaidUsageLimit, invoke_openai, provider_observer, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, matching_posting_quote
-from .store import digest
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, event, failure_reason
 
 RESEARCH_RESULT_LIMIT = 8

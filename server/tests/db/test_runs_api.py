@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
 from rolewatch import api, collector, screening_runs, store, worker
-from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
+from rolewatch.store import add_source, enqueue_run, profile_data, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING
 
@@ -31,6 +31,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
+    screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     screening_runs.settle_run(conn, run_id, collected=True)
     conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true")
 
@@ -209,7 +210,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
     initial_run = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile_data(conn), initial_run)
-    job_id = digest(POSTING["key"])[:24]
+    job_id = store.posting_id(POSTING)
     record_presence(conn, "cancel-fixture", [job_id])
     outcome = "strong"
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
@@ -248,7 +249,7 @@ def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, pr
     run_id = enqueue_run(conn, "rescreen")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
-    job_id = digest(POSTING["key"])[:24]
+    job_id = store.posting_id(POSTING)
     record_presence(conn, "review-source", [job_id])
     prior = {"outcome": "needs_review", "review_question": "Did you lead this work?",
              "evidence": [{"quote": "Lead this work."}]}
@@ -283,7 +284,7 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(s
     initial = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (initial,))
     assert version_posting(conn, POSTING, profile, initial)
-    job_id = digest(POSTING["key"])[:24]
+    job_id = store.posting_id(POSTING)
     record_presence(conn, "review-source", [job_id])
     question = "Did you lead this work?"
     result = '{"outcome":"needs_review","review_question":"Did you lead this work?"}'
@@ -321,7 +322,7 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(s
 def job_with_profile_question(conn, profile):
     initial = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, initial)
-    job_id = digest(POSTING["key"])[:24]
+    job_id = store.posting_id(POSTING)
     record_presence(conn, "review-source", [job_id])
     experience = "maintaining production APIs"
     question = {"experience": experience, "quote": "Required: maintaining production APIs.",
@@ -392,7 +393,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(conn, pro
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
     assert version_posting(conn, POSTING, profile, run_id)
-    record_presence(conn, "cancel-fixture", [digest(POSTING["key"])[:24]])
+    record_presence(conn, "cancel-fixture", [store.posting_id(POSTING)])
     task, = claim_test_assessments(conn)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
@@ -429,6 +430,7 @@ def preset_jobs(conn, profile):
     run_id = enqueue_run(conn, "live")
     locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
                  "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
+    jobs = {}
     for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                          ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
         posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
@@ -450,13 +452,14 @@ def preset_jobs(conn, profile):
         else:
             result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
         assert version_posting(conn, posting, profile, run_id)
-        job_id = digest(posting["key"])[:24]
+        job_id = store.posting_id(posting)
         record_presence(conn, "preset-fixture", [job_id])
         state = "review" if name == "review" else "complete"
         conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
                      (state, Jsonb(result), job_id))
         record_status(conn, job_id, status)
-    return locations
+        jobs[name] = (job_id, locations[name])
+    return jobs
 
 
 def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, profile):
@@ -464,7 +467,7 @@ def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, pro
     posting = {**POSTING, "description": f"Build production systems. Salary: {pay}.", "salary": "Not disclosed"}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
-    job_id = digest(posting["key"])[:24]
+    job_id = store.posting_id(posting)
     record_status(conn, job_id, "Submitted")
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({"outcome": "plausible", "published_pay_quote": pay}), job_id))
@@ -499,7 +502,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert total("review", pay="published") == 0
     assert total("review", eligibility="eligible") == 2
     assert total("review", eligibility="unknown") == 0
-    applications = api_client.get("/api/jobs/metadata", params={"queue": "applications"}).json()
+    applications = api_client.get("/api/jobs/metadata", params={"queue": "applications", "scope": "filtered"}).json()
     assert applications["facets"]["status"] == [{"value": "Submitted", "count": 1}]
     filters = {"queue": "review", "status": "Needs review"}
     filtered = api_client.get("/api/jobs/metadata", params={**filters, "scope": "filtered"}).json()
@@ -509,41 +512,38 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {
         "totals": totals, "inbox_revision": "0",
     }
-    assert api_client.get("/api/jobs/metadata", params=filters).json() == {
-        "totals": totals, "facets": filtered["facets"],
-    }
     assert filtered["facets"]["status"] == [
         {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
     ]
     assert filtered["facets"]["place"] == [
         {"value": "Remote · Location unclear", "count": 1}, {"value": "Remote anywhere", "count": 0},
     ]
-    submitted = digest("fixture:preset:submitted")[:24]
+    submitted = preset_jobs["submitted"][0]
     path = f"/api/jobs/{submitted}/application"
-    stale = api_client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
+    stale = api_client.patch(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
     assert stale.status_code == 409
     assert total("applications") == 1
-    retry = api_client.put(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
+    retry = api_client.patch(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
     assert retry.status_code == 200
 
 
 def test_application_undo_requires_the_latest_submission_event(api_client, preset_jobs):
-    job_id = digest("fixture:preset:open")[:24]
+    job_id = preset_jobs["open"][0]
     path = f"/api/jobs/{job_id}/application"
     click = f"/api/jobs/{job_id}/posting-click"
     submit = {"status": "Submitted", "expected_status": "Not applied yet"}
-    first = api_client.put(path, json=submit).json()["event_id"]
-    repeated = api_client.put(path, json=submit)
+    first = api_client.patch(path, json=submit).json()["event_id"]
+    repeated = api_client.patch(path, json=submit)
     assert repeated.status_code == 200 and repeated.json()["event_id"] is None
-    assert api_client.put(path, json={"status": "Not applied yet"}).status_code == 200
+    assert api_client.patch(path, json={"status": "Not applied yet"}).status_code == 200
     assert api_client.patch(click, json={"action": "open"}).status_code == 200
-    latest = api_client.put(path, json=submit).json()["event_id"]
+    latest = api_client.patch(path, json=submit).json()["event_id"]
     assert latest > first
     assert api_client.patch(click, json={"action": "open"}).status_code == 404
 
     undo = {"status": "Not applied yet", "expected_status": "Submitted"}
-    assert api_client.put(path, json={**undo, "expected_event_id": first}).status_code == 409
-    assert api_client.put(path, json={**undo, "expected_event_id": latest}).status_code == 200
+    assert api_client.patch(path, json={**undo, "expected_event_id": first}).status_code == 409
+    assert api_client.patch(path, json={**undo, "expected_event_id": latest}).status_code == 200
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     assert detail["status"] == "Not applied yet"
     assert detail["posting_clicked_at"] is None
@@ -555,14 +555,14 @@ def test_application_undo_requires_the_latest_submission_event(api_client, prese
     ("Final interview", "Rejected"),
 ])
 def test_closed_application_retains_its_stage_in_applications(api_client, preset_jobs, stage, outcome):
-    job_id = digest("fixture:preset:submitted")[:24]
+    job_id = preset_jobs["submitted"][0]
     detail_path = f"/api/jobs/{job_id}"
     path = f"{detail_path}/application"
-    advance = api_client.put(path, json={"status": stage, "expected_status": "Submitted"})
+    advance = api_client.patch(path, json={"status": stage, "expected_status": "Submitted"})
     assert advance.status_code == 200
     assert api_client.get(detail_path).json()["status"] == stage
 
-    close = api_client.put(path, json={"status": outcome, "expected_status": stage})
+    close = api_client.patch(path, json={"status": outcome, "expected_status": stage})
     assert close.status_code == 200
     detail = api_client.get(detail_path).json()
     assert (detail["status"], detail["closed_at_stage"]) == (outcome, stage)
@@ -572,10 +572,10 @@ def test_closed_application_retains_its_stage_in_applications(api_client, preset
 
 
 def test_can_correct_a_closed_stage_without_changing_the_outcome(api_client, preset_jobs):
-    job_id = digest("fixture:preset:submitted")[:24]
+    job_id = preset_jobs["submitted"][0]
     detail_path = f"/api/jobs/{job_id}"
     path = f"{detail_path}/application"
-    initial = api_client.put(path, json={"status": "Rejected", "closed_at_stage": None})
+    initial = api_client.patch(path, json={"status": "Rejected", "closed_at_stage": None})
     assert initial.status_code == 200
     assert api_client.get(detail_path).json()["closed_at_stage"] is None
 
@@ -584,27 +584,26 @@ def test_can_correct_a_closed_stage_without_changing_the_outcome(api_client, pre
     corrected = api_client.patch(path, json={**correction, "expected_event_id": first_event})
     assert corrected.status_code == 200 and corrected.json()["event_id"] > first_event
     assert api_client.get(detail_path).json()["closed_at_stage"] == "Technical interview"
-    assert api_client.put(path, json={**correction, "expected_event_id": first_event}).status_code == 409
-    assert api_client.put(path, json=correction).json()["event_id"] is None
-    assert api_client.put(path, json={**correction, "status": "Submitted"}).status_code == 422
+    assert api_client.patch(path, json={**correction, "expected_event_id": first_event}).status_code == 409
+    assert api_client.patch(path, json=correction).json()["event_id"] is None
+    assert api_client.patch(path, json={**correction, "status": "Submitted"}).status_code == 422
 
 
 def test_stale_stage_edit_cannot_overwrite_an_import_without_events(api_client, conn, preset_jobs):
-    job_id = digest("fixture:preset:open")[:24]
+    job_id = preset_jobs["open"][0]
     detail_path = f"/api/jobs/{job_id}"
     path = f"{detail_path}/application"
     conn.execute("UPDATE jobs SET status='Rejected' WHERE id=%s", (job_id,))
     assert api_client.get(detail_path).json()["application_event_id"] is None
 
     edit = {"status": "Rejected", "expected_status": "Rejected", "expected_event_id": None}
-    assert api_client.put(path, json={**edit, "closed_at_stage": "Technical interview"}).status_code == 200
-    assert api_client.put(path, json={**edit, "closed_at_stage": "Final interview"}).status_code == 409
+    assert api_client.patch(path, json={**edit, "closed_at_stage": "Technical interview"}).status_code == 200
+    assert api_client.patch(path, json={**edit, "closed_at_stage": "Final interview"}).status_code == 409
     assert api_client.get(detail_path).json()["closed_at_stage"] == "Technical interview"
 
 
 def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs):
-    for name, location in preset_jobs.items():
-        job_id = digest(f"fixture:preset:{name}")[:24]
+    for name, (job_id, location) in preset_jobs.items():
         detail = api_client.get(f"/api/jobs/{job_id}").json()
         assert detail["location"] == location
         if name == "review":
@@ -617,7 +616,7 @@ def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs)
 
 
 def test_browse_and_detail_do_not_restore_a_discarded_board_location(api_client, conn, preset_jobs):
-    job_id = digest("fixture:preset:review")[:24]
+    job_id = preset_jobs["review"][0]
     conn.execute("UPDATE jobs SET posting=posting || %s WHERE id=%s",
                  (Jsonb({"location": "Remote, Brazil"}), job_id))
     conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
@@ -634,7 +633,7 @@ def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individua
     from psycopg.types.json import Jsonb
 
     cities = ["San Francisco, United States", "New York, United States"]
-    job_id = digest("fixture:preset:review")[:24]
+    job_id = preset_jobs["review"][0]
     posting = conn.execute("""UPDATE jobs SET posting=posting || %s WHERE id=%s RETURNING url""",
                            (Jsonb({"location": "; ".join(cities)}), job_id)).fetchone()
     conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
@@ -658,7 +657,7 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     second = {**POSTING, "key": "fixture:both", "url": "https://jobs.lever.co/fixture/second"}
     for posting in (first, second):
         assert version_posting(conn, posting, profile, run_id)
-    first_id, second_id = (digest(posting["key"])[:24] for posting in (first, second))
+    first_id, second_id = (store.posting_id(posting) for posting in (first, second))
     record_presence(conn, board["id"], [first_id, second_id])
     record_presence(conn, other["id"], [second_id])
     record_status(conn, first_id, "Submitted")
@@ -739,5 +738,5 @@ def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, a
     posting = {**POSTING, "url": url, "application_url": application_url, "tracker_import": expected is None}
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run_id)
-    row = api_client.get(f"/api/jobs/{digest(posting['key'])[:24]}").json()
+    row = api_client.get(f"/api/jobs/{store.posting_id(posting)}").json()
     assert row["posting_url"] == expected

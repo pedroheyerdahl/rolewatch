@@ -1,6 +1,5 @@
 """Shared predicates for jobs and assessment queues."""
 
-COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 
 # JOBS exposes j for the job, a for the saved result, and current_assessment for the active review.
@@ -17,19 +16,18 @@ END AND a.workspace_id = j.workspace_id"""
 
 # A watched board's refresh or the index crawl keeps a job's posting state. The index owns every job it is linked to.
 INDEX_TRACKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
-ON_BOARD = """(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id) = (j.workspace_id,j.id) AND s.on_board)
-    OR EXISTS (
-        WITH RECURSIVE lineage(id,state,merged_into) AS (
-            SELECT o.id,o.state,o.merged_into
+# The index openings a job links to, followed through merges to the opening that carries them now.
+JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at) AS (
+            SELECT o.id,o.state,o.merged_into,o.closed_at
             FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
             WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
             UNION ALL
-            SELECT o.id,o.state,o.merged_into
+            SELECT o.id,o.state,o.merged_into,o.closed_at
             FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
             WHERE l.state='merged'
-        )
-        SELECT FROM lineage WHERE state='open'
-    ))"""
+        )"""
+ON_BOARD = f"""(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id) = (j.workspace_id,j.id) AND s.on_board)
+    OR EXISTS ({JOB_OPENINGS} SELECT FROM lineage WHERE state='open'))"""
 # An application's posting is gone: nothing shows it open, and the index or a source check says it left.
 POSTING_CLOSED = f"""NOT {ON_BOARD}
     AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
@@ -49,8 +47,8 @@ PROFILE_DIGEST = "encode(sha256(convert_to(({})::text,'UTF8')),'hex')"
 SCREENING_INPUT = """(a.input - 'profile_digest' || jsonb_build_object('profile', (
     SELECT p.profile FROM screening_profiles p WHERE p.workspace_id=a.workspace_id AND p.digest=a.input->>'profile_digest')))"""
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
-NOT_BLOCKED = f"""NOT EXISTS (
-    SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}
+NOT_BLOCKED = """NOT EXISTS (
+    SELECT FROM employer_exclusions e WHERE e.key=j.employer_key
 )"""
 QUESTION_FACT_ID = "a.result#>>'{profile_question,fact_id}'"
 CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'

@@ -6,7 +6,8 @@ export const adminMessages = {
   'User feedback': ['Feedback de usuários', 'Comentarios de usuarios'],
   '1 new': ['1 nova', '1 nuevo'],
   '{count} new': ['{count} novas', '{count} nuevos'],
-  'Back to Admin': ['Voltar para Administração', 'Volver a Administración'],
+  Overview: ['Visão geral', 'Resumen'],
+  'Admin sections': ['Seções da administração', 'Secciones de administración'],
   'Couldn’t load product feedback.': [
     'Não foi possível carregar o feedback.',
     'No se pudieron cargar los comentarios.',
@@ -39,6 +40,11 @@ export const adminMessages = {
     'Rolewatch no pudo enviar el correo a {email}. Vuelve a intentarlo.',
   ],
   'Loading workspaces…': ['Carregando espaços de trabalho…', 'Cargando espacios de trabajo…'],
+  'Loading crawls…': ['Carregando coletas…', 'Cargando rastreos…'],
+  'Loading matching passes…': [
+    'Carregando rodadas de correspondência…',
+    'Cargando pasadas de coincidencia…',
+  ],
   Workspaces: ['Espaços de trabalho', 'Espacios de trabajo'],
   'Invite-only': ['Somente convidados', 'Solo por invitación'],
   'Open signup': ['Cadastro aberto', 'Registro abierto'],

@@ -213,6 +213,7 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
     assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
     assert admin["invite_only"] is False
+    assert admin["occupied_seats"] == admin["workspace_limit"] == 2
     assert sign_in("evan") == 409
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
     assert pilot_client.get("/api/admin/workspaces", headers=token()).json()["invite_only"] is True
@@ -236,6 +237,9 @@ def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypat
     bob_id = store.workspace_id_for_subject("user_bob")
     assert pilot_client.patch(f"/api/admin/workspaces/{bob_id}", headers=token(),
                               json={"blocked": True, "reason": "Pilot abuse"}).status_code == 200
+    overview = pilot_client.get("/api/admin/workspaces", headers=token()).json()
+    assert len(overview["workspaces"]) == 2
+    assert overview["occupied_seats"] == 1
     # The blocked seat is reclaimed, so a new account can take its place.
     assert pilot_client.get("/api/session", headers=chris).status_code == 200
     # Bob's seat is taken now, so unblocking him would exceed the cap.
@@ -626,7 +630,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
                      (first, Jsonb({'outcome': 'plausible'})))
     for job_id in ("private-job", "clicked-job", "clicked-job", "skipped-job"):
         assert pilot_client.patch(f"/api/jobs/{job_id}/posting-click", headers=bob, json={"action": "open"}).status_code == 200
-    assert pilot_client.put("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
+    assert pilot_client.patch("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
     assert pilot_client.post("/api/jobs/skipped-job/skip", headers=bob, json={"version": skipped_version}).status_code == 200
     rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
     assert (rows["user_alice"]["opened_posts"], rows["user_alice"]["applications"], rows["user_alice"]["skipped"]) == (0, 0, 0)
@@ -644,13 +648,16 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("UPDATE runs SET created_at='2026-01-02' WHERE id=%s", (queued,))
     monkeypatch.setattr(api, "ADMIN_ROWS", 0)
-    pipeline = pilot_client.get("/api/admin/pipeline", headers=alice).json()
-    crawl, = pipeline["crawls"]
+    crawls = pilot_client.get("/api/admin/crawls", headers=alice).json()
+    assert crawls["index"]["open_openings"] == 0
+    crawl, = crawls["crawls"]
     assert (crawl["scope"], crawl["state"], crawl["sources"], crawl["read"], crawl["failures"]) == ("boards", "complete", 38, 0, [])
-    run, = [run for run in pipeline["match_runs"] if run["workspace_id"] == str(workspace_id)]
+    passes = pilot_client.get("/api/admin/match-passes", headers=alice).json()["match_runs"]
+    run, = [run for run in passes if run["workspace_id"] == str(workspace_id)]
     assert (run["id"], run["state"], run["email"], run["total"]) == (str(queued), "queued", "bob-updated@example.test", 0)
     cancel = f"/api/admin/workspaces/{workspace_id}/runs/{queued}/cancel"
-    assert pilot_client.get("/api/admin/pipeline", headers=bob).status_code == 403
+    for listing in ("/api/admin/crawls", "/api/admin/match-passes"):
+        assert pilot_client.get(listing, headers=bob).status_code == 403
     assert pilot_client.post(cancel, headers=bob).status_code == 403
     assert pilot_client.post(cancel, headers=alice).status_code == 200
     assert pilot_client.post(f"/api/admin/workspaces/{workspace_id}/runs/{first}/cancel", headers=alice).status_code == 409

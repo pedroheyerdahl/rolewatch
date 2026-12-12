@@ -11,8 +11,11 @@ from statistics import median
 from . import index_store, job_search_apis, posting_facts, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
+from .content_hash import digest
 from .countries import COUNTRIES, country_code
-from .index_dedup import places
+from .employers import employer_key
+from .index_dedup import role_key
+
 from .paid_usage import PaidUsageLimit
 
 UNKNOWN = "unknown"
@@ -61,14 +64,14 @@ def reference_keys(ref):
     names, or one with no place when it names none, so references that share any place pair."""
     keys = store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
     employer, title = ref["employer"].casefold(), ref["title"].casefold()
-    return keys, ["et:" + store.digest([employer, title, place])
+    return keys, ["et:" + digest([employer, title, place])
                   for place in sorted(_reference_places(ref["location"])) or [""]]
 
 
 def _location_agrees(reference_location, posting_location):
     """A reference's place agrees with any place a posting lists, and a side that names no place agrees with any."""
     wanted = _reference_places(reference_location)
-    listed = places(posting_location, every_part=True) - MODE_PLACES
+    listed = {store.text_key(part) for place in (posting_location or "").split("|") for part in place.split(",")} - MODE_PLACES - NO_PLACE
     return not wanted or not listed or bool(wanted & listed)
 
 
@@ -89,16 +92,16 @@ def lookup_all(conn, refs):
                         (sorted({key for ref_keys in keys for key in ref_keys}),)).fetchall()
     matches = [[(row, "identity") for row in held if ref_keys and set(row["identity_keys"]) & set(ref_keys)]
                for ref_keys in keys]
-    # A find time asks for every opening of the employer and title, since a repost may have been the open one.
-    wanted = {(ref["employer"], ref["title"]) for ref, found in zip(refs, matches) if not found or ref.get("found_at")}
+    # A find time asks for every opening of the employer and role, since a repost may have been the open one.
+    wanted = {(employer_key(ref["employer"]), role_key(ref["title"])) for ref, found in zip(refs, matches)
+              if not found or ref.get("found_at")}
     titled = defaultdict(list)
     if wanted:
         employers, titles = zip(*wanted)
-        # Return each reference's own employer and title, so the match uses PostgreSQL's lower() on both sides.
         for row in conn.execute("""
             SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location,w.e AS employer,w.t AS title
             FROM unnest(%s::text[],%s::text[]) AS w(e,t)
-            JOIN rolewatch_index.openings o ON lower(o.employer)=lower(w.e) AND lower(o.title)=lower(w.t)
+            JOIN rolewatch_index.openings o ON (o.employer_key,o.role_key)=(w.e,w.t)
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             WHERE o.state<>'merged' ORDER BY o.id
         """, (list(employers), list(titles))):
@@ -107,7 +110,7 @@ def lookup_all(conn, refs):
     for ref, found in zip(refs, matches):
         if not found or ref.get("found_at"):
             matched = {row["id"] for row, _ in found}
-            found += [(row, "employer_title") for row in titled[ref["employer"], ref["title"]]
+            found += [(row, "employer_title") for row in titled[employer_key(ref["employer"]), role_key(ref["title"])]
                       if row["id"] not in matched and _location_agrees(ref["location"], row["location"])]
         if not found:
             results.append({"found": False})

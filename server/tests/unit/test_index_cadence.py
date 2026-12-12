@@ -1,9 +1,23 @@
 from datetime import UTC, datetime
 from urllib.error import HTTPError
 
+import pytest
+
 from rolewatch import source_http
 from rolewatch.evals import index_cadence
 from rolewatch.evals.index_cadence import estimate_cost, replay
+
+
+def test_sampling_rejects_duplicate_source_ids(tmp_path, capsys, monkeypatch):
+    roster, output = tmp_path / "roster.csv", tmp_path / "observations.jsonl"
+    roster.write_text("id,kind,name,url\n1,jsonld,A,https://a.example/jobs\n1,jsonld,A,https://a.example/jobs\n")
+    monkeypatch.setattr(index_cadence, "sample", lambda *_: pytest.fail("Duplicate sources reached the sampler"))
+
+    with pytest.raises(SystemExit) as error:
+        index_cadence.main(["sample", str(roster), str(output)])
+
+    assert error.value.code == 2
+    assert "The roster must list each source ID once" in capsys.readouterr().err
 
 
 def test_replay_counts_short_lived_openings_and_detection_delay():

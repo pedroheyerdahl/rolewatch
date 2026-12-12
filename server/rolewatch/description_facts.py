@@ -21,12 +21,12 @@ from pydantic import AfterValidator, BaseModel, Field, create_model
 from . import countries as country_data
 from . import posting_facts
 from .config import OPENAI_MODEL
+from .content_hash import digest
 from .countries import state_countries, subdivision_country
 from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
 from .posting_facts import (ATTENDANCE_CADENCE, PASSAGE_MARK, ApplicationRequirement, AttendanceCadence, Claim,
                             EmploymentType, Fact, PayRange, PostingFacts, Statement, WorkArrangement, WorkOption,
                             matching_posting_quote)
-from .store import digest
 from .telemetry import event
 
 MODEL = OPENAI_MODEL
