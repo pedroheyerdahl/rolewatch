@@ -22,7 +22,7 @@ from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
 from rolewatch import index_facts, title_triage
 from tests.index_fixtures import (
-    ACME_JOB, BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
+    ACME_JOB, BOARD, OTHER_BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
 )
 
 
@@ -507,6 +507,141 @@ def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_
     # The crawl's verdict now stands, and the run's link is kept.
     assert not posting_status(job)["open"]
     assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": job}]
+
+
+def test_watched_hand_over_preserves_both_workspaces_jobs_and_queues(boards, capsys, monkeypatch):
+    from rolewatch import pilot
+
+    store.migrate(provision_local=True)
+    other, _ = store.provision_workspace("other-watcher", "other@example.test")
+    description = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "
+                   "Experience administering databases, diagnosing failures, and communicating tradeoffs is required. "
+                   "Maintain reliable reporting and help teams understand changes to the data they use.")
+    listings = [listing(n, content=description, **({"title": "Data Engineer"} if n < 3 else {}))
+                for n in range(1, 7)]
+    boards.rows[BOARD] = listings[:5]
+    crawl()
+    postings = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions ORDER BY posting->>'url'")
+    # An earlier workspace read also saw an ad the index never saw.
+    unknown = {**postings[-1]["posting"], "key": posting_key("greenhouse", BOARD, "6"), "url": ACME_JOB + "6",
+               "title": "Engineer 6", "raw": listings[-1]}
+    posts = [row["posting"] for row in postings] + [unknown]
+    workspaces = (LOCAL_WORKSPACE_ID, other)
+    ids_by_workspace = {}
+    for workspace, label in zip(workspaces, ("Private A", "Private B")):
+        with store.bind_workspace(workspace), store.db() as conn:
+            board = index_store.watch_board(conn, label, "greenhouse", BOARD, BOARD)
+            run_id = store.enqueue_run(conn, "live")
+            urls = {post["url"] for post in posts}
+            workspace_posts = posts if workspace == LOCAL_WORKSPACE_ID else posts[2:3]
+            ids = [store.ingest_posting(conn, {**post, "salary": "$130,000"}, {}, run_id, listed_urls=urls)[0]
+                   for post in workspace_posts]
+            store.record_presence(conn, board["id"], ids)
+            ids_by_workspace[workspace] = ids
+            for job_id in ids:
+                result = {"outcome": "strong", "location_scope": "eligible",
+                          "work_location": {"arrangement": "remote", "places": ["Latin America"]}}
+                conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
+            if workspace == LOCAL_WORKSPACE_ID:
+                store.record_status(conn, ids[2], "Submitted")
+                store.record_status(conn, ids[2], "Interviewing")
+                store.record_status(conn, ids[3], "Decided not to apply")
+
+    # A later complete index crawl confirmed one ad gone while the workspace retained its last sighting.
+    boards.rows[BOARD] = listings[:4]
+    crawl(12)
+    job_ids = ids_by_workspace[LOCAL_WORKSPACE_ID]
+
+    def snapshot():
+        views = {}
+        for workspace, ids in ids_by_workspace.items():
+            with store.bind_workspace(workspace), store.db() as conn:
+                views[workspace] = (
+                    api.jobs_metadata("queues"),
+                    [api.detail(job_id) for job_id in ids],
+                    conn.execute("SELECT * FROM job_sources ORDER BY job_id").fetchall(),
+                    conn.execute("SELECT * FROM application_events ORDER BY id").fetchall(),
+                )
+        return views
+
+    before = snapshot()
+    queues, details, _, _ = before[LOCAL_WORKSPACE_ID]
+    assert queues["totals"] == {"review": 3, "applications": 1, "skipped": 1, "screened_out": 0}
+    assert [ad["id"] for ad in details[0]["alternate_postings"]] == [job_ids[1]]
+    assert details[2]["salary"] == "$130,000"
+    assert details[2]["status"] == "Interviewing"
+
+    monkeypatch.setattr("sys.argv", ["pilot", "hand-over-postings", "--watched"])
+    pilot.main()
+    preview = capsys.readouterr().out
+    assert "7 watched jobs. 5 ready to link." in preview
+    assert "1 posting not open" in preview and "1 no exact posting" in preview
+    assert not index_rows("SELECT * FROM index_job_openings")
+    monkeypatch.setattr("sys.argv", ["pilot", "hand-over-postings", "--watched", "--apply"])
+    pilot.main()
+    assert "7 watched jobs. 5 linked." in capsys.readouterr().out
+    assert snapshot() == before
+    expected = {(LOCAL_WORKSPACE_ID, job_ids[i], postings[i]["opening_id"]) for i in range(4)}
+    expected.add((other, ids_by_workspace[other][0], postings[2]["opening_id"]))
+    query = "SELECT workspace_id,job_id,opening_id FROM index_job_openings"
+    assert {tuple(row.values()) for row in index_rows(query)} == expected
+    pilot.hand_over_watched_postings(apply=True)
+    assert "7 watched jobs. 0 linked.\n5 already linked" in capsys.readouterr().out
+    assert {tuple(row.values()) for row in index_rows(query)} == expected
+
+    # A failed shared read preserves the index evidence. A later complete read can close an opening, once its
+    # old workspace sighting is retired at cutover. The unlinked exceptions keep their saved sightings.
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("UPDATE job_sources SET on_board=false WHERE job_id=%s", (job_ids[2],))
+    boards.rows[BOARD] = TimeoutError("board temporarily unavailable")
+    crawl(24)
+    assert posting_status(job_ids[2]) == {"status": None, "open": True}
+    boards.rows[BOARD] = [listings[i] for i in (0, 1, 3)]
+    crawl(36)
+    assert posting_status(job_ids[2]) == {"status": "Posting closed", "open": False}
+    assert all(posting_status(job_id)["open"] for job_id in job_ids[4:])
+
+
+def test_watched_hand_over_defers_split_keys_and_links_owned_by_another_job(match_search, capsys):
+    from rolewatch import pilot
+
+    _, profile, _ = match_search
+    first, second, third = index_rows("""SELECT opening_id,posting FROM rolewatch_index.posting_versions
+                                          ORDER BY posting->>'url'""")
+    with store.db(control=True) as conn:
+        # Another source carries the same key under an independent opening, as can happen after a split.
+        separate = list_posting(conn, OTHER_BOARD, index_posting(99))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
+                     (first["posting"]["key"], separate))
+        ancestor = list_posting(conn, OTHER_BOARD, index_posting(100))
+        assert index_store.merge_openings(conn, ancestor, second["opening_id"], "model", {})
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        for row in (first, second):
+            read_in_run(conn, row["posting"], profile, run_id)
+        # An earlier index match left its link on the merged opening. The current canonical workspace job
+        # has its own unrelated posting identity, so an alias-only collision check would miss it.
+        linked_job = read_in_run(conn, third["posting"], profile, run_id, watched=False)
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)", (linked_job, ancestor))
+
+    pilot.hand_over_watched_postings(apply=True)
+    report = capsys.readouterr().out
+    assert "2 watched jobs. 0 linked." in report
+    assert "1 multiple index owners" in report and "1 other workspace job claims opening" in report
+    assert index_rows("SELECT job_id,opening_id FROM index_job_openings") == [
+        {"job_id": linked_job, "opening_id": ancestor},
+    ]
+
+
+def test_watched_hand_over_can_preview_but_does_not_apply_during_an_index_write(boards, capsys):
+    from rolewatch import pilot
+
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE url=%s", (BOARD,))
+        pilot.hand_over_watched_postings(apply=False)
+        assert "Nothing changed." in capsys.readouterr().out
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            pilot.hand_over_watched_postings(apply=True)
 
 
 def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch):

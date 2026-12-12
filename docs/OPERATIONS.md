@@ -469,6 +469,48 @@ slow-site runs publish so newly indexed openings can link. The command keeps
 existing links and checks that confirmed a page was gone. Repeating it is safe.
 The applied changes persist across release rollbacks.
 
+### Preview watched-board links for the shared collection cutover
+
+```sh
+python -m rolewatch.pilot hand-over-postings --watched
+```
+
+This preview reports distinct canonical workspace jobs marked present on
+watched boards. A job qualifies when the same board URL, adapter and native
+posting key resolve to present postings on an active public source and one
+uncontested open index opening. It reports why other jobs were deferred.
+The watched-board option carries out its own check and makes no discovery
+cleanup changes. Existing links and sightings are preserved.
+
+At cutover, rerun the preview after a fresh shared read. Reconcile deferred
+jobs against the exact board and posting key. For a posting missing from a
+complete read, check the read and the exact posting's closure evidence before
+retiring its sighting. On a failed or incomplete read, carry the last known
+sighting forward until there is evidence for closure. Resolve a split or
+competing job individually without merging workspace decisions or changing a
+saved application URL.
+
+Use `--watched --apply` only in the cutover window, with workspace and index
+writers paused. The command fails if it cannot lock the tables it checks.
+It inserts links in one transaction and a repeat run reports them as already
+linked. Apply alongside the subscription-aware change. Today, unwatch clears
+workspace sightings and an index link can independently keep a job open.
+These links will also remain after a release rollback.
+
+Before disabling workspace reads, route watch requests through the shared
+crawl and coalesce them by source ID. Verify prompt refresh and retry with
+two subscribing workspaces. Include the board's present postings outside
+the ranked cutoff, deduplicate them against ranked results, and run the
+workspace's title triage and screening. Compare Greenhouse pay,
+Workday saved application requisitions, partial and complete reads, and
+unwatch against the existing behavior. Then retire the workspace sightings
+that have shared coverage or confirmed closure. Remove
+`worker.source_run`, `worker.tracked_application_keys`, both calls in
+`worker.process_run`, and the fresh-board precedence branch in
+`index_cascade.live_run` together. Remove their board step and title-triage
+cache callers and source presence writes once their remaining callers are
+reconciled. Keep the shared collector used by index crawls.
+
 ### Employer registry and dedup recheck
 
 Migration 53 adds the employer registry, drops `openings.employer`, keys
