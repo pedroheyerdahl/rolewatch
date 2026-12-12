@@ -38,8 +38,8 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
             """, (run, source_id, state, len(postings), step_end or written or at, error))
             for posting in postings:
                 opening = conn.execute("""
-                    INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
-                    VALUES ('{}',%s,'Example','1') RETURNING id
+                    INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
+                    VALUES ('{}',%s,'1') RETURNING id
                 """, (posting["title"],)).fetchone()["id"]
                 conn.execute("""
                     INSERT INTO rolewatch_index.posting_versions

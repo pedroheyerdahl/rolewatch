@@ -198,11 +198,11 @@ def _feed_reader(query, *, rows=lambda payload: payload.get("jobs") if isinstanc
 ADAPTERS = {
     "ashby": Adapter(
         (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$")),
-        read_board=_feed_reader("includeCompensation=true"), lead=_public_lead("ashby"), places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
+        case_insensitive=True, read_board=_feed_reader("includeCompensation=true"), lead=_public_lead("ashby"), places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
     ),
     "greenhouse": Adapter(
         (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$")),
-        read_board=_feed_reader("content=true"), lead=_public_lead("greenhouse"), places=_greenhouse_places, salary=_greenhouse_salary,
+        case_insensitive=True, read_board=_feed_reader("content=true"), lead=_public_lead("greenhouse"), places=_greenhouse_places, salary=_greenhouse_salary,
     ),
     "lever": Adapter(
         (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$")),

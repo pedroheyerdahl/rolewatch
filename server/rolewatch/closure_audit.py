@@ -15,7 +15,7 @@ from . import index_store, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
-from .queues import AWAITING_DECISION, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
+from .queues import AWAITING_DECISION, CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -54,7 +54,7 @@ def sample(conn):
                 WHERE {CANONICAL_JOB} AND {AWAITING_DECISION} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)
                   AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)
                   AND NOT EXISTS (SELECT FROM employer_exclusions e WHERE e.workspace_id=j.workspace_id
-                                  AND e.name={COMPANY_NAME_KEY_SQL.format('j.company')})
+                                  AND e.key=j.employer_key)
             ) inbox ORDER BY random() LIMIT %s
         )
         SELECT DISTINCT ON (p.opening_id) 'inbox' AS sample, {READ_BUCKET} AS bucket, true AS held_open, {POSTING}
@@ -163,23 +163,6 @@ def _read_page(source, adapter, row, check_cancelled):
     row["live"] = posting is not None
 
 
-def _cells(rows):
-    cells = defaultdict(lambda: {"checked": 0, "live": 0, "moved": 0, "gone": 0, "unknown": 0})
-    for row in rows:
-        for name in (f"{row['sample']}/all", f"{row['sample']}/{row['kind']}/{row['bucket']}"):
-            cell = cells[name]
-            cell["checked"] += 1
-            cell[{True: "live", False: "gone", None: "unknown"}[row["live"]]] += 1
-            cell["moved"] += row["moved"]
-    for name, cell in cells.items():
-        known = cell["live"] + cell["gone"]
-        # A posting the index holds open is wrong when gone, a closed one when live at its own URL: one that moved to
-        # a repost's URL closed rightly, since the repost is an opening of its own.
-        wrong = cell["live"] - cell["moved"] if name.startswith("closed/") else cell["gone"]
-        cell["wrong_share"] = round(wrong / known, 4) if known else None
-    return dict(sorted(cells.items()))
-
-
 def index_state(conn):
     """Present postings per source kind and read bucket, closure lag per kind, and closed openings."""
     present = defaultdict(dict)
@@ -207,15 +190,27 @@ def index_state(conn):
 
 def scorecard(conn, rows):
     """The audit's scorecard: verdict counts per cell, the inbox's and the index's wrong shares, and the misses."""
-    cells = _cells(rows)
+    cells = defaultdict(lambda: {"checked": 0, "live": 0, "moved": 0, "gone": 0, "unknown": 0, "wrong": 0})
     misses, kept = [], defaultdict(int)
     for row in rows:
-        wrong = row["live"] is False if row["held_open"] else row["live"] and not row["moved"]
+        observed = {True: "live", False: "gone", None: "unknown"}[row["live"]]
+        # A closed posting that moved to a repost's URL closed rightly. The repost is its own opening.
+        wrong = observed == "gone" if row["held_open"] else observed == "live" and not row["moved"]
+        for name in (f"{row['sample']}/all", f"{row['sample']}/{row['kind']}/{row['bucket']}"):
+            cell = cells[name]
+            cell["checked"] += 1
+            cell[observed] += 1
+            cell["moved"] += row["moved"]
+            cell["wrong"] += wrong
         # Each sample keeps its own misses, so a large one cannot crowd out the others.
         if wrong and kept[row["sample"]] < MISSES_KEPT:
             kept[row["sample"]] += 1
             misses.append({key: row[key] for key in ("sample", "kind", "bucket", "opening_id", "posting_key", "url")})
-    return {"cells": cells, "misses": misses, **index_state(conn)}
+    for cell in cells.values():
+        wrong = cell.pop("wrong")
+        known = cell["live"] + cell["gone"]
+        cell["wrong_share"] = round(wrong / known, 4) if known else None
+    return {"cells": dict(sorted(cells.items())), "misses": misses, **index_state(conn)}
 
 
 def audit(check_cancelled):

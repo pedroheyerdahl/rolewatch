@@ -230,6 +230,17 @@ def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(
     assert board_facts("workday", raw, {**POSTING, "url": queried}).work_options.state == "unstated"
 
 
+@pytest.mark.parametrize(("value", "mode"), [
+    ("Hybrid Position", "hybrid"), ("Hybrid Working", "hybrid"), ("On-site with Flexibility", "onsite"),
+    ("Partially remote", "hybrid"), ("Hybrid/Remote", None), ("Flexible", None),
+])
+def test_a_mode_field_value_names_the_one_mode_its_words_name(value, mode):
+    raw = {"jobPostingInfo": {"title": "Engineer", "location": "Buffalo, NY", "remoteType": value,
+                              "country": {"alpha2Code": "US", "descriptor": "United States of America"}}}
+    options = summary(board_facts("workday", raw, POSTING))["work_options"]
+    assert options == ([(mode, ["US"], ["Buffalo, NY, US"])] if mode else [(None, None, ["Buffalo, NY, US"])])
+
+
 def test_a_workday_url_place_keeps_the_payload_country_and_a_region_after_a_mode_word():
     # A city the payload country contradicts reads as it would in the location field, in no known country.
     raw = {"jobPostingInfo": {"title": "Engineer", "country": {"alpha2Code": "US", "descriptor": "United States"}}}
@@ -386,6 +397,10 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     # `OR` is Oregon, not a joining `or`.
     ("Hybrid - Portland, OR", [("hybrid", ["US"], ["Portland, OR"])]),
     ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
+    # A list inside brackets is places, each under the text around the brackets.
+    ("United States (Austin, TX; Bay Area, CA; NYC)",
+     [(None, ["US"], ["Austin, TX, United States", "Bay Area, CA, United States", "NYC, United States"])]),
+    ("Remote (Austin, TX; Toronto, ON)", [("remote", ["US", "CA"], ["Austin, TX", "Toronto, ON"])]),
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),

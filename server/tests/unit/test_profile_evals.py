@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import pytest
 
 from rolewatch.evals import __main__ as cli
-from rolewatch.evals.recordings import Recorder
+from rolewatch.evals.recordings import RECORDING_METADATA, Recorder
 from rolewatch.evals.targets import resume_extraction, skill_analysis
 from rolewatch.paid_usage import provider_observer
 
@@ -98,7 +98,8 @@ def test_suggestions_cli_scores_the_default_panel_with_the_judge(tmp_path, monke
     monkeypatch.setattr(Recorder, "dispatch", scripted_reply)
     recording = tmp_path / "recording"
     report = recording / "report.json"
-    assert cli.main(["search_suggestions", "--record", str(recording), "--out", str(report)]) == 0
+    assert cli.main(["search_suggestions", "--record", str(recording), "--out", str(report),
+                     "--set", "jev.TIMEOUT=30"]) == 0
     baseline = json.loads(report.read_text())
     dataset = baseline["header"]["dataset"]
     assert dataset == "tests/fixtures/suggestions_eval.json"
@@ -113,6 +114,17 @@ def test_suggestions_cli_scores_the_default_panel_with_the_judge(tmp_path, monke
     assert baseline["cost"]["estimated_spend_usd"] == 0.072
     assert baseline["latency"]["item"]["p95_ms"] == 200
     assert baseline["latency"]["by_step"]["eval_judge"]["p95_ms"] == 800
+
+    manifest = recording / RECORDING_METADATA
+    metadata = json.loads(manifest.read_text())
+    assert metadata["overrides"] == {"evals.jev.TIMEOUT": 30}
+    manifest.write_text(json.dumps({**metadata, "overrides": {"jev.TIMEOUT": 45}}))
+    monkeypatch.delenv("AI_GATEWAY_API_KEY")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    replay = tmp_path / "replay.json"
+    assert cli.main(["search_suggestions", "--replay", str(recording), "--baseline", str(report),
+                     "--set", "evals.jev.TIMEOUT=30", "--out", str(replay)]) == 0
+    assert json.loads(replay.read_text())["gate"]["verdict"] == "neutral"
 
 
 @pytest.mark.parametrize(("quote", "source_name", "fact_id", "found", "priority", "failed"), [
