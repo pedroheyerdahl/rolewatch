@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
+from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -27,10 +28,11 @@ BUDGET = "guest_preview"
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
 SCREENED = 5
 SHOWN = 3
-# Guests screen this many openings at once. Each holds a connection while a fact read runs and takes another to save
-# it, and the preview keeps one more. The pool stays small because every pool shares the database's connections.
+# Previews in the API process share these screening slots. A fact read can hold one connection while borrowing
+# another. The pool leaves a spare for other preview queries.
 PARALLEL = 2
 POOL_SIZE = 2 * PARALLEL + 1
+_screening_slots = BoundedSemaphore(PARALLEL)
 SUGGESTED_TITLES = 5
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
@@ -98,10 +100,12 @@ def _card(posting, result):
 def _screen(envelope):
     attempt = ScreeningAttempt(
         saved_facts=read_reuse.SAVED_FACTS,
+        allow_unread_shared_facts=True,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
-        return SCREENING_GRAPH.invoke({"input": envelope}, context=attempt)["result"]
+        with _screening_slots:
+            return SCREENING_GRAPH.invoke({"input": envelope}, context=attempt)["result"]
     except PaidUsageLimit:
         raise
     except Exception as error:
