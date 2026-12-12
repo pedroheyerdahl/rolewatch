@@ -60,7 +60,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
               (53, employer_registry.migrate), (54, guest_preview.migrate),
               (55, companies_to_cover.migrate), (56, inference_ceiling.migrate),
-              (57, jsonld_sites.compact_leads), (58, index_match.incremental_location_keys), (59, watched_index.migrate))
+              (57, jsonld_sites.compact_leads), (58, index_match.incremental_location_keys),
+              (59, index_board_facts.split), (60, watched_index.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -991,13 +992,16 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
                 SELECT * FROM (
                     SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank FROM rolewatch_index.posting_presence p
                     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
+                    {index_version.BOARD_FACTS_JOIN}
                     WHERE p.posting_key=%(key)s
                     UNION ALL
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.posting_versions v
-                    WHERE v.board_facts_revision=%(board_revision)s AND v.version=%(version)s
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.version_board_facts b
+                    JOIN rolewatch_index.posting_versions v USING (version,opening_id)
+                    WHERE b.revision=%(board_revision)s AND b.version=%(version)s
                     UNION ALL
                     SELECT {index_version.BOARD_FACTS_COLUMNS}, 2 FROM rolewatch_index.posting_presence p
                     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                    {index_version.BOARD_FACTS_JOIN}
                     WHERE p.posting_key=%(key)s) found
                 ORDER BY rank LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
                                            "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()

@@ -254,6 +254,7 @@ def _board_eligibility(conn, settings, positives):
             SELECT o.id,{index_version.BOARD_FACTS_COLUMNS}
             FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                 ON (v.opening_id,v.version)=(o.id,o.current_version)
+            {index_version.BOARD_FACTS_JOIN}
             WHERE o.state='open' ORDER BY o.id
         """, {"board_revision": index_version.BOARD_FACTS_REVISION})
         for row in cursor:

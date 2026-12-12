@@ -513,13 +513,13 @@ The applied changes persist across release rollbacks.
 
 ### Cut over watched boards to the shared index
 
-Drain the old worker before applying migration 59. The migration links
+Drain the old worker before applying migration 60. The migration links
 existing canonical jobs only when the active public board and native key
 identify one uncontested index opening. It retires the old sighting for a
 verified open posting or a closure newer than the workspace's last sighting
 and confirmed by a complete shared read. Unresolved sightings retain their
 last known state. Existing job IDs, saved application URLs and history carry
-over. Rehearse from schema 58 and keep a backup before the upgrade.
+over. Rehearse from schema 59 and keep a backup before the upgrade.
 To return to the previous release, restore the pre-upgrade database before
 starting either service. The restore recovers the migration ledger and the old
 worker's board title cache.
@@ -569,7 +569,10 @@ The index version uses the publisher fields in `index_version.POSTING_VERSION_FI
 and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
 revision is the constant `index_version.BOARD_FACTS_REVISION`. Change it only when the
 reader's output changes: every change rewrites the board facts of every version, which
-takes hours and bloats `posting_versions` and its indexes. A unit test in
+takes hours. Board facts live in `version_board_facts`, one row per version, apart from
+the posting payloads, so that rewrite stays inside that table. A version without a row
+has no saved facts: a trimmed one, or one saved by a release that wrote elsewhere, which
+its next sighting fills. A unit test in
 `tests/unit/test_board_facts.py` hashes the reader's files and fails on any edit until its
 `READER_DIGEST` is updated, so each edit decides whether to bump the revision. The API
 and worker activate the revision at startup.
@@ -617,6 +620,7 @@ apply to the documented target schema and release.
 | 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
 | 56 → 57 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
 | 57 → 58 | Incremental location keys. Stop the outgoing worker and let its facts task and any older `facts-backlog` commands finish before enabling matching on the new API. Earlier builds can prune outstanding detail demand after a location read, including a backlog command invoked with a zero ceiling. Start only the upgraded worker and use the upgraded build for post-deploy backlog reports. |
+| 58 → 59 | Board facts table. The migration copies saved board facts out of `posting_versions` into `version_board_facts` and blocks crawl writes to posting versions while it copies (minutes on production). Have about 2 GB of free disk for the new table. `posting_versions` keeps its old `board_facts` columns and `posting_versions_read_board` index, unread, until no running release reads them; their space comes back when the table is rewritten. Facts the old worker writes after the copy are read from payloads until the refresh or the next sighting saves them. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.

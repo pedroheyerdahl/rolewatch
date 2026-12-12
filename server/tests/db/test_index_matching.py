@@ -609,7 +609,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
                      (posts[2]["posting"]["key"], separate))
         conn.execute("ALTER TABLE index_job_openings DROP COLUMN ranked")
-        # Migration 38 can move an existing link before migration 59 introduces ranking provenance.
+        # Migration 38 can move an existing link before migration 60 introduces ranking provenance.
         conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
                      (LOCAL_WORKSPACE_ID, present, posts[2]["opening_id"]))
         assert index_store.repair_split_links(conn, [posts[2]["opening_id"]], [], ranked_column=False) == {present}
@@ -621,7 +621,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
                        to_jsonb(replace(posting->>'key',':acme:',':Acme:'))) WHERE id=%s""", (gone,))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
-        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=59")
+        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=60")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
