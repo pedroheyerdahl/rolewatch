@@ -485,11 +485,40 @@ cleanup changes. Existing links and sightings are preserved.
 At cutover, rerun the preview after a fresh shared read. Reconcile deferred
 jobs against the exact board and posting key, including jobs whose existing
 links require review. For a posting missing from a complete read, check the
-read and the exact posting's closure evidence before
-retiring its sighting. On a failed or incomplete read, carry the last known
+read and the exact posting's closure evidence before retiring its sighting.
+On a failed or incomplete read, carry the last known
 sighting forward until there is evidence for closure. Resolve a split or
 competing job individually without merging workspace decisions or changing a
 saved application URL.
+
+Audit active applications separately. The preview starts from sightings
+marked present, and the workspace worker also checks saved application pages
+that are off-board. Use production read-only SQL to list watched-board
+applications that still rely on workspace tracking.
+
+```sql
+SELECT j.workspace_id, j.id AS job_id, j.status, j.url AS saved_url,
+       w.url AS board_url, s.on_board, s.last_check_present
+FROM sources w
+JOIN job_sources s ON (s.workspace_id, s.source_id) = (w.workspace_id, w.id)
+JOIN jobs j ON (j.workspace_id, j.id) = (s.workspace_id, s.job_id)
+WHERE w.watched AND j.duplicate_of IS NULL
+  AND j.status IN ('Submitted', 'Recruiter screen', 'Interviewing',
+                   'Technical interview', 'Final interview', 'Offer')
+  AND NOT EXISTS (
+      SELECT FROM index_job_openings x
+      WHERE (x.workspace_id, x.job_id) = (j.workspace_id, j.id)
+  )
+ORDER BY j.workspace_id, j.id, w.url
+```
+
+For a new watch that the workspace worker has yet to check, also match
+active applications' saved URLs to that board. They may have no source
+sighting yet. Before removing `tracked_application_keys`, verify that the
+replacement can recheck each saved requisition and its known replacements
+even when the index has no posting for it. Rehearse a relisting that updates
+the same application and clears its posting closure label. Keep the last
+confirmed closure evidence until the replacement owns it.
 
 Use `--watched --apply` only in the cutover window, with workspace and index
 writers paused. The command fails if it cannot lock the tables it checks.
