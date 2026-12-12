@@ -1,8 +1,9 @@
 """Web Bot Auth: the crawler signs its requests so a site's bot protection can verify they come from Rolewatch.
 
 Requests carry an RFC 9421 HTTP message signature over the target host and the Signature-Agent header, made with
-an Ed25519 key. Rolewatch publishes the public key in a signed key directory at SIGNATURE_AGENT +
-DIRECTORY_PATH, which Cloudflare reads once Rolewatch's crawler is registered as a verified bot. Without
+an Ed25519 key. Rolewatch publishes the public key in a signed key directory at
+https://rolewatch.app/.well-known/http-message-signatures-directory, which Cloudflare reads once Rolewatch's crawler
+is registered as a verified bot. Without
 ROLEWATCH_BOT_SIGNING_KEY nothing is signed and no directory is served."""
 import base64
 import hashlib
@@ -17,7 +18,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 SIGNATURE_AGENT = "https://rolewatch.app"
-DIRECTORY_PATH = "/.well-known/http-message-signatures-directory"
 DIRECTORY_TYPE = "application/http-message-signatures-directory+json"
 # A signature is made as its request is sent, so a minute covers the request and clock skew. Cloudflare checks no
 # nonce, so a short lifetime is what limits replay.
@@ -42,10 +42,6 @@ def _key():
     return key, keyid, jwk
 
 
-def enabled():
-    return _key() is not None
-
-
 def _signature(components, *, tag, nonce=False):
     """Signature-Input and Signature values for these (name, value) components, labelled sig1."""
     key, keyid, _ = _key()
@@ -62,7 +58,7 @@ def _signature(components, *, tag, nonce=False):
 
 def request_headers(authority):
     """Headers that sign a request to this host (host[:port], lowercase), or none when signing is off."""
-    if not enabled():
+    if _key() is None:
         return {}
     agent = f'"{SIGNATURE_AGENT}"'
     return {"Signature-Agent": agent,
@@ -72,9 +68,10 @@ def request_headers(authority):
 def key_directory():
     """The key directory body and its headers, signed for requests to SIGNATURE_AGENT's host, or None when signing
     is off. Only that host is signed for, so no other site can serve the directory as its own."""
-    if not enabled():
+    if _key() is None:
         return None
     _, _, jwk = _key()
+    authority = urlsplit(SIGNATURE_AGENT).netloc
     headers = {"Content-Type": DIRECTORY_TYPE, "Cache-Control": "no-store",
-               **_signature([('"@authority";req', urlsplit(SIGNATURE_AGENT).netloc)], tag="http-message-signatures-directory")}
+               **_signature([('"@authority";req', authority)], tag="http-message-signatures-directory")}
     return json.dumps({"keys": [jwk]}), headers

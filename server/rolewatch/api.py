@@ -201,7 +201,7 @@ def health():
 
 @app.get("/api/web-bot-auth/directory")
 def web_bot_auth_directory():
-    """The crawler's signed public key directory, which the web app serves at web_bot_auth.DIRECTORY_PATH."""
+    """The crawler's signed public key directory, which the web app serves at its Web Bot Auth path."""
     if (directory := web_bot_auth.key_directory()) is None:
         raise HTTPException(404)
     body, headers = directory
