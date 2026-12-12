@@ -52,8 +52,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
-        store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
-                                 PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
+                     (digests([step])[step], description_facts.read_key(excluded),
+                      Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
 
     def without_embeddings(conn):
         order = index_match.ordered_candidates(conn, (), settings, index_match.MATCH_CANDIDATES)
@@ -72,6 +73,8 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
         assert index_store.prune_read_demand(conn, location) == 1
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [unknown_id]
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
