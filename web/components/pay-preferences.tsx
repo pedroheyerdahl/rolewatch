@@ -59,7 +59,7 @@ export function PayPreferences<Criteria extends PayFields>({
   }
 
   return (
-    <section className="preferences-group">
+    <section id="pay" className="preferences-group">
       <h3>{t('Pay preferences')}</h3>
       <div className="preferences-pay">
         <WorkspaceSelect

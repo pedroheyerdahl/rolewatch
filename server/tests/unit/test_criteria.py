@@ -41,7 +41,7 @@ def test_work_authorizations_allow_every_valid_country():
     assert SearchCriteria(authorized=[*countries, countries[0]]).authorized == countries
 
 
-@pytest.mark.parametrize("field", ["titles", "skills", "avoid", "preferred_employers"])
+@pytest.mark.parametrize("field", ["titles", "skills", "avoid"])
 def test_search_target_lists_allow_25_items(field):
     items = [f"Target {index}" for index in range(25)]
     assert criteria_from({"criteria": {field: items}})[field] == items

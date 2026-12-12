@@ -287,7 +287,7 @@ test('the phone inbox can close details after a load failure @mobile', async ({ 
 });
 
 test('company actions hide inbox jobs and keep saved jobs open @mobile', async ({ page }) => {
-  const { promise: watching, resolve: releaseWatch } = Promise.withResolvers<void>();
+  const { promise: covering, resolve: releaseCover } = Promise.withResolvers<void>();
   const otherRole = {
     ...pollingJob,
     id: 'other-role',
@@ -304,9 +304,9 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   for (const job of [pollingJob, otherRole]) {
     await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   }
-  await page.route(`**/api/jobs/${pollingJob.id}/watch-company`, async (route) => {
-    await watching;
-    return route.fulfill({ json: { mode: 'board' } });
+  await page.route(`**/api/jobs/${pollingJob.id}/cover-company`, async (route) => {
+    await covering;
+    return route.fulfill({ json: { covered: true } });
   });
   await page.route('**/api/companies/block', (route) => {
     expect(route.request().method()).toBe('PUT');
@@ -320,32 +320,34 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await card.click();
   const companyActions = detail.getByRole('group', { name: 'Company actions for Example' });
-  const watchButton = detail.getByRole('button', { name: 'Watch company' });
+  const coverButton = detail.getByRole('button', { name: 'Cover company' });
   const avoidButton = detail.getByRole('button', { name: 'Avoid company' });
   const markApplied = detail.getByRole('button', { name: 'Mark applied' });
   const skip = detail.getByRole('button', { name: 'Skip', exact: true });
-  await expect(watchButton).toBeVisible();
+  await expect(coverButton).toBeVisible();
   await expect(avoidButton).toBeVisible();
   const skipBox = await skip.boundingBox();
   const company = await companyActions.boundingBox();
   if (!skipBox || !company)
     throw new Error('The skip button and company actions must both have a visible box.');
   expect(company.y).toBeGreaterThanOrEqual(skipBox.y + skipBox.height);
-  const watch = page.waitForRequest(`**/api/jobs/${pollingJob.id}/watch-company`);
-  await watchButton.press('Enter');
+  const cover = page.waitForRequest(`**/api/jobs/${pollingJob.id}/cover-company`);
+  await coverButton.press('Enter');
   try {
-    expect((await watch).method()).toBe('POST');
-    await expect(watchButton).toBeDisabled();
-    await expect(watchButton).toHaveCSS('opacity', '0.55');
+    expect((await cover).method()).toBe('POST');
+    await expect(coverButton).toBeDisabled();
+    await expect(coverButton).toHaveCSS('opacity', '0.55');
     await expect(avoidButton).toHaveCSS('opacity', '1');
     for (const button of [markApplied, skip]) {
       await expect(button).toBeDisabled();
       await expect(button).toHaveCSS('opacity', '1');
     }
   } finally {
-    releaseWatch();
+    releaseCover();
   }
-  await expect(page.getByRole('status').filter({ hasText: 'Watching Example' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Added Example to companies to cover.' }),
+  ).toBeVisible();
   await avoidButton.click();
   try {
     await expect(card).toHaveCount(0);
@@ -372,7 +374,7 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
       if (queue === 'applications') {
         await detail.getByText('Company', { exact: true }).click();
       }
-      await expect(watchButton).toBeVisible();
+      await expect(coverButton).toBeVisible();
       await avoidButton.click();
       await expect(detail.getByRole('status')).toContainText('Jobs from Example are now hidden');
       await expect(detail.getByLabel('Job status')).toHaveText(
@@ -736,6 +738,45 @@ test('inbox pages load independently of counts and details during polling', asyn
     cards.resolve();
     extras.resolve();
   }
+});
+
+test('an inbox that never matched names the setting that screened out most jobs', async ({
+  page,
+}) => {
+  let everMatched = false;
+  await mockMatching(page, () => matchingStatus(false));
+  await mockBrowse(page, () => []);
+  await page.route('**/api/matching/screen-outs', (route) =>
+    route.fulfill({
+      json: {
+        ever_matched: everMatched,
+        checked: 2000,
+        criterion: 'authorized',
+        screened_out: 1412,
+      },
+    }),
+  );
+  await page.goto('/inbox');
+  const empty = page.getByRole('region', { name: 'No matches yet' });
+  await expect(empty).toContainText(
+    'Rolewatch checked the 2,000 open jobs that best fit your preferences and none passed.',
+  );
+  await expect(empty).toContainText(
+    'Most jobs hire only in countries where you aren’t authorized to work (1,412 of 2,000).',
+  );
+  await expect(empty.getByRole('link', { name: 'Edit countries' })).toHaveAttribute(
+    'href',
+    '/settings/search-preferences#where-you-can-work',
+  );
+  await expect(empty.getByRole('link', { name: 'See screened-out jobs' })).toHaveAttribute(
+    'href',
+    '/screened-out',
+  );
+  // Once jobs have reached the inbox, an empty one means the user reviewed them all.
+  everMatched = true;
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(empty).toHaveCount(0);
 });
 
 test('Screened out receives new results during an active search', async ({ page }) => {

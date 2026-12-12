@@ -133,13 +133,27 @@ export type Profile = {
   certifications?: Credential[];
   resume?: { filename: string };
 };
+export type CoveredCompany = {
+  /** The entry's identity: send it back to change or remove the entry. */
+  key: string;
+  name: string;
+  state: 'covered' | 'looking' | 'not_found';
+  open_jobs: number;
+  inbox_jobs: number;
+};
+/** Whether any job ever reached the inbox, and the setting behind most screen-outs among the open jobs checked. */
+export type ScreenOuts = {
+  ever_matched: boolean;
+  checked: number;
+  criterion: string | null;
+  screened_out: number;
+};
 export type SearchPreferencesData = {
   titles: string[];
   skills: string[];
   avoid: string[];
   avoid_required_duties: string[];
   target_levels: RoleLevel[];
-  preferred_employers: string[];
   salary_minimum: number | null;
   pay_currency: string | null;
   work_arrangements: ('remote' | 'hybrid' | 'onsite')[];

@@ -11,7 +11,7 @@ import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
-import type { JobBrowse, JobFacetName } from '../lib/types';
+import type { JobBrowse, JobFacetName, ScreenOuts } from '../lib/types';
 import { jobStatusLabel } from '../lib/job-status';
 import { matchingBusy, matchingQuery, useInboxVisit } from '../lib/matching';
 import { JobCard } from './job-card';
@@ -21,6 +21,7 @@ import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS, MOBILE_WORKSPACE } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
+import { NoMatches } from './no-matches';
 import { MatchingStatus } from './matching-status';
 import {
   selectedCardId,
@@ -172,9 +173,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     lastRevision.current = revision;
   }, [inboxRevision, listingRevision, refreshJobs]);
 
-  const visibleQueries = [browseQuery, metadataQuery, ...(followsMatching ? [statusQuery] : [])];
-  const queryError = visibleQueries.find((query) => query.error)?.error?.message;
-
   function clearSelection() {
     clearError();
     setSelection(null);
@@ -240,6 +238,28 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
   const firstSearchOwnsInbox = emptyInbox && showFirstSearch;
   const matchingNow = !!matching && matchingBusy(matching);
+  // An inbox that never had a match explains why, once a pass has finished. Advice from an earlier pass is never shown
+  // while matching runs again.
+  const explainEmpty =
+    emptyInbox && !firstSearchOwnsInbox && !matchingNow && !!matching?.latest_pass?.finished_at;
+  const screenOutsQuery = useQuery({
+    ...apiQuery<ScreenOuts>('matching/screen-outs', ['matching', 'screen-outs']),
+    enabled: explainEmpty,
+  });
+  const visibleQueries = [
+    browseQuery,
+    metadataQuery,
+    ...(followsMatching ? [statusQuery] : []),
+    ...(explainEmpty ? [screenOutsQuery] : []),
+  ];
+  const queryError = visibleQueries.find((query) => query.error)?.error?.message;
+  const noMatches =
+    explainEmpty &&
+    screenOutsQuery.data &&
+    !screenOutsQuery.data.ever_matched &&
+    screenOutsQuery.data.checked
+      ? screenOutsQuery.data
+      : undefined;
   const emptyInboxTitle = matchingNow
     ? t('No jobs to review yet')
     : emptyInbox && statusQuery.isSuccess
@@ -471,6 +491,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     }}
                   />
                 ))
+              ) : noMatches ? (
+                <NoMatches screenOuts={noMatches} />
               ) : (
                 <div className="jobs-empty">
                   <h2>

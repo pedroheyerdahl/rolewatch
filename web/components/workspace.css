@@ -462,6 +462,30 @@ body:has(.workspace-drawer[open]) {
   max-width: 830px;
   margin-block: 20px;
 }
+.no-matches {
+  display: grid;
+  gap: 10px;
+  max-width: 640px;
+  margin-block: 24px;
+}
+.no-matches > h2 {
+  font-size: 18px;
+}
+.no-matches > p {
+  margin: 0;
+}
+.no-matches-fix {
+  padding: 12px 14px;
+  border-radius: var(--radius-inset);
+  background: var(--accent-surface);
+  font-size: var(--text-control);
+}
+.no-matches-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
 .first-search > h2 {
   font-size: clamp(24px, 3vw, 32px);
 }

@@ -12,7 +12,7 @@ import {
   type ApplicationStatus,
 } from '../lib/job-status';
 import { matchingQuery } from '../lib/matching';
-import type { JobBrowse, JobDetail, JobRow, SearchPreferencesData } from '../lib/types';
+import type { JobBrowse, JobDetail, JobRow } from '../lib/types';
 import type { JOB_VIEWS } from './workspace-sidebar';
 
 export type JobSelection = { viewKey: string; id: string; cardId?: string } | null;
@@ -64,7 +64,7 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
   };
 }
 
-type CompanyAction = 'watch' | 'avoid';
+type CompanyAction = 'cover' | 'avoid';
 type ReviewDecision = 'accept' | 'yes' | 'no';
 type QueueDecision = 'skip' | 'restore';
 export type JobAction = CompanyAction | ReviewDecision | QueueDecision | 'application';
@@ -275,21 +275,12 @@ export function useJobActions({
       target: job.id,
       jobAction: action,
       perform: async (recoverFocus) => {
-        if (action === 'watch') {
-          const result = await send<
-            { mode: 'board' } | { mode: 'preferred'; criteria: SearchPreferencesData }
-          >(`jobs/${job.id}/watch-company`, 'POST', {});
-          if (result.mode === 'preferred') {
-            await queryClient.cancelQueries({ queryKey: ['criteria'] });
-            queryClient.setQueryData(['criteria'], result.criteria);
-          }
+        if (action === 'cover') {
+          await send(`jobs/${job.id}/cover-company`, 'POST', {});
           void queryClient.invalidateQueries({ queryKey: ['companies'] });
           setNotice({
             jobId: job.id,
-            message:
-              result.mode === 'board'
-                ? 'Watching {company}.'
-                : 'Added {company} to preferred employers.',
+            message: 'Added {company} to companies to cover.',
             values: { company: job.company },
           });
           return;

@@ -249,7 +249,7 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0
 
 
-def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
+def test_removing_a_covered_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
     board_url = 'https://api.lever.co/v0/postings/shared'
     for subject in ('user_alice', 'user_bob'):
         with workspace_scope(subject):
@@ -259,10 +259,11 @@ def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_clien
                 store.record_presence(conn, board['id'], ['shared-job'])
 
     alice, bob = pilot_accounts
-    assert pilot_client.delete(f"/api/sources/{board['id']}", headers=alice).status_code == 200
-    assert pilot_client.get('/api/companies', headers=alice).json()['watched'] == []
+    assert pilot_client.put('/api/companies/cover', headers=alice,
+                            json={'name': 'Shared board', 'covered': False}).status_code == 200
+    assert pilot_client.get('/api/companies', headers=alice).json()['cover'] == []
     assert not pilot_client.get('/api/jobs/shared-job', headers=alice).json()['has_live_source']
-    assert pilot_client.get('/api/companies', headers=bob).json()['watched'] == [board]
+    assert [row['name'] for row in pilot_client.get('/api/companies', headers=bob).json()['cover']] == ['Shared board']
     assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
@@ -341,23 +342,24 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
     assert pilot_client.get('/api/matching', headers=bob).json()['latest_pass'] is None
 
 
-def test_company_watch_block_isolation(pilot_client, pilot_accounts):
+def test_company_cover_block_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
-    watched = pilot_client.post('/api/companies/watch', headers=alice,
-                          json={'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example'}).json()
-    assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    board = {'name': 'Alice typed this', 'url': 'https://jobs.lever.co/example', 'covered': True}
+    assert pilot_client.put('/api/companies/cover', headers=alice, json=board).status_code == 200
+    assert pilot_client.put('/api/companies/cover', headers=alice, json={'name': 'Named', 'covered': True}).status_code == 200
     # The index is shared, so it labels the board with the name its URL carries, never the name a workspace typed.
     with store.db(control=True) as conn:
         assert conn.execute('SELECT employer FROM rolewatch_index.sources WHERE url=%s',
-                            (watched['url'],)).fetchone()['employer'] == 'example'
-    assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
-    assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
+                            ('https://api.lever.co/v0/postings/example',)).fetchone()['employer'] == 'example'
+    names = lambda headers: [row['name'] for row in pilot_client.get('/api/companies', headers=headers).json()['cover']]
+    assert names(alice) == ['Alice typed this', 'Named'] and names(bob) == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == ['Example']
-    assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=bob).json()['watched'])
     assert pilot_client.get('/api/companies', headers=bob).json()['blocked'] == []
-    assert pilot_client.delete(f"/api/sources/{watched['id']}", headers=alice).status_code == 200
-    assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=alice).json()['watched'])
+    for name in ('Alice typed this', 'Named'):
+        # Bob cannot remove Alice's companies.
+        assert pilot_client.put('/api/companies/cover', headers=bob, json={'name': name, 'covered': False}).status_code == 200
+    assert names(alice) == ['Alice typed this', 'Named']
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'example', 'blocked': False}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == []
 

@@ -16,19 +16,19 @@ from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, resume, screening_runs, stops
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
-from .boards import watchable_board
+from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .content_hash import digest
 from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
-from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
+from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
@@ -183,11 +183,6 @@ class Profile(BaseModel):
 
 class SearchTargetPrompt(BaseModel):
     prompt: str = Field(default="", max_length=2000)
-
-
-class WatchCompanyRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    url: str = Field(min_length=1, max_length=1000)
 
 
 class BlockCompanyRequest(BaseModel):
@@ -1228,6 +1223,31 @@ def matching_status():
     }
 
 
+# Why matching passed nothing: whether any job ever reached the inbox, the open jobs screening checked, and the setting
+# that screened out the most of them.
+SCREEN_OUTS = f"""
+    WITH checked AS (
+        SELECT CASE WHEN {SCREENED_OUT} THEN a.result->>'screening_criterion' END AS criterion
+        {JOBS}
+        WHERE {CANONICAL_JOB} AND {ON_BOARD} AND {NOT_BLOCKED} AND j.status='Not applied yet'
+          AND (a.state='complete' OR {LOCATION_SCOPE}='excluded')
+    )
+    SELECT EXISTS (SELECT FROM jobs WHERE surfaced_at IS NOT NULL) AS ever_matched,
+           (SELECT count(*) FROM checked) AS checked, top.criterion, COALESCE(top.jobs, 0) AS screened_out
+    FROM (SELECT 1) one LEFT JOIN (
+        SELECT criterion, count(*) AS jobs FROM checked WHERE criterion IS NOT NULL
+        GROUP BY criterion ORDER BY jobs DESC, criterion LIMIT 1
+    ) top ON true
+"""
+
+
+@app.get("/api/matching/screen-outs")
+def screen_outs():
+    """What an inbox that never had a match suggests changing: the setting behind most screen-outs, with its share."""
+    with db() as conn:
+        return conn.execute(SCREEN_OUTS).fetchone()
+
+
 @app.post("/api/matching/visit")
 def record_inbox_visit():
     """Start a visit after half an hour away, so the inbox counts what is new since the previous one."""
@@ -1240,70 +1260,143 @@ def record_inbox_visit():
     return {"visited": True}
 
 
+# Each company to cover, with how far the index covers it. A company the workspace gave a job board for is covered by
+# that board's index source; a named one by the sources index_store.EMPLOYER_SOURCES finds, which source discovery
+# looks for while there are none. A board the index stopped reading, or a name discovery looked up without finding a
+# source, asks the user for the careers page. Entries come keyed from Python, which owns the employer key; a board's
+# inbox jobs also match the name its index source carries.
+COVERED_COMPANIES = f"""
+    WITH entries AS (
+        SELECT * FROM jsonb_to_recordset(%(entries)s) AS e(key text, name text, url text, keys text[])
+    ), companies AS (
+        SELECT key, min(name) AS name, bool_or(url IS NOT NULL) AS board FROM entries GROUP BY key
+    ), matching AS (
+        SELECT DISTINCT key, unnest(keys) AS employer_key FROM entries
+    ), covering AS (
+        -- The index keeps one source per board, so a board is matched the way board_identity compares URLs.
+        SELECT e.key, i.id, i.state FROM entries e JOIN rolewatch_index.sources i
+            ON lower(i.url)=lower(e.url) AND (i.url=e.url OR i.kind=ANY(%(case_insensitive)s))
+        UNION
+        SELECT c.key, l.id, 'active' FROM companies c
+        CROSS JOIN LATERAL ({EMPLOYER_SOURCES.format("c.key")}) l WHERE NOT c.board
+    ), inbox AS (
+        SELECT m.key, count(DISTINCT {REVIEW_GROUP_KEY}) AS jobs
+        {JOBS} {REVIEW_AD_JOIN} JOIN matching m ON m.employer_key=j.employer_key
+        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE} AND {INBOX_FILTER}
+        GROUP BY 1
+    )
+    SELECT c.key, c.name,
+           CASE WHEN EXISTS (SELECT FROM covering x WHERE x.key=c.key AND x.state='active') THEN 'covered'
+                WHEN c.board OR EXISTS (SELECT FROM rolewatch_index.discovery_employers d WHERE d.employer_key=c.key)
+                THEN 'not_found' ELSE 'looking' END AS state,
+           (SELECT count(DISTINCT p.opening_id) FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open' AND (c.board OR o.employer_key=c.key)
+            WHERE p.present AND p.source_id IN (SELECT id FROM covering x WHERE x.key=c.key AND x.state='active'))
+               AS open_jobs,
+           COALESCE(inbox.jobs, 0) AS inbox_jobs
+    FROM companies c LEFT JOIN inbox USING (key)
+    ORDER BY lower(c.name), c.key
+"""
+# Discovery looks up each named company, so the list stays short.
+MAX_NAMED_COMPANIES = 25
+
+
+def watched_boards(conn, key: str | None = None):
+    """The workspace's watched boards, each with the employer key of its name; only those of one key when given."""
+    boards = [row | {"key": employer_key(row["name"])}
+              for row in conn.execute("SELECT id,name,url FROM sources WHERE watched").fetchall()]
+    return [board for board in boards if key is None or board["key"] == key]
+
+
 @app.get("/api/companies")
 def companies():
     with db() as conn:
-        watched = conn.execute("SELECT id,name,kind,url FROM sources WHERE watched ORDER BY lower(name), url").fetchall()
+        boards = watched_boards(conn)
+        listed = {row["url"]: employer_key(row["employer"]) for row in conn.execute(
+            "SELECT lower(url) AS url,employer FROM rolewatch_index.sources WHERE lower(url)=ANY(%s)",
+            ([board["url"].lower() for board in boards],))}
+        entries = [{"key": board["key"], "name": board["name"], "url": board["url"],
+                    "keys": [board["key"], listed.get(board["url"].lower(), board["key"])]} for board in boards]
+        entries += conn.execute("SELECT key,name,NULL AS url,ARRAY[key] AS keys FROM covered_companies").fetchall()
+        cover = conn.execute(COVERED_COMPANIES, {"entries": Jsonb(entries),
+                                                 "case_insensitive": CASE_INSENSITIVE_KINDS}).fetchall()
         blocked = conn.execute("SELECT label FROM employer_exclusions GROUP BY label ORDER BY lower(label)").fetchall()
-    return {"watched": watched, "blocked": [row["label"] for row in blocked]}
+    return {"cover": cover, "blocked": [row["label"] for row in blocked]}
 
 
-def require_company_allowed_for_watch(conn, name: str, key: str | None = None):
-    if employer_blocked(conn, [*employer_keys(conn, name), *([key] if key else [])]):
-        raise HTTPException(409, "Remove this company from Companies to avoid in Search preferences before watching it.")
+class CoverCompanyRequest(BaseModel):
+    # A company covered from a job keeps the job's full name, so an entry the list shows may be longer than a typed one.
+    name: str = Field(min_length=1, max_length=1000)
+    # The key /api/companies gave an entry the list shows. A typed name has none, and derives one.
+    key: str | None = Field(default=None, min_length=1, max_length=1000)
+    covered: bool
+    # A careers page or job link, when the index has no source for the company.
+    url: str | None = Field(default=None, min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def typed_name_fits(self):
+        if self.covered and not self.key and len(self.name) > 120:
+            raise ValueError("Company names can be up to 120 characters.")
+        return self
 
 
-@app.post("/api/companies/watch", status_code=201)
-def watch_company(company: WatchCompanyRequest):
-    try:
-        kind, url = watchable_board(company.url.strip())
-        if not (name := " ".join(company.name.split())):
-            raise ValueError("Enter the company name.")
-        with db() as conn:
-            require_company_allowed_for_watch(conn, name)
-            return watch_board(conn, name, kind, url, company.url.strip())
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+def cover_company(conn, name: str, url: str | None, key: str | None = None):
+    """Add a company to cover. A supported job board is watched, and matching runs again so its jobs arrive now;
+    a name alone waits for source discovery. The key is the entry's stored one, or a job's signed employer key, which
+    names its company better than the display name does. Raises ValueError for a page Rolewatch cannot read."""
+    if not (key := key or employer_key(name)):
+        raise HTTPException(422, "Enter the company name.")
+    if employer_blocked(conn, [*employer_keys(conn, name), key]):
+        raise HTTPException(409, "Remove this company from Companies to avoid before covering it.")
+    if url:
+        kind, board = watchable_board(url)
+        watch_board(conn, name, kind, board, url)
+        conn.execute("DELETE FROM covered_companies WHERE key=%s", (key,))
+        if run_id := screening_runs.queue_match(conn):
+            event("run_queued", run_id=str(run_id), kind="search", outcome="company_covered")
+        return
+    if watched_boards(conn, key):
+        return
+    conn.execute("LOCK TABLE covered_companies IN SHARE ROW EXCLUSIVE MODE")
+    if conn.execute("SELECT count(*) < %s AS room FROM covered_companies", (MAX_NAMED_COMPANIES,)).fetchone()["room"]:
+        conn.execute("INSERT INTO covered_companies (key, name) VALUES (%s,%s) ON CONFLICT DO NOTHING", (key, name))
+    elif not conn.execute("SELECT 1 FROM covered_companies WHERE key=%s", (key,)).fetchone():
+        raise HTTPException(422, "You can name up to 25 companies without a careers page.")
 
 
-@app.post("/api/jobs/{job_id}/watch-company")
-def watch_job_company(job_id: str):
+@app.put("/api/companies/cover")
+def update_covered_company(company: CoverCompanyRequest):
+    if not (name := " ".join(company.name.split())):
+        raise HTTPException(422, "Enter the company name.")
+    with db() as conn:
+        if company.covered:
+            try:
+                cover_company(conn, name, company.url and company.url.strip(), company.key)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        else:
+            key = company.key or employer_key(name)
+            conn.execute("DELETE FROM covered_companies WHERE key=%s", (key,))
+            for board in watched_boards(conn, key):
+                remove_watched_board(conn, board["id"])
+    return {"name": name, "covered": company.covered}
+
+
+@app.post("/api/jobs/{job_id}/cover-company")
+def cover_job_company(job_id: str):
+    """Cover the company of a job: its board when the job's link names a supported one, else its name."""
     with db() as conn:
         job = conn.execute(f"SELECT j.company, j.employer_key, j.url FROM jobs j WHERE j.id=%s AND {CANONICAL_JOB}",
                            (job_id,)).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
-        name = " ".join(job["company"].split())
-        if not name:
+        if not (name := " ".join(job["company"].split())):
             raise HTTPException(422, "This posting has no company name.")
-        require_company_allowed_for_watch(conn, name, job["employer_key"])
         try:
-            kind, url = watchable_board(job["url"])
+            cover_company(conn, name, job["url"], job["employer_key"])
         except ValueError:
-            pass
-        else:
-            watch_board(conn, name, kind, url, job["url"])
-            return {"mode": "board"}
-
-        profile = profile_data(conn, lock=True)
-        settings = criteria_from(profile)
-        employers = settings["preferred_employers"]
-        if name.casefold() not in {employer.casefold() for employer in employers}:
-            try:
-                settings = SearchCriteria(**{**settings, "preferred_employers": [*employers, name]}).model_dump()
-            except ValidationError as exc:
-                raise HTTPException(
-                    422, "You can keep up to 25 preferred employers, each up to 100 characters."
-                ) from exc
-            save_profile(conn, {**profile, "criteria": settings})
-        return {"mode": "preferred", "criteria": settings}
-
-
-@app.delete("/api/sources/{source_id}")
-def remove_source(source_id: str):
-    with db() as conn:
-        remove_watched_board(conn, source_id)
-    return {"removed": True}
+            cover_company(conn, name, None, job["employer_key"])
+    return {"covered": True}
 
 
 @app.put("/api/companies/block")
@@ -1424,8 +1517,9 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
-    # Older tabs may still send the retired preference.
+    # Older tabs may still send the retired preferences. Companies to cover have their own list now.
     salary_target: int | None = Field(default=None, exclude=True)
+    preferred_employers: list[str] | None = Field(default=None, exclude=True)
 
 
 @app.put("/api/criteria")

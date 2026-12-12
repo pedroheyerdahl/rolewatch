@@ -128,24 +128,6 @@ function Tags({
   );
 }
 
-function mergePreferredEmployers(
-  savedEmployers: string[],
-  draft: { base: string[]; values: string[] } | null,
-) {
-  if (!draft) return savedEmployers;
-  const base = new Set(draft.base.map((name) => name.toLowerCase()));
-  const edited = new Set(draft.values.map((name) => name.toLowerCase()));
-  const saved = new Set(savedEmployers.map((name) => name.toLowerCase()));
-  return [
-    ...savedEmployers.filter(
-      (name) => !base.has(name.toLowerCase()) || edited.has(name.toLowerCase()),
-    ),
-    ...draft.values.filter(
-      (name) => !base.has(name.toLowerCase()) && !saved.has(name.toLowerCase()),
-    ),
-  ];
-}
-
 export function SearchPreferences({
   active,
   guidedSetup,
@@ -168,13 +150,7 @@ export function SearchPreferences({
     subscribed: active,
   });
   const [draft, setDraft] = useState<SearchPreferencesData | null>(null);
-  const [employerDraft, setEmployerDraft] = useState<{ base: string[]; values: string[] } | null>(
-    null,
-  );
-  const savedEmployers = criteriaQuery.data?.preferred_employers ?? [];
-  const preferredEmployers = mergePreferredEmployers(savedEmployers, employerDraft);
-  const base = draft ?? criteriaQuery.data;
-  const criteria = base && { ...base, preferred_employers: preferredEmployers };
+  const criteria = draft ?? criteriaQuery.data;
   const locationCatalog = countries.data;
   const chooseCountry = t('Choose a country');
   const localizedLocations = useMemo(() => {
@@ -255,7 +231,6 @@ export function SearchPreferences({
       await queryClient.cancelQueries({ queryKey: ['criteria'] });
       queryClient.setQueryData(['criteria'], saved);
       setDraft(null);
-      setEmployerDraft(null);
       void invalidateJobs(queryClient);
       void queryClient.invalidateQueries({ queryKey: matchingQuery.queryKey });
       const { pathname, search } = window.location;
@@ -367,7 +342,7 @@ export function SearchPreferences({
     <section className={guidedSetup ? 'page-section guided-preferences' : 'page-section'}>
       <form id="search-preferences-form" onSubmit={submit}>
         <fieldset className="form-controls" disabled={busy} data-pending-action={busy || undefined}>
-          <section className="preferences-group">
+          <section id="search-targets" className="preferences-group">
             <h3>{t('Search targets')}</h3>
             <p>
               {guidedSetup
@@ -468,7 +443,7 @@ export function SearchPreferences({
               ))}
             </fieldset>
           </section>
-          <section className="preferences-group">
+          <section id="where-you-can-work" className="preferences-group">
             <h3>{t('Where you can work')}</h3>
             <div className="preferences-countries">
               <WorkspaceSelect
@@ -567,7 +542,11 @@ export function SearchPreferences({
             </fieldset>
           </section>
           {!guidedSetup && (
-            <section className="preferences-group" aria-labelledby="employer-location-heading">
+            <section
+              id="employer-headquarters"
+              className="preferences-group"
+              aria-labelledby="employer-location-heading"
+            >
               <h3 id="employer-location-heading">{t('Employer headquarters')}</h3>
               <p>
                 {t(
@@ -634,7 +613,7 @@ export function SearchPreferences({
             </section>
           )}
           {!guidedSetup && (
-            <section className="preferences-group">
+            <section id="employment" className="preferences-group">
               <h3>{t('Employment and job postings')}</h3>
               <fieldset className="preferences-checkboxes">
                 <legend>{t('Employment types')}</legend>
@@ -715,22 +694,7 @@ export function SearchPreferences({
         </fieldset>
         <PayPreferences criteria={criteria} onChange={onChange} saving={busy} />
       </form>
-      {active && !guidedSetup && (
-        <CompanySettings>
-          <Tags
-            label={t('Preferred employers')}
-            help={t(
-              "Rolewatch looks for each company's careers page and, when it finds one it can read, reads it with its other job sources. Use Save search preferences to apply these changes.",
-            )}
-            values={preferredEmployers}
-            disabled={busy}
-            onChange={(values) => {
-              setEmployerDraft({ base: savedEmployers, values });
-              save.reset();
-            }}
-          />
-        </CompanySettings>
-      )}
+      {active && !guidedSetup && <CompanySettings />}
       <button
         form="search-preferences-form"
         disabled={busy || loadingSuggestions}
