@@ -20,7 +20,7 @@ from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
 from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
-from rolewatch import index_facts, title_triage
+from rolewatch import index_facts, read_reuse, title_triage
 from tests.index_fixtures import (
     ACME_JOB, BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
 )
@@ -42,16 +42,36 @@ def test_match_uses_authorization_from_before_the_detail_schema_changed(boards, 
                         source="description", ref="description", quote=description)
     old_facts = PostingFacts(application_requirements=Fact(claims=[requirement])).model_dump(mode="json")
     old_facts["mandatory_duties"] = {"claims": []}
+    previous_reply = "432f52e38c98f6b0d57f36419efca2231988ed1f81368ef248fbe08b8a431314"
+    reply = {
+        "application_requirements": [{"kind": "work_authorization", "country": "United States", "cadence": None,
+                                      "quote": {"$at": [0, len(description)]}}],
+        "employment": {"employment_types": [], "local_payroll_only": None},
+        "pay": [], "employer_hq_country": None, "role_level": None, "primary_work": [],
+    }
     location, _ = index_match.fact_steps()
     key = description_facts.read_key(posting)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
-        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts) VALUES (%s, %s, %s)",
-                     (previous_detail, key, Jsonb(old_facts)))
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
+                        VALUES (%s, %s, %s, %s, %s)""", (previous_detail, key, Jsonb(old_facts), previous_reply, Jsonb(reply)))
         store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
     # A saved authorization conflict keeps the opening out of the ranked cut even before any location keys exist.
-    assert index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"])) == []
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    assert index_match.match(None, {}, settings) == []
+
+    # A grounding-only revision can reapply the rules to the full historical reply without buying a model read.
+    monkeypatch.setattr(description_facts, "LEVEL_WORDS", description_facts.LEVEL_WORDS | {"entry": r"\bjunior\b"})
+    current = index_match.fact_steps()[1]
+    assert current != previous_detail
+    step = description_facts.STEP
+    assert read_reuse.carry_posting(step, key, posting).application_requirements.claims == [requirement]
+    with store.db(control=True) as conn:
+        row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                           (current, key)).fetchone()
+        assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
+    assert index_match.match(None, {}, settings) == []
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):

@@ -86,12 +86,19 @@ KEPT = {
         Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3", places=EUROPEAN_UNION),
     ),
 }
+# The slim detail reader retained the fields needed for grounding the full reply. A later grounding-only change
+# can use that reply too. A prompt or schema change must make its own reuse decision.
+REPLY_PREDECESSORS = {
+    "377d70c737d12263a47287745017e0e2a407dba2f7b753db95ed168e9326e1ea":
+        "432f52e38c98f6b0d57f36419efca2231988ed1f81368ef248fbe08b8a431314",
+}
 
 
 def lookup(step):
-    """The step digests whose saved reads may carry, and the reading digest a saved reading must have to be grounded
-    again as it is."""
-    return [kept.step_digest for kept in KEPT.get(step, ())], ai_steps.reading_digests([step])[step]
+    """Saved fact revisions that may carry and compatible reply revisions, with the current reply first."""
+    current = ai_steps.reading_digests([step])[step]
+    previous = REPLY_PREDECESSORS.get(current)
+    return [kept.step_digest for kept in KEPT.get(step, ())], (current, previous) if previous else (current,)
 
 
 def regrounded(step, reading, description):
@@ -116,11 +123,18 @@ def touched(facts, description, places):
 
 def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None:
     """The facts the step's current digest takes from an earlier saved read of this posting, or None to read it."""
-    digests, reading_digest = lookup(step)
+    _, reading_digests = lookup(step)
     description = posting["description"]
-    for row in saved:
-        if row.reading is not None and row.reading_digest == reading_digest:
-            return Carried(regrounded(step, row.reading, description), reading_digest, row.reading)
+
+    def carry_reply(row):
+        fields = description_facts.READINGS[step].model_fields
+        reading = {field: value for field, value in row.reading.items() if field in fields}
+        return Carried(regrounded(step, reading, description), reading_digests[0], reading)
+
+    for reading_digest in reading_digests:
+        for row in saved:
+            if row.reading is not None and row.reading_digest == reading_digest:
+                return carry_reply(row)
     by_digest = {row.step_digest: row for row in saved}
     text = f"{posting['title']}\n{description}"
     kept = KEPT.get(step, ())
@@ -134,9 +148,7 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
             return None
         if row.reading is not None:
             # No later change requires a new read. Carry only the fields the current reply asks for.
-            fields = description_facts.READINGS[step].model_fields
-            reading = {field: value for field, value in row.reading.items() if field in fields}
-            return Carried(regrounded(step, reading, description), reading_digest, reading)
+            return carry_reply(row)
         if any(change.places and touched(row.facts, description, change.places) for change in later):
             return None
         return Carried(row.facts, None, None)
@@ -145,12 +157,13 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
 
 # The earlier reads of the given read keys that the step's current digest may carry.
 EARLIER = """FROM rolewatch_index.saved_facts
-    WHERE read_digest=ANY(%(keys)s) AND step_digest<>%(step)s AND (step_digest=ANY(%(digests)s) OR reading_digest=%(reading)s)"""
+    WHERE read_digest=ANY(%(keys)s) AND step_digest<>%(step)s
+      AND (step_digest=ANY(%(digests)s) OR reading_digest=ANY(%(readings)s))"""
 
 
 def earlier(step, keys):
-    digests, reading_digest = lookup(step)
-    return {"keys": list(keys), "step": ai_steps.facts_digest(step), "digests": digests, "reading": reading_digest}
+    digests, reading_digests = lookup(step)
+    return {"keys": list(keys), "step": ai_steps.facts_digest(step), "digests": digests, "readings": list(reading_digests)}
 
 
 def saved(conn, step, keys) -> dict[str, list[Saved]]:
