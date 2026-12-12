@@ -550,6 +550,26 @@ def test_remote_detail_demand_outlives_a_shared_silent_location_read(boards, loc
     assert opening not in index_match.match(None, {}, settings)
 
 
+def test_unfunded_free_poll_reuses_saved_remote_details(boards, monkeypatch):
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    monkeypatch.setattr(description_facts, "extract", lambda *_: pytest.fail("Detail facts already exist"))
+    posting = index_posting(1, description="Applicants must reside in the United States.",
+                            raw={"location": {"name": "Remote"}})
+    location, detail = index_match.fact_steps()
+    key = description_facts.read_key(posting)
+    with store.db(control=True) as conn:
+        opening = list_posting(conn, BOARD, posting)
+        store.save_posting_facts(detail, key, PostingFacts(), conn=conn)
+    assert opening in index_match.match(None, {}, Settings(work_arrangements=["remote"]))
+    assert not index_facts.poll_index_facts(select=False)
+    assert index_rows("SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", location) == [
+        {"read_digest": key},
+    ]
+    assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys") == [{"opening_id": opening}]
+    assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
+
+
 def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, location_batch, monkeypatch):
     monkeypatch.setattr(index_facts, "DETAIL_READS_PER_SELECTION", 2)
     location, detail = index_match.fact_steps()

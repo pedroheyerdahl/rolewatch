@@ -8,7 +8,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import UTC, datetime
 from decimal import Decimal
-from itertools import batched
+from itertools import batched, islice
 from uuid import uuid4
 
 from openai import OpenAI
@@ -89,35 +89,31 @@ def settle_silent(backlogs, *, save=True, funded=False):
     settled, details = 0, {}
     if funded:
         with db(control=True) as conn:
-            details = index_store.detail_read_demand(conn, location, detail, DETAIL_READS_PER_SELECTION)
+            details = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
     for backlog in backlogs:
         for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
-            page = {key: backlog[key] for key in keys}
             with db(control=True) as conn:
-                postings = index_store.postings_for_facts(conn, page.values(), active=True, board=True)
-            silent = []
-            for key, ref in page.items():
-                if (posting := postings.get(ref)) is None or not description_facts.location_silent(posting):
-                    continue
-                if key in details:
-                    del backlog[key]
-                    continue
-                if description_facts.needs_detail_read(PostingFacts.model_validate(posting["board_facts"]),
-                                                       posting["description"]):
-                    if save and not funded:
-                        continue
-                    if funded and len(details) < DETAIL_READS_PER_SELECTION:
-                        details[key] = posting
-                else:
-                    silent.append(key)
+                postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
+                silent = {key: posting for key in keys if (posting := postings.get(backlog[key])) is not None
+                          and description_facts.location_silent(posting)}
+                needs_detail = {key: posting for key, posting in silent.items() if key not in details
+                                and description_facts.needs_detail_read(
+                                    PostingFacts.model_validate(posting["board_facts"]), posting["description"])}
+                if save and needs_detail:
+                    for key in index_store.saved_reads(conn, detail, list(needs_detail)):
+                        del needs_detail[key]
+            if funded:
+                details.update(islice(needs_detail.items(), DETAIL_READS_PER_SELECTION - len(details)))
+            settled_keys = [key for key in silent if key not in needs_detail and key not in details]
+            for key in settled_keys if save and not funded else silent:
                 del backlog[key]
-            if save and silent:
+            if save and settled_keys:
                 with db(control=True) as conn:
-                    for key in silent:
+                    for key in settled_keys:
                         store.save_posting_facts(location, key, description_facts.silent_location_facts(),
                                                  conn=conn, replace=False)
-            settled += len(silent)
+            settled += len(settled_keys)
     if save and details:
         settled += read_details(details)
     if settled or details:

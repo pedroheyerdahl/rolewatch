@@ -1470,7 +1470,7 @@ def free_read_demand(conn, step_digest, detail_digest, limit):
     """, {"step": step_digest, "detail": detail_digest, "limit": limit}).fetchall()
 
 
-def detail_read_demand(conn, location, detail, limit):
+def detail_read_demand(conn, detail, limit):
     """Rotate the selected versions to the back even if their paid detail read fails or shares another version's read."""
     rows = conn.execute("""
         WITH picked AS MATERIALIZED (
@@ -1478,10 +1478,8 @@ def detail_read_demand(conn, location, detail, limit):
             FROM rolewatch_index.read_demand d
             JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-            WHERE d.detail_due AND (NOT EXISTS (
-                SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(location)s)
-                OR NOT EXISTS (
-                SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s))
+            WHERE d.detail_due AND NOT EXISTS (
+                SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s)
             ORDER BY d.detail_selected_at NULLS FIRST,d.opening_id,d.version
             LIMIT %(limit)s
         ), locked AS MATERIALIZED (
@@ -1498,7 +1496,7 @@ def detail_read_demand(conn, location, detail, limit):
         FROM marked JOIN picked USING (opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
         ORDER BY picked.detail_selected_at NULLS FIRST,picked.opening_id,picked.version
-    """, {"location": location, "detail": detail, "limit": limit})
+    """, {"detail": detail, "limit": limit})
     return {row["read_digest"]: row for row in rows}
 
 
