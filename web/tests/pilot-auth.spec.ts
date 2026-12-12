@@ -369,7 +369,7 @@ test('signed-out visitors can retry feedback from Contact and admins receive it 
     'page',
   );
   await page.keyboard.press('Escape');
-  await page.getByRole('link', { name: 'Back to Admin' }).click();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page.getByRole('link', { name: 'User feedback 0', exact: true })).toBeVisible();
 });
 
@@ -395,9 +395,9 @@ test('feedback distinguishes a failed refresh from an empty inbox', async ({ pag
   const emptyMessage = page.getByText('No messages yet.', { exact: true });
   await expect(emptyMessage).toHaveCount(0);
 
-  await page.getByRole('link', { name: 'Back to Admin' }).click();
-  const feedbackLink = page.getByRole('link', { name: 'User feedback', exact: true });
-  await expect(feedbackLink).toBeVisible();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(page).toHaveURL('/admin');
+  const feedbackLink = page.getByRole('link', { name: /^User feedback/ });
   unavailable = false;
   await feedbackLink.click();
   await expect(emptyMessage).toBeVisible();
@@ -1053,6 +1053,13 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     const response = await route.fetch();
     const overview = await response.json();
     overview.workspaces.push(other);
+    overview.workspace_limit = 2;
+    overview.occupied_seats = other.blocked_at ? 1 : 2;
+    overview.invitations.push({
+      email: 'pending@example.test',
+      approved_at: null,
+      email_sent_at: null,
+    });
     await route.fulfill({ response, json: overview });
   });
   await page.route('**/api/admin/workspaces/other', async (route) => {
@@ -1064,6 +1071,9 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await signIn(page);
   await page.goto('/admin');
 
+  const seats = page.getByRole('definition').filter({ hasText: 'Invite-only' });
+  const sendEmail = page.getByRole('button', { name: 'Send email to pending@example.test' });
+  const warning = page.getByText('You can send more invitations when a workspace slot opens.');
   await page.getByRole('button', { name: 'pilot@example.test' }).click();
   await expect(page.getByRole('button', { name: 'Block workspace' })).toHaveCount(0);
 
@@ -1078,12 +1088,19 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(dialog).toBeHidden();
   expect(patches).toEqual([{ blocked: true, reason: 'Abuse report' }]);
 
+  await expect(seats).toContainText('1 of 2');
+  await expect(sendEmail).toBeVisible();
+  await expect(warning).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Unblock workspace' }).click();
   const undo = page.getByRole('dialog', { name: 'Unblock workspace?' });
   await undo.getByRole('textbox', { name: 'Reason' }).fill('Resolved');
   await undo.getByRole('button', { name: 'Unblock workspace' }).click();
   await expect(undo).toBeHidden();
   expect(patches.at(-1)).toEqual({ blocked: false, reason: 'Resolved' });
+  await expect(seats).toContainText('2 of 2');
+  await expect(warning).toBeVisible();
+  await expect(sendEmail).toHaveCount(0);
 });
 
 test('Pilot Admin explains why an invitation was not saved', async ({ page }) => {
@@ -1139,9 +1156,10 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
     issues: [],
   };
   let cancelled = 0;
-  await page.route('**/api/admin/pipeline', (route) =>
+  await page.route('**/api/admin/crawls', (route) =>
     route.fulfill({
       json: {
+        index: { active_sources: 3, paused_sources: 1, open_openings: 1200, new_on_last_crawl: 40 },
         crawls: [
           {
             id: 7,
@@ -1162,9 +1180,11 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
             failures: [{ error: 'MovingListing', sources: 2 }],
           },
         ],
-        match_runs: [pass],
       },
     }),
+  );
+  await page.route('**/api/admin/match-passes', (route) =>
+    route.fulfill({ json: { match_runs: [pass] } }),
   );
   await page.route('**/api/admin/workspaces/other/runs/pass-1/cancel', (route) => {
     cancelled++;
@@ -1173,11 +1193,16 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   });
   await signIn(page);
   await page.goto('/admin');
+  await expect(page.getByRole('table', { name: 'Index crawls' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Index crawls', exact: true }).click();
+  await expect(page).toHaveURL('/admin/crawls');
+  await expect(page.getByRole('definition').filter({ hasText: '1,200' })).toBeVisible();
   const crawls = page.getByRole('table', { name: 'Index crawls' });
   await expect(crawls.getByRole('rowheader', { name: 'Workday' })).toBeVisible();
   await expect(crawls.getByText('120 left unread')).toBeVisible();
   await crawls.getByRole('button', { name: 'Details' }).click();
   await expect(crawls.getByText('2 sources: MovingListing')).toBeVisible();
+  await page.getByRole('link', { name: 'Matching passes', exact: true }).click();
   const passes = page.getByRole('table', { name: 'Matching passes' });
   await expect(passes.getByText('12 of 40')).toBeVisible();
   await passes.getByRole('button', { name: 'Details' }).click();
@@ -1186,13 +1211,15 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   await expect(passes.getByText('Cancelled', { exact: true })).toBeVisible();
 });
 
-test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {
+test('an invitation saved without a seat count stays visible after refresh', async ({ page }) => {
   await signIn(page);
   const workspaces = '**/api/admin/workspaces';
   let overviewReads = 0;
   await page.route(workspaces, async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
+    delete overview.occupied_seats;
+    overview.workspace_limit = 2;
     overview.providers.openai.calls = ++overviewReads;
     overview.workspaces.push({
       ...overview.workspaces[0],
@@ -1234,7 +1261,6 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     });
     expect(overflow).toBeLessThanOrEqual(0);
   });
-  await expect(page.getByText('Open openings', { exact: true })).toBeVisible();
   // The phone layout hides the column headers, so sort through the picker that shares their state.
   const accountOrder = () => usage.locator('tbody tr button.pilot-admin-account').allInnerTexts();
   await chooseOption(page.getByRole('combobox', { name: 'Sort by', exact: true }), 'Account');
@@ -1247,6 +1273,9 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(
     usage.getByRole('cell', { name: '73 calls $1,234.56 estimated', exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: 'Invite-only' })).toHaveText(
+    'Invite-only',
+  );
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;
@@ -1254,19 +1283,25 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   const refresh = page.waitForResponse((response) =>
     response.url().endsWith('/api/admin/workspaces'),
   );
-  await dialog.getByRole('button', { name: 'Approve and email' }).click();
+  await dialog.getByRole('button', { name: 'Create invitation' }).click();
   const overview = await (await refresh).json();
   await expect(page.getByText('OpenAI calls today', { exact: true }).locator('..')).toContainText(
     String(overview.providers.openai.calls),
   );
   await expect(dialog).toBeHidden();
   const pending = page.getByRole('region', { name: 'Pending invitations' });
-  await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  const invitation = pending.getByRole('listitem').filter({ hasText: email });
+  const sendEmail = invitation.getByRole('button', { name: `Send email to ${email}` });
+  await expect(invitation).toContainText('Email not sent');
+  await expect(sendEmail).toHaveCount(0);
+  await expect(
+    pending.getByText('You can send more invitations when a workspace slot opens.'),
+  ).toHaveCount(0);
   await expect(pending.and(page.locator('.pilot-admin-table ~ section'))).toBeVisible();
 
   await page.unroute(workspaces);
   await page.reload();
-  await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  await expect(sendEmail).toBeVisible();
 
   await test.step('fits the Exa column in Spanish at a narrow desktop width', async () => {
     await page.setViewportSize({ width: 1096, height: 880 });

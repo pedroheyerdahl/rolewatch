@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from . import closure_audit, index_facts_batch, index_store, source_discovery
+from . import closure_audit, index_facts_batch, index_retention, index_store, source_discovery
 from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
 from .invitation_email import send_stop_alert_email
 from .paid_usage import SHARED_READS_BUDGET
@@ -38,6 +38,7 @@ STOPS = {
     "index_dedup_failed": "Index deduplication failed",
     "index_coverage_failed": "The coverage scorecard failed",
     "closure_audit_failed": "The weekly closure audit failed",
+    "index_retention_failed": "Index retention failed",
     "index_source_paused": "An index source was paused",
     "workday_feed_failed": "The daily Workday dataset import failed",
     "worker_pass_failed": "The worker stopped on an error",
@@ -51,7 +52,7 @@ STOPS = {
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
           "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
-          "index_coverage_failed", "closure_audit_failed", "workday_feed_failed", "worker_pass_failed", "watchdog"}
+          "index_coverage_failed", "closure_audit_failed", "index_retention_failed", "workday_feed_failed", "worker_pass_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
@@ -153,6 +154,10 @@ def watch():
         "closure_audit_overdue": ("""EXISTS (SELECT FROM rolewatch_index.coverage_scorecards WHERE sample=%(sample)s)
             AND NOT EXISTS (SELECT FROM rolewatch_index.coverage_scorecards
                 WHERE sample=%(sample)s AND created_at>now()-interval '8 days')""", {"sample": closure_audit.SAMPLE}),
+        # Retention is due daily, dry run or not, so a run that keeps failing or being cut short shows in two days.
+        "index_retention_overdue": ("""EXISTS (SELECT FROM rolewatch_index.coverage_scorecards WHERE sample=%(sample)s)
+            AND NOT EXISTS (SELECT FROM rolewatch_index.coverage_scorecards
+                WHERE sample=%(sample)s AND created_at>now()-interval '2 days')""", {"sample": index_retention.SAMPLE}),
     }
     if index_facts_daily_usd() > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours

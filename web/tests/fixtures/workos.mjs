@@ -386,6 +386,7 @@ createServer(async (request, response) => {
         JSON.stringify({
           workspaces: [workspace],
           invite_only: process.env.ROLEWATCH_INVITE_ONLY === 'true',
+          occupied_seats: 1,
           workspace_limit: null,
           invitations: [...invitations].map(([email, state]) => ({
             email,
@@ -394,12 +395,6 @@ createServer(async (request, response) => {
           })),
           invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
-          index: {
-            active_sources: 3,
-            paused_sources: 1,
-            open_openings: 1200,
-            new_on_last_crawl: 40,
-          },
         }),
       );
     }

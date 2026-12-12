@@ -63,6 +63,18 @@ def test_retired_employer_exclusion_is_rejected(api_client):
     assert api_client.get("/api/criteria").json()["employer_locations"] == []
 
 
+def test_unblocking_a_name_keeps_another_block_the_registry_names_the_same(conn, api_client):
+    from rolewatch import store
+
+    with store.db(control=True) as control:
+        control.execute("INSERT INTO rolewatch_index.employers(key,name,quality) VALUES ('acmeholdings','Acme',2)")
+    for name in ("Acme Holdings", "Acme"):
+        assert api_client.put("/api/companies/block", json={"name": name, "blocked": True}).status_code == 200
+    assert api_client.put("/api/companies/block", json={"name": "acme", "blocked": False}).status_code == 200
+    assert conn.execute("SELECT key,label FROM employer_exclusions ORDER BY key").fetchall() == [
+        {"key": "acmeholdings", "label": "Acme Holdings"}]
+
+
 @pytest.mark.parametrize("supported_board", [True, False], ids=["board", "preferred"])
 def test_watch_company_from_job(conn, api_client, supported_board):
     from rolewatch import store
@@ -86,7 +98,7 @@ def test_watch_company_from_job(conn, api_client, supported_board):
         manual = api_client.post("/api/companies/watch", json={**company, "url": url})
         assert manual.status_code == 409, manual.text
         assert manual.json() == blocked.json()
-    assert api_client.get("/api/companies").json() == {"watched": [], "blocked": ["fixture"]}
+    assert api_client.get("/api/companies").json() == {"watched": [], "blocked": ["Fixture"]}
     assert api_client.get("/api/criteria").json()["preferred_employers"] == ["Existing"]
 
     assert api_client.put("/api/companies/block", json={**company, "blocked": False}).status_code == 200
@@ -307,7 +319,7 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
 
 
 def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
-    from rolewatch.store import digest, enqueue_run, record_presence, version_posting
+    from rolewatch.store import enqueue_run, posting_id, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
@@ -316,7 +328,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     run = enqueue_run(conn, 'live')
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run,))
     assert version_posting(conn, posting, profile, run)
-    job_id = digest(posting['key'])[:24]
+    job_id = posting_id(posting)
     record_presence(conn, 'criteria-fixture', [job_id])
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'""")
     conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))

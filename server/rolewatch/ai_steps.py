@@ -19,8 +19,8 @@ STEPS = {
         "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
         "index_match.CONFIRMED_BOOST",
     ),
-    "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
-                     "worker.TITLE_TRIAGE_BATCH"),
+    "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL",
+                     "title_triage.TITLE_TRIAGE_BATCH"),
     "screening_fit": (
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL",
         "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE",
@@ -64,7 +64,7 @@ STEPS = {
         "resume._SEARCH_TARGET_PROMPT", "resume.SearchTargetSuggestions", "resume.SUGGESTION_MODEL",
     ),
     "eval_judge": (
-        "jev.MODEL", "jev.TIMEOUT", "evals.targets.search_suggestions.JUDGE_INSTRUCTIONS",
+        "evals.jev.MODEL", "evals.jev.TIMEOUT", "evals.targets.search_suggestions.JUDGE_INSTRUCTIONS",
         "evals.targets.search_suggestions.JUDGE_THRESHOLD",
     ),
     "audit_search": (
@@ -85,9 +85,8 @@ STEPS = {
     ),
     "index_dedup": (
         "index_dedup.PROMPT", "index_dedup.DedupPair", "index_dedup.DedupVerdict", "index_dedup.DEDUP_MODEL",
-        "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_TITLE_FLOOR",
-        "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS", "index_dedup.DEDUP_DESCRIPTION_CHARS",
-        "index_dedup.SHINGLE_CHARS",
+        "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS",
+        "index_dedup.DEDUP_DESCRIPTION_CHARS",
     ),
     "extractor_writer": (
         "extracted.PROMPT", "extracted.WriterInput", "extracted.WrittenExtractor", "extracted.WRITER_MODEL",
@@ -106,6 +105,11 @@ STEPS = {
 # A constant that moved keeps the name its steps were digested under, so the move alone re-buys no saved reads. Drop
 # an entry when its steps' digests change for another reason.
 DIGESTED_AS = {
+    "title_triage.TITLE_TRIAGE_PROMPT": "graph.TITLE_TRIAGE_PROMPT",
+    "title_triage.TitleTriage": "graph.TitleTriage",
+    "title_triage.TITLE_TRIAGE_MODEL": "graph.TITLE_TRIAGE_MODEL",
+    "title_triage.TITLE_TRIAGE_BATCH": "worker.TITLE_TRIAGE_BATCH",
+    "evals.jev.MODEL": "jev.MODEL", "evals.jev.TIMEOUT": "jev.TIMEOUT",
     "posting_facts.MODE_WORDS": "criteria.MODE_WORDS", "countries.REGIONS": "criteria.REGIONS",
     "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",
     "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",

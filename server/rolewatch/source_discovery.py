@@ -16,7 +16,8 @@ from openai import LengthFinishReasonError
 from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
-from .boards import ats_lead
+from .employers import employer_key
+from .boards import ats_lead, board_identity
 from .boards.common import host_of
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
 from .index_harvest import (boards_and_sites, candidate_board, harvest_domains, register_boards, run_labeled,
@@ -137,7 +138,7 @@ def _read_by_index(sources):
         known = index_store.employer_source_urls(conn)
     hosts = {host_of(url) for url in known}  # Without www., since a site's sitemaps may be registered on either.
     return {source["url"] for source in sources
-            if source["url"] in known or (source["kind"] == "jsonld" and host_of(source["url"]) in hosts)}
+            if board_identity(source["kind"], source["url"]) in known or (source["kind"] == "jsonld" and host_of(source["url"]) in hosts)}
 
 
 def due_employers():
@@ -149,10 +150,10 @@ def due_employers():
         waiting = index_store.employers_waiting(conn)
     candidates = []
     for name in preferred:
-        if (key := text_key(name)) not in waiting:
+        if (key := employer_key(name)) not in waiting:
             candidates.append({"key": key, "employer": name, "url": "", "own": None})
     for miss in misses:
-        key = text_key(miss.get("employer") or "")
+        key = employer_key(miss.get("employer"))
         if key and key not in waiting:
             candidates.append({"key": key, "employer": miss["employer"], "url": miss["url"],
                                "own": _own_source(miss["url"])})

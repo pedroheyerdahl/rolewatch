@@ -54,10 +54,13 @@ export function MatchingStatus({ status }: { status: Status }) {
           checked: number.format(pass.checked),
         })
       : index?.open_jobs && index.sources
-        ? t('Checked {jobs} open jobs from {employers} employers against your preferences.', {
-            jobs: number.format(index.open_jobs),
-            employers: number.format(index.sources),
-          })
+        ? t(
+            'The shared job index has {jobs} open jobs. The last crawl attempted {sources} sources.',
+            {
+              jobs: number.format(index.open_jobs),
+              sources: number.format(index.sources),
+            },
+          )
         : '';
   const next =
     index &&

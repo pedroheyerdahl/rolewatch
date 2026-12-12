@@ -14,9 +14,9 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from .config import OPENAI_MODEL
+from .content_hash import digest
 from .criteria import Term, WorkStatement
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
-from .store import digest
 from .telemetry import event
 from .text import text_key
 

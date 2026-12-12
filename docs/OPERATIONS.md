@@ -292,6 +292,18 @@ a pre-upgrade backup, preserve writes made since that backup and confirm the
 release supports the restored schema before reopening traffic.
 [Backups and recovery](#backups-and-recovery)
 
+The database accepts 97 app connections (`max_connections` 100, 3 reserved). A deploy replaces the old worker, which drains
+for up to 90 seconds, while the new one starts, so a worker holds the worker slot (an advisory lock on a session of its
+own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (65 connections, plus 1 for the lease heartbeat)
+exists, and the API's two overlapping pools (8 each) and the sessions outside any pool fit beside it; a test checks
+the sum. A process that finds no free connection while starting (the pre-deploy migration, the API's schema check)
+retries for 60 seconds before it fails, so a burst of deploys queues instead of failing the release. A worker's wait
+for the slot logs nothing and ends when its deploy is replaced. Each Railway service has watch paths set on the
+service itself (not in this repository): `api` and `worker` use `/server/**` and `web` uses `/web/**`, so a commit
+that touches only workflows, docs or other folders deploys nothing, while a dependency update under `/server` or
+`/web` (such as `server/uv.lock`) still deploys the services that read it. To check or restore them, set and read back
+`watchPatterns` on each service instance through the Railway API.
+
 Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
 is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
 left idle in its transaction. The second ends one left streaming rows to the dead container (`state='active'`,
@@ -393,6 +405,14 @@ ends, and the next check retries any open postings still missing embeddings.
 
 Check the worker log for `index_embedding_failed` and `index_embedding_deferred`.
 
+The worker also merges repeated openings on its own schedule, apart from the
+crawls: hourly, and again at once while a pass compared some. A pass stops after
+10 minutes or 400 model calls and leaves the rest for the next pass, the longest
+waiting first. The worker's `INDEX_DEDUP_DAILY_USD` defaults to `1.00` and resets
+at midnight UTC; set it to `0` to stop the model calls (comparisons stop at the
+first pair that needs one, so the backlog waits). Check the worker log for
+`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`.
+
 Ranking reads an HNSW index on the embeddings and an index from an embedded
 text to its posting versions. Before each embedding pass the worker builds
 either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
@@ -449,6 +469,36 @@ slow-site runs publish so newly indexed openings can link. The command keeps
 existing links and checks that confirmed a page was gone. Repeating it is safe.
 The applied changes persist across release rollbacks.
 
+### Employer registry and dedup recheck
+
+Migration 53 adds the employer registry, drops `openings.employer`, keys
+`jobs` and blocked companies by employer key, and adds the dedup decision log.
+It backfills `jobs.employer_key` and rekeys blocked companies and source
+discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
+the deploy outside crawl windows so the `openings` changes don't wait on crawl
+writes. After the deploy, the worker builds the dedup indexes
+(`openings_role`, `openings_role_places`, `openings_unsigned`) concurrently,
+with the search indexes. Openings start unsigned: the worker's dedup passes sign
+every opening (employer key, role, places) in batches, then compare every
+opening never compared before. Measured locally with a pool, signing takes
+about 0.25 ms and comparing up to about 2 ms per opening, so the backlog takes
+a few chained passes of `DEDUP_PASS_SECONDS`; later passes sign and compare only
+new and changed openings. Until a version is signed, workspaces see the
+posting's own company name and coverage lookups don't find it by employer and
+role. A rollback release that knows only migration 52 refuses to start on the
+migrated database.
+
+After the deploy, report which past merges today's rules would not make:
+
+```sh
+python -m rolewatch.pilot recheck-merges
+```
+
+It prints how many merges stay and how many would be reversed, with examples,
+and changes nothing. With the owner's approval, run it again with `--apply`
+outside crawl windows. Each reversal is saved as a `different` dedup decision.
+Rolling the release back does not merge the openings again.
+
 ### Versioned index board facts
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
@@ -461,11 +511,11 @@ each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan rebuilds keys for up
 to 50,000 openings.
 The worker refreshes older verified facts in background batches from saved
-posting payloads, starting with the current versions of open postings. Stale
-facts stay unread until the batch refreshes them. The eligibility check can
-keep a posting during that window if the only evidence of a conflicting
-restriction is in its stale board facts. The refresh uses no source requests
-or paid reads.
+posting payloads, starting with the current versions of open postings. Until the
+batch reaches a version, matching and screening read its board facts from the
+saved payload with the running reader, so a reader change never leaves a posting
+without its board location. The refresh only saves that work. It uses no source
+requests or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
 
@@ -608,6 +658,11 @@ service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
 
+A board is one source however its links spell it: Greenhouse, Ashby, SmartRecruiters and Workday ignore the letter
+case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`, migration 52, which merged the
+1,392 boards registered twice by case and retired the second spelling; deploy it while no Workday file import runs, as
+`feed_files.finished_at` shows, since an import from the previous release could still save to a retired spelling). Lever's IDs are case-sensitive.
+
 The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
 migrations 33 and 40): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
 often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
@@ -705,6 +760,30 @@ ops/prod-sql.sh "SELECT created_at, scorecard->'cells' AS cells FROM rolewatch_i
 To check a phase's effect without waiting a week, run `python -m rolewatch.closure_audit` from a shell with the
 worker's environment. It prints a scorecard and saves nothing.
 
+### Index retention
+
+Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
+only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
+opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
+board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`). At 30
+days, the end of dedup's window, the excerpt goes and a small record stays (`'record'`). At 90 days the opening, the
+openings merged into it, and every row naming them are deleted. Never trimmed: an opening a workspace job links to or
+matches by posting key or identity keys, with its merged openings, and the postings the location benchmark's labels
+name (the worker image carries the labels for this). A posting read again under the same version gets its full text
+back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
+the embedding pass builds; retention waits for it.
+
+The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
+with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
+the counts add up. Stops: `index_retention_failed` (urgent), retried
+the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
+prints a dry run from a shell with the worker's environment; `--apply` removes.
+
+```sh
+ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
+  WHERE sample='retention' ORDER BY created_at DESC LIMIT 1"
+```
+
 ### Workday daily file
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
@@ -716,19 +795,22 @@ its lease is still the current one, and stops its import when another worker has
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
 `workday_feed`. A posting is identified by its requisition, as our own detail read keys it. A newer row also
 replaces the text of a posting our own reads saved, since scheduled Workday reads leave the sites the file covers. A
-sighting older than our own last read changes nothing, and a file never reopens a closed posting.
+sighting older than the index's last sighting changes nothing, and a file never reopens a posting our own reads closed.
 
-A file never closes a posting. A present posting its site's rows leave out becomes a closure candidate
-(`posting_presence.feed_missing_since`), unless our reads saw it after the file's snapshot. A site whose rows would
+A present posting its site's rows leave out becomes a closure candidate (`posting_presence.feed_missing_since`), unless
+our reads saw it after the file's snapshot. Each file that reads the site and leaves it out counts a miss
+(`feed_misses`, once per file even when an import resumes), and the third in a row closes it. A newer file that lists
+it reopens it, keeping its saved text when the row has none; any sighting resets the count. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
 that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
-any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked, a candidate stays visible, and its job
-card shows "may be closed". The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
+any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked or closed, a candidate stays visible, and its job
+card shows "may be closed". A board we fail to read flags nothing: until a read says otherwise, its jobs count as
+open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
 it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
 days; `workday_sites_unread` (checked whether the file is on or off) when a site outside the file goes 36 hours, three slots, without a complete read, whatever stalled it: a blocked IP, the paused Workday scope or failing reads. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
-open until our reads check them.
+open until our reads check them. Postings the file closed stay closed until our reads or a file see them again.
 
 To count what a file would add, or import one by hand:
 
@@ -749,7 +831,7 @@ uv run --directory server python -m rolewatch.evals workday_feed --dataset data/
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own
 run beside any scheduled crawl, saves into the index like one, skips the
-deduplication and coverage steps a full crawl ends with, and prints read and
+extractor coverage step a full crawl starts with, and prints read and
 save time by kind:
 
 ```sh
