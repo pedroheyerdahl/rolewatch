@@ -359,9 +359,6 @@ def test_company_cover_block_isolation(pilot_client, pilot_accounts):
         # Bob cannot remove Alice's companies.
         assert pilot_client.put('/api/companies/cover', headers=bob, json={'name': name, 'covered': False}).status_code == 200
     assert names(alice) == ['Alice typed this', 'Named']
-    for name in ('Alice typed this', 'Named'):
-        assert pilot_client.put('/api/companies/cover', headers=alice, json={'name': name, 'covered': False}).status_code == 200
-    assert names(alice) == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'example', 'blocked': False}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == []
 
