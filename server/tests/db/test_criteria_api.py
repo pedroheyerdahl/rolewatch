@@ -75,73 +75,137 @@ def test_unblocking_a_name_keeps_another_block_the_registry_names_the_same(conn,
         {"key": "acmeholdings", "label": "Acme Holdings"}]
 
 
-@pytest.mark.parametrize("supported_board", [True, False], ids=["board", "preferred"])
-def test_watch_company_from_job(conn, api_client, supported_board):
+@pytest.mark.parametrize("supported_board", [True, False], ids=["board", "name"])
+def test_cover_company_from_job(conn, api_client, supported_board):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
     assert api_client.put("/api/criteria", json={"residence": "BR", "salary_minimum": 90000,
-                                                "skills": ["Build data platforms"],
-                                                "preferred_employers": ["Existing"]}).status_code == 200
+                                                "skills": ["Build data platforms"]}).status_code == 200
+    assert api_client.put("/api/companies/cover", json={"name": " Existing ", "covered": True}).status_code == 200
     url = POSTING["url"] if supported_board else "https://fixture.example/jobs/engineer"
     posting = {**POSTING, "url": url}
     assert store.version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "live"))
     job_id = store.posting_id(posting)
     store.record_status(conn, job_id, "Decided not to apply")
-    path = f"/api/jobs/{job_id}/watch-company"
+    path = f"/api/jobs/{job_id}/cover-company"
     company = {"name": posting["company"]}
     assert api_client.put("/api/companies/block", json={**company, "blocked": True}).status_code == 200
     blocked = api_client.post(path)
     assert blocked.status_code == 409, blocked.text
-    assert blocked.json()["detail"] == "Remove this company from Companies to avoid in Search preferences before watching it."
-    if supported_board:
-        manual = api_client.post("/api/companies/watch", json={**company, "url": url})
-        assert manual.status_code == 409, manual.text
-        assert manual.json() == blocked.json()
-    assert api_client.get("/api/companies").json() == {"watched": [], "blocked": ["Fixture"]}
-    assert api_client.get("/api/criteria").json()["preferred_employers"] == ["Existing"]
+    assert blocked.json()["detail"] == "Remove this company from Companies to avoid before covering it."
+    manual = api_client.put("/api/companies/cover", json={**company, "url": url, "covered": True})
+    assert (manual.status_code, manual.json()) == (409, blocked.json())
+    existing = {"key": "existing", "name": "Existing", "state": "looking", "open_jobs": 0, "inbox_jobs": 0}
+    assert api_client.get("/api/companies").json() == {"cover": [existing], "blocked": ["Fixture"]}
 
     assert api_client.put("/api/companies/block", json={**company, "blocked": False}).status_code == 200
+    # The registry signed the job under a key its display name does not derive, and a named company keeps that key.
+    conn.execute("UPDATE jobs SET employer_key='fixturegroup' WHERE id=%s", (job_id,))
+    if supported_board:
+        # A company typed earlier by this name gives its slot back once the job's board covers it.
+        assert api_client.put("/api/companies/cover", json={**company, "covered": True}).status_code == 200
     for _ in range(2):
         response = api_client.post(path)
         assert response.status_code == 200, response.text
-        assert response.json()["mode"] == ("board" if supported_board else "preferred")
-    companies = api_client.get("/api/companies").json()["watched"]
-    preferences = api_client.get("/api/criteria").json()
     indexed = conn.execute("SELECT url FROM rolewatch_index.sources").fetchall()
+    assert conn.execute("SELECT key FROM covered_companies WHERE key<>'existing'").fetchall() == (
+        [] if supported_board else [{"key": "fixturegroup"}])
     assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
-    if supported_board:
-        assert [row["url"] for row in companies] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
-        assert indexed == [{"url": companies[0]["url"]}]
-        assert preferences["preferred_employers"] == ["Existing"]
-    else:
-        assert companies == [] and indexed == []
-        assert preferences["preferred_employers"] == ["Existing", "Fixture"]
-    assert preferences["skills"] == ["Build data platforms"]
+    # A board the index registered covers the company at once. A name waits for source discovery to find one.
+    fixture = {"key": "fixture" if supported_board else "fixturegroup", "name": "Fixture", "state": "covered" if supported_board else "looking", "open_jobs": 0, "inbox_jobs": 0}
+    assert api_client.get("/api/companies").json()["cover"] == [existing, fixture]
+    assert indexed == ([{"url": "https://api.ashbyhq.com/posting-api/job-board/fixture"}] if supported_board else [])
+    assert api_client.get("/api/criteria").json()["skills"] == ["Build data platforms"]
+    # Giving its board replaces the entry the list showed, by its key, however the name is spelled.
+    entry = {"key": fixture["key"], "name": "fixture"}
+    board = api_client.put("/api/companies/cover", json={**entry, "url": POSTING["url"], "covered": True})
+    assert board.status_code == 200, board.text
+    assert [row["name"] for row in api_client.get("/api/companies").json()["cover"]] == ["Existing", "fixture"]
+    entry["key"] = api_client.get("/api/companies").json()["cover"][1]["key"]
+    assert api_client.put("/api/companies/cover", json={**entry, "covered": False}).status_code == 200
+    assert [row["name"] for row in api_client.get("/api/companies").json()["cover"]] == ["Existing"]
+
+    # Discovery looked for the named company and found no source it can read, so the list asks for its careers page.
+    conn.execute("SET LOCAL ROLE NONE")
+    conn.execute("""INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,evidence,retry_at)
+                    VALUES ('existing','Existing','',now()+interval '1 day')""")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    assert api_client.get("/api/companies").json()["cover"][0]["state"] == "not_found"
+
+    # Once an active source lists jobs under the company's employer key, the index covers it.
+    conn.execute("SET LOCAL ROLE NONE")
+    conn.execute("""
+        WITH source AS (INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                        VALUES ('lever','https://api.lever.co/v0/postings/existing','Existing Inc.','discovery') RETURNING id),
+             opening AS (INSERT INTO rolewatch_index.openings (identity_keys,title,current_version,employer_key)
+                         VALUES ('{}','Engineer','v1','existing') RETURNING id)
+        INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version,last_seen,present)
+        SELECT source.id,'lever:existing:1',opening.id,'v1',now(),true FROM source, opening""")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    assert api_client.get("/api/companies").json()["cover"][0] == {**existing, "state": "covered", "open_jobs": 1}
 
 
-def test_board_watch_is_independent_of_the_preferred_employer_limit(api_client):
-    preferred = [f"Company {i}" for i in range(25)]
-    response = api_client.put("/api/criteria", json={
-        "residence": "BR", "skills": ["Build data platforms"], "preferred_employers": preferred,
-    })
-    assert response.status_code == 200
-    watch = api_client.post("/api/companies/watch", json={
-        "name": "Company 26", "url": "https://jobs.lever.co/company-26",
-    })
-    assert watch.status_code == 201, watch.text
-    assert api_client.delete(f"/api/sources/{watch.json()['id']}").status_code == 200
-    assert api_client.get("/api/criteria").json()["preferred_employers"] == preferred
+def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, conn):
+    named = [f"Company {i}" for i in range(25)]
+    for name in named:
+        assert api_client.put("/api/companies/cover", json={"name": name, "covered": True}).status_code == 200
+    over = api_client.put("/api/companies/cover", json={"name": "Company 26", "covered": True})
+    assert over.status_code == 422
+    # A name without letters or digits has no employer key to look up.
+    blank = api_client.put("/api/companies/cover", json={"name": "---", "covered": True})
+    assert (blank.status_code, blank.json()["detail"]) == (422, "Enter the company name.")
+    # A typed name has a length limit. A longer one covered from a job keeps its name, and its entry can still change.
+    long_name = {"name": "x" * 121, "covered": True}
+    assert api_client.put("/api/companies/cover", json=long_name).status_code == 422
+    # A key names an entry the list shows, never a new one.
+    assert api_client.put("/api/companies/cover", json={**long_name, "key": "unlisted"}).status_code == 404
+    conn.execute("UPDATE covered_companies SET name=%s WHERE key='company3'", (long_name["name"],))
+    entry = {**long_name, "key": "company3"}
+    assert api_client.put("/api/companies/cover", json={**entry, "url": "https://jobs.lever.co/x"}).status_code == 200
+    [entry["key"]] = [row["key"] for row in api_client.get("/api/companies").json()["cover"] if row["name"] == entry["name"]]
+    assert api_client.put("/api/companies/cover", json={**entry, "covered": False}).status_code == 200
+    assert entry["name"] not in {row["name"] for row in api_client.get("/api/companies").json()["cover"]}
+    assert api_client.put("/api/companies/cover", json={"name": "Company 3", "covered": True}).status_code == 200
+    # Naming a company again, or giving a board for a named one, needs no room.
+    again = api_client.put("/api/companies/cover", json={"name": "company 3", "covered": True})
+    assert again.status_code == 200, again.text
+    board = {"name": "Company 0", "url": "https://jobs.lever.co/company-0", "covered": True}
+    assert api_client.put("/api/companies/cover", json=board).status_code == 200
+    assert api_client.put("/api/companies/cover", json={
+        "name": "Company 26", "url": "https://jobs.lever.co/company-26", "covered": True}).status_code == 200
+    covered = api_client.get("/api/companies").json()["cover"]
+    assert len(covered) == 26 and {company["name"] for company in covered} >= {"Company 0", "Company 26"}
+    # Greenhouse ignores case, so the index keeps the board under the spelling it registered first, and the board the
+    # workspace gave in another case is still covered by it.
+    conn.execute("SET LOCAL ROLE NONE")
+    conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                    VALUES ('greenhouse','https://boards-api.greenhouse.io/v1/boards/casey/jobs','casey','harvest')""")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    cased = {"name": "Company 0", "url": "https://job-boards.greenhouse.io/Casey", "covered": True}
+    assert api_client.put("/api/companies/cover", json=cased).status_code == 200
+    assert {company["name"]: company["state"] for company in api_client.get("/api/companies").json()["cover"]}[
+        "Company 0"] == "covered"
+    assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 24
+
+    assert api_client.put("/api/companies/cover", json={"name": "COMPANY 0", "covered": False}).status_code == 200
+    assert conn.execute("SELECT name FROM sources WHERE watched").fetchall() == [{"name": "Company 26"}]
+    assert api_client.put("/api/companies/cover", json={"name": "Company 1", "covered": False}).status_code == 200
+    assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 23
 
 
-def test_pay_settings_accept_large_local_currency_amounts_and_ignore_old_targets(api_client):
+@pytest.mark.parametrize("retired_target", [None, 200_000_000])
+def test_pay_settings_keep_the_minimum_when_an_old_tab_sends_a_target(api_client, retired_target):
     payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
                "pay_period": "monthly", "salary_minimum": 180_000_000}
-    response = api_client.put("/api/criteria", json={**payload, "salary_target": 100_000_000})
+    response = api_client.put("/api/criteria", json={
+        **payload, "salary_target": retired_target, "preferred_employers": ["Old company"],
+    })
     assert response.status_code == 200
     saved = api_client.get("/api/criteria").json()
-    assert "salary_target" not in response.json()
+    assert response.json() == saved
     assert "salary_target" not in saved
+    assert "preferred_employers" not in saved
     assert {key: saved[key] for key in payload} == payload
 
 
@@ -459,6 +523,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     conn.execute("UPDATE assessments SET state=%s,result=%s::jsonb WHERE job_id=%s",
                  (state, '{"outcome":"strong"}' if state == "complete" else None, job_id))
 
+    original_version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
     settings = {**criteria, **preference}
     assert api_client.put("/api/criteria", json=settings).json() == settings
     runs = conn.execute("SELECT kind,state FROM runs WHERE id<>%s", (run_id,)).fetchall()
@@ -470,6 +535,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     current = conn.execute(f"""SELECT a.version, a.state, {SCREENING_INPUT} AS input FROM jobs j
                                JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
+    assert (current["version"] != original_version) is rescreen
     if rescreen:
         effective = current["input"]["profile"]["criteria"]
         expected = store.screening_profile({"criteria": settings})["criteria"]
@@ -478,7 +544,8 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
         assert task["recheck"] is (state == "complete")
 
 
-def test_screening_settings_change_preserves_submitted_job(conn, api_client):
+@pytest.mark.parametrize("status", ["Submitted", "Decided not to apply"])
+def test_screening_settings_change_preserves_saved_decision(conn, api_client, status):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -488,7 +555,7 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     job_id = store.posting_id(POSTING)
     store.record_presence(conn, "criteria-fixture", [job_id])
-    store.record_status(conn, job_id, "Submitted")
+    store.record_status(conn, job_id, status)
     before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
 
@@ -497,37 +564,30 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     assert conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == assessments
 
 
-def test_returning_posting_keeps_an_accepted_assessment_after_the_pay_target_is_retired(conn, api_client, monkeypatch):
+def test_returning_posting_reuses_its_completed_version(conn, api_client):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    snapshot = store.screening_profile(profile)
-    snapshot["criteria"]["salary_target"] = 185000
-    with monkeypatch.context() as previous_release:
-        previous_release.setattr(store, "screening_profile", lambda _: snapshot)
-        assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
-    job_id = store.posting_id(POSTING)
+    job_id, queued, _ = store.ingest_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
+    assert queued
     store.record_presence(conn, "criteria-fixture", [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
     path = f"/api/jobs/{job_id}"
     assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
-
-    refresh = store.enqueue_run(conn, "search")
-    assert not store.version_posting(conn, POSTING, profile, refresh)
-    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (refresh,)).fetchone()["disposition"] == "reused"
-
     for description in ("Build a new data platform.", "Lead the analytics team."):
         changed = {**POSTING, "description": description}
-        assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
+        assert store.ingest_posting(conn, changed, profile, store.enqueue_run(conn, "live")) == (job_id, True, "verified")
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE state='queued'""")
-    assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
-    assert not store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
+
+    refresh = store.enqueue_run(conn, "live")
+    assert store.ingest_posting(conn, POSTING, profile, refresh) == (job_id, False, "verified")
     detail = api_client.get(path).json()
     assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)
+    assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 3
 
 
 def test_workspace_startup_preserves_saved_search_preferences(workspace_database, profile):
@@ -569,3 +629,20 @@ def test_resume_migration_drops_the_retired_evidence_and_count(conn):
     resume_import.drop_evidence(conn, 43)
     assert conn.execute("SELECT data FROM profile").fetchone()["data"] == {
         "facts": [], "languages": [], "resume": {"filename": "cv.pdf"}}
+
+
+def test_migration_moves_preferred_employers_to_companies_to_cover(conn):
+    from rolewatch import store
+    from rolewatch.migrations import companies_to_cover
+
+    store.add_source(conn, "Watched Co", "lever", "https://api.lever.co/v0/postings/watched")
+    conn.execute("""UPDATE profile SET data=jsonb_set(data, '{criteria}', COALESCE(data->'criteria', '{}')
+                    || '{"preferred_employers": ["  Initech  Inc. ", "initech", "Watched  co"], "residence": "BR"}')""")
+    conn.execute("RESET ROLE")
+    conn.execute("DROP TABLE covered_companies")
+    companies_to_cover.migrate(conn, 54)
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    # A company whose board is watched is already covered, so only Initech moves, once, under its registry key.
+    assert conn.execute("SELECT key,name FROM covered_companies").fetchall() == [{"key": "initech", "name": "Initech Inc."}]
+    criteria = conn.execute("SELECT data->'criteria' AS criteria FROM profile").fetchone()["criteria"]
+    assert "preferred_employers" not in criteria and criteria["residence"] == "BR"

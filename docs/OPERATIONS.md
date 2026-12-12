@@ -12,7 +12,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
-| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of preferred employers no source covers, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
+| Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
@@ -589,6 +589,7 @@ apply to the documented target schema and release.
 | 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). After an eligible restore, [preview the posting hand-over](#hand-discovery-jobs-over-to-the-index). |
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
+| 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
@@ -632,6 +633,28 @@ Have the database administrator install pgvector in the target database. Load
 the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
+
+Before starting the release that removes salary-target reuse, run this check
+on the restored database. Older-policy assessments can retain their original
+profiles. If the archive predates `screening_profiles`, run the
+[pre-removal release](https://github.com/pedroheyerdahl/rolewatch/tree/90d3e89cd00b4cb3a78baf0bde541635e24e4a51)'s
+schema upgrade first.
+
+```sql
+SELECT count(*)
+FROM assessments a JOIN screening_profiles p
+  ON (p.workspace_id, p.digest) = (a.workspace_id, a.input->>'profile_digest')
+WHERE a.input->>'policy' = '2026-12-regular-attendance-and-place-lists'
+  AND jsonb_typeof(p.profile#>'{criteria,salary_target}') IS DISTINCT FROM 'null';
+```
+
+If the result is zero, continue with the target release. If it is positive, use
+the pre-removal release for both the API and worker. Migrate with that checkout
+and verify the restored inbox and application history before reopening traffic.
+If the database was already migrated past that release's schema, restore the
+original archive into a fresh database first. Keep this recovery on the
+pre-removal release until a one-time conversion can preserve the original
+assessment versions and reviews.
 
 Compare the restored schema with the release you plan to start. For a
 per-workspace archive, check the
@@ -803,6 +826,10 @@ worker's environment. It prints a scorecard and saves nothing.
 
 ### Index retention
 
+New employer posting versions save a smaller raw payload. Existing versions continue to work with their original
+payload. An unchanged sighting keeps its version and does not rewrite the row. Use normal retention to reclaim closed
+history. Review new-version counts and board-facts coverage in the first crawls after deploying the change.
+
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
 opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
@@ -902,12 +929,17 @@ psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
 Schedule production volume resizes outside crawl windows. Railway restarted PostgreSQL
 when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026.
 
-Compare volume usage, WAL bytes, and the largest table sizes with last week.
-The report groups workspace tables by name and includes indexes, TOAST,
-estimated dead rows, the oldest and newest recorded autovacuum, and the number
-of tables with no recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md)
-to track retirement of obsolete assessment input.
-Autovacuum makes retired input space reusable for new assessments.
+Compare the Railway volume chart, PostgreSQL database bytes, WAL bytes, and
+largest table sizes with last week. Use the volume chart to check remaining
+disk capacity. The report lists the 10 largest tables across `public`,
+`rolewatch_control`, and `rolewatch_index`, identified by schema and table
+name. Each table's total includes its indexes, TOAST, and auxiliary storage.
+The report also includes estimated live and dead rows and recorded autovacuum
+activity.
+
+Use [worker heartbeats](OBSERVABILITY.md) to track retirement of obsolete
+assessment input. Autovacuum usually makes freed space reusable inside
+PostgreSQL. Filesystem usage can stay flat after rows are removed and vacuumed.
 
 ## Workspaces
 
