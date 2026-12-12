@@ -1,4 +1,7 @@
 """Create the shared job index and the ledger identity for global work."""
+from psycopg import sql
+
+from ..boards import ADAPTERS
 from ..config import INDEX_SUBJECT, INDEX_WORKSPACE_ID
 
 
@@ -91,3 +94,82 @@ def register_found_boards(conn, _version):
     """Register the boards of per-user finds made before discovery registered them when it verifies a find."""
     from ..index_store import seed_from_workspaces
     seed_from_workspaces(conn)
+
+
+def merge_case_twins(conn, _version):
+    """Merge boards registered twice in different letter case on a provider that ignores case ("SIXT" and "sixt"),
+    which read every such board twice, and keep one source per board from now on.
+
+    The keeper is an active twin over a paused one, then the twin the Workday file reads, else the one read in full
+    last, so a board keeps its scheduled reader. A sighting only a twin has moves to
+    the keeper with its versions, so merging or unmerging its opening later still finds them by source; one both
+    have is already the keeper's. The twin keeps its other versions and crawl history, retired.
+
+    The twins retire first: their row locks hold every save to them until this commits, and the save then finds them
+    retired and drops itself, so no sighting lands on a retired twin after its sightings are cleared. A Workday file
+    import the previous release runs meanwhile is not fenced, so deploy this between imports."""
+    from ..index_store import _refresh_openings
+
+    kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
+    # The worker keeps saving these boards during the deploy, so wait out a save's row locks, not only the usual 5 s.
+    conn.execute("SET LOCAL lock_timeout = '45s'")
+    # The joins below read ~530k sightings and their versions, up to ~25 s each on production; the deploy's 60 s
+    # statement limit is too tight should one plan badly, and the pre-deploy step allows 20 minutes.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""
+        CREATE TEMP TABLE board_twins ON COMMIT DROP AS
+        SELECT id, keeper FROM (
+            SELECT id, first_value(id) OVER board AS keeper, row_number() OVER board AS rank
+            FROM rolewatch_index.sources WHERE kind=ANY(%(kinds)s) AND state<>'retired'
+            WINDOW board AS (PARTITION BY kind, lower(url)
+                             ORDER BY state='active' DESC, feed_read_at DESC NULLS LAST,
+                                      last_complete_read DESC NULLS LAST, id)
+        ) ranked WHERE rank>1
+    """, {"kinds": kinds})
+    # Without statistics the planner guesses thousands of twins and scans every posting version (16 GB) for one join.
+    conn.execute("ANALYZE board_twins")
+    # A read the previous release saves after this commits is refused too: it only saves a read newer than the
+    # source's read_started_at, and no read is newer than infinity.
+    conn.execute("""UPDATE rolewatch_index.sources s SET state='retired',read_started_at='infinity',updated_at=now()
+                    FROM board_twins t WHERE s.id=t.id""")
+    # Each step is its own statement, so a slow one shows in the deploy's error.
+    moved = conn.execute("""
+        UPDATE rolewatch_index.posting_presence p SET source_id=moved.keeper
+        FROM (SELECT DISTINCT ON (t.keeper, lower(p.posting_key)) p.source_id, p.posting_key, t.keeper
+              FROM board_twins t JOIN rolewatch_index.posting_presence p ON p.source_id=t.id
+              LEFT JOIN rolewatch_index.posting_presence k
+                ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key)
+              WHERE k.source_id IS NULL
+              ORDER BY t.keeper, lower(p.posting_key), p.present DESC, p.last_seen DESC) moved
+        WHERE (p.source_id,p.posting_key)=(moved.source_id,moved.posting_key)
+        RETURNING p.opening_id, moved.source_id AS twin, p.posting_key, moved.keeper""").fetchall()
+    conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET source_id=m.keeper
+        FROM unnest(%s::bigint[],%s::bigint[],%s::text[],%s::bigint[]) AS m(opening_id,twin,posting_key,keeper)
+        WHERE v.opening_id=m.opening_id AND v.source_id=m.twin AND v.posting->>'key'=m.posting_key""",
+        [[row[field] for row in moved] for field in ("opening_id", "twin", "posting_key", "keeper")])
+    # A sighting both had can show a version the twin saved first: it becomes the keeper's, so a later merge of its
+    # opening still finds it by source.
+    conn.execute("""
+        UPDATE rolewatch_index.posting_versions v SET source_id=t.keeper
+        FROM board_twins t JOIN rolewatch_index.posting_presence k ON k.source_id=t.keeper
+        WHERE v.source_id=t.id AND (v.opening_id,v.version)=(k.opening_id,k.version)""")
+    # A live twin sighting that leaves with the twin settles its opening again: the keeper's newer read found it gone,
+    # or the keeper's sighting belongs to another opening (an unmerge returns sightings by exact key).
+    settled = [row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT p.opening_id FROM board_twins t
+        JOIN rolewatch_index.posting_presence p ON p.source_id=t.id AND p.present
+        JOIN rolewatch_index.posting_presence k
+          ON k.source_id=t.keeper AND lower(k.posting_key)=lower(p.posting_key)
+        WHERE NOT k.present OR k.opening_id<>p.opening_id""")]
+    for table in ("posting_presence", "pages_without_posting", "leads"):
+        conn.execute(sql.SQL("DELETE FROM rolewatch_index.{} r USING board_twins t WHERE r.source_id=t.id").format(
+            sql.Identifier(table)))
+    # A dedup merge the old release committed meanwhile keeps its merged opening merged: re-read them under lock.
+    _refresh_openings(conn, [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings WHERE id=ANY(%s) AND state<>'merged' ORDER BY id FOR UPDATE""",
+        (sorted(set(settled)),))])
+    conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
+                            WHERE kind IN ({}) AND state<>'retired'""").format(
+        sql.SQL(",").join(map(sql.Literal, kinds))))
+    conn.execute("SET LOCAL statement_timeout = '60s'")  # Later migrations keep the deploy's limit.

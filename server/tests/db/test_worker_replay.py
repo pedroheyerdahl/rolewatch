@@ -1,3 +1,4 @@
+import gc
 import json
 import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -31,7 +32,7 @@ def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_da
     pending = SimpleNamespace(done=lambda: False)
     executor = SimpleNamespace(submit=Mock(return_value=pending))
     monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+    monkeypatch.setattr(worker, "sleep", Mock(side_effect=[None, CancelledError()]))
 
     with pytest.raises(CancelledError):
         worker.worker_loop(uuid4(), executor, executor, None, False, 0)
@@ -41,7 +42,7 @@ def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_da
     assert scheduled.count(worker.index_store.refresh_board_facts) == 1
 
 
-def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database, monkeypatch):
+def test_lease_heartbeat_renews_a_run_while_a_write_holds_it_and_the_pool(workspace_database, monkeypatch):
     with store.db() as conn:
         store.enqueue_run(conn, "live")
     owner = uuid4()
@@ -50,8 +51,9 @@ def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database,
         conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
     monkeypatch.setattr(worker, "SCHEDULE_CHECK_SECONDS", 0.05)
 
-    # A write batch holds its run's row for longer than the lease.
-    with (worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
+    # A write batch holds its run's row for longer than the lease, and the work has taken the pool's only connection.
+    with (store.connection_pool(max_size=1) as work, store.bind_connection_pool(work),
+          worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
         store.check_run_cancelled(writing, claim["id"], lock=True)
         sleep(1.5)
 
@@ -135,6 +137,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
 
     code = """
 import os
+from contextlib import nullcontext
 from time import sleep
 from rolewatch import description_facts, store, worker
 from rolewatch.posting_facts import PostingFacts
@@ -151,6 +154,8 @@ def send(_admin, email):
     sleep(0.3)
     return True
 
+# The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
+worker.worker_slot = lambda: nullcontext(True)
 worker.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
@@ -264,7 +269,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_assessment", assess)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:
@@ -291,8 +296,11 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
     monkeypatch.setattr(store, "_worker_draining", Event())
     monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
     store.drain_worker()
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with ThreadPoolExecutor(max_workers=1) as process:
-        assert process.submit(worker.main).result(timeout=10) is None
+        for _ in range(2):
+            assert process.submit(worker.main).result(timeout=10) is None
+            assert (gc.callbacks, gc.get_threshold()) == gc_state
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
 
@@ -1006,7 +1014,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
 
-        assert client.put(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
+        assert client.patch(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
         submitted_at = detail("agent")["status_changed_at"]
         assert submitted_at
         legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States"}

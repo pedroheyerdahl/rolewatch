@@ -26,13 +26,15 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
 from . import index_version
-from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages, enterprise_sites,
-                         extracted_sources, first_matches_email, index_board_facts, index_cascade, index_dedup, index_facts, index_match,
-                         job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies, screening_funnel,
+from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
+                         employer_registry, enterprise_sites, extracted_sources, first_matches_email, index_board_facts,
+                         index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
+                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
+                         screening_funnel,
                          slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
-from .queues import COMPANY_NAME_KEY_SQL, PROFILE_DIGEST, SCREENING_INPUT
+from .queues import PROFILE_DIGEST, SCREENING_INPUT
+from .employers import employer_key
 from .text import text_key
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -54,11 +56,21 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
               (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
-              (49, continuous_matching.drop_pause))
+              (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
+              (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
+              (53, employer_registry.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
+# One worker at a time holds this for its whole life. A deploy starts the new worker while the old one drains, and two
+# pools of WORKER_POOL_SIZE do not fit the database's connection limit, so the new one waits here until the old exits.
+WORKER_SLOT_LOCK = 111944
+WORKER_SLOT_POLL_SECONDS = 2
+API_POOL_SIZE = 8
+# A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
+# processes wait for one this long instead of crashing, which a deploy would count as a failed release.
+CONNECT_RETRY_SECONDS = 60
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
@@ -135,7 +147,35 @@ def current_conninfo() -> str:
     return pool.conninfo if pool is not None else database_url()
 
 
-def connection_pool(*, max_size=8, conninfo=None):
+def connect(conninfo=None, **kwargs):
+    """A session of its own, waiting up to CONNECT_RETRY_SECONDS while the database has no free connection."""
+    deadline = monotonic() + CONNECT_RETRY_SECONDS
+    while True:
+        try:
+            return psycopg.connect(database_url() if conninfo is None else conninfo, **kwargs)
+        except psycopg.OperationalError as exc:
+            # A refused connection carries no SQLSTATE, only the server's message. A role without the superuser
+            # attribute is refused earlier, once only the reserved slots are left.
+            if not any(full in str(exc) for full in ("too many clients", "remaining connection slots are reserved")) \
+                    or monotonic() >= deadline:
+                raise
+            sleep(1)
+
+
+@contextmanager
+def worker_slot():
+    """Hold the worker slot for the process's life, waiting while a worker that a deploy replaces drains. Returns
+    False without it when this process is asked to stop first, as a newer deploy replaces it before it starts."""
+    with connect(autocommit=True) as conn:
+        while not conn.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_SLOT_LOCK,)).fetchone()[0]:
+            if worker_draining():
+                yield False
+                return
+            sleep(WORKER_SLOT_POLL_SECONDS)
+        yield True
+
+
+def connection_pool(*, max_size=API_POOL_SIZE, conninfo=None):
     return ConnectionPool(conninfo if conninfo is not None else database_url(), kwargs={"row_factory": dict_row},
                           min_size=1, max_size=max_size, timeout=5, open=False)
 
@@ -197,7 +237,7 @@ def db(*, control: bool = False, read_snapshot: bool = False):
     if not control and workspace_id is None:
         raise WorkspaceNotFound("A workspace is required for this database transaction.")
     pool = _pool.get()
-    connection = pool.connection() if pool is not None else psycopg.connect(database_url(), row_factory=dict_row)
+    connection = pool.connection() if pool is not None else connect(row_factory=dict_row)
     with connection as conn:
         if read_snapshot:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -582,12 +622,12 @@ def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, openi
         {"keys": keys, "native": web_id, "opening": opening_id},
     ).fetchall() if keys or web_id else []
     if redirect_sources:
-        rows.extend(conn.execute(f"""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
-                   j.posting #> '{{raw,publisher}}' AS publisher
+        rows.extend(conn.execute("""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
+                   j.posting #> '{raw,publisher}' AS publisher
             FROM jobs j JOIN job_sources s ON s.job_id=j.id
             WHERE j.duplicate_of IS NULL AND s.source_id=ANY(%s)
-              AND {COMPANY_NAME_KEY_SQL.format('j.company')}={COMPANY_NAME_KEY_SQL.format('%s')}""",
-            (redirect_sources, posting["company"])).fetchall())
+              AND j.employer_key=%s""",
+            (redirect_sources, posting_employer_key(posting))).fetchall())
     blocked_web_id = False
     if web_id and rows:
         publisher = (posting.get("raw") or {}).get("publisher")
@@ -682,14 +722,13 @@ def profile_data(conn, *, lock=False) -> dict:
     return conn.execute(PROFILE_DATA + (" FOR UPDATE" if lock else "")).fetchone()["data"]
 
 
-COMPLETED_SEARCH = """EXISTS (
-    SELECT FROM runs r WHERE kind='search' AND finished_at IS NOT NULL
-    AND (state='complete' OR (state='partial' AND EXISTS (
-        SELECT FROM run_steps s WHERE s.run_id=r.id AND s.state IN ('ok','partial')
+USEFUL_FINISHED_SEARCH = """r.finished_at IS NOT NULL
+    AND (r.state='complete' OR (r.state='partial' AND EXISTS (
+        SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id) AND s.state IN ('ok','partial')
             -- Runs from before the index kept planner steps that may never have searched.
             AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
-    )))
-)"""
+    )))"""
+COMPLETED_SEARCH = f"EXISTS (SELECT FROM runs r WHERE r.kind='search' AND {USEFUL_FINISHED_SEARCH})"
 
 
 def inbox_onboarding(conn):
@@ -746,22 +785,23 @@ def employer_suppression(conn, posting: dict) -> str | None:
     # Refresh native applications without rescreening. History imports keep their original data.
     if existing and existing["status"] != "Not applied yet":
         return "tracked"
-    return lead_suppression(conn, posting.get("url", ""), posting.get("company", ""))
+    return "excluded" if employer_blocked(conn, [posting_employer_key(posting)]) else None
 
 
-def lead_suppression(conn, url: str, employer: str = "") -> str | None:
-    alias = " ".join(employer.split())
-    # Imported exclusion lists used Python casefold for their stored keys.
-    if alias and conn.execute(f"SELECT 1 FROM employer_exclusions WHERE name IN ({COMPANY_NAME_KEY_SQL.format('%s')}, %s)",
-                              (alias, alias.casefold())).fetchone():
-        return "excluded"
-    host = (urlsplit(url).hostname or "").casefold().rstrip(".")
-    if not host:
-        return None
-    domains = conn.execute("SELECT name FROM employer_exclusions WHERE name LIKE 'domain:%'").fetchall()
-    if any(host == (domain["name"][7:]) or host.endswith("." + domain["name"][7:]) for domain in domains):
-        return "excluded"
-    return None
+def posting_employer_key(posting: dict) -> str:
+    """The registry key of a posting's employer: the one an index posting carries, whatever name it shows."""
+    return posting.get("employer_key") or employer_key(posting.get("company"))
+
+
+def employer_keys(conn, name: str) -> list[str]:
+    """The registry keys a typed or shown employer name stands for: its own key, and the key of each employer the
+    registry shows by that name, such as a board's own name for its employer."""
+    return sorted({employer_key(name), *(row["key"] for row in conn.execute(
+        "SELECT key FROM rolewatch_index.employers WHERE lower(name)=lower(%s)", (name,)))} - {""})
+
+
+def employer_blocked(conn, keys: list[str]) -> bool:
+    return bool(conn.execute("SELECT 1 FROM employer_exclusions WHERE key=ANY(%s)", (keys,)).fetchone())
 
 
 def _schema_version(conn) -> int:
@@ -864,11 +904,14 @@ def check_run_cancelled(conn, run_id, *, lock=False):
 ASSESSMENT_POSTING_METADATA = {index_version.INDEX_BOARD_VERSION}
 
 
-def screening_content(posting: dict) -> dict:
+def screening_content(posting: dict, employer: str | None = None) -> dict:
+    """The posting content a saved assessment answered. The employer counts by its registry key, which an assessment
+    saves beside its input: the registry's better name for an employer, as `LinkedIn Job Wrapping` for
+    `artefactlinkedin`, is no new content. Inputs saved before the key fall back to their company's key."""
     content = {key: value for key, value in posting.items()
                if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
     if "company" in content:
-        content["company"] = text_key(content["company"])
+        content["company"] = employer or employer_key(content["company"])
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})
@@ -959,13 +1002,28 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
     """Load an index posting's facts or read the board payload for a workspace posting."""
     if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
-        if (board is None or reread) and (version := posting[index_version.INDEX_BOARD_VERSION]):
-            row = conn.execute(f"""SELECT board_facts FROM rolewatch_index.posting_versions v
-                                   WHERE version=%(version)s AND {index_version.CURRENT_BOARD_REVISION} LIMIT 1""",
-                               {"version": version, "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
-            board = row["board_facts"] if row else None
-        facts = PostingFacts.model_validate(board) if board is not None else index_version.UNREAD_BOARD_FACTS
-        return {**posting, "board_facts": facts.model_dump(mode="json")}
+        if board is None or reread:
+            # The posting's key finds the version's row by primary key, and a version moved to another opening by a
+            # merge is found by its current reader's facts. A snapshot queued without a version, or whose version is
+            # gone, reads the version the key now shows. A key that finds nothing retries until the refresh reaches it.
+            row = conn.execute(f"""
+                SELECT * FROM (
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank FROM rolewatch_index.posting_presence p
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
+                    WHERE p.posting_key=%(key)s
+                    UNION ALL
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.posting_versions v
+                    WHERE v.board_facts_revision=%(board_revision)s AND v.version=%(version)s
+                    UNION ALL
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 2 FROM rolewatch_index.posting_presence p
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                    WHERE p.posting_key=%(key)s) found
+                ORDER BY rank LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
+                                           "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
+            if row is None:
+                raise LookupError(f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
+            board = index_version.board_facts_of(row)
+        return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
     if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):
         return posting
     kind = board_kind(job, ats_lead(job.get("url", "")))
@@ -982,8 +1040,9 @@ def normalize_screening_posting(posting):
 
 
 def screening_posting(posting, *, conn=None):
-    # Raw ATS representations include display markup and volatile fetch metadata.
-    material = {key: value for key, value in posting.items() if key != "raw"}
+    # Raw ATS representations include display markup and volatile fetch metadata. The employer key only finds the job's
+    # employer, which its company already names.
+    material = {key: value for key, value in posting.items() if key not in ("raw", "employer_key")}
     return with_board_facts(material, posting, conn=conn)
 
 
@@ -1015,17 +1074,18 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
         raw = posting["raw"]
     fingerprint = review_fingerprint(posting)
     if current and current["status"] != "Not applied yet":
-        conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s,review_fingerprint=%s
+        conn.execute("""UPDATE jobs SET title=%s,company=%s,employer_key=%s,url=%s,posting=%s,review_fingerprint=%s
                       WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)
                         AND NOT (posting @> '{"tracker_import":true}')""",
-                     (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
-                      job_id, Jsonb(posting), fingerprint))
+                     (posting["title"], posting["company"], posting_employer_key(posting), posting["url"],
+                      Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
         return False
     envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
     material, profile = envelope["posting"], envelope["profile"]
     version = assessment_version(material, profile, POLICY)
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
+    envelope["employer_key"] = posting_employer_key(posting)
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         updates = {key: value for key, value in links.items() if current[key] != value}
@@ -1053,7 +1113,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                 (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
         for index, previous in enumerate(saved_assessments):
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            old_posting = with_board_facts(old_posting, conn=conn)
+            try:
+                old_posting = with_board_facts(old_posting, conn=conn)
+            except LookupError:  # A version the index no longer holds cannot rebuild the old assessment's context.
+                continue
             previous_policy = previous["input"].get("policy")
             same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
             previous_result = previous["result"] or {}
@@ -1082,16 +1145,20 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
-            if reuse and same_context and reusable and screening_content(old_posting) == screening_content(material):
-                conn.execute("""UPDATE jobs SET url=%s,posting=%s,review_fingerprint=%s
+            if (reuse and same_context and reusable
+                    and screening_content(old_posting, previous["input"].get("employer_key"))
+                    == screening_content(material, envelope["employer_key"])):
+                conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
                                 WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
-                             (posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
+                             (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
+                              fingerprint))
                 record_run_posting(conn, run_id, job_id, "reused")
                 return False
     conn.execute(
-        """INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
-           VALUES (%s,%s,%s,%s,%s,%s,%s)
+        """INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,review_fingerprint)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
            ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
+           employer_key=excluded.employer_key,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
            review_fingerprint=excluded.review_fingerprint,
            previous_assessment_version=COALESCE((
@@ -1101,7 +1168,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                          AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",
-        (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting), fingerprint),
+        (job_id, posting["title"], posting["company"], posting_employer_key(posting), posting["url"], version,
+         Jsonb(posting), fingerprint),
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
     disposition = ("updated" if current else "new") if inserted else "reused"

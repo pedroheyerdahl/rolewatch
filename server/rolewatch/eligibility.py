@@ -15,7 +15,7 @@ from .boards.facts import PLACE_PIECE, located
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
-from .text import text_key
+from .employers import employer_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
 UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())
@@ -128,10 +128,10 @@ def every_claim(criterion, name, fact: Fact, conflicts, *, alternatives=False):
 
 
 def blocked_employers(facts, settings):
-    blocked = {text_key(name) for name in settings.blocked_employers}
+    blocked = {employer_key(name) for name in settings.blocked_employers}
     if not blocked:
         return CLEAR
-    return every_claim("blocked_employers", "employer", facts.employer, lambda name: text_key(name) in blocked)
+    return every_claim("blocked_employers", "employer", facts.employer, lambda name: employer_key(name) in blocked)
 
 
 def excluded_posting_languages(facts, settings):

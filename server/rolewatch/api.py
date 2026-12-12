@@ -25,21 +25,22 @@ from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
+from .employers import employer_key
 from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
 from .index_store import activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import SHARED_PROVIDER_CALLS, PaidUsageLimit
-from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
+from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, inbox_onboarding, lead_suppression, occupied_seats, profile_data,
+                    db, decline_invite_request, digest, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria,
-                    SCHEMA_LOCK, _normalize_invite_email, _pilot_at_capacity)
+                    SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _normalize_invite_email, _pilot_at_capacity)
 
 
 @asynccontextmanager
@@ -464,7 +465,7 @@ JOB_QUEUE_COUNTS = f"""
 
 
 @app.get("/api/jobs/metadata")
-def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
+def jobs_metadata(scope: Literal["filtered", "queues"],
                   params: dict = Depends(job_filters)):
     with db() as conn:
         if scope == "queues":
@@ -474,12 +475,6 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
                 FROM ({JOB_QUEUE_COUNTS}) queue_counts
             """).fetchone()
 
-        # Retire combined metadata with the unflagged browse response for pre-#131 tabs.
-        count_column = (
-            "(SELECT count(DISTINCT group_key) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total"
-            if scope == "filtered"
-            else f"(SELECT to_jsonb(queue_counts) FROM ({JOB_QUEUE_COUNTS}) queue_counts) AS totals"
-        )
         rows = conn.execute(f"""
         WITH {job_choices(params)}, counts AS (
             -- Each facet counts the jobs that pass the other two filters.
@@ -491,7 +486,7 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
             ) options
             GROUP BY facet, value
         )
-        SELECT {count_column},
+        SELECT (SELECT count(DISTINCT group_key) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total,
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
         """, params).fetchone()
@@ -536,8 +531,9 @@ def job_detail(conn, job_id):
                            JOIN rolewatch_index.posting_presence p ON p.opening_id=x.opening_id AND p.present
                            WHERE x.job_id=j.id GROUP BY x.opening_id
                            -- The daily Workday dataset left out every live copy. It stays visible until a read of
-                           -- our own checks it.
+                           -- our own checks it or the third file in a row leaves it out.
                            HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
+                   ({JOB_OPENINGS} SELECT max(closed_at) FROM lineage WHERE state='closed') AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
@@ -552,6 +548,8 @@ def job_detail(conn, job_id):
     if not job:
         return None
     result = job.pop("result")
+    if not job["posting_status"]:
+        job["posting_closed_at"] = None  # Only an application whose posting closed shows the date.
     fingerprint = job.pop("review_fingerprint")
     if fingerprint:
         ads = conn.execute(f"""WITH ads AS ({review_ads(same_fingerprint=True)})
@@ -725,8 +723,6 @@ def update_posting_click(job_id: str, request: PostingClickRequest):
     return {"saved": True}
 
 
-# Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.
-@app.put("/api/jobs/{job_id}/application")
 @app.patch("/api/jobs/{job_id}/application")
 def application(job_id: str, request: ApplicationRequest):
     stage = request.model_dump(include={"closed_at_stage"}, exclude_unset=True)
@@ -1192,7 +1188,7 @@ MATCHING_STATUS = f"""
                        'matches',count(a.version) FILTER (WHERE {MATCH}))
             FROM latest LEFT JOIN assessments a ON a.run_id=latest.id
             GROUP BY latest.created_at,latest.finished_at) AS latest_pass,
-           (SELECT max(finished_at) FROM runs WHERE kind IN ('search','live') AND state<>'cancelled')
+           (SELECT max(r.finished_at) FROM runs r WHERE r.kind IN ('search','live') AND {USEFUL_FINISHED_SEARCH})
                AS updated_at,
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*
@@ -1242,12 +1238,12 @@ def record_inbox_visit():
 def companies():
     with db() as conn:
         watched = conn.execute("SELECT id,name,kind,url FROM sources WHERE watched ORDER BY lower(name), url").fetchall()
-        blocked = conn.execute("SELECT name FROM employer_exclusions ORDER BY name").fetchall()
-    return {"watched": watched, "blocked": [row["name"] for row in blocked]}
+        blocked = conn.execute("SELECT label FROM employer_exclusions GROUP BY label ORDER BY lower(label)").fetchall()
+    return {"watched": watched, "blocked": [row["label"] for row in blocked]}
 
 
-def require_company_allowed_for_watch(conn, name: str):
-    if lead_suppression(conn, "", name):
+def require_company_allowed_for_watch(conn, name: str, key: str | None = None):
+    if employer_blocked(conn, [*employer_keys(conn, name), *([key] if key else [])]):
         raise HTTPException(409, "Remove this company from Companies to avoid in Search preferences before watching it.")
 
 
@@ -1267,14 +1263,14 @@ def watch_company(company: WatchCompanyRequest):
 @app.post("/api/jobs/{job_id}/watch-company")
 def watch_job_company(job_id: str):
     with db() as conn:
-        job = conn.execute(f"SELECT j.company, j.url FROM jobs j WHERE j.id=%s AND {CANONICAL_JOB}",
+        job = conn.execute(f"SELECT j.company, j.employer_key, j.url FROM jobs j WHERE j.id=%s AND {CANONICAL_JOB}",
                            (job_id,)).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
         name = " ".join(job["company"].split())
         if not name:
             raise HTTPException(422, "This posting has no company name.")
-        require_company_allowed_for_watch(conn, name)
+        require_company_allowed_for_watch(conn, name, job["employer_key"])
         try:
             kind, url = watchable_board(job["url"])
         except ValueError:
@@ -1310,11 +1306,15 @@ def block_company(company: BlockCompanyRequest):
     if not name:
         raise HTTPException(422, "Enter the company name.")
     with db() as conn:
-        name = conn.execute(f"SELECT {COMPANY_NAME_KEY_SQL.format('%s')} AS name", (name,)).fetchone()["name"]
+        keys = employer_keys(conn, name)
         if company.blocked:
-            conn.execute("INSERT INTO employer_exclusions(name) VALUES (%s) ON CONFLICT DO NOTHING", (name,))
+            conn.execute("""INSERT INTO employer_exclusions(key,label) SELECT key,%s FROM unnest(%s::text[]) AS key
+                            ON CONFLICT DO NOTHING""", (name, keys))
         else:
-            conn.execute("DELETE FROM employer_exclusions WHERE name=%s", (name,))
+            # Only the block saved under this label or the typed name's own key: a key the registry names the same
+            # today may belong to another block the workspace saved under another label.
+            conn.execute("DELETE FROM employer_exclusions WHERE lower(label)=lower(%s) OR key=%s",
+                         (name, employer_key(name)))
     return {"name": name, "blocked": company.blocked}
 
 

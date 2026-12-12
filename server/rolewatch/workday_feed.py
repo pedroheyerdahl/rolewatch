@@ -6,8 +6,9 @@ results, so a row carries only the fields Workday's listing gives: title, requis
 time type and start date. Its description comes from the posting's page. Stapply's derived columns (country,
 workplace type, remote flag) never become board facts, because Rolewatch reads where a job hires itself.
 
-A file never closes a posting. A present posting a site's rows leave out becomes a closure candidate, which our own
-Workday reads check when a workspace needs it (see index_crawl.check_closure_candidates)."""
+A present posting a site's rows leave out becomes a closure candidate, which our own Workday reads check when a
+workspace needs it (see index_crawl.check_closure_candidates). The third file in a row to leave it out closes it, and a
+later file that lists it reopens it."""
 import argparse
 import contextlib
 import hashlib
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
@@ -26,7 +27,7 @@ from urllib.parse import urlsplit
 import psycopg
 
 from . import index_store, source_http, store
-from .boards import ats_lead, posting_key, url_identity_key, workday
+from .boards import ats_lead, board_identity, posting_key, url_identity_key, workday
 from .boards.common import opening_path, url_parts
 from .collector import _normalize
 from .config import workday_feed_enabled
@@ -60,7 +61,8 @@ def _held(conn, claim, sql, *args):
     if row is None:
         raise ClaimLost
     claim["started_at"] = row["started_at"]
-STALE_AFTER = timedelta(hours=48)
+
+
 FEED_LOCK = 111941
 _checked_at = None  # When this worker last checked the manifest.
 # Postings per save transaction. A new opening holds an advisory lock per key until commit, and PostgreSQL's shared
@@ -149,47 +151,54 @@ def _employer(row):
     return (row.get("company") or "").partition(" (")[0].strip() or urlsplit(row["url"]).hostname.split(".")[0]
 
 
+def _known(conn, sites):
+    """The index source of each site the index knows, by board_identity: a file may spell one site several ways."""
+    return {board_identity("workday", row["url"]): dict(row) for row in conn.execute("""
+        SELECT id,kind,url,employer AS name FROM rolewatch_index.sources
+        WHERE kind='workday' AND state<>'retired' AND lower(url)=ANY(%s)""", (list(sites),))}
+
+
 def _sources(conn, boards):
-    """The index source of each site board, registering the sites the index lacks."""
-    for url, name in boards.items():
+    """The index source of each site, by its identity, registering the sites the index lacks. boards maps each site
+    to its URL as the file first spelled it and its employer."""
+    for url, name in boards.values():
         index_store.register_source(conn, "workday", url, name, "workday_feed")
-    return {row["url"]: dict(row) for row in conn.execute("""
-        SELECT id,kind,url,employer AS name FROM rolewatch_index.sources WHERE kind='workday' AND url=ANY(%s)""",
-        (list(boards),))}
+    return _known(conn, boards)
 
 
 def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
-    """Save a file's rows under their sites, then make closure candidates of what each site's rows left out.
+    """Save a file's rows under their sites, then count a miss for what each site's rows left out.
 
     The first pass reads only the identity columns, to know each site's rows before any candidate is marked. A dry run
     counts what the import would add without writing. With the file's feed_files ID, each saved row group is recorded,
     so an import a deploy stopped resumes after the last one; its counts then cover only the groups it saved."""
-    listed, snapshot, employers = defaultdict(set), {}, {}
+    listed, snapshot, newest, boards = defaultdict(set), {}, {}, {}
     for rows in file_rows(path, ("url", "requisition_id", "fetched_at", "company")):
         for row in rows:
             if (site := row_site(row)) is None:
                 continue
             board, requisition, seen = site
-            listed[board["url"]].update((posting_key("workday", board["url"], requisition.lower()),
-                                         url_identity_key(row["url"])))
-            snapshot[board["url"]] = min(snapshot.get(board["url"], seen), seen)
-            employers.setdefault(board["url"], _employer(row))
+            key = board_identity("workday", board["url"])
+            listed[key].update((posting_key("workday", board["url"], requisition.lower()), url_identity_key(row["url"])))
+            snapshot[key] = min(snapshot.get(key, seen), seen)
+            newest[key] = max(newest.get(key, seen), seen)
+            boards.setdefault(key, (board["url"], _employer(row)))
     with db(control=True) as conn:
-        known = {row["url"] for row in conn.execute(
-            "SELECT url FROM rolewatch_index.sources WHERE kind='workday' AND url=ANY(%s)", (list(listed),))}
-    summary = {"sites": len(listed), "new_sites": len(set(listed) - known),
+        known = _known(conn, listed)
+    summary = {"sites": len(listed), "new_sites": len(set(listed) - known.keys()),
                "rows": sum(len(keys) for keys in listed.values()) // 2}
     if dry_run:
         return summary
     with db(control=True) as conn:
-        sources = _sources(conn, {url: employers[url] for url in listed})
+        sources = _sources(conn, boards)
         saved_groups = conn.execute("SELECT saved_groups FROM rolewatch_index.feed_files WHERE id=%s",
                                     (file_id,)).fetchone()["saved_groups"] if file_id else 0
     totals = defaultdict(int)
 
     def save(sites):
         counts = defaultdict(int)
-        for source, batch in sites.values():
+        for source, rows in sites.values():
+            batch = list(rows.values())
             for start in range(0, len(batch), BATCH):
                 part = batch[start:start + BATCH]
                 saved = index_store.save_feed_rows(source, [posting for posting, _ in part],
@@ -207,10 +216,15 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     totals["unusable_rows"] += site is not None
                     continue
                 board, requisition, seen = site
-                source = sources[board["url"]]
+                # A site whose only source is retired has no source to save to.
+                if (source := sources.get(board_identity("workday", board["url"]))) is None:
+                    continue
                 saved = posting(source, row, requisition)
                 tenant = by_tenant[saved["key"].rpartition(":")[0]]
-                tenant.setdefault(source["id"], (source, []))[1].append((saved, seen))
+                # A site can list a requisition twice, also under two spellings of its URL: the newest row wins.
+                site_rows = tenant.setdefault(source["id"], (source, {}))[1]
+                if saved["key"] not in site_rows or seen > site_rows[saved["key"]][1]:
+                    site_rows[saved["key"]] = saved, seen
             # A tenant's sites share its requisitions, so one writer saves them in turn. Writers on different tenants
             # never lock the same openings.
             for counts in writers.map(lambda sites: copy_context().run(save, sites), by_tenant.values()):
@@ -221,13 +235,12 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
                     # Progress never goes back, should an import still running past its lease's takeover save late.
                     conn.execute("UPDATE rolewatch_index.feed_files SET saved_groups=GREATEST(saved_groups,%s) WHERE id=%s",
                                  (group + 1, file_id))
-    candidates = unread = 0
-    for url, source in sources.items():
+    marks = Counter(new_candidates=0, feed_closed=0, feed_reopened=0, sites_below_drop_guard=0)
+    for site, source in sources.items():
         with db(control=True) as conn:
-            marked = index_store.mark_feed_candidates(conn, source["id"], listed[url], snapshot[url])
-        candidates += marked or 0
-        unread += marked is None
-    return {**summary, **totals, "new_candidates": candidates, "sites_below_drop_guard": unread,
+            marked = index_store.mark_feed_candidates(conn, source["id"], listed[site], snapshot[site], newest[site])
+        marks.update(marked or {"sites_below_drop_guard": 1})
+    return {**summary, **totals, **marks,
             "snapshot_at": max(snapshot.values()).isoformat() if snapshot else None}
 
 

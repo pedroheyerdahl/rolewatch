@@ -1,4 +1,4 @@
-import { useLocale, useT, useTranslateText } from './locale-provider';
+import { useFormatLocale, useLocale, useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useQuery } from '@tanstack/react-query';
@@ -274,6 +274,7 @@ function JobPanel({
   onCompanyAction,
 }: DetailControls & { job: JobDetail }) {
   const t = useT(jobMessages);
+  const dateLocale = useFormatLocale();
   const text = useTranslateText(jobMessages);
   const { unacted, inReview, canConfirmApplication } = reviewState(job, inInbox);
   const [pending, setPending] = useState<PendingDecision | null>(null);
@@ -453,6 +454,17 @@ function JobPanel({
           stage={job.screening_stage}
           evidence={job.evidence}
         />
+      )}
+      {job.posting_closed_at && (
+        <p className="uncertain">
+          {t('The employer closed this posting on {date}.', {
+            date: new Date(job.posting_closed_at).toLocaleDateString(dateLocale, {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            }),
+          })}
+        </p>
       )}
       {restored?.restored_from === 'skipped' && !job.has_live_source && (
         <p className="uncertain">
