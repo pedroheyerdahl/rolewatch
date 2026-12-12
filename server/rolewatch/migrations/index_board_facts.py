@@ -143,3 +143,31 @@ def migrate(conn, _version):
         SET LOCAL statement_timeout = '60s';
     """)
     print(f"Deleted {deleted['rows']:,} unreferenced duplicate index versions ({deleted['bytes']:,} posting bytes).")
+
+
+def split(conn, _version):
+    conn.execute("""
+        SET LOCAL statement_timeout = '15min';
+        -- A reader change rewrites every version's board facts. Kept apart, that rewrite touches this small table
+        -- instead of the posting rows, whose payloads would otherwise be copied each time. The old columns and their
+        -- index stay until no running release reads them; the release before this one still does.
+        -- Holding off writers while the facts are copied keeps every copied row pointing at a version that exists.
+        LOCK TABLE rolewatch_index.posting_versions IN SHARE ROW EXCLUSIVE MODE;
+        CREATE TABLE rolewatch_index.version_board_facts (
+            version text NOT NULL,
+            opening_id bigint NOT NULL,
+            revision text NOT NULL,
+            facts jsonb NOT NULL
+        );
+        INSERT INTO rolewatch_index.version_board_facts (version,opening_id,revision,facts)
+        SELECT version,opening_id,board_facts_revision,board_facts FROM rolewatch_index.posting_versions
+        WHERE board_facts_revision IS NOT NULL AND board_facts IS NOT NULL;
+        -- Version first: a merge moves a version to another opening, and the screening that queued it finds it by
+        -- version alone.
+        ALTER TABLE rolewatch_index.version_board_facts ADD PRIMARY KEY (version,opening_id),
+            ADD FOREIGN KEY (opening_id,version) REFERENCES rolewatch_index.posting_versions (opening_id,version)
+                ON UPDATE CASCADE ON DELETE CASCADE;
+        CREATE INDEX version_board_facts_revision ON rolewatch_index.version_board_facts (revision);
+        GRANT SELECT ON rolewatch_index.version_board_facts TO rolewatch_workspace;
+        ANALYZE rolewatch_index.version_board_facts;
+    """)
