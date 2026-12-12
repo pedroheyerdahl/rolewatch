@@ -838,6 +838,7 @@ def refresh_board_facts():
                         SELECT v.posting,v.source_id FROM rolewatch_index.version_board_facts b
                         JOIN rolewatch_index.posting_versions v USING (version,opening_id)
                         WHERE (b.version,b.opening_id)=(o.current_version,o.id) AND b.revision<>%s
+                        LIMIT 1  -- Keeps a lookup per opening: unlimited, the planner hashes the whole facts table.
                     ) v
                     JOIN rolewatch_index.sources s ON s.id=v.source_id
                     WHERE o.state='open' AND o.id>%s
