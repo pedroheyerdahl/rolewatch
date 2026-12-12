@@ -21,7 +21,7 @@ from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.index_fixtures import (
     ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_rows, list_posting, listing, openings,
-    workday_posting,
+    ranked_scores, workday_posting,
 )
 
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
@@ -556,7 +556,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
         # A version saved before board facts existed is read from its payload until the fill saves its facts.
         assert board.work_options.state == "stated"
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
-        assert index_match.rank(conn, {}, [[1, 0]], Settings()) == [(opening, 1.0)]
+        assert ranked_scores(conn, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
         items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
         archive_ref, duplicate_ref = tuple(items["input"][:2]), tuple(items["duplicate"][:2])

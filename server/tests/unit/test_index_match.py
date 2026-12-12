@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import index_match, index_store
+from rolewatch import index_store
 from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, confirmed_keys, location_keys,
                                   search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
@@ -25,7 +25,7 @@ def test_rank_orders_both_dense_strategies_and_keeps_lexical_only_hits(engine, e
             (platform, .9), (analytics, .8), (streaming, .7)]
         return scores[:limit]
 
-    result = index_match.rank_legs(engine, 10, dense, lambda: [analytics, archive])
+    result = match_target.rank_legs(engine, 10, dense, lambda: [analytics, archive])
     assert [opening_id for opening_id, _ in result] == expected
 
 

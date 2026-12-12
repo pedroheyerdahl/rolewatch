@@ -305,11 +305,11 @@ These are product contracts over the screening result, checked through the worke
 **Contract.** Each crawl fills missing embeddings for current open postings
 under the daily spend cap. It embeds the title and the configured start of the
 description, and stores one half-precision vector per version. Matching embeds
-only the Search Brief's titles and target work, and returns a scored list of
-open index IDs. The match step reads that ranking in pages, checks each
-candidate's board and saved facts with `check`, and keeps the
-`MATCH_CANDIDATES` best-ranked openings that continue. Openings without
-embedding coverage follow the ranked pool. Unknown facts never exclude here.
+only the Search Brief's titles and target work. It ranks open index IDs in
+pages, checks each candidate's board and saved facts with `check`, and returns
+the posting records for the `MATCH_CANDIDATES` best-ranked openings that
+continue. Openings without embedding coverage follow the ranked pool. Unknown
+facts never exclude here.
 The cut is the same on every run over the whole open index, so a repeat run
 screens only openings that newly entered the set; candidates with a current
 assessment keep it and openings the workspace decided never return. New

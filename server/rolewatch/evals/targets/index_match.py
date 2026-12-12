@@ -25,16 +25,18 @@ from ..scorecard import completed, percentiles
 from ._panel import read_panel
 
 DEFAULT_DATASET = "tests/fixtures/index_match_eval.json"
-DEPTHS = (5, 10, 50, *index_match.RANK_DEPTHS)
+ENGINES = ("dense", index_match.RANKING_ENGINE, "fused")
+RRF_K = 60
 # The candidate cuts a backtest compares on one cohort.
-RECALL_CUTS = index_match.RANK_DEPTHS[2:]
+RECALL_CUTS = (1000, 2000, 5000)
+DEPTHS = (5, 10, 50, 300, 600, *RECALL_CUTS)
+MATCH_P95_SECONDS = 10
 MIN_GAIN = .03
 RECALL_FLOOR = .40
 WILSON_95_Z = 1.959963984540054
 QUERY_REPEATS = 5
 RATE_LIMIT_DELAYS = (5, 10, 20, 40)
 LENGTH_ARMS = {"current": (1, 1), "half": (1, 2), "double": (2, 1)}
-SNAPSHOT_POOL = sql.SQL("SELECT id, title, description, embedding FROM match_snapshot")
 BOARD_ELIGIBILITY_RULES = (eligibility.work_arrangements, eligibility.residence, eligibility.authorized,
                            eligibility.exclude_local_payroll, eligibility.employer_locations)
 
@@ -85,12 +87,58 @@ def _fill_snapshot(conn, postings, chars, retry, eligible_ids):
                     copy.write_row((row["id"], row["title"], row["description"][:chars], index_match.vector_text(vector)))
 
 
+def rank_legs(engine, limit, dense, lexical):
+    if engine != "fused":
+        return dense(limit)
+
+    scores = defaultdict(float)
+    # RRF ranks are over the whole pool, so a request for a smaller page keeps the same ordering.
+    for ids in ([opening_id for opening_id, _ in dense(None)], lexical()):
+        for position, opening_id in enumerate(ids, 1):
+            scores[opening_id] += 1 / (RRF_K + position)
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
+
+
+def rank_snapshot(conn, chars, brief, engine, limit, vectors):
+    def dense(depth):
+        if not vectors:
+            return []
+        distances = sql.SQL(", ").join(sql.SQL("embedding <=> {}::halfvec").format(sql.Placeholder(f"v{i}"))
+                                       for i in range(len(vectors)))
+        rows = conn.execute(sql.SQL("""
+            SELECT id, 1 - least({distances}) AS score
+            FROM match_snapshot WHERE embedding IS NOT NULL
+            ORDER BY score DESC, id LIMIT %(depth)s
+        """).format(distances=distances),
+            {"depth": depth} | {f"v{i}": index_match.vector_text(v) for i, v in enumerate(vectors)})
+        return [(row["id"], row["score"]) for row in rows]
+
+    def lexical():
+        terms = " ".join([*brief.get("titles", []), *brief.get("skills", [])])
+        rows = conn.execute("""
+            WITH terms AS (
+                SELECT to_tsquery('simple', string_agg(quote_literal(term), ' | ')) AS query
+                FROM unnest(tsvector_to_array(to_tsvector('simple', %(terms)s))) term
+            ), documents AS (
+                SELECT id, to_tsvector('simple', title || ' ' ||
+                    left(coalesce(description, ''), %(chars)s)) AS document
+                FROM match_snapshot
+            )
+            SELECT id FROM documents, terms
+            WHERE document @@ query
+            ORDER BY ts_rank_cd(document, query) DESC, id
+        """, {"terms": terms, "chars": chars})
+        return [row["id"] for row in rows]
+
+    return rank_legs(engine, limit, dense, lexical)
+
+
 def run(case):
     brief, arm = case["input"]["brief"], case["input"]["arm"]
     numerator, denominator = LENGTH_ARMS[arm]
     chars = index_version.EMBEDDING_TEXT_CHARS * numerator // denominator
-    dense = index_match.query_vectors(brief, "dense")
-    per_title = index_match.query_vectors(brief, "dense_per_title")
+    dense = index_match.query_vectors(brief | {"titles": ["\n".join(brief.get("titles", []))]})
+    per_title = index_match.query_vectors(brief)
     rankings, latency = {}, {}
     filtered = case["board_eligibility"]
     eligible_ids = set(filtered["opening_ids"]) if filtered is not None else None
@@ -99,12 +147,11 @@ def run(case):
                         ON COMMIT DROP""")
         _fill_snapshot(conn, case["postings"], chars, case["retry"], eligible_ids)
         for _ in range(QUERY_REPEATS):
-            for engine in index_match.ENGINES:
+            for engine in ENGINES:
                 name = engine if arm == "current" else f"{engine}_{chars}_chars"
                 started = perf_counter()
                 vectors = per_title if engine == "dense_per_title" else dense
-                pairs = index_match.rank_pool(conn, SNAPSHOT_POOL, {"chars": chars}, brief, engine,
-                                              max(DEPTHS), vectors)
+                pairs = rank_snapshot(conn, chars, brief, engine, max(DEPTHS), vectors)
                 latency.setdefault(name, []).append(round((perf_counter() - started) * 1000, 3))
                 rankings[name] = [opening_id for opening_id, _ in pairs]
     return rankings, latency
@@ -186,7 +233,7 @@ def summary(rows):
         no_loss = candidate["300"]["hits"] >= baseline["300"]["hits"]
         gates[name] = {"gain_at_1000": gain, "no_loss_at_300": no_loss,
                        "passed": gain is not None and no_loss and (candidate["1000"]["hits"] - baseline["1000"]["hits"]) >= MIN_GAIN * baseline["1000"]["total"]}
-    best = max(engines[name]["depths"]["1000"]["recall"] or 0 for name in index_match.ENGINES)
+    best = max(engines[name]["depths"]["1000"]["recall"] or 0 for name in ENGINES)
     return quality | {"engine_gates": gates, "recall_floor_passed": best >= RECALL_FLOOR}
 
 
@@ -340,7 +387,47 @@ def score_audits(records, hand_labels):
         "positives_checked": len(positive_pairs & checked),
         "dismissed_check_excluded": _recall(len(dismissed_pairs & drops.keys()), len(dismissed_pairs & checked)),
         "cuts": cuts, "match_latency": latency,
-        "match_latency_gate": latency["p95_ms"] <= index_match.MATCH_P95_SECONDS * 1000 if latencies else None,
+        "match_latency_gate": latency["p95_ms"] <= MATCH_P95_SECONDS * 1000 if latencies else None,
+    }
+
+
+def _drop(result):
+    return result.model_dump(mode="json", include={"criterion", "evidence"})
+
+
+def _check_labels(conn, labels, settings, steps):
+    drops, kept = {}, set()
+    for page in batched(sorted(labels), index_match.MATCH_PAGE):
+        for (opening, _), result, _ in index_match.checked_openings(conn, page, settings, steps):
+            if result.outcome == "excluded":
+                drops[str(opening)] = _drop(result)
+            else:
+                kept.add(opening)
+    return drops, kept
+
+
+def _audit_ranking(conn, vectors, settings, steps, labels):
+    # Include previously decided openings and check every label, even outside the fetched ranking pages.
+    limit = max(RECALL_CUTS)
+    report_depth = max(DEPTHS)
+    eligible, ranked, drops = [], [], {}
+    pending = set(labels)
+    embedded = checked_count = 0
+    for page, checked in index_match.candidate_pages(conn, vectors, settings, steps, limit):
+        ranked.extend(opening for opening, _ in page)
+        embedded += sum(score is not None for _, score in page)
+        for (opening, _), result, _ in checked:
+            checked_count += 1
+            pending.discard(opening)
+            if result.outcome == "continue":
+                eligible.append(opening)
+            elif opening in labels or checked_count <= report_depth:
+                drops[str(opening)] = _drop(result)
+    label_drops, kept = _check_labels(conn, pending, settings, steps)
+    return {
+        "eligible_openings": eligible, "ranked_openings": ranked[:report_depth],
+        "ranked_labels": sorted(labels.intersection(ranked)), "unpooled_labels": sorted(kept.difference(ranked)),
+        "pool_size": len(ranked), "embedded_pool": embedded, "ranked": True, "check_drops": drops | label_drops,
     }
 
 
@@ -350,15 +437,17 @@ def audit(workspace, labels, *, rank=True):
         profile, settings = index_cascade.workspace_settings()
     brief = stage_brief(store.criteria_from(profile), "index_match")
     started = monotonic()
-    evidence = {}
-    watched = labels["positive"] | labels["dismissed"]
-    if rank:
-        index_match.match(workspace, brief, settings, evidence=evidence, limit=max(RECALL_CUTS),
-                          watched=watched)
-    else:
-        evidence["check_drops"] = index_match.check_labels(watched, settings)
+    openings = labels["positive"] | labels["dismissed"]
+    vectors = index_match.query_vectors(brief) if rank else None
+    steps = index_match.fact_steps()
+    with store.db(control=True, read_snapshot=True) as conn:
+        if rank:
+            report = _audit_ranking(conn, vectors, settings, steps, openings)
+        else:
+            drops, _ = _check_labels(conn, openings, settings, steps)
+            report = {"check_drops": drops}
     return {
-        **evidence, "positive": sorted(labels["positive"]), "dismissed": sorted(labels["dismissed"]),
+        **report, "positive": sorted(labels["positive"]), "dismissed": sorted(labels["dismissed"]),
         "latency_ms": round((monotonic() - started) * 1000),
     }
 
