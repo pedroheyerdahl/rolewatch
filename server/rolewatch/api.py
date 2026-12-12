@@ -1259,9 +1259,9 @@ def record_inbox_visit():
 
 # Each company to cover, with how far the index covers it. A company the workspace gave a job board for is covered by
 # that board's index source; a named one by the sources index_store.EMPLOYER_SOURCES finds, which source discovery
-# looks for while there are none. A board the index stopped
-# reading, or a name discovery looked up without finding a source, asks the user for the careers page. Entries come
-# keyed from Python, which owns the employer key; a board's inbox jobs also match the name its index source carries.
+# looks for while there are none. A board the index stopped reading, or a name discovery looked up without finding a
+# source, asks the user for the careers page. Entries come keyed from Python, which owns the employer key; a board's
+# inbox jobs also match the name its index source carries.
 COVERED_COMPANIES = f"""
     WITH entries AS (
         SELECT * FROM jsonb_to_recordset(%s) AS e(key text, name text, url text, keys text[])
