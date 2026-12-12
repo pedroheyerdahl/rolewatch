@@ -1,8 +1,11 @@
 import json
 from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
+from rolewatch import index_version
 from rolewatch.boards import ADAPTERS
 from rolewatch.boards.facts import MAPPINGS, board_facts, board_inputs
 from rolewatch.eligibility import Settings, check
@@ -747,3 +750,18 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
     [option] = board_facts(kind, raw, {}).work_options.claims
     assert option.value.worksite_countries == countries
 
+
+
+# The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
+READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
+                "city_countries.json")
+READER_DIGEST = "a9cfbfceaa464abca9c7007d7cec131b360e4336ae66a2b0321f7c3e85968d1b"
+
+
+def test_reader_edits_decide_the_board_facts_revision():
+    root = Path(index_version.__file__).parent
+    digest = sha256(b"".join(sha256((root / path).read_bytes()).digest() for path in READER_FILES)).hexdigest()
+    assert digest == READER_DIGEST, (
+        f"The board-facts reader changed. If its output changed, set index_version.BOARD_FACTS_REVISION to a new "
+        f"value (the worker then rewrites the board facts of every version). Either way, set READER_DIGEST to "
+        f"{digest}.")
