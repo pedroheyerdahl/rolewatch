@@ -1120,6 +1120,11 @@ def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back
                         WHERE posting->>'key' LIKE '%%:' || %s""", (3, "3"))
         conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
                         WHERE posting->>'key' LIKE '%%:' || %s""", (2, "1"))
+    # Today's dedup decided the Berlin merge, so only the past rule's merge is compared again.
+    pilot.recheck_merges(apply=False)
+    assert "{'kept': 0, 'reversed': 1}" in capsys.readouterr().out
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.dedup_decisions")
     pilot.recheck_merges(apply=True)
     assert "{'kept': 1, 'reversed': 1}" in capsys.readouterr().out
     assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
