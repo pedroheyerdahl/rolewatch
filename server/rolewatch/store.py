@@ -1057,7 +1057,7 @@ def screening_envelope(posting, profile, *, conn=None):
 def returning_assessment_version(conn, job_id, current_version, previous_version, posting, profile):
     # A restored result can predate the retirement of the pay target, including work an older worker
     # carried forward to the current policy. Reuse it under its original version when the posting returns.
-    candidates = conn.execute("""SELECT a.version,p.profile FROM assessments a
+    candidates = conn.execute("""SELECT a.version,a.input->'posting' AS posting,p.profile FROM assessments a
                                  JOIN screening_profiles p
                                    ON (p.workspace_id,p.digest)=(a.workspace_id,a.input->>'profile_digest')
                                  WHERE a.job_id=%s AND a.version IS DISTINCT FROM %s AND a.state='complete'
@@ -1067,7 +1067,7 @@ def returning_assessment_version(conn, job_id, current_version, previous_version
                                  ORDER BY (a.version=%s) DESC,(a.review IS NOT NULL) DESC,a.version""",
                               (job_id, current_version, POLICY, Jsonb(posting), Jsonb(profile), previous_version))
     for candidate in candidates:
-        if assessment_version(posting, candidate["profile"], POLICY) == candidate["version"]:
+        if assessment_version(candidate["posting"], candidate["profile"], POLICY) == candidate["version"]:
             return candidate["version"]
     return None
 

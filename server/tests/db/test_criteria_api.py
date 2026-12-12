@@ -505,6 +505,7 @@ def test_returning_posting_reuses_a_completed_assessment_saved_with_a_pay_target
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
+    posting = {**POSTING, "salary_cap": {"currency": "USD", "annual_maximum": 150000}}
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
@@ -512,8 +513,8 @@ def test_returning_posting_reuses_a_completed_assessment_saved_with_a_pay_target
     snapshot["criteria"]["salary_target"] = 185000
     with monkeypatch.context() as previous_release:
         previous_release.setattr(store, "screening_profile", lambda _: snapshot)
-        assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
-    job_id = store.posting_id(POSTING)
+        assert store.version_posting(conn, posting, profile, store.enqueue_run(conn, "live"))
+    job_id = store.posting_id(posting)
     store.record_presence(conn, "criteria-fixture", [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
     path = f"/api/jobs/{job_id}"
@@ -524,17 +525,19 @@ def test_returning_posting_reuses_a_completed_assessment_saved_with_a_pay_target
                      (version,))
 
     refresh = store.enqueue_run(conn, "search")
-    assert store.ingest_posting(conn, POSTING, profile, refresh) == (job_id, False, "verified")
+    assert store.ingest_posting(conn, posting, profile, refresh) == (job_id, False, "verified")
     assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (refresh,)).fetchone()["disposition"] == "reused"
 
     for description in ("Build a new data platform.", "Lead the analytics team."):
-        changed = {**POSTING, "description": description}
+        changed = {**posting, "description": description}
         assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE state='queued'""")
     assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
     refresh = store.enqueue_run(conn, "live")
-    assert store.ingest_posting(conn, POSTING, store.profile_data(conn), refresh) == (job_id, False, "verified")
+    # The board can send the same cap as a decimal. The saved hash still uses the original representation.
+    returning = {**posting, "salary_cap": {"currency": "USD", "annual_maximum": 150000.0}}
+    assert store.ingest_posting(conn, returning, store.profile_data(conn), refresh) == (job_id, False, "verified")
     detail = api_client.get(path).json()
     assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)
     assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 3
