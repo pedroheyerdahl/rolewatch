@@ -19,7 +19,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import ConfigurableField
 from langchain_openai.chat_models.base import OpenAIRefusalError
-from openai import ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
+from openai import APIStatusError, ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
@@ -283,8 +283,6 @@ def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
     workspace, day, provider, reserved, budget_hold = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
-    if not (reserved or input_tokens or output_tokens or budget_hold) and cost is None:
-        return
     # A completed attempt without usage can still be billed at up to its reservation.
     unreported = reserved if cost is None else Decimal(0)
     with (db() if conn is None else nullcontext(conn)) as conn:
@@ -439,6 +437,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
     def invoke():
         call = reserve_call("openai", maximum_cost)
         usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
+        refused = False
         try:
             if usage is None:
                 return model.invoke(messages)
@@ -455,6 +454,9 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
             if observer is not None and not usage.usage_metadata and (tokens := completion_usage(error.completion)):
                 usage.usage_metadata[error.completion.model or ""] = tokens
             raise
+        except APIStatusError:
+            refused = True  # OpenAI bills no error response, so it settles at nothing, not at the hold.
+            raise
         finally:
             if usage is not None:
                 reported = usage.usage_metadata.values()
@@ -464,6 +466,8 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                 estimates = [cost for name, tokens in usage.usage_metadata.items()
                              if (cost := _openai_cost(name, tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
+                if refused and not reported:
+                    estimated_dollars = Decimal(0)
                 if call is not None:
                     record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
                 if reported:

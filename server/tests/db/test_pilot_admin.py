@@ -9,11 +9,14 @@ from decimal import Decimal
 from io import BytesIO
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
+import httpx
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
+from openai import APIStatusError
 from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
@@ -745,6 +748,18 @@ def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monk
         budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
             WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
         assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
+
+
+def test_an_openai_error_response_settles_at_nothing(workspace_database):
+    # OpenAI bills no error response, so an outage's retries leave the shared ceiling as it was.
+    response = httpx.Response(500, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
+    model = SimpleNamespace(invoke=Mock(side_effect=APIStatusError("Server error", response=response, body=None)))
+    with pytest.raises(APIStatusError):
+        invoke_openai(model, "Test prompt", "test", step="screening_assessment")
+    with store.db() as conn:
+        assert conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
+            FROM rolewatch_control.provider_usage""").fetchone() == {
+            "reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": 0}
 
 
 def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(
