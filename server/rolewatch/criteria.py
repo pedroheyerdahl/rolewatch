@@ -13,8 +13,6 @@ from .posting_facts import EmploymentType, PostingLanguage, RoleLevel, WorkArran
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
-# Preserve the shape of saved assessment versions and recorded model requests.
-LEGACY_SCREENING_DEFAULTS = {"salary_target": None}
 # The order of fields determines their order in the serialized model payload.
 STAGE_FIELDS = {
     "index_match": ("titles", "skills"),

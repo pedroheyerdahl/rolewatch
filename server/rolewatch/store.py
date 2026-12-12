@@ -23,7 +23,7 @@ from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
-from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
+from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
 from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
@@ -914,7 +914,9 @@ def screening_content(posting: dict, employer: str | None = None) -> dict:
 
 
 def screening_profile(profile: dict) -> dict:
-    criteria = criteria_from(profile) | LEGACY_SCREENING_DEFAULTS
+    criteria = criteria_from(profile)
+    # Retain the null slot in the hash material used by existing assessments.
+    criteria["salary_target"] = None
     # Keep code-only screening settings in the snapshot and assessment version.
     for field in ("pay_period", "preferred_employers", "target_levels"):
         del criteria[field]
@@ -923,6 +925,13 @@ def screening_profile(profile: dict) -> dict:
         criteria[field] = sorted(criteria[field], key=str.casefold)
     saved = {key: value for key, value in profile.items() if key != "resume"}
     return {**saved, "criteria": criteria}
+
+
+def normalize_saved_assessment_pay(profile):
+    criteria = profile.get("criteria")
+    if criteria is None or ("salary_target" in criteria and criteria["salary_target"] is None):
+        return profile
+    return {**profile, "criteria": {**criteria, "salary_target": None}}
 
 
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
@@ -1045,6 +1054,24 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
+def returning_assessment_version(conn, job_id, current_version, previous_version, posting, profile):
+    # A restored result can predate the retirement of the pay target, including work an older worker
+    # carried forward to the current policy. Reuse it under its original version when the posting returns.
+    candidates = conn.execute("""SELECT a.version,p.profile FROM assessments a
+                                 JOIN screening_profiles p
+                                   ON (p.workspace_id,p.digest)=(a.workspace_id,a.input->>'profile_digest')
+                                 WHERE a.job_id=%s AND a.version IS DISTINCT FROM %s AND a.state='complete'
+                                   AND a.input->>'policy'=%s AND a.input->'posting'=%s
+                                   AND p.profile#>>'{criteria,salary_target}' IS NOT NULL
+                                   AND jsonb_set(p.profile,'{criteria,salary_target}','null')=%s
+                                 ORDER BY (a.version=%s) DESC,(a.review IS NOT NULL) DESC,a.version""",
+                              (job_id, current_version, POLICY, Jsonb(posting), Jsonb(profile), previous_version))
+    for candidate in candidates:
+        if assessment_version(posting, candidate["profile"], POLICY) == candidate["version"]:
+            return candidate["version"]
+    return None
+
+
 def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:  # noqa: C901
     """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
     an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
@@ -1098,57 +1125,45 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
-        known_versions = (current["current_version"], current["previous_assessment_version"])
-        saved_assessments = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
-                                WHERE job_id=%s AND (input->>'policy'=%s OR review IS NOT NULL)
-                                AND (version IN (%s,%s) AND state IN ('queued','running','complete','review')
-                                     OR state='complete' AND {SCREENING_INPUT}#>>'{{profile,criteria,salary_target}}' IS NOT NULL
-                                         AND input->'posting'=%s)
-                                ORDER BY (version=%s) DESC,(version=%s) DESC,(review IS NOT NULL) DESC,version""",
-                                (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
-        for index, previous in enumerate(saved_assessments):
+        current_version = current["current_version"]
+        previous_version = current["previous_assessment_version"]
+        previous = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
+                                    WHERE job_id=%s AND version IN (%s,%s)
+                                    AND (input->>'policy'=%s OR review IS NOT NULL)
+                                    AND state IN ('queued','running','complete','review')
+                                    ORDER BY (version=%s) DESC LIMIT 1""",
+                                (job_id, current_version, previous_version, POLICY, current_version)).fetchone()
+        if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             try:
                 old_posting = with_board_facts(old_posting, conn=conn)
-            except LookupError:  # A version the index no longer holds cannot rebuild the old assessment's context.
-                continue
+            except LookupError:  # The index no longer holds the version needed to rebuild the context.
+                old_posting = None
             previous_policy = previous["input"].get("policy")
-            same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
-            previous_result = previous["result"] or {}
-            conflict = previous_result.get("preference_conflict")
-            if previous["state"] in ("queued", "running"):
-                conflict = previous["input"].get("preference_conflict")
-            if (index == 0 and previous["version"] in known_versions and conflict and same_context
-                    and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
-                    and old_posting.get("description") == material.get("description")):
-                envelope["preference_conflict"] = conflict
-            old_criteria = old_profile.get("criteria")
-            retired_target = old_criteria is not None and old_criteria.get("salary_target") is not None
-            if old_criteria is not None:
-                # The original snapshot still determines the version above.
-                old_criteria = old_criteria | LEGACY_SCREENING_DEFAULTS
-                old_profile = old_profile | {"criteria": old_criteria}
-            if previous["version"] != current["current_version"]:
-                # A returning posting can still have a completed assessment under its old hash.
-                if (retired_target and same_context and previous_policy == POLICY and previous["state"] == "complete"
-                        and old_posting == material and old_profile == profile):
-                    version = previous["version"]
-                    break
-                continue
-            reusable = old_profile == profile or (
-                previous_policy == POLICY and old_criteria == profile["criteria"]
-                and previous["state"] == "complete"
-                and profile_independent_exclusion(previous["result"])
-            )
-            if (reuse and same_context and reusable
-                    and screening_content(old_posting, previous["input"].get("employer_key"))
-                    == screening_content(material, envelope["employer_key"])):
-                conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
-                                WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
-                             (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
-                              fingerprint))
-                record_run_posting(conn, run_id, job_id, "reused")
-                return False
+            if old_posting is not None and assessment_version(old_posting, old_profile, previous_policy) == previous["version"]:
+                previous_result = previous["result"] or {}
+                conflict = (previous["input"].get("preference_conflict") if previous["state"] in ("queued", "running")
+                            else previous_result.get("preference_conflict"))
+                if (conflict and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
+                        and old_posting.get("description") == material.get("description")):
+                    envelope["preference_conflict"] = conflict
+                old_profile = normalize_saved_assessment_pay(old_profile)
+                reusable = old_profile == profile or (
+                    previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
+                    and previous["state"] == "complete" and profile_independent_exclusion(previous["result"])
+                )
+                if (reuse and previous["version"] == current_version and reusable
+                        and screening_content(old_posting, previous["input"].get("employer_key"))
+                        == screening_content(material, envelope["employer_key"])):
+                    conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
+                                    WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
+                                 (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
+                                  fingerprint))
+                    record_run_posting(conn, run_id, job_id, "reused")
+                    return False
+        # Indexed assessment inputs save a board version reference instead of the full posting.
+        if index_version.INDEX_BOARD_VERSION not in material:
+            version = returning_assessment_version(conn, job_id, current_version, previous_version, material, profile) or version
     conn.execute(
         """INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,review_fingerprint)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
