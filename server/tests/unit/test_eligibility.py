@@ -255,6 +255,20 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
 
 
+@pytest.mark.parametrize(("claims", "causes"), [
+    # A worksite no rule places, and nothing else, is a failed read.
+    ([option(None, worksites=["JTC Summit"])], ["unplaced"]),
+    # An option open to the residence beside it makes the job uncertain instead, also an uncertain one that fits.
+    ([option(None, worksites=["JTC Summit"]), option("remote")], [None]),
+    ([option(None, worksites=["JTC Summit"]), option("remote", uncertain=True)], [None]),
+])
+def test_a_worksite_no_rule_places_is_unread_only_when_nothing_else_says_where(claims, causes):
+    result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]},
+                    work_options=fact(*claims))
+    assert result.outcome == "continue"
+    assert [item.unread_cause for item in result.unknowns if item.criterion == "residence"] == causes
+
+
 @pytest.mark.parametrize(("claims", "outcome"), [
     # Where a location whose mode no source states can be worked from is the same whatever its mode.
     ([option(None, hiring_area=["SG"])], "excluded"),

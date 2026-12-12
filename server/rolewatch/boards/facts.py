@@ -480,7 +480,7 @@ _FACILITY_WORDS = frozenset({"office", "offices", "hub", "campus", "area", "metr
 
 def scanned_country(where):
     """The country of a label no piece reads, from the names found among its words: a country's name, its
-    three-letter code as the label's first or last word (as `PHL-Taguig City-CitiPlaza`), or a US state's or
+    three-letter code as a piece's first or last word (as `PHL-Taguig City-CitiPlaza`), or a US state's or
     Canadian province's name decides, else the city names do, as `Bangalore Office` or `NSW - SHS 2 Holt Street Surry
     Hills`. One word stands for a city only when a city of 100,000 people or more has that name, since a smaller
     town's name is often an ordinary word, and only when the rest of its piece is a facility word or a code, since
@@ -493,8 +493,8 @@ def scanned_country(where):
             for size in range(min(_NAME_WORDS, len(words) - start), 0, -1):
                 name = " ".join(words[start:start + size])
                 key = folded(name)
-                edge = start == 0 and not stated and not cities or start + size == len(words)
-                alpha3 = size == 1 and name.isupper() and edge and COUNTRIES["alpha3"].get(name)
+                alpha3 = (size == 1 and name.isupper() and start in (0, len(words) - 1)
+                          and COUNTRIES["alpha3"].get(name))
                 if key in STATE_NAMES:
                     # A name that is a country and a US state, as Georgia, places the label only beside another name
                     # of one of the two.
