@@ -12,7 +12,7 @@ import {
   signupEntryParam,
 } from '../lib/public-site';
 
-type LandingClick = 'invite-cta-clicked' | 'signup-cta-clicked';
+type LandingClick = 'invite-cta-clicked' | 'preview-cta-clicked' | 'signup-cta-clicked';
 type GuideVisit = NonNullable<ReturnType<typeof parseGuideSignupEntry>>;
 const signupCampaignKey = 'rolewatch-signup-campaign';
 const guideReceiptPrefix = 'rolewatch-guide:';

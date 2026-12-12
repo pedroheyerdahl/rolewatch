@@ -9,6 +9,9 @@ const publicAuthPaths: readonly string[] = [
   ...Object.values(landingPaths),
   '/sign-in',
   '/auth/start',
+  '/preview',
+  '/preview/matches',
+  '/preview/resume',
 ];
 
 const landingLocales = new Map<string, Locale | undefined>(

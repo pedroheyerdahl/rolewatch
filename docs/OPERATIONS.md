@@ -15,6 +15,8 @@ Run hosted application commands inside the Railway environment.
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
+| Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
+| API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 15). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
@@ -32,7 +34,8 @@ For invite-only signup, start the Umami funnel with the landing path for the lan
 you want to measure (`/` for English, `/pt-br` for Brazilian Portuguese, or `/es` for Spanish), followed by
 `invite-cta-clicked` and `invite-request-submitted`. Use `invite-request-submitted` as
 the conversion event in the Attribution report.
-For open signup, use `signup-cta-clicked` and `signup-completed`. The completion
+For open signup, use `signup-cta-clicked` and `signup-completed`. With the
+signed-out preview on, the landing button reports `preview-cta-clicked` instead. The completion
 event counts a newly created workspace after sign-in succeeds and carries the
 campaign tags from the landing signup click.
 For guides, use a viewed page under `/guides/` followed by `guide-signup-clicked`
@@ -179,6 +182,27 @@ under its own daily budget, `SHARED_READS_DAILY_USD` on the worker (default $5),
 not to the account that happened to screen the posting first. When that budget
 is spent, screening that needs a new read waits until the next UTC day and the
 stop alert is sent at once.
+
+### Signed-out preview
+
+Where signup is open, the landing button opens `/preview`. A visitor gives job
+titles (or a résumé that suggests them), a country, work setups and an optional
+minimum pay. The API matches the answers against the job index, screens the best
+5 openings and shows up to 3. Location checks run first, and an opening whose
+location is unclear stays in with a flag. Guests never see posting links.
+
+Guest work is billed to the index workspace under `GUEST_PREVIEW_DAILY_USD`.
+Description reads stay under the shared-reads budget, because every account reuses
+them. A spent guest budget logs `paid_limit_reached` with reason
+`budget_guest_preview` (in the daily stop summary) and visitors see "Previews are
+full for today". Employer research is skipped to keep the wait short. The web
+checks Turnstile once per half hour per visitor and limits each IP to 10 preview
+requests an hour.
+
+The answers stay in `rolewatch_control.guest_previews` for a day, keyed by a signed
+cookie. Signing in with a new account, or one with no profile or preferences yet,
+carries them into the account. Its first search starts at once when the visitor
+described the work they want; otherwise the account confirms it first.
 
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered

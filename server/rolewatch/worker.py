@@ -28,7 +28,7 @@ from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_u
                      workday_feed_enabled)
 from .content_hash import digest
 from .criteria import criteria_from, stage_brief
-from .graph import FactStore, ScreeningAttempt, build_graph, screening_call_guard
+from .graph import ScreeningAttempt, build_graph, screening_call_guard
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
@@ -37,7 +37,7 @@ from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, Workspac
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, remember_identities,
                     require_database_schema,
-                    save_employer_pages, save_posting_facts, saved_employer_pages, saved_posting_facts,
+                    save_employer_pages, saved_employer_pages,
                     refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, version_posting, worker_draining)
 from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
 
@@ -381,8 +381,7 @@ def assess(task, graph):
         partial(screening_runs.reserve_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=FactStore(saved_posting_facts, save_posting_facts, claim_posting_facts,
-                                                     read_reuse.carry_posting),
+                               saved_facts=read_reuse.SAVED_FACTS,
                                research=partial(employer.research, pages=EMPLOYER_PAGES))
     try:
         with db() as conn:
@@ -487,6 +486,7 @@ def maintenance_tick():
         # A reply no re-screen used for a month belongs to a profile or posting that has moved on. Blocked workspaces
         # get no maintenance, so expiry runs for every workspace here.
         conn.execute("DELETE FROM screening_replies WHERE used_at < now() - interval '30 days'")
+        conn.execute("DELETE FROM rolewatch_control.guest_previews WHERE created_at < now() - interval '1 day'")
         heartbeats = conn.execute("""
             WITH due AS (
                 SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s

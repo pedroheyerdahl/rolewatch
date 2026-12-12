@@ -187,8 +187,11 @@ jobs:
               web sh -c 'node tests/fixtures/workos.mjs & exec node start.cjs'
           }
           start_workos_fixture 3140 3143 -e ROLEWATCH_INVITE_ONLY=true
+          # Cloudflare's always-pass Turnstile test keys turn on the signed-out preview.
           start_workos_fixture 3142 3144 -e UMAMI_WEBSITE_ID=fixture \
-            -e GOOGLE_ADS_SIGNUP_DESTINATION=AW-123456789/fixture-signup
+            -e GOOGLE_ADS_SIGNUP_DESTINATION=AW-123456789/fixture-signup \
+            -e TURNSTILE_SITE_KEY=1x00000000000000000000AA \
+            -e TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
           docker compose run -d --no-deps -p 127.0.0.1:3141:3000 \
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= web
           for web_port in 3140 3142; do
