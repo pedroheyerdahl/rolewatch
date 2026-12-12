@@ -1815,19 +1815,24 @@ _UNREAD_POSTING = """CASE WHEN v.board_facts->'work_options' IS NULL THEN jsonb_
 def unsigned_openings(conn, after, limit):
     """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
     company and any employer name the payload states, the account its source is listed under, and the work
-    options, or the payload the board reader reads them from when the version saved none."""
+    options, or the payload the board reader reads them from when the version saved none. The batch is picked
+    from openings alone first: joined straight to the versions, the planner misjudges how few rows match and reads
+    every version for each batch."""
     return conn.execute(f"""
+        WITH batch AS MATERIALIZED (
+            SELECT id,current_version FROM rolewatch_index.openings
+            WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged' AND id>%s
+            ORDER BY id LIMIT %s)
         SELECT o.id,o.current_version AS version,s.employer AS board_name,jsonb_build_object('work_options',v.board_facts->'work_options') AS board_facts,
                {_UNREAD_POSTING},
                jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
                                   'raw',jsonb_strip_nulls(jsonb_build_object(
                                       'company_name',v.posting#>'{{raw,company_name}}','company',v.posting#>'{{raw,company}}'
                                   ))) AS posting
-        FROM rolewatch_index.openings o
+        FROM batch o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         JOIN rolewatch_index.sources s ON s.id=v.source_id
-        WHERE o.signed_version IS DISTINCT FROM o.current_version AND o.state<>'merged' AND o.id>%s
-        ORDER BY o.id LIMIT %s""", (after, limit)).fetchall()
+        ORDER BY o.id""", (after, limit)).fetchall()
 
 
 def opening_descriptions(conn, opening_ids):
