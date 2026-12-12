@@ -26,7 +26,12 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   const guide = path.startsWith(`${guidesPath}/`);
-  const publicInfo = path === '/privacy' || path === '/contact' || path === guidesPath || guide;
+  const publicInfo =
+    path === '/privacy' ||
+    path === '/contact' ||
+    path === '/crawler' ||
+    path === guidesPath ||
+    guide;
   // Only a first document visit can initialize a browser preference.
   const initializeLocale =
     request.method === 'GET' &&
@@ -58,6 +63,7 @@ export async function proxy(request: NextRequest) {
       path === '/icon.svg' ||
       path === '/robots.txt' ||
       path === '/sitemap.xml' ||
+      path === '/.well-known/http-message-signatures-directory' ||
       path.startsWith('/landing/')
     ) {
       return NextResponse.next();

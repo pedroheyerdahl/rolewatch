@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from langchain_core.exceptions import ModelRefusalError
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
-from . import application_stats, resume, screening_runs, stops
+from . import application_stats, resume, screening_runs, stops, web_bot_auth
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
@@ -197,6 +197,15 @@ def health():
     with db(control=True) as conn:
         conn.execute("SELECT 1")
     return {"ok": True}
+
+
+@app.get("/api/web-bot-auth/directory")
+def web_bot_auth_directory():
+    """The crawler's signed public key directory, which the web app serves at web_bot_auth.DIRECTORY_PATH."""
+    if (directory := web_bot_auth.key_directory()) is None:
+        raise HTTPException(404)
+    body, headers = directory
+    return Response(body, headers=headers)
 
 
 @app.get(EXISTING_SESSION_PATH)

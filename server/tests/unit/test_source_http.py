@@ -81,6 +81,37 @@ def test_a_throttled_request_is_sent_again_after_its_hosts_backoff(host_waits, m
         source_http.request_slot.reset(slots)
 
 
+def test_each_request_is_signed_as_it_leaves_with_the_key_the_directory_publishes(monkeypatch):
+    import base64
+    from io import BytesIO
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from fastapi.testclient import TestClient
+
+    from rolewatch import api, web_bot_auth
+
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")  # Cloudflare reads the directory without a session.
+    monkeypatch.setenv("ROLEWATCH_BOT_SIGNING_KEY", base64.b64encode(bytes(range(32))).decode())
+    web_bot_auth._key.cache_clear()
+    sent = []
+    monkeypatch.setattr(source_http, "opener", lambda _url: SimpleNamespace(
+        open=lambda request, **_: sent.append(request) or BytesIO(b"{}")))
+    try:
+        source_http.fetch_json("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/jobs")
+        directory = TestClient(api.app).get("/api/web-bot-auth/directory")
+    finally:
+        web_bot_auth._key.cache_clear()
+    headers = dict(sent[0].header_items())
+    params = headers["Signature-input"].removeprefix("sig1=")
+    assert params.startswith('("@authority" "signature-agent");') and 'tag="web-bot-auth"' in params
+    base = (f'"@authority": acme.wd5.myworkdayjobs.com\n"signature-agent": {headers["Signature-agent"]}\n'
+            f'"@signature-params": {params}')
+    assert directory.headers["content-type"] == web_bot_auth.DIRECTORY_TYPE
+    x = directory.json()["keys"][0]["x"]
+    Ed25519PublicKey.from_public_bytes(base64.urlsafe_b64decode(x + "=")).verify(
+        base64.b64decode(headers["Signature"].removeprefix("sig1=:").removesuffix(":")), base.encode())
+
+
 @pytest.mark.parametrize("reply", [
     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}",  # A chunked body cut mid-chunk.
     b"HTTP/1.1 2OO OK\r\n\r\n",  # A garbled status line.

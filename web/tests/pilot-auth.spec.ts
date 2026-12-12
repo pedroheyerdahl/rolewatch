@@ -131,6 +131,11 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(await (await request.get(guidePaths['pt-BR'], options)).text()).toContain(
     'href="/pt-br?utm_source=guide"',
   );
+  const crawler = await request.get('/crawler', options);
+  expect(await crawler.text()).toContain('rolewatch (+https://rolewatch.app/crawler)');
+  // Bot verifiers read the key directory without a session; tests run with signing off.
+  const keys = await request.get('/.well-known/http-message-signatures-directory', options);
+  expect(keys.status()).toBe(404);
   const entry = await request.get('/sign-in?request=invite', options);
   expect(await entry.text()).toContain('name="robots" content="noindex');
 });

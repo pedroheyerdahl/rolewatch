@@ -17,10 +17,12 @@ from zlib import crc32
 
 from protego import Protego
 
+from . import web_bot_auth
+
 MAX_RESPONSE_BYTES = 60_000_000
-# Names the crawler and a contact page. Sites match the "rolewatch" token in robots.txt.
+# Names the crawler and the page that describes it. Sites match the "rolewatch" token in robots.txt.
 ROBOTS_AGENT = "rolewatch"
-USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app)"
+USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app/crawler)"
 # The index crawl and the harvest set a per-host request slot (HostSlots). Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
 # The index crawl sets when its reads stop: as its rolling run hands over, or as the worker drains for a deploy. Its
@@ -230,6 +232,13 @@ def fetch_text(url: str, accept="text/html"):
     return fetch(url, accept).decode("utf-8", errors="replace")
 
 
+def _signed(request):
+    """The request with a fresh Web Bot Auth signature, made as it leaves after any wait in its slot."""
+    for name, value in web_bot_auth.request_headers(urlsplit(request.full_url).netloc.lower()).items():
+        request.add_header(name, value)
+    return request
+
+
 @contextmanager
 def open_response(request, timeout):
     """Open a request through the caller's request slot, for a reader that streams the body.
@@ -241,7 +250,7 @@ def open_response(request, timeout):
         opened = False
         try:
             with (slot(request.full_url) if slot else nullcontext(),
-                  opener(request.full_url).open(request, timeout=timeout) as response):
+                  opener(request.full_url).open(_signed(request), timeout=timeout) as response):
                 opened = True
                 yield response
             return
