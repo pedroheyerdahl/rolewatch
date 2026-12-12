@@ -72,6 +72,7 @@ export function GuestPreview({
   const [resume, setResume] = useState<ResumeFile | null>(null);
   const [error, setError] = useState<Message>();
   const [pending, setPending] = useState(false);
+  const [showMissing, setShowMissing] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
   const token = useRef<string | null>(null);
   const widget = useRef<string | null>(null);
@@ -91,6 +92,7 @@ export function GuestPreview({
 
   function go(next: Step) {
     setError(undefined);
+    setShowMissing(false);
     setStep(next);
   }
 
@@ -181,10 +183,21 @@ export function GuestPreview({
       {help && <p>{t(help)}</p>}
     </>
   );
-  const canContinue =
-    (step === 'titles' && answers.titles.length > 0) ||
-    (step === 'where' && !!answers.residence) ||
-    step === 'pay';
+  // Each question step keeps Continue visible and names the answer it still needs.
+  const missing: Message | undefined =
+    step === 'titles' && !answers.titles.length
+      ? 'Add at least one job title to continue.'
+      : step === 'where' && !answers.residence
+        ? 'Choose the country where you live to continue.'
+        : undefined;
+  // One alert slot: a failed request, or the answer Continue still needs.
+  const problem = error ?? (showMissing ? missing : undefined);
+  function next() {
+    if (missing) return setShowMissing(true);
+    if (step === 'titles') go('where');
+    else if (step === 'where') go('pay');
+    else void findMatches();
+  }
 
   return (
     <div className="guest-preview">
@@ -340,14 +353,9 @@ export function GuestPreview({
         </section>
       )}
 
-      {canContinue && (
+      {(step === 'titles' || step === 'where' || step === 'pay') && (
         <div className="guest-actions">
-          <button
-            type="button"
-            onClick={() =>
-              step === 'titles' ? go('where') : step === 'where' ? go('pay') : findMatches()
-            }
-          >
+          <button type="button" onClick={next}>
             {step === 'pay' ? t('Show my matches') : t('Continue')}
           </button>
         </div>
@@ -468,9 +476,9 @@ export function GuestPreview({
         </section>
       )}
 
-      {error && (
+      {problem && (
         <p className="error" role="alert">
-          {t(error)}
+          {t(problem)}
         </p>
       )}
       <div ref={widgetBox} className="guest-turnstile" />
