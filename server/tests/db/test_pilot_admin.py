@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs, api, exa_client, resume, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
-from rolewatch.paid_usage import (MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
+from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
 from tests.search_fixtures import POSTING, refresh_index
@@ -366,7 +366,6 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
 def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, token, hosted_worker_email, monkeypatch):
     for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_next_send", 0.0), ("_unsent", {})):
         monkeypatch.setattr(stops, state, value)
-    monkeypatch.setenv("INDEX_FACTS_DAILY_USD", "15")
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
@@ -411,6 +410,15 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         # The last closure audit is nine days old.
         conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
                         VALUES ('closures','{}',now()-interval '9 days')""")
+        # Embeddings spent $3 yesterday against a $1 median the week before; dedup stayed under a dollar.
+        conn.execute("""INSERT INTO rolewatch_control.daily_budgets (workspace_id,day,budget,spent_dollars)
+                        SELECT %s,(now() AT TIME ZONE 'UTC')::date-back,budget,
+                               CASE WHEN back=1 THEN spent*3 ELSE spent END
+                        FROM generate_series(1,8) back, (VALUES ('index_embedding',1),('index_dedup',0.3)) b(budget,spent)""",
+                     (INDEX_WORKSPACE_ID,))
+    # A backlog allowance left set after its last day.
+    monkeypatch.setenv("INFERENCE_BACKLOG_USD", "10")
+    monkeypatch.setenv("INFERENCE_BACKLOG_UNTIL", (datetime.now(UTC).date() - timedelta(days=1)).isoformat())
     # With every opening read, quiet reads are healthy.
     stops.watch()
     with store.db(control=True) as conn:
@@ -433,6 +441,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
+    assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
+    assert "(inference_backlog_ended)" in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
@@ -698,8 +708,6 @@ def test_openai_honors_completion_limit_under_a_named_index_budget(disposable_da
 
 def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database, monkeypatch, exa_transport, capsys):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
-    monkeypatch.delenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", raising=False)
-    monkeypatch.delenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", raising=False)
     model = FakeMessagesListChatModel(responses=[
         AIMessage(content="Example", response_metadata={"model_name": "gpt-6-luna"},
                   usage_metadata={"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}),
@@ -721,10 +729,10 @@ def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database,
         ]
     assert "private job search" not in capsys.readouterr().out
 
-    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "2")
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "6.001")  # Today's $6.0002 leaves no room for a $0.007 search.
     with pytest.raises(exa_client.ExaError) as limited:
         exa_client.post("search", {"query": "A third search"}, step="source_discovery_search")
-    assert limited.value.__cause__.reason == "shared_exa"
+    assert limited.value.__cause__.reason == INFERENCE_CEILING
     assert len(exa_transport.requests) == 2
 
 
@@ -739,7 +747,7 @@ def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monk
         assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
 
 
-def test_provider_limits_are_shared_and_admin_shows_reported_usage(
+def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(
     pilot_client, token, monkeypatch, exa_transport, capsys,
 ):
     model_name, expected_cost = "gpt-6-luna", 0.00253
@@ -748,8 +756,8 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
         store.allow_workspace_email(email)
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "1")
-    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "1")
+    # Room for Alice's model call and one $0.007 search, not two, nor Bob's model call after it.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", str(expected_cost + 0.010))
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     model = FakeMessagesListChatModel(responses=[
         AIMessage(content="Example", response_metadata={"model_name": model_name},
@@ -775,8 +783,6 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     )
     assert usage["step"] == "screening_assessment"
     assert usage["output_tokens"] == 4_000 and usage["cost_usd"] == expected_cost
-    with store.bind_workspace(INDEX_WORKSPACE_ID), daily_budget("index_facts", Decimal(1)):
-        reserve_call("openai", Decimal("0.5"), count=200)
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):
@@ -792,10 +798,11 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     assert sum(allowed.values()) == len(exa_transport.requests) == 1
     with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
         invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    assert error.value.retry_at > datetime.now(UTC)
+    assert (error.value.reason, error.value.retry_at > datetime.now(UTC)) == (INFERENCE_CEILING, True)
 
     admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
-    assert admin["providers"] == {"openai": {"calls": 1, "limit": 1}, "exa": {"calls": 1, "limit": 1}}
+    assert admin["spend"] == {"today": pytest.approx(expected_cost + 0.005), "ceiling": pytest.approx(expected_cost + 0.010),
+                              "background": 0, "background_ceiling": pytest.approx((expected_cost + 0.010) * 0.75)}
     rows = {row["auth_subject"]: row for row in admin["workspaces"]}
     assert [(row["openai_calls"], row["input_tokens"], row["output_tokens"])
             for row in (rows["user_alice"], rows["user_bob"])] == [(2, 12_000, 4_000), (1, 1_000, 0)]
@@ -857,27 +864,31 @@ def test_monthly_budget_counts_this_months_reported_and_unreported_calls(pilot_c
     assert pilot_client.get("/api/profile", headers=headers).json()["facts"] == profile["facts"]
 
 
-def test_a_shared_read_is_billed_to_the_index_under_its_daily_budget(pilot_client, token, monkeypatch):
-    """A posting read saved for every account spends the index's shared-reads budget, never the account's own."""
+def test_a_shared_read_is_billed_to_the_index_and_keeps_the_share_background_work_leaves(
+        pilot_client, token, monkeypatch):
+    """A posting read saved for every account is the index's spend, never the account's own, and a user waits on it, so
+    only the whole ceiling stops it."""
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
-    monkeypatch.setenv("SHARED_READS_DAILY_USD", "0.10")
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.10")  # Background work would stop at $0.075.
     checked = []
     with store.bind_workspace(workspace), bind_provider_claim_check(checked.append):
         with shared_read():
             record_usage(reserve_call("openai", Decimal("0.06")), estimated_dollars=Decimal("0.01"))
+        with shared_read():
+            reserve_call("openai", Decimal("0.08"))
         with shared_read(), pytest.raises(PaidUsageLimit) as spent:
-            reserve_call("openai", Decimal("0.10"))
+            reserve_call("openai", Decimal("0.05"))
     # The account's claim is still checked before each read.
-    assert len(checked) == 2
-    assert (spent.value.reason, spent.value.work_deferred) == ("budget_shared_reads", True)
+    assert len(checked) == 3
+    assert (spent.value.reason, spent.value.work_deferred) == (INFERENCE_CEILING, True)
     with store.db(control=True) as conn:
         usage = conn.execute("""SELECT workspace_id, calls, estimated_dollars FROM rolewatch_control.provider_usage
                                 WHERE workspace_id IN (%s,%s)""", (workspace, INDEX_WORKSPACE_ID)).fetchall()
         budget = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
                                  WHERE workspace_id=%s AND budget='shared_reads'""", (INDEX_WORKSPACE_ID,)).fetchone()
-    assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 1, "estimated_dollars": Decimal("0.01")}]
+    assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 2, "estimated_dollars": Decimal("0.01")}]
     assert budget == {"spent_dollars": Decimal("0.01")}
 
 
@@ -885,39 +896,12 @@ def test_job_identity_matching_does_not_block_paid_reservations(disposable_datab
     store.migrate()
     store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "1")
     monkeypatch.setenv("DATABASE_URL", make_conninfo(store.database_url(), options="-clock_timeout=500ms"))
 
     with store.bind_workspace(workspace), store.db() as conn:
         run = store.enqueue_run(conn, "live")
         assert store.ingest_posting(conn, POSTING, profile, run)[1]
         assert reserve_call("openai", Decimal("0.01"))
-
-
-def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_client, token, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
-    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "3")
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
-    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
-    suggestions = {"parsed": {"titles": ["Data Engineer"], "work": ["Build data pipelines"]}}
-    monkeypatch.setattr(resume, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
-
-    def join(headers):
-        assert pilot_client.get("/api/session", headers=headers).status_code == 200
-        profile = {"facts": [{"id": "skill-python", "text": "Skill: Python"}], "languages": []}
-        assert pilot_client.put("/api/profile", headers=headers, json=profile).status_code == 200
-
-    path = "/api/profile/work-suggestions"
-    alice = token()
-    join(alice)
-    assert pilot_client.post(path, headers=alice, json={"prompt": "Data roles"}).status_code == 200
-    denied = pilot_client.post(path, headers=alice, json={"prompt": "More data roles"})
-    assert denied.status_code == 429
-    assert "This workspace" in denied.json()["detail"]
-
-    bob = token("user_bob", "bob@example.test")
-    join(bob)
-    assert pilot_client.post(path, headers=bob, json={"prompt": "Data roles"}).status_code == 200
 
 
 def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, token, monkeypatch):

@@ -2,6 +2,7 @@
 
 import os
 from contextvars import ContextVar
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
@@ -15,8 +16,10 @@ OPENAI_MODEL = "openai:gpt-6-luna"
 # Salts saved assessment versions and title decisions. It once named the search model, and its value is kept
 # so that nothing re-versions. Change it only to invalidate every saved result.
 RESULT_SALT = "openai:gpt-6.1-terra"
-DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
-DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
+# Background work is the index's own spending: reads, embeddings, dedup and source discovery. It stops at this share of
+# the daily inference ceiling, so the rest stays for the screening users wait on.
+BACKGROUND_SHARE = Decimal("0.75")
+QUOTA_PROVIDERS = ("serpapi", "adzuna", "jev")
 
 replay_providers: ContextVar[frozenset[str] | None] = ContextVar("replay_providers", default=None)
 
@@ -42,47 +45,49 @@ def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
-def index_facts_daily_usd() -> Decimal:
-    value = os.getenv("INDEX_FACTS_DAILY_USD", "" if pilot_enabled() else "0")
+def _dollars(name, default):
     try:
-        budget = Decimal(value)
+        dollars = Decimal(os.getenv(name, "").strip() or default)
     except InvalidOperation:
-        budget = Decimal(-1)
-    if not budget.is_finite() or budget < 0:
-        raise RuntimeError("Set INDEX_FACTS_DAILY_USD to a nonnegative dollar amount")
-    return budget
+        dollars = Decimal(-1)
+    if not dollars.is_finite() or dollars < 0:
+        raise RuntimeError(f"Set {name} to a nonnegative dollar amount")
+    return dollars
 
 
-def shared_reads_daily_usd() -> Decimal:
-    """The daily dollar budget of the posting reads screening saves for every account."""
+def inference_daily_usd() -> Decimal:
+    """What every paid provider call together may spend in a UTC day, users and index alike, before the backlog
+    allowance. 0 stops all paid calls."""
+    return _dollars("INFERENCE_DAILY_USD", "20")
+
+
+def backlog_allowance() -> tuple[Decimal, date] | None:
+    """Extra background dollars per UTC day for a one-off catch-up, through the last day they apply, or None."""
+    dollars, until = os.getenv("INFERENCE_BACKLOG_USD", "").strip(), os.getenv("INFERENCE_BACKLOG_UNTIL", "").strip()
+    if not (dollars or until):
+        return None
     try:
-        budget = Decimal(os.getenv("SHARED_READS_DAILY_USD", "5") or "5")
-    except InvalidOperation:
-        budget = Decimal(-1)
-    if not budget.is_finite() or budget < 0:
-        raise RuntimeError("Set SHARED_READS_DAILY_USD to a nonnegative dollar amount")
-    return budget
+        last_day = date.fromisoformat(until)
+    except ValueError:
+        raise RuntimeError("Set INFERENCE_BACKLOG_UNTIL to the allowance's last UTC day, like 2026-12-14") from None
+    return _dollars("INFERENCE_BACKLOG_USD", "0"), last_day
+
+
+def daily_ceilings(day: date) -> tuple[Decimal, Decimal]:
+    """The day's (total, background) inference ceilings. A backlog allowance raises both, so it never eats the share
+    that screening keeps."""
+    total = inference_daily_usd()
+    extra = (allowance[0] if (allowance := backlog_allowance()) and day <= allowance[1] else Decimal(0))
+    return total + extra, total * BACKGROUND_SHARE + extra
 
 
 def guest_preview_daily_usd() -> Decimal:
     """The daily dollar budget every signed-out preview shares."""
-    try:
-        budget = Decimal(os.getenv("GUEST_PREVIEW_DAILY_USD", "15") or "15")
-    except InvalidOperation:
-        budget = Decimal(-1)
-    if not budget.is_finite() or budget < 0:
-        raise RuntimeError("Set GUEST_PREVIEW_DAILY_USD to a nonnegative dollar amount")
-    return budget
+    return _dollars("GUEST_PREVIEW_DAILY_USD", "5")
 
 
 def extractor_writer_daily_usd() -> Decimal:
-    try:
-        budget = Decimal(os.getenv("EXTRACTOR_WRITER_DAILY_USD", "0") or "0")
-    except InvalidOperation:
-        budget = Decimal(-1)
-    if not budget.is_finite() or budget < 0:
-        raise RuntimeError("Set EXTRACTOR_WRITER_DAILY_USD to a nonnegative dollar amount")
-    return budget
+    return _dollars("EXTRACTOR_WRITER_DAILY_USD", "0")
 
 
 def workday_feed_enabled() -> bool:
@@ -105,14 +110,7 @@ def exa_api_key():
 
 def source_discovery_daily_usd() -> Decimal | None:
     """The daily dollar budget of source discovery. Unset or 0 turns discovery off."""
-    value = os.getenv("SOURCE_DISCOVERY_DAILY_USD", "").strip()
-    try:
-        dollars = Decimal(value or "0")
-    except InvalidOperation:
-        dollars = Decimal(-1)
-    if not dollars.is_finite() or dollars < 0:
-        raise RuntimeError("SOURCE_DISCOVERY_DAILY_USD must be a dollar amount")
-    return dollars or None
+    return _dollars("SOURCE_DISCOVERY_DAILY_USD", "0") or None
 
 
 def positive_limit(name):
@@ -136,21 +134,12 @@ def admin_subject() -> str | None:
     return os.getenv("ROLEWATCH_ADMIN_SUBJECT") or None
 
 
-def admin_screening_call_limit() -> int | None:
-    return positive_limit("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT")
-
-
 def provider_call_limit(provider):
-    return positive_limit(f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT")
-
-
-def paid_providers():
-    return ("openai", "exa")
+    """A provider's free plan caps calls, not dollars, so these few count calls. Paid providers count dollars only."""
+    return positive_limit(f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT") if provider in QUOTA_PROVIDERS else None
 
 
 def validate_pilot_limits():
-    admin_screening_call_limit()
-    limits = [provider_call_limit(provider) for provider in paid_providers()]
-    cap = open_signup_cap()
-    if (not invite_only_enabled() or cap is not None) and None in limits:
-        raise RuntimeError("Open signup and workspace caps require both OpenAI and Exa daily call limits")
+    inference_daily_usd()
+    backlog_allowance()
+    open_signup_cap()

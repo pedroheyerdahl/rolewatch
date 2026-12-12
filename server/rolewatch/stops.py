@@ -12,9 +12,9 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from . import closure_audit, index_facts_batch, index_retention, index_store, source_discovery
-from .config import INDEX_WORKSPACE_ID, index_facts_daily_usd, source_discovery_daily_usd, workday_feed_enabled
+from .config import (INDEX_WORKSPACE_ID, backlog_allowance, daily_ceilings, source_discovery_daily_usd,
+                     workday_feed_enabled)
 from .invitation_email import send_stop_alert_email
-from .paid_usage import SHARED_READS_BUDGET
 from .store import PENDING_INVITE_REQUEST, database_url, db, refresh_due_workspaces
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
@@ -27,7 +27,7 @@ MATCH_GRACE = timedelta(hours=1)
 # What each stop event means. The ones in URGENT stop Rolewatch-wide work and are emailed right away.
 STOPS = {
     "provider_billing": "A provider refused paid calls for billing",
-    "paid_limit_reached": "A budget or daily call limit was reached",
+    "paid_limit_reached": "A spending or call limit was reached",
     "provider_failed": "A provider refused requests",
     "source_discovery_paused": "Source discovery paused",
     "source_discovery_failed": "Source discovery failed",
@@ -81,9 +81,8 @@ def _stop(record):
 def _urgent(kind, reason, workspace):
     if workspace is not None or reason.endswith("rate_limited"):
         return False
-    # A shared limit or the shared-reads budget holds every account's screening.
-    return kind in URGENT or (kind == "paid_limit_reached" and (reason.startswith("shared_")
-                                                                or reason == f"budget_{SHARED_READS_BUDGET}"))
+    # A shared limit, such as the inference ceiling, holds every account's screening or the index's work.
+    return kind in URGENT or (kind == "paid_limit_reached" and reason.startswith("shared_"))
 
 
 def record(kind, reason="", workspace_id=None, *, day=None):
@@ -159,7 +158,7 @@ def watch():
             AND NOT EXISTS (SELECT FROM rolewatch_index.coverage_scorecards
                 WHERE sample=%(sample)s AND created_at>now()-interval '2 days')""", {"sample": index_retention.SAMPLE}),
     }
-    if index_facts_daily_usd() > 0:
+    if daily_ceilings(now.date())[1] > 0:
         # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
         # old, has no report or left openings unread, and nothing was spent on reads for a day and no batch is out.
         checks["index_reads_idle"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
@@ -185,10 +184,25 @@ def watch():
         unmet = [name for name, (query, params) in checks.items()
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
         unmatched = _unmatched_refresh(conn, now)
+        spikes = _spend_spikes(conn)
+    if (allowance := backlog_allowance()) and allowance[1] < now.date():
+        unmet.append("inference_backlog_ended")  # Still set after its last day, so remove it.
+    unmet += [f"spend_spike {budget}" for budget in spikes]
     for name in unmet:
         record("watchdog", name)
     for workspace_id in unmatched:
         record("watchdog", "refresh_not_matched", workspace_id)
+
+
+def _spend_spikes(conn):
+    """The index steps that spent over twice their median day of the week before yesterday, and at least a dollar,
+    yesterday. No step has a cap of its own beyond the ceilings, so a runaway shows here first."""
+    return [row["budget"] for row in conn.execute("""SELECT d.budget FROM rolewatch_control.daily_budgets d
+        WHERE d.workspace_id=%s AND d.day=(now() AT TIME ZONE 'UTC')::date-1 AND d.spent_dollars>=1
+          AND d.spent_dollars>2*(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY p.spent_dollars)
+              FROM rolewatch_control.daily_budgets p WHERE p.workspace_id=d.workspace_id AND p.budget=d.budget
+                AND p.day BETWEEN (now() AT TIME ZONE 'UTC')::date-8 AND (now() AT TIME ZONE 'UTC')::date-2)
+        ORDER BY d.budget""", (INDEX_WORKSPACE_ID,))]
 
 
 def _unmatched_refresh(conn, now):

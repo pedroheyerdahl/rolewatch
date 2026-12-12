@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
+from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import batched
 from uuid import uuid4
@@ -14,7 +15,7 @@ from openai import OpenAI
 
 from . import (ai_steps, description_facts, index_facts_batch, index_match, index_store, index_version, paid_usage,
                read_reuse, store)
-from .config import INDEX_WORKSPACE_ID, model_configured
+from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
 from .store import db
 from .telemetry import event, failure_reason
@@ -204,18 +205,20 @@ def description_facts_claim():
                 index_store.release_description_facts(conn, claim_id)
 
 
-def run_index_facts(budget, *, announce=None, select=False):
+def run_index_facts(*, announce=None, select=False):
     """Collect the batches in flight. Then, when selecting or when one completed, submit more batches of unread versions
-    while the day's budget has room, up to MAX_BATCHES in flight, and save the coverage on the latest crawl.
+    while the day's background share of the inference ceiling has room, up to MAX_BATCHES in flight, and save the
+    coverage on the latest crawl. A zero ceiling only reports the backlog.
 
     Selection and coverage read stored keys, not posting text, so they take seconds and hold no lease. Only the
     provider steps hold the facts lease."""
     step = description_facts.LOCATION_STEP
     step_digest = ai_steps.digests((step,))[step]
+    budget = daily_ceilings(datetime.now(UTC).date())[1]
     if announce and budget > 0 and not model_configured():
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
-            paid_usage.daily_budget(index_facts_batch.BUDGET, budget):
+            paid_usage.daily_budget(index_facts_batch.BUDGET):
         jobs, settled = [], []
         # A zero-budget backlog report makes no paid call, so it leaves pending batches to the worker.
         if client and not (announce and budget <= 0):
@@ -236,7 +239,7 @@ def run_index_facts(budget, *, announce=None, select=False):
         with db(control=True) as conn:
             capacity = in_flight < index_facts_batch.MAX_BATCHES
             funded = budget > 0 and client is not None and \
-                paid_usage.remaining_index_budget(conn) >= index_facts_batch.minimum_cost()
+                paid_usage.remaining_background(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
             # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
@@ -288,7 +291,7 @@ def run_index_facts(budget, *, announce=None, select=False):
             announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
                      f"{silent:,} descriptions with no work mode {'settled' if budget > 0 else 'would settle'}. "
                      f"{count:,} location reads due. Estimated full cost "
-                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily budget ${budget:,.2f}.")
+                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Background ceiling ${budget:,.2f} a day.")
         return report
 
 
@@ -319,11 +322,11 @@ def submit_reads(client, step_digest, backlogs, announce):
             submitted_any = True
 
 
-def poll_index_facts(budget, *, select):
+def poll_index_facts(*, select):
     """Run one facts poll. Returns True when a lost lease cut a step short, or another process held the lease, so the
     next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that selection."""
     try:
-        if run_index_facts(budget, select=select) is RETRY:
+        if run_index_facts(select=select) is RETRY:
             return True
     except CancelledError:
         # A lost lease, or the worker stopping. The traceback's last frame names which one.
