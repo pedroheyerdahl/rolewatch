@@ -258,8 +258,7 @@ class Entry:
     unplaced: bool = False
     # A place that names another country than the board's one country field, which then holds for no place.
     disputed: bool = False
-    # A place only the names among its words put in a country (see scanned_country): it places the worksite, but a
-    # remote option listed there does not hire only in that country for it.
+    # A place only the names among its words put in a country (see scanned_country).
     scanned: bool = False
     # A place listed under a mode field no term reads, as Workday's `Flexible`: any mode, remote too, may be meant.
     unread_mode: bool = False
@@ -580,14 +579,15 @@ def entries(location, labelled):
 
 
 def option(mode, entries_, cites=(), areas=None):
+    # A remote option's place words, as `Remote/Boston/San Francisco`, may be where the team sits, not where it hires,
+    # so the names among them do not place it: only another option's place is read that way.
+    entries_ = [replace(entry, reached=[], unplaced=True) if mode == "remote" and entry.scanned else entry
+                for entry in entries_]
     hiring = [area for entry in entries_ for area in entry.areas] + list(areas or ())
     reached = [country for entry in entries_ for country in entry.reached]
     # An option that states a hiring area is hirable in every country it names a worksite in, too. An option listed
     # only at places in known countries, such as `Remote - Mexico City` or `Pune, India`, hires in those countries.
-    # A remote option at places only their words put in a country, as `Remote/Boston/San Francisco`, keeps its
-    # hiring area open: the offices may be where the team sits, not where it hires.
-    if hiring or reached and not any(entry.bare or entry.unplaced or mode == "remote" and entry.scanned
-                                     for entry in entries_):
+    if hiring or reached and not any(entry.bare or entry.unplaced for entry in entries_):
         hiring += reached
     sites = [site for entry in entries_ for site in entry.sites]
     # The countries come from each worksite's own label or board country field, never from another place listed beside
