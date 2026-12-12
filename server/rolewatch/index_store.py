@@ -1502,9 +1502,13 @@ def detail_read_demand(conn, location, detail, limit):
     return {row["read_digest"]: row for row in rows}
 
 
-def finish_free_read_demand(conn, page, ready, step_digest, detail_digest):
+LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest) FROM rolewatch_index.saved_facts
+    WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST})"""
+
+
+def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
-    conn.execute("""
+    conn.execute(f"""
         WITH checked AS MATERIALIZED (
             SELECT d.opening_id,d.version,d.detail_due
             FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) p(opening_id,version)
@@ -1519,17 +1523,22 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest):
                 d.opening_id=ANY(%(ready)s) AND EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=v.read_digest)
                 AND (NOT d.detail_due OR EXISTS (
-                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest)))
+                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest))
+                AND EXISTS (
+                    SELECT FROM rolewatch_index.location_keys k
+                    WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
+                      AND k.reads_saved=({LOCATION_READS_SAVED})))
         ), removed AS (
             DELETE FROM rolewatch_index.read_demand d USING done
             WHERE (d.opening_id,d.version)=(done.opening_id,done.version)
         )
-        UPDATE rolewatch_index.read_demand d SET free_checked_at=now()
+        UPDATE rolewatch_index.read_demand d
+        SET free_checked_at=CASE WHEN d.opening_id=ANY(%(ready)s) THEN NULL ELSE now() END
         FROM checked
         WHERE (d.opening_id,d.version)=(checked.opening_id,checked.version)
           AND NOT EXISTS (SELECT FROM done WHERE (done.opening_id,done.version)=(d.opening_id,d.version))
     """, {"ids": [row["opening_id"] for row in page], "versions": [row["version"] for row in page],
-          "ready": list(ready), "step": step_digest, "detail": detail_digest})
+          "ready": list(ready), "step": step_digest, "detail": detail_digest, "keys_revision": keys_revision})
 
 
 def coverage_rows(conn, step_digest):
@@ -1556,14 +1565,10 @@ def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, op
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=v.read_digest
-            CROSS JOIN LATERAL (
-                SELECT array_agg(saved_at ORDER BY step_digest,read_digest) AS saved FROM rolewatch_index.saved_facts
-                WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST})
-            ) reads
             WHERE o.state='open' AND {scope} NOT EXISTS (
                 SELECT FROM rolewatch_index.location_keys k
                 WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
-                  AND k.reads_saved=reads.saved)
+                  AND k.reads_saved=({LOCATION_READS_SAVED}))
             ORDER BY v.seen_at DESC,v.opening_id DESC
             LIMIT %(limit)s
         """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,

@@ -457,10 +457,11 @@ def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards,
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     crawl()
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
-    location, _ = index_match.fact_steps()
+    location, detail = index_match.fact_steps()
+    target = index_posting(1)
     newer = index_posting(2, description="Another posting.")
     with store.db(control=True) as conn:
-        opening = list_posting(conn, BOARD, index_posting(1))
+        opening = list_posting(conn, BOARD, target)
         other = list_posting(conn, BOARD, newer)
         store.save_posting_facts(location, description_facts.read_key(newer), PostingFacts(), conn=conn)
         version = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
@@ -477,12 +478,26 @@ def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards,
     with monkeypatch.context() as fail_publication:
         fail_publication.setattr(index_store, "save_location_keys", fail_targeted_publish)
         assert not index_facts.poll_index_facts(select=True)
-    before = index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts ORDER BY read_digest")
+    before = index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY read_digest",
+                        location)
     assert len(before) == 2
     assert index_rows("SELECT free_checked_at FROM rolewatch_index.read_demand") == [{"free_checked_at": None}]
     assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys") == [{"opening_id": other}]
+    refresh = index_facts.refresh_location_keys
+
+    def save_new_detail_after_publish(ids):
+        published = refresh(ids)
+        with store.db(control=True) as conn:
+            store.save_posting_facts(detail, description_facts.read_key(target), PostingFacts(), conn=conn)
+        return published
+
+    with monkeypatch.context() as concurrent_read:
+        concurrent_read.setattr(index_facts, "refresh_location_keys", save_new_detail_after_publish)
+        assert not index_facts.poll_index_facts(select=False)
+    assert index_rows("SELECT free_checked_at FROM rolewatch_index.read_demand") == [{"free_checked_at": None}]
     assert not index_facts.poll_index_facts(select=False)
-    assert index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts ORDER BY read_digest") == before
+    assert index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY read_digest",
+                      location) == before
     assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys ORDER BY opening_id") == [
         {"opening_id": opening}, {"opening_id": other},
     ]

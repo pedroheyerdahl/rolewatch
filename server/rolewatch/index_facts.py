@@ -218,7 +218,8 @@ def process_free_demand(step, step_digest, detail_digest):
                  not row["detail_pending"] and row["read_digest"] not in backlog}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
-                index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest)
+                index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest,
+                                                   index_match.location_keys_revision())
     except CancelledError:
         raise
     except Exception as exc:

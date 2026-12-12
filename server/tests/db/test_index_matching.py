@@ -71,14 +71,6 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         demanded, *rest = index_facts.unread_backlogs(conn, location, 10)
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
-        store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
-        steps = index_match.fact_steps()
-        page = index_store.free_read_demand(conn, *steps, 2)
-        index_store.finish_free_read_demand(conn, page, {tagged_id}, *steps)
-    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
-    with store.db(control=True) as conn:
-        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                     (location, description_facts.read_key(tagged)))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
