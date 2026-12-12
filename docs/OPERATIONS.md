@@ -888,12 +888,17 @@ psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
 Schedule production volume resizes outside crawl windows. Railway restarted PostgreSQL
 when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026.
 
-Compare volume usage, WAL bytes, and the largest table sizes with last week.
-The report groups workspace tables by name and includes indexes, TOAST,
-estimated dead rows, the oldest and newest recorded autovacuum, and the number
-of tables with no recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md)
-to track retirement of obsolete assessment input.
-Autovacuum makes retired input space reusable for new assessments.
+Compare the Railway volume chart, PostgreSQL database bytes, WAL bytes, and
+largest table sizes with last week. Use the volume chart to check remaining
+disk capacity. The report lists the 10 largest tables across `public`,
+`rolewatch_control`, and `rolewatch_index`, identified by schema and table
+name. Each table's total includes its indexes, TOAST, and auxiliary storage.
+The report also includes estimated live and dead rows and recorded autovacuum
+activity.
+
+Use [worker heartbeats](OBSERVABILITY.md) to track retirement of obsolete
+assessment input. Autovacuum usually makes freed space reusable inside
+PostgreSQL. Filesystem usage can stay flat after rows are removed and vacuumed.
 
 ## Workspaces
 
