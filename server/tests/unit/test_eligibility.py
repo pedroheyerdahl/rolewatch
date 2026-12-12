@@ -255,18 +255,12 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
 
 
-@pytest.mark.parametrize(("claims", "causes"), [
-    # A worksite no rule places, and nothing else, is a failed read.
-    ([option(None, worksites=["JTC Summit"])], ["unplaced"]),
-    # An option open to the residence beside it makes the job uncertain instead, also an uncertain one that fits.
-    ([option(None, worksites=["JTC Summit"]), option("remote")], [None]),
-    ([option(None, worksites=["JTC Summit"]), option("remote", uncertain=True)], [None]),
-])
-def test_a_worksite_no_rule_places_is_unread_only_when_nothing_else_says_where(claims, causes):
+@pytest.mark.parametrize("remote", [option("remote"), option("remote", uncertain=True)])
+def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_uncertain(remote):
+    """Alone, such a worksite is a failed read that holds the job (see test_graph)."""
     result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]},
-                    work_options=fact(*claims))
-    assert result.outcome == "continue"
-    assert [item.unread_cause for item in result.unknowns if item.criterion == "residence"] == causes
+                    work_options=fact(option(None, worksites=["JTC Summit"]), remote))
+    assert [(item.criterion, item.unread_cause) for item in result.unknowns] == [("residence", None)]
 
 
 @pytest.mark.parametrize(("claims", "outcome"), [

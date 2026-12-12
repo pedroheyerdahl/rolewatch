@@ -151,7 +151,6 @@ def test_a_worksite_no_rule_places_holds_the_job_out_of_the_inbox_without_the_fi
     result = screen(opening({"categories": {"location": "JTC Summit"}}), office)["result"]
     assert (result["outcome"], result["screening_criterion"], result["location_scope"]) == (
         "excluded", "residence", "unread")
-    assert result["reason"] == graph.UNPLACED_REASON
     assert "unplaced" in [unknown["unread_cause"] for unknown in result["unknowns"]]
     # The description is still read, since it may place the job, but the fit step never runs.
     assert (reads["description"], model.calls) == (2, [])

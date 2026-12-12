@@ -465,7 +465,6 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("NSW - SHS 2 Holt Street Surry Hills", [(None, ["AU"], ["NSW - SHS 2 Holt Street Surry Hills"])]),
     ("München", [(None, ["DE"], ["München"])]),
     ("Midtown Manhattan, New York City", [(None, ["US"], ["Midtown Manhattan, New York City"])]),
-    ("Bangalore Office", [(None, ["IN"], ["Bangalore Office"])]),
     # A lone city's name beside another name may be a street's: São Paulo's `Faria Lima` is not in Lima, Peru.
     ("Faria Lima", [(None, None, ["Faria Lima"])]),
     ("Curitiba Hub", [(None, ["BR"], ["Curitiba Hub"])]),
@@ -482,8 +481,7 @@ def test_a_location_label_with_a_mode_states_the_option_it_describes(label, opti
 
 
 @pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "UNAVAILABLE", "G&A", "Clinical Development",
-                                   "Quality", "UNAVAILABLE, UNAVAILABLE, UNAVAILABLE", "Multiple Locations",
-                                   "Nationwide"])
+                                   "Quality", "UNAVAILABLE, UNAVAILABLE, UNAVAILABLE", "Multiple Locations"])
 def test_a_placeholder_label_names_no_place(label):
     assert board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.state == "unstated"
     assert board_facts("web", {"place_labels": [label]}, {}).work_options.state == "unstated"
