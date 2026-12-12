@@ -1613,8 +1613,8 @@ def uncovered_companies(conn):
     """Companies a workspace asked to cover that no active source lists, read across workspaces in a control transaction.
 
     A paused board does not count: the crawl no longer reads it, so discovery may find its replacement."""
-    return [row["name"] for row in conn.execute(f"""
-        SELECT DISTINCT ON (c.key) c.name FROM covered_companies c
+    return [(row["key"], row["name"]) for row in conn.execute(f"""
+        SELECT DISTINCT ON (c.key) c.key, c.name FROM covered_companies c
         JOIN rolewatch_control.workspaces w ON w.id=c.workspace_id AND w.blocked_at IS NULL
         WHERE NOT EXISTS ({EMPLOYER_SOURCES.format("c.key")})
         ORDER BY c.key, c.added_at""")]

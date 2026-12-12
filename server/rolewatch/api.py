@@ -1333,8 +1333,9 @@ class CoverCompanyRequest(BaseModel):
 
 def cover_company(conn, name: str, url: str | None, job_key: str | None = None):
     """Add a company to cover. A supported job board is watched, and matching runs again so its jobs arrive now;
-    a name alone waits for source discovery. Raises ValueError for a page Rolewatch cannot read."""
-    if not (key := employer_key(name)):
+    a name alone waits for source discovery. A job's signed employer key names its company better than the display
+    name does. Raises ValueError for a page Rolewatch cannot read."""
+    if not (key := job_key or employer_key(name)):
         raise HTTPException(422, "Enter the company name.")
     if employer_blocked(conn, [*employer_keys(conn, name), *([job_key] if job_key else [])]):
         raise HTTPException(409, "Remove this company from Companies to avoid before covering it.")
@@ -1366,7 +1367,8 @@ def update_covered_company(company: CoverCompanyRequest):
                 raise HTTPException(422, str(exc)) from exc
         else:
             key = employer_key(name)
-            conn.execute("DELETE FROM covered_companies WHERE key=%s", (key,))
+            # A company covered from a job is stored under the job's signed key, which the name may not derive.
+            conn.execute("DELETE FROM covered_companies WHERE key=%s OR name=%s", (key, name))
             for board in watched_boards(conn, key):
                 remove_watched_board(conn, board["id"])
     return {"name": name, "covered": company.covered}

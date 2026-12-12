@@ -173,9 +173,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     lastRevision.current = revision;
   }, [inboxRevision, listingRevision, refreshJobs]);
 
-  const visibleQueries = [browseQuery, metadataQuery, ...(followsMatching ? [statusQuery] : [])];
-  const queryError = visibleQueries.find((query) => query.error)?.error?.message;
-
   function clearSelection() {
     clearError();
     setSelection(null);
@@ -249,6 +246,13 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     ...apiQuery<ScreenOuts>('matching/screen-outs', ['matching', 'screen-outs']),
     enabled: explainEmpty,
   });
+  const visibleQueries = [
+    browseQuery,
+    metadataQuery,
+    ...(followsMatching ? [statusQuery] : []),
+    ...(explainEmpty ? [screenOutsQuery] : []),
+  ];
+  const queryError = visibleQueries.find((query) => query.error)?.error?.message;
   const noMatches =
     explainEmpty &&
     screenOutsQuery.data &&

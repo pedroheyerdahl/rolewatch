@@ -149,8 +149,8 @@ def due_employers():
         misses = index_store.coverage_misses(conn, MISS_SAMPLES)
         waiting = index_store.employers_waiting(conn)
     candidates = []
-    for name in wanted:
-        if (key := employer_key(name)) not in waiting:
+    for key, name in wanted:
+        if key not in waiting:
             candidates.append({"key": key, "employer": name, "url": "", "own": None})
     for miss in misses:
         key = employer_key(miss.get("employer"))

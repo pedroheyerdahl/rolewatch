@@ -100,6 +100,8 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.get("/api/companies").json() == {"cover": [existing], "blocked": ["Fixture"]}
 
     assert api_client.put("/api/companies/block", json={**company, "blocked": False}).status_code == 200
+    # The registry signed the job under a key its display name does not derive, and a named company keeps that key.
+    conn.execute("UPDATE jobs SET employer_key='fixturegroup' WHERE id=%s", (job_id,))
     for _ in range(2):
         response = api_client.post(path)
         assert response.status_code == 200, response.text
@@ -110,6 +112,10 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.get("/api/companies").json()["cover"] == [existing, fixture]
     assert indexed == ([{"url": "https://api.ashbyhq.com/posting-api/job-board/fixture"}] if supported_board else [])
     assert api_client.get("/api/criteria").json()["skills"] == ["Build data platforms"]
+    named = conn.execute("SELECT key FROM covered_companies WHERE name='Fixture'").fetchall()
+    assert named == ([] if supported_board else [{"key": "fixturegroup"}])
+    assert api_client.put("/api/companies/cover", json={**company, "covered": False}).status_code == 200
+    assert [row["name"] for row in api_client.get("/api/companies").json()["cover"]] == ["Existing"]
 
     # Discovery looked for the named company and found no source it can read, so the list asks for its careers page.
     conn.execute("SET LOCAL ROLE NONE")
