@@ -8,7 +8,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from datetime import UTC, datetime
 from decimal import Decimal
-from itertools import batched
+from itertools import batched, islice
 from uuid import uuid4
 
 from openai import OpenAI
@@ -27,6 +27,7 @@ BUSY = "Another process is processing index description facts."
 DESCRIPTION_FACTS_COST = Decimal("0.0000903")
 RETRY = object()  # run_index_facts returns it when another process held the lease.
 SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
+DEMAND_PER_POLL = 500
 
 
 def unread_backlogs(conn, step_digest, limit):
@@ -79,36 +80,40 @@ DETAIL_CONCURRENCY = 8
 DETAIL_READS_PER_SELECTION = 200
 
 
-def settle_silent(backlogs, *, save=True):
+def settle_silent(backlogs, *, save=True, funded=False):
     """Settle the backlogs' versions whose description names no work mode, a page at a time, with no model read, and
     drop them from the backlogs. A board-remote one whose description states who may apply from where takes the detail
     read first, which screening then reuses, and stays unread when that read fails or the budget is spent. Returns how
     many settled."""
-    step = description_facts.LOCATION_STEP
-    location = ai_steps.digests([step])[step]
+    location, detail = index_match.fact_steps()
     settled, details = 0, {}
+    if funded:
+        with db(control=True) as conn:
+            details = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
     for backlog in backlogs:
         for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
-            page = {key: backlog[key] for key in keys}
             with db(control=True) as conn:
-                postings = index_store.postings_for_facts(conn, page.values(), active=True, board=True)
-            silent = []
-            for key, ref in page.items():
-                if (posting := postings.get(ref)) is None or not description_facts.location_silent(posting):
-                    continue
+                postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
+                silent = {key: posting for key in keys if (posting := postings.get(backlog[key])) is not None
+                          and description_facts.location_silent(posting)}
+                needs_detail = {key: posting for key, posting in silent.items() if key not in details
+                                and description_facts.needs_detail_read(
+                                    PostingFacts.model_validate(posting["board_facts"]), posting["description"])}
+                if save and needs_detail:
+                    for key in index_store.saved_reads(conn, detail, list(needs_detail)):
+                        del needs_detail[key]
+            if funded:
+                details.update(islice(needs_detail.items(), DETAIL_READS_PER_SELECTION - len(details)))
+            settled_keys = [key for key in silent if key not in needs_detail and key not in details]
+            for key in settled_keys if save and not funded else silent:
                 del backlog[key]
-                if description_facts.needs_detail_read(PostingFacts.model_validate(posting["board_facts"]),
-                                                       posting["description"]):
-                    if len(details) < DETAIL_READS_PER_SELECTION:
-                        details[key] = posting
-                else:
-                    silent.append(key)
-            if save and silent:
+            if save and settled_keys:
                 with db(control=True) as conn:
-                    for key in silent:
-                        store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
-            settled += len(silent)
+                    for key in settled_keys:
+                        store.save_posting_facts(location, key, description_facts.silent_location_facts(),
+                                                 conn=conn, replace=False)
+            settled += len(settled_keys)
     if save and details:
         settled += read_details(details)
     if settled or details:
@@ -128,7 +133,7 @@ def read_details(postings):
                 if store.saved_posting_facts(detail, key) is None:
                     facts, reading = description_facts.extract(posting, description_facts.STEP)
                     store.save_posting_facts(detail, key, facts, (reading_digest, reading))
-            store.save_posting_facts(location, key, description_facts.silent_location_facts())
+            store.save_posting_facts(location, key, description_facts.silent_location_facts(), replace=False)
 
     settled = 0
     with ThreadPoolExecutor(max_workers=DETAIL_CONCURRENCY) as pool:
@@ -163,21 +168,59 @@ def coverage_counts(conn, step_digest):
     return counts
 
 
-def location_keys_scan(conn):
-    """Compute the location keys of read versions whose keys are missing or stale, at most KEYS_PER_SCAN, so matching
-    can leave out the searches their facts rule out before ranking."""
+def location_keys_scan(conn, scan_id, opening_ids=None):
+    """Refresh the demanded openings, or the next page of the index on a scheduled scan."""
     location, detail = index_match.fact_steps()
-    with db(control=True) as registry:
-        scan_id = index_store.start_location_keys_scan(registry)
     # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
     horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
-    due, left = [], []
-    for number, row in enumerate(index_store.keys_due_versions(conn, location, detail,
-                                                                index_match.location_keys_revision())):
+    limit = KEYS_PER_SCAN if opening_ids is None else len(opening_ids)
+    due = []
+    for number, row in enumerate(index_store.keys_due_versions(
+            conn, location, detail, index_match.location_keys_revision(), limit + 1, opening_ids)):
         if number % 500 == 0:
             store.check_worker_stopping()
-        (due if len(due) < KEYS_PER_SCAN else left).append(row["opening_id"])
-    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), left)
+        due.append(row["opening_id"])
+    complete = opening_ids is None and len(due) <= limit
+    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due[:limit]), complete)
+
+
+def refresh_location_keys(opening_ids=None):
+    with db(control=True) as conn:
+        scan_id = index_store.start_location_keys_scan(conn)
+    with db(control=True, read_snapshot=True) as conn:
+        keys = location_keys_scan(conn, scan_id, opening_ids)
+    with db(control=True) as conn:
+        if index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
+            if opening_ids is None:
+                index_store.prune_location_keys(conn)
+            return True
+    event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
+    return False
+
+
+def process_free_demand(step, step_digest, detail_digest):
+    try:
+        with db(control=True) as conn:
+            page = index_store.free_read_demand(conn, step_digest, detail_digest, DEMAND_PER_POLL)
+        if not page:
+            return
+        backlog = {}
+        for row in page:
+            if row["read_digest"] and not (row["saved"] or row["detail_pending"]):
+                backlog.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+        carry_reads(step, (backlog,))
+        settle_silent((backlog,))
+        ready = {row["opening_id"] for row in page if row["read_digest"] and
+                 not row["detail_pending"] and row["read_digest"] not in backlog}
+        if not ready or refresh_location_keys(list(ready)):
+            with db(control=True) as conn:
+                index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest,
+                                                   index_match.location_keys_revision())
+    except CancelledError:
+        raise
+    except Exception as exc:
+        # Leave the page due and let the poll resume or settle any reserved batches.
+        event("index_free_demand_failed", level="warn", reason=failure_reason(exc))
 
 
 def description_coverage(counts):
@@ -206,22 +249,21 @@ def description_facts_claim():
 
 
 def run_index_facts(*, announce=None, select=False):
-    """Collect the batches in flight. Then, when selecting or when one completed, submit more batches of unread versions
-    while the day's background share of the inference ceiling has room, up to MAX_BATCHES in flight, and save the
-    coverage on the latest crawl. A zero ceiling only reports the backlog.
-
-    Selection and coverage read stored keys, not posting text, so they take seconds and hold no lease. Only the
-    provider steps hold the facts lease."""
+    """Resolve a page of demand, then collect in-flight batches. On a selection or completion, submit new batches
+    if funded and update crawl coverage. Only batch collection and submission hold the facts lease."""
     step = description_facts.LOCATION_STEP
-    step_digest = ai_steps.digests((step,))[step]
+    step_digest, detail_digest = index_match.fact_steps()
     budget = daily_ceilings(datetime.now(UTC).date())[1]
-    if announce and budget > 0 and not model_configured():
+    preview = announce is not None and budget <= 0
+    configured = not preview and model_configured()
+    if announce and budget > 0 and not configured:
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
-    with (OpenAI(timeout=60, max_retries=0) if model_configured() else nullcontext()) as client, \
+    if not announce:
+        process_free_demand(step, step_digest, detail_digest)
+    with (OpenAI(timeout=60, max_retries=0) if configured else nullcontext()) as client, \
             paid_usage.daily_budget(index_facts_batch.BUDGET):
         jobs, settled = [], []
-        # A zero-budget backlog report makes no paid call, so it leaves pending batches to the worker.
-        if client and not (announce and budget <= 0):
+        if client:
             with description_facts_claim() as claim_id:
                 if claim_id is None:
                     if announce:
@@ -266,20 +308,16 @@ def run_index_facts(*, announce=None, select=False):
                                            SCAN_WINDOW + sum(len(job["items"]) for job, done in zip(jobs, settled, strict=True) if not done))
             # Earlier reads that still hold cost nothing, so they carry before any read is bought. A zero-budget report
             # only counts them.
-            carried = carry_reads(step, backlogs, save=not (announce and budget <= 0))
+            carried = carry_reads(step, backlogs, save=not preview)
             # A description with no mode word needs no model, so it settles before any read is bought.
-            silent = settle_silent(backlogs, save=not (announce and budget <= 0))
+            silent = settle_silent(backlogs, save=not preview, funded=submit)
         if submit and any(backlogs) and submit_reads(client, step_digest, backlogs, announce) is RETRY:
             return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
-        with db(control=True) as conn:
-            keys = location_keys_scan(conn)
-        with db(control=True) as conn:
-            if not index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
-                event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
-            index_store.prune_location_keys(conn)
-            index_store.prune_read_demand(conn, step_digest)
+        if not preview and not refresh_location_keys() and announce:
+            if not refresh_location_keys():
+                announce("Another scan superseded both refresh attempts. This run did not publish location keys.")
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
@@ -289,7 +327,7 @@ def run_index_facts(*, announce=None, select=False):
                 WHERE workspace_id=%s AND budget=%s AND day=(clock_timestamp() AT TIME ZONE 'UTC')::date""",
                 (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET)).fetchone()
             report["daily_spend_usd"] = float(usage["spent_dollars"]) if usage else 0.0
-            if crawl is not None:
+            if crawl is not None and not preview:
                 index_store.record_crawl_facts(conn, crawl["id"], report)
         if announce:
             count = sum(map(len, backlogs))

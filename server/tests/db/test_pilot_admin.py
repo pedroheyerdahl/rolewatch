@@ -391,6 +391,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
             event("stage_completed", level="error", reason="exa_billing")
             with store.bind_workspace(alice):
                 PaidUsageLimit("This workspace reached its daily exa call limit.", None, reason="account_exa")
+            # A label no reader places is the reader's gap, whichever account's screening met it.
+            event("location_unread", level="warn", reason="JTC Summit")
         event("stage_completed", level="error", reason="exa_billing")
         event("provider_failed", level="warn", provider="workday", reason="rate_limited")
         event("stage_completed", level="error", reason="parsing_failed")
@@ -447,7 +449,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
-    assert "(inference_backlog_ended)" in urgent["text"]
+    assert "(inference_backlog_ended)" in urgent["text"] and "(JTC Summit)" in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:

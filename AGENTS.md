@@ -51,6 +51,9 @@ on the main model.
   from free text.
 - Keep verified openings visible when eligibility, pay, or qualifications are
   unknown. Require evidence of a conflict before screening out an opening.
+  Unknown means the posting leaves it open, never that our reader failed: a
+  location no rule can place is held out of the inbox and alerted, so the
+  reader gets fixed instead of the inbox showing the failure as uncertain.
 - Preserve saved application decisions during reassessment and the last known
   posting state after a failed source read. Keep API and worker access scoped
   to the correct workspace.

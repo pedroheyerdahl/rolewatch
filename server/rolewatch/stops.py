@@ -48,11 +48,12 @@ STOPS = {
     "invitation_email_failed": "An invitation email failed",
     "invite_request_email_failed": "An invite request alert failed",
     "first_matches_email_failed": "A first-matches email failed",
+    "location_unread": "Jobs were held out of inboxes because no reader could place their location",
     "watchdog": "Expected work did not happen",
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
           "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
-          "index_coverage_failed", "closure_audit_failed", "index_retention_failed", "workday_feed_failed", "worker_pass_failed", "watchdog"}
+          "index_coverage_failed", "closure_audit_failed", "index_retention_failed", "workday_feed_failed", "worker_pass_failed", "location_unread", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
@@ -73,7 +74,9 @@ def _stop(record):
     if kind not in STOPS:
         return None
     workspace = fields.get("workspace_id") or context_fields().get("workspace_id")
-    if workspace == str(INDEX_WORKSPACE_ID) or (kind == "paid_limit_reached" and reason.startswith("shared_")):
+    # An unread label is the reader's gap, the same in every account that screens the job.
+    if (workspace == str(INDEX_WORKSPACE_ID) or kind == "location_unread"
+            or (kind == "paid_limit_reached" and reason.startswith("shared_"))):
         workspace = None
     return kind, reason, workspace
 

@@ -255,7 +255,8 @@ SALARY = """COALESCE(CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'no
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
-LOCATION_FIT = f"COALESCE({LOCATION_SCOPE}, 'unknown')"
+# A location screening could not read shows as unknown; the card's reason says why it was held back.
+LOCATION_FIT = f"CASE WHEN {LOCATION_SCOPE} IN ('eligible', 'excluded') THEN {LOCATION_SCOPE} ELSE 'unknown' END"
 PAY_FIT = """CASE a.result->>'pay_fit'
     WHEN 'at_or_above_target' THEN 'preferred_currency'
     ELSE COALESCE(a.result->>'pay_fit', 'unknown') END"""

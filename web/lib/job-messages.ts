@@ -145,6 +145,10 @@ export const jobMessages = {
     'O Rolewatch não consegue ler {settings} neste site.',
     'Rolewatch no puede leer {settings} en este sitio.',
   ],
+  'Rolewatch could not tell where this job is worked, so it cannot check {settings}.': [
+    'O Rolewatch não conseguiu identificar onde esta vaga é exercida, então não pode verificar {settings}.',
+    'Rolewatch no pudo identificar dónde se realiza este trabajo, así que no puede verificar {settings}.',
+  ],
   'Relevant experience': ['Experiência relevante', 'Experiencia relevante'],
   'Work location source': ['Fonte do local de trabalho', 'Fuente del lugar de trabajo'],
   'Employer headquarters source': ['Fonte da sede da empresa', 'Fuente de la sede de la empresa'],

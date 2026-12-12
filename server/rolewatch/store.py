@@ -39,7 +39,7 @@ from .text import text_key
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-regular-attendance-and-place-lists"
+POLICY = "2026-12-unread-locations"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -60,7 +60,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
               (53, employer_registry.migrate), (54, guest_preview.migrate),
               (55, companies_to_cover.migrate), (56, inference_ceiling.migrate),
-              (57, jsonld_sites.compact_leads), (58, watched_index.migrate))
+              (57, jsonld_sites.compact_leads), (58, index_match.incremental_location_keys), (59, watched_index.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

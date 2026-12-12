@@ -27,7 +27,8 @@ MODE_WORDS = {
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
 FactState = Literal["stated", "unstated", "unread"]
-UnreadCause = Literal["not_run", "deferred", "read_failed", "no_reader"]
+# `unplaced`: the posting names a worksite in words no place rule reads, so where it is was not read, not left unstated.
+UnreadCause = Literal["not_run", "deferred", "read_failed", "no_reader", "unplaced"]
 # A cause a later stage can still clear outranks a final one when sources differ.
 UNREAD_CAUSES = get_args(UnreadCause)
 SourceKind = Literal["board_field", "application_form", "description", "research"]

@@ -432,8 +432,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("San Francisco, CA • New York, NY • United States", [(None, ["US"], ["San Francisco, CA", "New York, NY"])]),
     # A part may name several modes.
     ("Remote/Hybrid", [("remote", None, []), ("hybrid", None, [])]),
-    # A region beside a city is a worksite, not a hiring area.
-    ("LATAM, São Paulo", [(None, None, ["LATAM, São Paulo"])]),
+    # A region beside a city is a worksite, not a hiring area: the site is where the city is.
+    ("LATAM, São Paulo", [(None, ["BR"], ["LATAM, São Paulo"])]),
     # An option listed only at places in known countries hires there, whatever its mode.
     ("Pune, India", [(None, ["IN"], ["Pune, India"])]),
     # A spaced dash separates a place's pieces as a comma does, in either order.
@@ -459,6 +459,24 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Canada | San Francisco, CA", [(None, ["CA", "US"], ["San Francisco, CA"])]),
     ("Remote - United States Only", [("remote", ["US"], [])]),
     ("Remoto - Mexico", [("remote", ["MX"], [])]),
+    # A label no piece reads is placed by the names among its words: a country's code at either end, a state's name,
+    # a city's other spelling, or a large city's name.
+    ("PHL-Taguig City-CitiPlaza", [(None, ["PH"], ["PHL-Taguig City-CitiPlaza"])]),
+    ("NSW - SHS 2 Holt Street Surry Hills", [(None, ["AU"], ["NSW - SHS 2 Holt Street Surry Hills"])]),
+    ("München", [(None, ["DE"], ["München"])]),
+    ("Midtown Manhattan, New York City", [(None, ["US"], ["Midtown Manhattan, New York City"])]),
+    # A lone city's name beside another name may be a street's: São Paulo's `Faria Lima` is not in Lima, Peru.
+    ("Faria Lima", [(None, None, ["Faria Lima"])]),
+    ("Curitiba Hub", [(None, ["BR"], ["Curitiba Hub"])]),
+    # Another country's code beside a city disputes it; a state code of the city's own country does not.
+    ("US_Paris_Office", [(None, None, ["US_Paris_Office"])]),
+    ("US_Sao_Paulo_Office", [(None, None, ["US_Sao_Paulo_Office"])]),
+    ("BRA_Sao_Paulo_Office", [(None, ["BR"], ["BRA_Sao_Paulo_Office"])]),
+    # Names in different countries place nothing.
+    ("Paris Lisboa Hub", [(None, None, ["Paris Lisboa Hub"])]),
+    ("World Wide - Remote", [("remote", "anywhere", [])]),
+    # Words a label uses for working from home are remote.
+    ("Homeworker - UK", [("remote", ["GB"], [])]),
 ])
 def test_a_location_label_with_a_mode_states_the_option_it_describes(label, options):
     facts = board_facts("greenhouse", {"location": {"name": label}}, {})
@@ -467,7 +485,7 @@ def test_a_location_label_with_a_mode_states_the_option_it_describes(label, opti
 
 
 @pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "UNAVAILABLE", "G&A", "Clinical Development",
-                                   "Quality"])
+                                   "Quality", "UNAVAILABLE, UNAVAILABLE, UNAVAILABLE", "Multiple Locations"])
 def test_a_placeholder_label_names_no_place(label):
     assert board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.state == "unstated"
     assert board_facts("web", {"place_labels": [label]}, {}).work_options.state == "unstated"
@@ -755,7 +773,7 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "10cc051ad83278d24485df6bd7a5dc74604e82d45800ce4e389b1d761c332f0a"
+READER_DIGEST = "298fdec83e3810a0e5adb8cf7bb08190ccb0946c8102b2deefb3ec2f6bd46069"
 
 
 def test_reader_edits_decide_the_board_facts_revision():
