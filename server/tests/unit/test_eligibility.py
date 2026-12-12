@@ -223,9 +223,9 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
 
 
 @pytest.mark.parametrize("arrangements, claims, extra, outcome, unknown", [
-    # A location whose mode no source states may be worked on-site or hybrid. Worksites in known countries and no
-    # remote option exclude a remote-only search. A site no country places, a bare country, a stated mode beside
-    # it, or an attendance requirement decide as before.
+    # A location whose mode no source states may be worked on-site or hybrid. Worksites, placed or not, and no
+    # remote option exclude a remote-only search: a label that names no mode is an office. A bare country, a stated
+    # mode beside it, or an attendance requirement decide as before.
     (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"])], {},
      "excluded", []),
     # A hiring area wider than the worksites' own countries, as `Canada | San Francisco, CA` states, stays open.
@@ -234,7 +234,7 @@ def test_named_worksites_and_an_attendance_question_exclude_a_remote_only_search
     (["remote"], [option(None, worksites=["Pune, India"], hiring_area=["IN"], worksite_countries=["IN"]),
                   option("remote", "description")], {},
      "continue", []),
-    (["remote"], [option(None, worksites=["Austin, TX"])], {}, "continue", ["work_arrangements"]),
+    (["remote"], [option(None, worksites=["Austin, TX"])], {}, "excluded", []),
     (["remote"], [option(None, hiring_area=["BR"])], {}, "continue", ["work_arrangements"]),
     # An area beside the site may be where a remote option hires, as in `Worldwide | London`.
     (["remote"], [option(None, worksites=["London"], hiring_area="anywhere", worksite_countries=["GB"])], {}, "continue",
@@ -253,6 +253,22 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
                                                                                   unknown):
     result = decide({"work_arrangements": arrangements}, work_options=fact(*claims), **extra)
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
+
+
+def test_a_board_place_under_an_unread_mode_field_keeps_another_sources_exclusion_open():
+    """Workday's `Flexible` names no mode, so the São Paulo office may be how the job is worked from Brazil."""
+    result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]}, work_options=fact(
+        option(None, worksites=["São Paulo, Brazil"], uncertain=True),
+        option("onsite", "description", "Onsite in the US.", hiring_area=["US"])))
+    assert result.outcome == "continue"
+
+
+@pytest.mark.parametrize("remote", [option("remote"), option("remote", uncertain=True)])
+def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_uncertain(remote):
+    """Alone, such a worksite is a failed read that holds the job (see test_graph)."""
+    result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]},
+                    work_options=fact(option(None, worksites=["JTC Summit"]), remote))
+    assert [(item.criterion, item.unread_cause) for item in result.unknowns] == [("residence", None)]
 
 
 @pytest.mark.parametrize(("claims", "outcome"), [

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .boards.facts import PLACE_PIECE, located
+from .boards.facts import PLACE_PIECE, located, names_mode
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
@@ -66,7 +66,8 @@ def check(facts: PostingFacts, settings: Settings,
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
-        if evidence and fitting:
+        # Uncertain options that fit the search may also be where an unplaced worksite's job is worked from.
+        if (evidence or any(unknown.unread_cause == "unplaced" for unknown in unresolved)) and fitting:
             overturned, widened = rule(with_options(facts, [*facts.work_options.claims, *fitting]), settings)
             if not overturned:
                 # The rule as the uncertain options leave it decides the flag and what a later stage still has to read.
@@ -92,7 +93,8 @@ def without_uncertain(facts, settings):
 
     def fits(option):
         area = option.hiring_area
-        return option.mode in allowed and (area in (None, "anywhere") or not settings.residence
+        # An option whose mode no source reads, as under Workday's `Flexible`, may be any mode the search allows.
+        return (option.mode is None or option.mode in allowed) and (area in (None, "anywhere") or not settings.residence
                                            or settings.residence in area)
 
     claims = facts.work_options.claims
@@ -217,6 +219,14 @@ def site_bound(option):
         and set(option.hiring_area) <= set(option.worksite_countries)
 
 
+def unplaced_site(option):
+    """A worksite the board names in words no place rule reads, such as `PHL-Taguig City-CitiPlaza` could be: a place,
+    not a mode in other words, since no word of it names a mode, but in no known country. A remote option's place
+    words, as `World Wide` in `World Wide - Remote`, may say where it hires instead, so they are no worksite."""
+    return option.mode != "remote" and bool(option.worksites) and option.hiring_area is None \
+        and not option.worksite_countries and not option.uncertain and not any(map(names_mode, option.worksites))
+
+
 def work_arrangements(facts, settings):
     allowed = allowed_modes(settings)
     if len(allowed) == len(WORK_ARRANGEMENTS):
@@ -234,10 +244,10 @@ def work_arrangements(facts, settings):
         if {"hybrid", "onsite"} <= set(allowed):
             return CLEAR
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, unmoded)]
-    # A posting that names worksites and never offers remote work has no remote option. That needs every worksite in
-    # a known country and no hiring area beyond those countries: a bare country says where, not how, a label no place
-    # reads may be a mode in other words, and an area beside a site, as in `Worldwide | London`, may be remote.
-    open_ = [claim for claim in unmoded if not site_bound(claim.value)]
+    # A posting that names worksites and never offers remote work has no remote option, wherever the worksites are,
+    # even where no place rule reads them. A bare country says where, not how, and an area beside a site, as in
+    # `Worldwide | London`, may be remote, so those keep the option open.
+    open_ = [claim for claim in unmoded if not (site_bound(claim.value) or unplaced_site(claim.value))]
     if len(open_) < len(options) or remote_only and attendance:
         return options + (attendance if "remote" in allowed else []), []
     if open_:
@@ -256,6 +266,8 @@ class Location:
     out_implied: list[Claim]
     # The areas and ranges that admit the residence and share no place with any claim of the other kind.
     contradicted: list[Claim]
+    # The board's worksites no place rule reads, which would say where the option is worked if they were read.
+    unplaced: list[Claim]
 
     @property
     def stated_out(self):
@@ -327,12 +339,24 @@ def locations(facts, settings) -> list[Location]:
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A question about authorization implies the hiring area only of an option that no source places.
         implied = [] if areas else questions
+        # Only an option known solely by worksites no rule places is unread. A claim that places it, or a remote
+        # option, says something of where it is worked; one that only names an office mode, as "This is an onsite
+        # role", or repeats the same unplaced site, as "an onsite role at JTC Summit", does not.
+        # A board worksite left without a mode, as when the description offers both hybrid and onsite work, is a
+        # worksite of an office group too, though no known country joins it to one.
+        sites = group if any(claim.value.mode == "remote" for claim in group) else unique(
+            [*group, *(claim for claim in board if unplaced_site(claim.value))])
+        unplaced = [claim for claim in sites if claim.source == "board_field" and unplaced_site(claim.value)
+                    and not office_countries(claim.value, options)]
+        placing = any(claim.value.mode == "remote" or claim.value.hiring_area or claim.value.located_utc_range
+                      or claim.value.worksite_countries or office_countries(claim.value, options) for claim in sites)
         result.append(Location(
             areas=[claim for claim, _ in areas], ranges=ranges, implied=implied,
             out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
             out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
             out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
             contradicted=contradicted(home, areas, ranges),
+            unplaced=[] if placing else unplaced,
         ))
     return result
 
@@ -405,8 +429,15 @@ def residence(facts, settings):
             continue
         elif place.areas or place.implied:
             return CLEAR
+        elif place.unplaced:
+            # A worksite the posting names but no rule reads is a failed read, not a posting that leaves it open.
+            unknowns.append(Unknown(criterion="residence", fact="work_options", state="unread",
+                                    unread_cause="unplaced", claims=place.unplaced))
         else:
             unknowns.append(gap("residence", "work_options", facts.work_options))
+    # An option open to the residence makes the job uncertain, not unread, whatever the unplaced worksites are.
+    if any(unknown.unread_cause != "unplaced" for unknown in unknowns):
+        unknowns = [unknown for unknown in unknowns if unknown.unread_cause != "unplaced"]
     return [], unknowns
 
 

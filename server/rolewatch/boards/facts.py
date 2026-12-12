@@ -11,7 +11,8 @@ import urllib.parse
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 
-from ..countries import CITY_COUNTRIES, COUNTRIES, country_code, folded, subdivision_country
+from ..countries import (CITY_COUNTRIES, COUNTRIES, MAJOR_CITIES, STATE_NAMES, country_code, folded,
+                         subdivision_country)
 from .. import countries as country_data, posting_facts
 from ..posting_facts import WORK_ARRANGEMENTS, PostingFacts
 from .common import employment_terms, plain
@@ -22,7 +23,8 @@ EMPLOYMENT_FIELDS = frozenset({"employment type", "type of employment", "contrac
 # A mode field's value, compared by its letters: the mode words, plus the terms boards use in mode fields.
 _MODE_TERMS = {
     **{re.sub(r"[\W\d_]", "", word.casefold()): mode for mode, words in posting_facts.MODE_WORDS.items() for word in words},
-    "home": "remote", "virtual": "remote", "distributed": "remote", "partiallyremote": "hybrid", "office": "onsite",
+    "home": "remote", "virtual": "remote", "distributed": "remote", "homeworker": "remote", "workathome": "remote",
+    "workingathome": "remote", "partiallyremote": "hybrid", "office": "onsite",
     # Oracle tenants' own names for its on-site and remote codes (ORA_ON_SITE, ORA_REMOTE).
     "workfromoffice": "onsite", "fulltimeofficefto": "onsite", "vorort": "onsite",
     "remoteworkrw": "remote",
@@ -31,14 +33,15 @@ _MODE_TERMS = {
 # and has one way to match, so a long label from a board costs linear time.
 # Labels also name remote work in words a sentence uses otherwise, such as `Virtual - Chicago`.
 _MODE_WORD = "|".join(sorted({re.escape(word).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]+")
-                               for words in [*posting_facts.MODE_WORDS.values(), ("virtual", "distributed")]
+                               for words in [*posting_facts.MODE_WORDS.values(),
+                                             ("virtual", "distributed", "homeworker", "work at home", "working at home")]
                                for word in words}, key=len, reverse=True))
 _MODE_ANYWHERE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
-_ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
+_ANYWHERE = frozenset({"anywhere", "worldwide", "world wide", "global"})
 # A mode word left inside a place the label parser could not split, as in `100% Remote, Brazil`.
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
@@ -61,7 +64,8 @@ _EXCLUSION = re.compile(r"\b(?:not|no|non|ex|excl|except|excluding|outside)\b", 
 # lowercase `or` joins, since `OR` is Oregon.
 _AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
-_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed", "unavailable"})
+_NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed", "unavailable",
+                       "multiplelocations", "variouslocations", "nationwide", "fromjobrequisition"})
 # A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
 # some boards list departments such as `Clinical Development` or `Quality` beside the job's real locations.
 _FUNCTION_WORDS = frozenset({
@@ -254,6 +258,10 @@ class Entry:
     unplaced: bool = False
     # A place that names another country than the board's one country field, which then holds for no place.
     disputed: bool = False
+    # A place only the names among its words put in a country (see scanned_country).
+    scanned: bool = False
+    # A place listed under a mode field no term reads, as Workday's `Flexible`: any mode, remote too, may be meant.
+    unread_mode: bool = False
 
 
 def trimmed(value):
@@ -310,11 +318,17 @@ def label_part(part):
     return modes, "" if no_place(where) else where
 
 
+def names_mode(text):
+    """Whether a label names a work mode in any of the words boards use, as `Homeworker - UK` or `100% Remote` do."""
+    return bool(_MODE_INSIDE.search(text))
+
+
 def no_place(where):
     """Whether a label's place is a placeholder such as `TBD` or a business function such as `G&A`. Places joined by
     `&`, such as `US&UK`, stay a place."""
     words = _FUNCTION_WORD.findall(where.casefold())
-    return re.sub(r"[^a-z]", "", where.casefold()) in _NO_PLACE or bool(words) and all(
+    # A list of placeholders, as iCIMS's `UNAVAILABLE, UNAVAILABLE, UNAVAILABLE`, is one too.
+    return all(re.sub(r"[^a-z]", "", piece.casefold()) in _NO_PLACE for piece in where.split(",")) or bool(words) and all(
         word in _FUNCTION_WORDS or "&" in word and not all(map(area, word.upper().split("&"))) for word in words
     ) and not re.search(r"\d", where)
 
@@ -453,6 +467,75 @@ def place_country(pieces):
     return [state] if state else cities[:1]
 
 
+# The words of a label, split at anything but letters, as in `PL_Krakow_Office` or `1401-G-India: ... Noida`.
+_WORD = re.compile(r"[^\W\d_]+")
+# The most words a name of a country, state or city spans, as `New York City` or `Bosnia and Herzegovina`.
+_NAME_WORDS = 4
+# Words that name a facility rather than a place, beside a city in a label such as `Bangalore Office`.
+_FACILITY_WORDS = frozenset({"office", "offices", "hub", "campus", "area", "metro", "downtown", "city", "center",
+                             "centre", "hq", "headquarters", "head", "site", "branch", "region", "greater", "corporate",
+                             "support", "general", "main", "plant", "building", "tower", "park", "remote"})
+
+
+def _leaves_city(word, country, *, lone):
+    """Whether a word beside a city leaves the city's country standing. A word already read does. A short capitalized
+    one, as `NSW` or `SHS`, does unless it is a code of another country, as `US` in `US_Paris_Office`, that is no state
+    of the city's own. Any other word does beside a longer name, as `New York City`, but beside a lone one only when it
+    is a facility word, as `Office`."""
+    if not word:
+        return True
+    if word.isupper() and len(word) <= 4:
+        named = country_code(word) or COUNTRIES["alpha3"].get(word)
+        return not named or named == country or subdivision_country(word) == country
+    return not lone or word.casefold() in _FACILITY_WORDS
+
+
+def scanned_country(where):
+    """The country of a label no piece reads, from the names found among its words: a country's name, its
+    three-letter code as a piece's first or last word (as `PHL-Taguig City-CitiPlaza`), or a US state's or
+    Canadian province's name decides, else the city names do, as `Bangalore Office` or `NSW - SHS 2 Holt Street Surry
+    Hills`. One word stands for a city only when a city of 100,000 people or more has that name, since a smaller
+    town's name is often an ordinary word, and only when the rest of its piece is a facility word or a code, since
+    beside another name it may be a street, as `Lima` in São Paulo's `Faria Lima`. Names that point to different
+    countries, or a region outside the one found, leave the place unplaced."""
+    stated, cities, either = set(), set(), set()
+    for piece in PLACE_PIECE.split(where):
+        words, start, named = _WORD.findall(piece), 0, []
+        while start < len(words):
+            for size in range(min(_NAME_WORDS, len(words) - start), 0, -1):
+                name = " ".join(words[start:start + size])
+                key = folded(name)
+                alpha3 = (size == 1 and name.isupper() and start in (0, len(words) - 1)
+                          and COUNTRIES["alpha3"].get(name))
+                if key in STATE_NAMES:
+                    # A name that is a country and a US state, as Georgia, places the label only beside another name
+                    # of one of the two.
+                    either.update({country_code(name), subdivision_country(key)})
+                elif found := country_named(name) if len(key) > 3 else alpha3:
+                    stated.add(found)
+                elif len(key) > 3 and (state := subdivision_country(key)):
+                    stated.add(state)
+                elif key in CITY_COUNTRIES and size > 1:
+                    named.append((None, CITY_COUNTRIES[key][0]))
+                elif key in MAJOR_CITIES and key in CITY_COUNTRIES and key not in _FACILITY_WORDS:
+                    named.append((start, CITY_COUNTRIES[key][0]))
+                else:
+                    continue
+                words[start:start + size] = [""] * size  # Read: no longer another word beside a lone city.
+                start += size
+                break
+            else:
+                start += 1
+        cities.update(country for at, country in named if all(
+            _leaves_city(word, country, lone=at is not None) for index, word in enumerate(words) if index != at))
+    found = list(stated or cities)
+    # A piece that is a region outside the country, as in `Austin, Latin America, US`, disputes it.
+    if len(found) != 1 or either and not set(found) <= either or any(
+            outside_region(piece.strip(), found) for piece in PLACE_PIECE.split(where)):
+        return []
+    return found
+
+
 def entries(location, labelled):
     """The entries one location field holds. Mode words in labels count only when no field states a mode."""
     parts = list(label_parts(location.label))
@@ -485,6 +568,7 @@ def entries(location, labelled):
             if unread or _MODE_INSIDE.search(where):
                 entry.sites.append(where)
                 entry.unplaced = True
+                entry.unread_mode = entry.unread_mode or unread
                 continue
             # A piece that is the board's own country, even as a code, agrees with it: `DE` in `München, DE` is Germany
             # there, not Delaware.
@@ -495,6 +579,8 @@ def entries(location, labelled):
                     entry.disputed = True
                     continue
             areas, site, reached, grounded = located(where, location.country)
+            if not (areas or reached) and (reached := scanned_country(where)):
+                entry.scanned = True
             entry.areas += areas
             entry.sites += [site] if site else []
             entry.reached += reached
@@ -505,6 +591,10 @@ def entries(location, labelled):
 
 
 def option(mode, entries_, cites=(), areas=None):
+    # A remote option's place words, as `Remote/Boston/San Francisco`, may be where the team sits, not where it hires,
+    # so the names among them do not place it: only another option's place is read that way.
+    entries_ = [replace(entry, reached=[], unplaced=True) if mode == "remote" and entry.scanned else entry
+                for entry in entries_]
     hiring = [area for entry in entries_ for area in entry.areas] + list(areas or ())
     reached = [country for entry in entries_ for country in entry.reached]
     # An option that states a hiring area is hirable in every country it names a worksite in, too. An option listed
@@ -519,7 +609,9 @@ def option(mode, entries_, cites=(), areas=None):
         hiring, placed = [], False
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
                   "worksites": list(dict.fromkeys(sites)),
-                  "worksite_countries": list(dict.fromkeys(reached)) if placed else None},
+                  "worksite_countries": list(dict.fromkeys(reached)) if placed else None,
+                  # A mode field no term reads leaves the option's mode open, so no rule reads the option as an office.
+                  "uncertain": any(entry.unread_mode for entry in entries_)},
                  [*cites, *(cite for entry in entries_ for cite in entry.cites)])
 
 
@@ -546,6 +638,7 @@ def work_options(places, modes=(), applicants=None):
     found = [entry for location in places for entry in entries(location, not modes and not applicants)]
     for entry in found:
         entry.unplaced = entry.unplaced or unread
+        entry.unread_mode = entry.unread_mode or unread
     if not modes and not applicants:
         return by_mode(found)
     remote_area = applicants is not None or any(entry.bare for entry in found)
