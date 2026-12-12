@@ -14,7 +14,7 @@ from rolewatch import (
     countries, description_facts, index_crawl, index_facts_batch, index_store, paid_usage, store,
 )
 from rolewatch import index_facts
-from rolewatch.ai_steps import digests, reading_digests
+from rolewatch.ai_steps import digests, facts_digest, reading_digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.config import BACKGROUND_SHARE, INDEX_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
@@ -364,14 +364,16 @@ def test_index_facts_poll_reads_one_window_at_a_time(boards, location_batch, mon
     assert index_rows("SELECT count(*) AS saved FROM rolewatch_index.saved_facts") == [{"saved": 1}]
 
 
-def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, location_batch, monkeypatch):
+@pytest.mark.parametrize("earlier_detail", [False, True])
+def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, location_batch, monkeypatch,
+                                                                      earlier_detail):
     monkeypatch.setattr(description_facts, "location_silent", LOCATION_SILENT)
     shared = "Remote role building data pipelines."
     restricted = "Build data pipelines. Candidates must be authorized to work in the United States."
     boards.rows[BOARD] = [listing(1), listing(2, title="Data Engineer", content=shared),
                           listing(3, title="Pipeline Engineer", content=shared),
                           listing(4, title="Platform Engineer", content=restricted)]
-    detail, details = digests([description_facts.STEP])[description_facts.STEP], []
+    detail, details = facts_digest(description_facts.STEP), []
 
     def extract(posting, step):
         assert step == description_facts.STEP
@@ -383,18 +385,23 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, l
     with store.db(control=True) as conn:  # A reader change leaves a silent posting's board facts to read from its payload.
         conn.execute("""UPDATE rolewatch_index.posting_versions SET board_facts_revision='stale'
                         WHERE posting->>'title'='Engineer 1'""")
+        if earlier_detail:
+            key = description_facts.read_key({"title": "Platform Engineer", "description": restricted})
+            previous = index_facts.read_reuse.KEPT[description_facts.STEP][-1].step_digest
+            store.save_posting_facts(previous, key, PostingFacts(), conn=conn)
     assert not index_facts.poll_index_facts(select=True)
     # The two postings that share a description take one request. The silent ones take none, and the board-remote one
     # that says who may apply takes the detail read that screening reuses.
     request, = (json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests)
     assert request["description"] == shared
-    assert details == ["Platform Engineer"]
+    assert details == ([] if earlier_detail else ["Platform Engineer"])
     assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail)) == 1
     location_batch.terminal = True
     summary = index_facts.run_index_facts()
     assert summary["unread_share"] == 0
     claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
-        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s ORDER BY facts::text", detail)]
+        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY facts::text",
+        facts_digest(description_facts.LOCATION_STEP))]
     assert sorted(map(len, claims)) == [0, 0, 1, 1]
 
 

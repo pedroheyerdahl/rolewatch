@@ -84,8 +84,6 @@ KEPT = {
     description_facts.STEP: (
         Kept("407c99d631bcc8c9ed4db58a1349c84d1dcbcd181ae0e771051b4b35c2144db3", text=SWEDISH_MODES),
         Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3", places=EUROPEAN_UNION),
-        # The slim detail reply asks for a subset of the previous facts. Their evidence still carries.
-        Kept("a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"),
     ),
 }
 
@@ -152,7 +150,7 @@ EARLIER = """FROM rolewatch_index.saved_facts
 
 def earlier(step, keys):
     digests, reading_digest = lookup(step)
-    return {"keys": list(keys), "step": ai_steps.digests([step])[step], "digests": digests, "reading": reading_digest}
+    return {"keys": list(keys), "step": ai_steps.facts_digest(step), "digests": digests, "reading": reading_digest}
 
 
 def saved(conn, step, keys) -> dict[str, list[Saved]]:
@@ -168,7 +166,7 @@ def saved(conn, step, keys) -> dict[str, list[Saved]]:
 def carry(conn, step, postings: dict[str, dict], *, save=True) -> dict[str, PostingFacts]:
     """Save the facts the step's current digest takes from earlier reads of these postings, keyed by read key, and
     return them. A read saved meanwhile stays. With save off, nothing is saved."""
-    step_digest = ai_steps.digests([step])[step]
+    step_digest = ai_steps.facts_digest(step)
     rows = saved(conn, step, postings)
     kept = {key: result for key, found in rows.items() if (result := carried(step, found, postings[key])) is not None}
     for key, result in kept.items() if save else ():

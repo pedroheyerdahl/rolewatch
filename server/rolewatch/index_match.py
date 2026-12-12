@@ -15,7 +15,7 @@ from openai import OpenAIError
 from psycopg import sql
 
 from . import description_facts, index_store, index_version
-from .ai_steps import digests
+from .ai_steps import facts_digest
 from .config import INDEX_WORKSPACE_ID, daily_ceilings
 from .criteria import stage_brief
 from .eligibility import check, confirmed_keys, location_keys, search_keys
@@ -57,11 +57,13 @@ OPEN_POSTINGS = """
 # Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
 # the rules call on worksite labels (which change keys without changing saved facts). A change to any recomputes
 # every key; the keys table is small, so this is cheap.
-KEYS_CODE_REVISION = sha256("\n".join([
-    BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                            for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
-                                         "countries.json", "city_countries.json", "utc_offsets.json")),
-]).encode()).hexdigest()
+_key_input_hashes = {name: sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
+                     for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
+                                  "countries.json", "city_countries.json", "utc_offsets.json")}
+# Removing the unused description fields from PostingFacts leaves the location rules and their inputs intact.
+if _key_input_hashes["posting_facts.py"] == "fe476fb05daf121bbc144a369ba1a6e43c8534fa6e8ec7cccd990704718b6d79":
+    _key_input_hashes["posting_facts.py"] = "808873ac05c65041f9550d1bef209b1e976a68a54a25517a40baf9860818dc59"
+KEYS_CODE_REVISION = sha256("\n".join([BOARD_FACTS_REVISION, *_key_input_hashes.values()]).encode()).hexdigest()
 
 
 @cache
@@ -525,8 +527,7 @@ def _check_posting(board, saved, location, detail, settings):
 
 
 def fact_steps():
-    steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
-    return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
+    return facts_digest(description_facts.LOCATION_STEP), facts_digest(description_facts.STEP)
 
 
 def _label_checks(conn, openings, settings, location, detail):

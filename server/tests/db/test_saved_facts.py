@@ -3,7 +3,7 @@ from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
 from rolewatch import description_facts, read_reuse, store
-from rolewatch.ai_steps import digests, reading_digests
+from rolewatch.ai_steps import digests, facts_digest, reading_digests
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
 
@@ -98,7 +98,7 @@ def test_slim_detail_carries_retained_evidence_from_full_detail_reads(disposable
     with store.db(control=True) as conn:
         row = conn.execute(
             "SELECT facts, reading_digest, reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-            (digests([step])[step], key)).fetchone()
+            (facts_digest(step), key)).fetchone()
     assert row["facts"] == expected.model_dump(mode="json")
     assert row["reading"] == (spans if with_reading else None)
     assert row["reading_digest"] == (reading_digests([step])[step] if with_reading else None)

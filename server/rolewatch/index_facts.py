@@ -119,13 +119,14 @@ def settle_silent(backlogs, *, save=True):
 def read_details(postings):
     """Read the detail facts of these silent board-remote postings at once, under the index budget, and settle their
     location read beside each. Returns how many settled."""
-    location, detail = ai_steps.digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
+    location, detail = index_match.fact_steps()
     reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
 
     def read(key, posting):
         with store.bind_workspace(INDEX_WORKSPACE_ID):
             with store.claim_posting_facts(detail, key):  # A screening or another poll reading it meanwhile wins.
-                if store.saved_posting_facts(detail, key) is None:
+                if store.saved_posting_facts(detail, key) is None and \
+                        read_reuse.carry_posting(description_facts.STEP, key, posting) is None:
                     facts, reading = description_facts.extract(posting, description_facts.STEP)
                     store.save_posting_facts(detail, key, facts, (reading_digest, reading))
             store.save_posting_facts(location, key, description_facts.silent_location_facts())

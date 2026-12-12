@@ -6,7 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from rolewatch import application_facts, description_facts, employer, graph
-from rolewatch.ai_steps import digests, reading_digests
+from rolewatch.ai_steps import facts_digest, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
@@ -332,7 +332,7 @@ def test_a_description_that_names_no_work_mode_takes_no_location_read(model, rea
                             lambda step, key, facts, _reading: saved.setdefault((step, key), facts))
     screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), saved_facts=store)
     # Only the detail step reads and saves.
-    assert (reads["description"], [step for step, _ in saved]) == (1, [digests([description_facts.STEP])[description_facts.STEP]])
+    assert (reads["description"], [step for step, _ in saved]) == (1, [facts_digest(description_facts.STEP)])
 
 
 @pytest.mark.parametrize(("grounded", "already_answered"), [(True, False), (False, False), (True, True)])
