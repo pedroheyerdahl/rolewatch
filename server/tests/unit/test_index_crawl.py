@@ -1,5 +1,7 @@
 import json
 from concurrent.futures import CancelledError
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from threading import Event, Lock
 from types import SimpleNamespace
 
@@ -22,6 +24,31 @@ def proxies(monkeypatch):
 
 def read_all(sources, check_cancelled=lambda: None):
     return list(index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, check_cancelled))
+
+
+def test_watched_greenhouse_pay_rotates_failed_details_and_reuses_success(monkeypatch):
+    source = tenants(1, "greenhouse")[0] | {"watched": True}
+    postings = [{"key": f"posting-{i}", "raw": {"updated_at": "revision"}} for i in range(6)]
+    known, attempted = {}, []
+    monkeypatch.setattr(index_crawl, "collect", lambda _: list(postings))
+    monkeypatch.setattr(index_crawl, "db", lambda **_: nullcontext())
+    monkeypatch.setattr(index_crawl.index_store, "known_postings", lambda *_: known)
+
+    def enrich(_, posting):
+        attempted.append(posting["key"])
+        if posting["key"] != "posting-5":
+            raise TimeoutError("detail timeout")
+        return posting | {"raw": {**posting["raw"], "pay_input_ranges": []}}
+
+    monkeypatch.setattr(index_crawl, "enrich_greenhouse_pay", enrich)
+    first, second = (datetime(2026, 12, 12, 0, 0, n, tzinfo=UTC) for n in (0, 1))
+    index_crawl.read_source(source, outcomes={"started": first})
+    assert len(attempted) == 5 and "posting-5" not in attempted
+    enriched = index_crawl.read_source(source, outcomes={"started": second})[-1]
+    assert attempted.count("posting-5") == 1 and len(attempted) == 10
+    known[enriched["key"]] = enriched
+    assert "pay_input_ranges" in index_crawl.read_source(source, outcomes={"started": second})[-1]["raw"]
+    assert attempted.count("posting-5") == 1
 
 
 @pytest.mark.parametrize("kind", ["workday", "extracted"])

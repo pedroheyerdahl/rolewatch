@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
+from heapq import nsmallest
 from itertools import takewhile
 from queue import Full, Queue
 from threading import BoundedSemaphore, Event, Thread
@@ -15,7 +16,7 @@ from uuid import uuid4
 
 import psycopg
 
-from . import extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
+from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS, posting_key, url_identity_key, with_greenhouse_pay, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
@@ -111,18 +112,23 @@ def read_source(source, *, outcomes):
         postings = collect(source)
         with _known_reads, db(control=True) as conn:
             known = index_store.known_postings(conn, source)
-        pay_reads = 5
+        unchecked = []
         for i, posting in enumerate(postings):
             previous = known.get(posting["key"], {}).get("raw", {})
             revision = posting["raw"].get("updated_at")
             if revision and revision == previous.get("updated_at") and "pay_input_ranges" in previous:
                 postings[i] = with_greenhouse_pay(posting, previous["pay_input_ranges"])
-            elif revision and pay_reads:
-                pay_reads -= 1
-                try:
-                    postings[i] = enrich_greenhouse_pay(source, posting)
-                except (OSError, ValueError) as error:
-                    event("greenhouse_pay_unavailable", level="warn", reason=failure_reason(error))
+            elif revision:
+                unchecked.append(i)
+        attempt = outcomes["started"].isoformat()
+        for i in nsmallest(5, unchecked, key=lambda i: content_hash.digest([attempt, postings[i]["key"]])):
+            try:
+                postings[i] = enrich_greenhouse_pay(source, postings[i])
+            except (OSError, ValueError) as error:
+                reason = failure_reason(error)
+                event("greenhouse_pay_unavailable", level="warn", reason=reason)
+                if reason == "rate_limited":
+                    break
         return postings
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:

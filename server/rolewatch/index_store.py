@@ -17,7 +17,7 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_na
                      validate_source)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import description_facts, employers, index_version
+from . import content_hash, description_facts, employers, index_version
 from .employers import employer_key
 from .posting_facts import PostingFacts
 from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SAME_BOARD, SKIPPED
@@ -400,7 +400,8 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         WHERE (i.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
           AND CASE WHEN %(ids)s::bigint[] IS NULL
                    THEN CASE WHEN i.kind='workday' THEN 'workday' WHEN i.kind=ANY(%(slow)s) THEN 'slow' ELSE 'boards'
-                        END=%(scope)s AND NOT coalesce(i.feed_read_at>now()-%(covered)s,false)
+                        END=%(scope)s AND (i.pending_closure IS NOT NULL
+                                          OR NOT coalesce(i.feed_read_at>now()-%(covered)s,false))
                    ELSE i.id=ANY(%(ids)s) END
           AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=i.id)
         ORDER BY CASE WHEN i.kind='extracted' THEN i.consecutive_failures END NULLS FIRST,
@@ -635,21 +636,30 @@ def _listed_openings(conn, source_id, posting_keys):
         WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present""", (source_id, list(posting_keys)))}
 
 
-def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=()):
+def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=(), complete_read=None):
     """Close the postings whose own page this read found gone, and, when listed_keys holds what the source listed
     before a complete read, the ones the read no longer lists. Returns the count closed and whether the read was
     held for review.
 
-    A complete read that would close most of what the source listed is held: the source is paused and closes only
-    what was confirmed gone page by page, so a wave of expiring postings does not count as a broken read."""
+    A large drop needs confirmation. Watched boards get another complete read. Other boards pause for review.
+    Explicitly confirmed missing pages can close during either kind of hold."""
     gone_keys = sorted(set(gone_keys) - set(read_keys))
     gone = _listed_openings(conn, source_id, gone_keys) - present_ids
     # Only openings the source listed before this read count, so new ones cannot dilute the closure share.
     linked = _listed_openings(conn, source_id, set(listed_keys) - set(gone_keys)) - gone
     absent = linked - present_ids
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
-    if held:
+    pending = None
+    if held and complete_read and complete_read["watched"]:
+        omitted = content_hash.digest(sorted(set(listed_keys) - set(read_keys) - set(gone_keys)))
+        held = (omitted != complete_read["pending_closure"]
+                or complete_read["read_started_at"] < complete_read["last_complete_read"])
+        if held:
+            pending = omitted
+    elif held:
         _pause(conn, source_id)
+    if complete_read and pending != complete_read["pending_closure"]:
+        conn.execute("UPDATE rolewatch_index.sources SET pending_closure=%s WHERE id=%s", (pending, source_id))
     closed = "present=false,feed_missing_since=NULL,feed_misses=0,check_due_at=NULL"
     if listed_keys and not held:
         conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
@@ -1126,13 +1136,14 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             step = {"state": "error", **empty}
             _record_step(conn, run, source, step, error, duration_ms, 0, count_failure=False)
             return {**step, "held_for_review": False}
-        if not conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
+        read = conn.execute("""UPDATE rolewatch_index.sources SET read_started_at=COALESCE(%(started)s,clock_timestamp())
                                WHERE id=%(id)s AND state<>'retired' AND (kind<>'extracted' OR (
                                  state='active' AND read_started_at IS NOT DISTINCT FROM %(revision)s))
                                  AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
-                               RETURNING 1""", {"started": started, "id": source["id"],
-                                                 "revision": extractor_revision}).fetchone():
+                               RETURNING read_started_at,last_complete_read,pending_closure""",
+                            {"started": started, "id": source["id"], "revision": extractor_revision}).fetchone()
+        if not read:
             step = {"state": "complete", **empty}
             if not stopped:
                 _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
@@ -1160,7 +1171,9 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             listed = _listed_keys(conn, source["id"]) if complete and not extracted_source else []
             present, changed, leads, counts = _save_postings(conn, source, postings, fetched)
             counts["feed_leads"] = len(leads)
-            closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone)
+            complete_read = {**read, "watched": source.get("watched", False)} if complete else None
+            closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone,
+                                        complete_read=complete_read)
             _refresh_openings(conn, sorted(changed))
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
@@ -1385,6 +1398,24 @@ def watched_listings(conn, sources):
     """, (sources,)):
         listings.setdefault(board_identity(row["kind"], row["board"]), set()).add(row["url"])
     return listings
+
+
+def retire_watched_sightings(conn, jobs):
+    """Drop the open flag only once the exact shared posting owns a historical watched sighting."""
+    return conn.execute(f"""
+        UPDATE job_sources s SET on_board=false
+        FROM jobs j JOIN index_job_openings x ON (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
+        JOIN rolewatch_index.openings o ON o.id=x.opening_id AND o.state='open'
+        JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id AND p.present
+        JOIN rolewatch_index.sources i ON i.id=p.source_id AND i.state='active' AND NOT i.aggregator
+        JOIN sources w ON {SAME_BOARD} AND w.workspace_id=j.workspace_id
+        WHERE (s.workspace_id,s.job_id,s.source_id)=(j.workspace_id,j.id,w.id)
+          AND s.on_board AND w.watched AND j.id=ANY(%s) AND p.posting_key=j.posting->>'key'
+          AND p.feed_missing_since IS NULL AND NOT EXISTS (
+              SELECT FROM rolewatch_index.posting_presence other
+              WHERE other.posting_key=p.posting_key AND other.opening_id<>p.opening_id
+          )
+    """, (jobs,)).rowcount
 
 
 def match_postings(conn, refs, *, lock=False):

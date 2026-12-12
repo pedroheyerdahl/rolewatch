@@ -182,6 +182,27 @@ def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source
     assert boards.reads.count(BOARD) == 2
 
 
+def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boards):
+    store.migrate(provision_local=True)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        store.add_source(conn, "Acme", "greenhouse", BOARD)
+    boards.rows[BOARD] = [listing(n) for n in (1, 2, 3)]
+    crawl()
+
+    for hours, result in ((12, []), (24, [listing(1)]), (36, []), (48, TimeoutError("board unavailable"))):
+        boards.rows[BOARD] = result
+        crawl(hours)
+        assert set(openings().values()) == {"open"}
+        assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "active"}]
+
+    boards.rows[BOARD] = []
+    crawl(60)
+    assert set(openings().values()) == {"closed"}
+    assert index_rows("SELECT state,pending_closure FROM rolewatch_index.sources WHERE url=%s", BOARD) == [
+        {"state": "active", "pending_closure": None},
+    ]
+
+
 def test_five_failed_reads_pause_a_source(boards):
     boards.rows[BOARD] = OSError("Board unavailable")
     for crawl_number in range(index_store.SOURCE_FAILURE_LIMIT):

@@ -350,17 +350,24 @@ def test_a_watched_refresh_keeps_no_opening_a_split_took_from_it(match_search, m
                          WHERE x.opening_id=%s""", split["id"]) == [{"title": "Engineer 2"}]
 
 
-def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch):
-    run, _, _ = match_search
+@pytest.mark.parametrize("watched", [False, True])
+def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch, watched):
+    run, _, screen = match_search
 
     def timeout(*_):
         raise TimeoutError
 
     monkeypatch.setattr(index_match, "query_vectors", timeout)
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    if watched:
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            store.add_source(conn, "Acme", "greenhouse", BOARD)
     run_id = run()
+    if watched:
+        assert len(screen()) == 3
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
-    assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "error"},
+    assert index_rows("SELECT state,seen,error FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
+        {"state": "partial" if watched else "error", "seen": 3 if watched else 0, "error": "timeout"},
     ]
 
 
@@ -508,6 +515,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
         conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
                      (posts[2]["posting"]["key"], separate))
         conn.execute("ALTER TABLE index_job_openings DROP COLUMN ranked")
+        conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=55")
     assert store.migrate(provision_local=True) == 1
     assert store.migrate(provision_local=True) == 0
@@ -568,8 +576,8 @@ def test_watched_refresh_is_shared_and_carries_jobs_outside_ranking(boards, monk
                 assert all(row["open"] for row in conn.execute(f"SELECT {ON_BOARD} AS open FROM jobs j"))
 
 
-@pytest.mark.parametrize("kind", ["greenhouse", "workday"])
-def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, monkeypatch, kind):
+@pytest.mark.parametrize(("kind", "legacy_open"), [("greenhouse", False), ("workday", False), ("greenhouse", True)])
+def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, monkeypatch, kind, legacy_open):
     store.migrate(provision_local=True)
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     monkeypatch.setattr(index_match, "match", lambda *_args, evidence, **_kw: evidence.update(postings=[]))
@@ -605,14 +613,15 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         run_id = store.enqueue_run(conn, "live")
         job, _, _ = store.ingest_posting(conn, posting, {}, run_id)
         record_presence(conn, board["id"], [job])
-        record_absences(conn, board["id"])
+        if not legacy_open:
+            record_absences(conn, board["id"])
         store.record_status(conn, job, "Submitted")
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
     before = index_rows("SELECT * FROM application_events ORDER BY id")
-    assert posting_status(job) == {"status": "Closed", "open": False}
     listed = [listing(n) for n in (1, 2, 3)]
     still_open = {"status": None, "open": True}
     closed = {"status": "Closed", "open": False}
+    assert posting_status(job) == (still_open if legacy_open else closed)
     remaining = [listed[0], listed[2]]
     reads = [(listed, still_open, False), (TimeoutError("temporarily unavailable"), still_open, False)]
     if kind == "workday":

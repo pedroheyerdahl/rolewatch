@@ -2,11 +2,14 @@
 import os
 from itertools import batched
 
+from openai import APIError
 from psycopg.types.json import Jsonb
 
 from . import graph, index_match, index_store, screening_runs, store, title_triage
 from .boards import ats_lead, board_identity
 from .criteria import stage_brief
+from .paid_usage import PaidUsageLimit
+from .telemetry import failure_reason
 
 SAVE_BATCH_SIZE = 25
 
@@ -58,8 +61,13 @@ def live_run(run):
     profile, settings = workspace_settings()
     brief = stage_brief(store.criteria_from(profile), "index_match")
     evidence = {}
-    index_match.match(run["workspace_id"], brief, settings, evidence=evidence, limit=candidate_limit())
-    candidates = evidence["postings"]
+    rank_error = None
+    try:
+        index_match.match(run["workspace_id"], brief, settings, evidence=evidence, limit=candidate_limit())
+        candidates = evidence["postings"]
+    except (APIError, PaidUsageLimit, TimeoutError) as error:
+        candidates = []
+        rank_error = failure_reason(error)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
         watched = index_store.watched_refs(conn)
@@ -104,7 +112,7 @@ def live_run(run):
                 if (store.screening_profile(profile) != snapshot
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
                     raise ProfileChanged
-                links, seen, queued = [], 0, 0
+                links, matched_jobs, queued = [], [], 0
                 for row in batch:
                     posting = row["posting"]
                     aliases = set(row["identity_keys"])
@@ -115,7 +123,7 @@ def live_run(run):
                         store.record_run_posting(conn, run["id"], known["job_id"], "reused")
                         if row["id"] in ranked and row["id"] not in known["ranked"]:
                             links.append((known["job_id"], row["id"], True))
-                        seen += 1
+                        matched_jobs.append(known["job_id"])
                         continue
                     if row["id"] not in watched_ids and known is None and posting["title"] in skipped:
                         continue
@@ -126,20 +134,23 @@ def live_run(run):
                                                                allow_new=known is not None or posting["title"] not in skipped)
                     if job_id:
                         links.append((job_id, row["id"], row["id"] in ranked))
-                        seen += 1
+                        matched_jobs.append(job_id)
                         queued += inserted
                 if links:
                     with conn.cursor() as cursor:
                         cursor.executemany("""INSERT INTO index_job_openings AS x(job_id,opening_id,ranked) VALUES (%s,%s,%s)
                                               ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
                                               WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
-                if seen:
-                    screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
+                if matched_jobs:
+                    retired = index_store.retire_watched_sightings(conn, matched_jobs) if watched_ids else 0
+                    screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
+                                                       inbox_changed=bool(links or retired))
 
     issue = triage.issue if triage else None
     if not issue and saved != len(candidates):
         issue = "posting_changed"
+    state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
-        screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state="partial" if issue else "ok",
-                                     seen=saved, category=issue)
+        screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
+                                     seen=saved, category=issue, error=rank_error)
