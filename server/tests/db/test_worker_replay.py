@@ -589,8 +589,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
             url = "https://api.lever.co/v0/postings/example"
-            store.add_source(conn, "Example", "lever", url)
-            index_store.register_workspace_board(conn, "lever", url)
+            index_store.watch_board(conn, "Example", "lever", url, url)
         worker.maintenance_tick()
         yield client, pool
 

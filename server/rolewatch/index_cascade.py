@@ -101,12 +101,16 @@ def live_run(run):
                 conn, [row["id"] for row in batch], [store.posting_id(row["posting"]) for row in batch],
             )
             if batch:
+                subscribed_ids = [row["id"] for row in batch if row["id"] in watched]
+                current_watches = index_store.lock_watched_openings(conn, subscribed_ids) if subscribed_ids else set()
                 profile = store.profile_data(conn, lock=True)
                 if (store.screening_profile(profile) != snapshot
                         or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
                     raise ProfileChanged
                 links, matched_jobs, queued = [], [], 0
                 for row in batch:
+                    if row["id"] not in ranked and row["id"] not in current_watches:
+                        continue
                     posting = row["posting"]
                     aliases = set(row["identity_keys"])
                     known = reusable.get(versions[row["id"]])
@@ -118,10 +122,10 @@ def live_run(run):
                             links.append((known["job_id"], row["id"], True))
                         matched_jobs.append(known["job_id"])
                         continue
-                    if row["id"] not in watched and known is None and posting["title"] in skipped:
+                    if row["id"] not in current_watches and known is None and posting["title"] in skipped:
                         continue
                     job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"],
-                                                               reposts=reposts.get(row["id"], ()),
+                                                               reposts=reposts.get(row["id"], ()) if row["id"] in current_watches else (),
                                                                allow_new=known is not None or posting["title"] not in skipped)
                     if job_id:
                         links.append((job_id, row["id"], row["id"] in ranked))

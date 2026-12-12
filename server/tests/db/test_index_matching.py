@@ -1,6 +1,7 @@
 from tests.search_fixtures import record_presence, record_absences
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
@@ -646,17 +647,17 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
         totals = pilot_client.get("/api/jobs/metadata?scope=queues", headers=headers).json()["totals"]
         assert totals["review"] == expected
 
-    # A shared crawl can finish after the watch was removed. Its posting cannot enter Alice's workspace through it.
+    # A result already selected from the shared crawl cannot enter Alice's workspace after unwatch.
     boards.rows[OTHER_BOARD] = [listing(4, absolute_url="https://job-boards.greenhouse.io/globex/jobs/4")]
-    collect = index_crawl.collect
+    read_matches = index_store.match_postings
 
-    def uncover_during_read(source, **kwargs):
-        assert source["url"] == OTHER_BOARD
-        response = pilot_client.put("/api/companies/cover", headers=alice, json={"name": "Globex", "covered": False})
-        assert response.status_code == 200
-        return collect(source, **kwargs)
+    def uncover_before_batch(conn, refs, *, lock=False):
+        if lock:
+            response = pilot_client.put("/api/companies/cover", headers=alice, json={"name": "Globex", "covered": False})
+            assert response.status_code == 200
+        return read_matches(conn, refs, lock=lock)
 
-    monkeypatch.setattr(index_crawl, "collect", uncover_during_read)
+    monkeypatch.setattr(index_store, "match_postings", uncover_before_batch)
     assert pilot_client.put("/api/companies/cover", headers=alice, json={
         "name": "Globex", "url": OTHER_BOARD, "covered": True,
     }).status_code == 200
@@ -695,8 +696,8 @@ def test_cancelled_search_leaves_the_shared_refresh_wait(boards, monkeypatch):
         assert BOARD not in boards.reads
 
 
-@pytest.mark.parametrize("prior_open", [False, True])
-def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, monkeypatch, prior_open):
+@pytest.mark.parametrize(("prior_open", "saved_company"), [(False, "Acme"), (False, "Globex"), (True, "Acme")])
+def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, monkeypatch, prior_open, saved_company):
     store.migrate(provision_local=True)
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     monkeypatch.setattr(index_match, "match", lambda *_args, **_kw: [])
@@ -706,7 +707,7 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
     boards.rows[BOARD] = [listing(2, title=title, content=description)]
     crawl()
     indexed, = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions")
-    previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1"}
+    previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1", "company": saved_company}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
         job, _, _ = store.ingest_posting(conn, previous, {}, run_id)
@@ -719,6 +720,7 @@ def test_watched_repost_uses_its_board_and_respects_a_distinct_opening(boards, m
         conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
             SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'company'='Globex')
             WHERE id=%s""", (group, group))
+        conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=now() WHERE url=%s", (BOARD,))
         if prior_open:
             distinct = list_posting(conn, OTHER_BOARD, index_posting(4))
             conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
@@ -746,9 +748,13 @@ def test_cancelling_a_search_does_not_hold_its_slot_or_stop_an_admitted_crawl(bo
     with store.db(control=True) as conn:
         run = screening_runs.claim_run(conn, uuid4())
     with ThreadPoolExecutor(max_workers=2) as pool:
-        future = pool.submit(worker.run_claimed, run, pool)
+        future = pool.submit(worker.run_claimed, run, lambda claimed: pool.submit(
+            copy_context().run, index_crawl.refresh_watched, claimed))
         try:
             assert started.wait(5)
+            assert index_rows("""SELECT s.xact_start FROM pg_locks l JOIN pg_stat_activity s USING (pid)
+                                 WHERE l.locktype='advisory' AND l.granted AND s.state='idle'
+                                   AND s.datname=current_database()""") == [{"xact_start": None}]
             with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
                 conn.execute("UPDATE runs SET state='cancelled' WHERE id=%s", (run["id"],))
             future.result(timeout=4)
@@ -757,7 +763,8 @@ def test_cancelling_a_search_does_not_hold_its_slot_or_stop_an_admitted_crawl(bo
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE url=%s AND last_watched_read IS NOT NULL", BOARD)
 
 
-@pytest.mark.parametrize(("kind", "legacy_open"), [("greenhouse", False), ("workday", False), ("greenhouse", True)])
+@pytest.mark.parametrize("kind", ["greenhouse", "workday"])
+@pytest.mark.parametrize("legacy_open", [False, True])
 def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, monkeypatch, kind, legacy_open):
     store.migrate(provision_local=True)
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
@@ -781,7 +788,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
                 return {"jobPostings": rows, "total": len(rows)}
             req = url.rsplit("_JR", 1)[-1].split("-", 1)[0]
             if state["partial"] and req == "3":
-                raise TimeoutError("another detail is temporarily unavailable")
+                raise HTTPError(url, 503, "Another detail is temporarily unavailable", None, None)
             if int(req) not in listed:
                 raise HTTPError(url, 404, "Posting gone", None, None)
             return {"jobPostingInfo": {"jobReqId": f"JR{req}", "title": f"Engineer {req}", "canApply": True,
@@ -790,7 +797,8 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         monkeypatch.setattr(workday, "fetch_json", fetch)
     posting = index_posting(2, key=posting_key(kind, board_url, key), url=job_url)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        board = index_store.watch_board(conn, "Private label", kind, board_url, board_url)
+        index_store.watch_board(conn, "Private label", kind, board_url, board_url)
+        board = conn.execute("SELECT id FROM sources WHERE url=%s", (board_url,)).fetchone()
         run_id = store.enqueue_run(conn, "live")
         job, _, _ = store.ingest_posting(conn, posting, {}, run_id)
         record_presence(conn, board["id"], [job])
@@ -806,6 +814,8 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
     remaining = [listed[0], listed[2]]
     reads = [(listed, still_open, False), (TimeoutError("temporarily unavailable"), still_open, False)]
     if kind == "workday":
+        if legacy_open:
+            reads.insert(0, (remaining, closed, True))
         reads.append((remaining, closed, True))
     reads.append((remaining, closed, False))
     for result, expected, partial in reads:

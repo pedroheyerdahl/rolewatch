@@ -17,7 +17,7 @@ from rolewatch import worker
 from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
-    enqueue_run, identity_keys, ingest_posting, posting_id, record_status, review_fingerprint, version_posting, web_source_id,
+    enqueue_run, identity_keys, ingest_posting, posting_id, record_status, review_fingerprint, version_posting,
 )
 
 from tests.search_fixtures import POSTING
@@ -915,19 +915,6 @@ def test_web_refresh_keeps_publisher_evidence_for_the_same_posting_url(conn, pro
     assert saved["raw"]["publisher"] == original["raw"]["publisher"]
 
 
-def test_old_web_key_cannot_reclaim_opening_after_publisher_redirect(conn, profile, web_posting):
-    original = web_posting("https://fixture-employer.com/jobs/engineer", "https://fixture-employer.com/")
-    moved = web_posting("https://fixture-careers.com/jobs/engineer", "https://fixture-careers.com/")
-    run = enqueue_run(conn, "search")
-    job_id, _, _ = ingest_posting(conn, original, profile, run)
-    source = web_source_id(original["url"])
-    record_presence(conn, source, [job_id])
-    assert ingest_posting(conn, moved, profile, run, redirect_sources=[source])[0] == job_id
-
-    assert ingest_posting(conn, original, profile, run) == (None, False, "unverified")
-    assert conn.execute("SELECT id,url FROM jobs").fetchall() == [{"id": job_id, "url": moved["url"]}]
-
-
 def test_status_events_are_recorded_only_for_a_change_to_a_known_job(conn):
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                     VALUES ('job','Engineer','Example','https://example.test/job','v1','{}')""")
@@ -964,16 +951,14 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
     assert (row["finished_at"] is not None) == (expected in ("complete", "partial"))
 
 
-def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn):
-    from rolewatch.store import employer_suppression, posting_id
-
-    posting = {"key": "feed:role", "company": "Acme Inc.", "url": "https://jobs.example.org/role"}
-    job_id = posting_id(posting)
+def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn, profile):
+    posting = {**POSTING, "company": "Acme Inc."}
+    run = enqueue_run(conn, "live")
+    job_id, _, _ = ingest_posting(conn, posting, profile, run)
     conn.execute("INSERT INTO employer_exclusions(key,label) VALUES ('acme','Acme')")
-    assert employer_suppression(conn, posting) == "excluded"
-    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-                    VALUES (%s,'Engineer','Acme',%s,'v1','{}','Submitted')""", (job_id, posting["url"]))
-    assert employer_suppression(conn, posting) == "tracked"
+    assert ingest_posting(conn, posting, profile, run) == (None, False, "excluded")
+    record_status(conn, job_id, "Submitted")
+    assert ingest_posting(conn, posting, profile, run) == (job_id, False, "tracked")
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):

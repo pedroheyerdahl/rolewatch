@@ -517,8 +517,9 @@ verified open posting or a closure newer than the workspace's last sighting
 and confirmed by a complete shared read. Unresolved sightings retain their
 last known state. Existing job IDs, saved application URLs and history carry
 over. Rehearse from schema 56 and keep a backup before the upgrade.
-The old worker also needs its board title cache column back if rolling back
-the release. Restore the pre-upgrade database for a rollback of the data.
+To return to the previous release, restore the pre-upgrade database before
+starting either service. The restore recovers the migration ledger and the old
+worker's board title cache.
 
 Before deploying, check active applications separately from present sightings.
 Compare unlinked applications with watched boards using their saved URLs and

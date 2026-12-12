@@ -216,12 +216,12 @@ def confirmed_closures(source, exact, targets, closed, known):
     if not aliases:
         return set()
     by_alias = {}
-    for key, posting in known.items():
+    for key, posting in known:
         url = urlsplit(posting["url"])
         lead = _workday_lead(url, opening_path(url), exact=True)
         if lead and lead[1].casefold() == source["url"].casefold() and lead[2] in aliases:
-            by_alias.setdefault(lead[2], []).append(key)
-    return {keys[0] for keys in by_alias.values() if len(keys) == 1}
+            by_alias.setdefault(lead[2], set()).add(key)
+    return {next(iter(keys)) for keys in by_alias.values() if len(keys) == 1}
 
 
 def _workday_targets(source, exact, *, exact_only, saved=()):

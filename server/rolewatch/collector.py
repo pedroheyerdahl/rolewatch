@@ -3,7 +3,7 @@ import dataclasses
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
-from itertools import islice
+from itertools import chain, islice
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlunsplit
@@ -78,11 +78,13 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
             postings, failure = _board_result(pool.submit(retry.run, collect_board, source, **options))
             if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
                 # Keep earlier postings. Only the retry can confirm a closure because it may see alternate pages.
-                postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
                 if isinstance(failure, PartialBoardRead):
-                    failure = PartialBoardRead(postings, failure.__cause__, closed_keys=failure.closed_keys)
+                    closed, failure = failure.closed_keys, failure.__cause__
                 else:
-                    failure = PartialBoardRead(postings, failure)
+                    closed = ()
+                postings = list({posting["key"]: posting for posting in (*earlier, *postings)
+                                 if posting["key"] not in closed}.values())
+                failure = PartialBoardRead(postings, failure, closed_keys=closed)
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
@@ -92,6 +94,7 @@ class DetailHistory:
     postings: dict
     refresh: Callable[[str], bool]
     pages: dict[str, bool] = dataclasses.field(default_factory=dict)
+    saved: list = dataclasses.field(default_factory=list)
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(),
@@ -245,7 +248,7 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
     reused.update((posting["key"], posting) for posting in normalize_board_rows(source, rows))
     postings = list(reused.values())
     # A moving listing may have missed a gone page's live alternate.
-    closed = (workday.confirmed_closures(source, exact, targets, closed_targets, known)
+    closed = (workday.confirmed_closures(source, exact, targets, closed_targets, chain(known.items(), history.saved if history else ()))
               if closed_targets and listing_error is None else ())
     if error:
         if not postings and not closed:

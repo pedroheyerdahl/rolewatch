@@ -132,12 +132,13 @@ def read_source(source, *, outcomes):
         known = index_store.known_postings(conn, source)
         pages = index_store.pages_without_posting(conn, source["id"])
         due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
-        saved = index_store.watched_application_urls(conn, source) if source["kind"] == "workday" else []
+        saved = index_store.watched_applications(conn, source) if source["kind"] == "workday" else []
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
     try:
-        postings = collect(source, known_urls=saved, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
+        postings = collect(source, known_urls=[ad["url"] for _, ad in saved],
+                           history=DetailHistory(known, refresh, pages, saved), outcomes=outcomes)
     except PartialBoardRead as failure:
         outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
@@ -506,25 +507,21 @@ def refresh_watched(run):
             sources, failed = index_store.watched_refresh_state(workspace, started)
             if not sources:
                 return failed
-        with db(control=True) as conn:
-            locked = conn.execute("""SELECT bool_and(acquired) AS acquired FROM (
-                SELECT pg_try_advisory_xact_lock(hashtextextended('watch:' || id, 0)) AS acquired
-                FROM unnest(%s::bigint[]) AS source(id) ORDER BY id
-            ) locks""", (sources,)).fetchone()["acquired"]
-            if locked:
+        # The dedicated session releases its locks when it closes, including on cancellation.
+        with store.connect(store.current_conninfo(), autocommit=True) as conn:
+            locks = conn.execute("""SELECT pg_try_advisory_lock(hashtextextended('watch:' || id, 0))
+                                    FROM unnest(%s::bigint[]) AS source(id) ORDER BY id""", (sources,))
+            if all(locked for locked, in locks):
                 with db() as workspace:
                     store.check_run_cancelled(workspace, run["id"])
                     due, failed = index_store.watched_refresh_state(workspace, started)
                 due = set(sources).intersection(due)
-                if due:
-                    with db(control=True) as index:
-                        index.execute("""UPDATE rolewatch_index.sources SET state='active',pending_closure=NULL
-                                         WHERE id=ANY(%s) AND state='paused' AND pending_closure=''""", (list(due),))
-                    _, totals = crawl_subset(source_ids=due)
-                    with db() as workspace:
-                        _, failed = index_store.watched_refresh_state(workspace, started)
-                    return failed or totals is None or bool(totals.get("failed_sources"))
-                return failed
+                if not due:
+                    return failed
+                _, totals = crawl_subset(source_ids=due)
+                with db() as workspace:
+                    _, failed = index_store.watched_refresh_state(workspace, started)
+                return failed or totals is None or bool(totals.get("failed_sources"))
         sleep(1)
 
 

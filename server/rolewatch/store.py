@@ -490,10 +490,6 @@ def posting_id(posting: dict) -> str:
     return content_hash.digest(posting["key"])[:24]
 
 
-def web_source_id(url):
-    return "web:" + content_hash.digest(url)[:20]
-
-
 def identity_keys(posting):
     """Strong opening aliases: the exact requisition and the normalized application link."""
     company = text_key(posting.get("company"))
@@ -564,7 +560,7 @@ def review_fingerprint(posting):
     return f"{terms_key}:{body_key}"
 
 
-def matching_repost(conn, posting, listed_urls, opening_id):
+def matching_repost(conn, posting, listed_urls, opening_id, display_company):
     """Replace a missing exact ad only after a complete read of its board."""
     if listed_urls is None or not (fingerprint := review_fingerprint(posting)):
         return None
@@ -577,15 +573,17 @@ def matching_repost(conn, posting, listed_urls, opening_id):
 
     location = location_terms(posting)
     rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting FROM jobs j
-        WHERE duplicate_of IS NULL AND lower(company)=lower(%(company)s) AND lower(title)=lower(%(title)s)
+        WHERE duplicate_of IS NULL AND lower(company)=ANY(%(companies)s) AND lower(title)=lower(%(title)s)
           AND md5(posting->>'description')=md5(%(description)s)
           AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))
         ORDER BY (status='Not applied yet'), (status <> ALL(%(stages)s)), id""",
-        {**posting, "opening": opening_id, "stages": list(APPLIED_STATUSES)})
+        {**posting, "companies": [posting["company"].lower(), display_company.lower()],
+         "opening": opening_id, "stages": list(APPLIED_STATUSES)})
     replacement = None
     for row in rows:
         ad = row["posting"]
-        if (ad["description"] != posting["description"] or review_fingerprint(ad) != fingerprint
+        if (ad["description"] != posting["description"]
+                or review_fingerprint({**ad, "company": posting["company"]}) != fingerprint
                 or location_terms(ad) != location):
             continue
         if row["url"] in listed_urls:
@@ -611,20 +609,13 @@ INDEX_IDENTITY_CONFLICT = """
 """
 
 
-def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, opening_id=None):
+def resolve_job_identity(conn, keys, *, posting, web_id, opening_id=None):
     rows = conn.execute(
         f"""SELECT id, status, url, posting->>'key' AS key, posting #> '{{raw,publisher}}' AS publisher
             FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %(keys)s OR j.id=%(native)s)
               AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))""",
         {"keys": keys, "native": web_id, "opening": opening_id},
     ).fetchall() if keys or web_id else []
-    if redirect_sources:
-        rows.extend(conn.execute("""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
-                   j.posting #> '{raw,publisher}' AS publisher
-            FROM jobs j JOIN job_sources s ON s.job_id=j.id
-            WHERE j.duplicate_of IS NULL AND s.source_id=ANY(%s)
-              AND j.employer_key=%s""",
-            (redirect_sources, posting_employer_key(posting))).fetchall())
     blocked_web_id = False
     if web_id and rows:
         publisher = (posting.get("raw") or {}).get("publisher")
@@ -636,8 +627,7 @@ def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources, openi
             custom_web = row["publisher"] or (row["key"] or "").startswith("web:")
             if (row["url"] == posting["url"] or not custom_web or ats_lead(row["url"])
                     or (shortlink and shortlink == workable_shortlink_path(url_parts(row["url"])))
-                    or (domain and domain == _publisher_domain(row["publisher"], row["url"]))
-                    or web_source_id(row["url"]) in redirect_sources):
+                    or (domain and domain == _publisher_domain(row["publisher"], row["url"]))):
                 eligible.append(row)
             elif row["id"] == web_id:
                 blocked_web_id = True
@@ -774,15 +764,6 @@ def remove_watched_board(conn, board_id):
     if removed:
         conn.execute("""UPDATE job_sources SET on_board=false,last_check_present=true
                         WHERE source_id=%s AND on_board""", (board_id,))
-
-
-def employer_suppression(conn, posting: dict) -> str | None:
-    job_id = posting_id(posting)
-    existing = conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()
-    # Refresh native applications without rescreening. History imports keep their original data.
-    if existing and existing["status"] != "Not applied yet":
-        return "tracked"
-    return "excluded" if employer_blocked(conn, [posting_employer_key(posting)]) else None
 
 
 def posting_employer_key(posting: dict) -> str:
@@ -1163,20 +1144,19 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, redirect_sources=(), aliases=(), opening_id=None):
+def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, aliases=(), opening_id=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
-    suppression = employer_suppression(conn, posting)
-    if suppression == "excluded":
-        return None, False, suppression
+    if employer_blocked(conn, [posting_employer_key(posting)]) and not conn.execute(
+            "SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone():
+        return None, False, "excluded"
     keys = sorted(set(aliases) if opening_id is not None else set(identity_keys(posting)).union(aliases))
     web_id = native if posting["key"].startswith("web:") else None
-    if keys or redirect_sources or web_id:
+    if keys or web_id:
         # Serialize identity resolution within the bound workspace.
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_setting('rolewatch.workspace_id'), %s))",
                      (JOB_IDENTITY_LOCK,))
-    match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id,
-                                                 redirect_sources=redirect_sources, opening_id=opening_id)
+    match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id, opening_id=opening_id)
     if blocked_web_id and not match:
         # The original URL still owns the row's key after a move.
         return None, False, "unverified"
@@ -1185,7 +1165,7 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
         if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
             posting = {**posting, "raw": {**raw, "publisher": match["publisher"]}}
     replacements = {item["id"]: item for ad, urls in reposts
-                    if (item := matching_repost(conn, ad or posting, urls, opening_id))} if not match else {}
+                    if (item := matching_repost(conn, ad, urls, opening_id, posting["company"]))} if not match else {}
     repost = next(iter(replacements.values())) if len(replacements) == 1 else None
     if repost and repost["id"] != native:
         if repost["status"] != "Not applied yet":
@@ -1218,7 +1198,7 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
     queued = version_posting(conn, posting, profile, run_id)
     remember_identities(conn, native, keys)
-    return native, queued, suppression or "verified"
+    return native, queued, "verified"
 
 
 _USE_CURRENT_STAGE = object()

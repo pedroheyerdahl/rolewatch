@@ -54,7 +54,9 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
                          {key: value for key, value in paid.items() if key != "pay_input_ranges"}]
-    crawl(18)
+    reads = boards.reads.count(BOARD)
+    crawl(24)
+    assert boards.reads.count(BOARD) == reads + 1
     assert index_rows("""SELECT v.posting->'raw'->'pay_input_ranges' AS pay
                          FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
                          ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.title='Engineer 2'""") == [
@@ -62,13 +64,13 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     ]
 
     boards.rows[BOARD] = OSError("Board unavailable")
-    crawl(24)
+    crawl(36)
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 1, "state": "active"}
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
-    crawl(36)
+    crawl(48)
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
@@ -229,9 +231,10 @@ def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boa
     save = index_store.record_source_read
 
     def save_after_unwatch(run, source, postings, **kwargs):
-        assert source["watched"]
-        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-            store.remove_watched_board(conn, watch["id"])
+        if source["url"] == BOARD:
+            assert source["watched"]
+            with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+                store.remove_watched_board(conn, watch["id"])
         return save(run, source, postings, **kwargs)
 
     if unwatch:

@@ -84,7 +84,7 @@ def process_rescreen(run):
                 return
 
 
-def process_run(run, watch_pool=None):
+def process_run(run, submit_watch=None):
     if run["kind"] == "rescreen":
         process_rescreen(run)
         return
@@ -94,10 +94,10 @@ def process_run(run, watch_pool=None):
     try:
         if not matched:  # A resumed run keeps the matching it already committed.
             with stage("collection"):
-                if watch_pool is None:
+                if submit_watch is None:
                     failed = index_crawl.refresh_watched(run)
                 else:
-                    refresh = watch_pool.submit(copy_context().run, index_crawl.refresh_watched, run)
+                    refresh = submit_watch(run)
                     while not wait((refresh,), timeout=1).done:
                         with db() as conn:
                             check_run_cancelled(conn, run["id"])
@@ -299,7 +299,7 @@ def maintenance_tick():
             maintain_workspace()
 
 
-def run_claimed(run, watch_pool=None):
+def run_claimed(run, submit_watch=None):
     with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
@@ -315,7 +315,7 @@ def run_claimed(run, watch_pool=None):
             with db() as conn:
                 check_run_cancelled(conn, run["id"])
             with stage("run", kind=run["kind"]):
-                process_run(run, watch_pool)
+                process_run(run, submit_watch)
         except CancelledError:
             pass
         except WorkspaceBlocked:
@@ -430,6 +430,14 @@ def lease_heartbeat(worker_id):
 def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=None):  # noqa: C901
     active_runs = set()
     active_assessments = set()
+    watched_refreshes = set()
+
+    def submit_watch(run):
+        future = watch_pool.submit(copy_context().run, index_crawl.refresh_watched, run)
+        watched_refreshes.add(future)
+        future.add_done_callback(watched_refreshes.discard)
+        return future
+
     maintenance = email_delivery = final_attempt = draining_since = None
     periodic = dict.fromkeys(periodic_jobs())
     crawls = dict.fromkeys(index_store.crawl_scopes())
@@ -440,7 +448,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
             draining_since = draining_since or monotonic()
-            saved = all(crawl is None or crawl.done() for crawl in crawls.values())
+            saved = not watched_refreshes and all(crawl is None or crawl.done() for crawl in crawls.values())
             if saved or monotonic() - draining_since >= DRAIN_SECONDS:
                 event("worker_drained", outcome="saved" if saved else "timed_out")
                 return
@@ -510,7 +518,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
                 run = screening_runs.claim_run(conn, worker_id)
             if not run:
                 break
-            active_runs.add(runs.submit(copy_context().run, run_claimed, run, watch_pool))
+            active_runs.add(runs.submit(copy_context().run, run_claimed, run, submit_watch if watch_pool else None))
 
         # Refill free slots as calls finish, except while isolating a final attempt.
         slots = screening_runs.CONCURRENT_ASSESSMENTS - len(active_assessments)
