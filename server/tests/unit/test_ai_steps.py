@@ -67,9 +67,3 @@ def test_a_grounding_change_keeps_the_reading_digest_and_a_reply_change_does_not
     replied = ai_steps.digests([step])[step], ai_steps.reading_digests([step])[step]
     assert replied[0] != grounded[0] and replied[1] != grounded[1]
 
-
-def test_only_the_known_slim_detail_schema_shares_the_previous_fact_cache_key(monkeypatch):
-    step = "description_facts"
-    assert ai_steps.facts_digest(step) != ai_steps.digests([step])[step]
-    monkeypatch.setattr("rolewatch.description_facts.DETAIL_PROMPT", "Another prompt")
-    assert ai_steps.facts_digest(step) == ai_steps.digests([step])[step]

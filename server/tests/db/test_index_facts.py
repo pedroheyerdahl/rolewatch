@@ -14,7 +14,7 @@ from rolewatch import (
     countries, description_facts, index_crawl, index_facts_batch, index_store, paid_usage, read_reuse, store,
 )
 from rolewatch import index_facts
-from rolewatch.ai_steps import digests, facts_digest, reading_digests
+from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.config import BACKGROUND_SHARE, INDEX_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
@@ -374,7 +374,7 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
                           listing(4, title="Platform Engineer", content=restricted),
                           listing(5, title="Infra Engineer", content=quote)]
     step = description_facts.STEP
-    detail, details = facts_digest(step), []
+    detail, details = digests([step])[step], []
 
     def extract(posting, step):
         assert step == description_facts.STEP
@@ -408,7 +408,7 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
     location_batch.terminal = True
     assert index_facts.run_index_facts()["unread_share"] == 0
     facts = [row["facts"] for row in index_rows(
-        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s", facts_digest(description_facts.LOCATION_STEP))]
+        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s", digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP])]
     assert sorted(len(PostingFacts.model_validate(value).work_options.claims) for value in facts) == [0, 0, 0, 1, 1]
 
 

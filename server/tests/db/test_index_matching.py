@@ -18,7 +18,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
-from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
 from rolewatch import index_facts, read_reuse, title_triage
 from tests.index_fixtures import (
@@ -33,44 +33,36 @@ def settled_scan(conn):
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
 
 
-def test_match_uses_authorization_from_before_the_detail_schema_changed(boards, monkeypatch):
-    previous_detail = "a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"
-    assert index_match.location_keys_revision() == "9d86b2ab0e818952e817bdeb3165fcaaf71b317ff6a01ad1268a73a695c19fc1"
+def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(boards, monkeypatch):
+    step = description_facts.STEP
     description = "You must be authorized to work in the United States."
     posting = index_posting(1, description=description, raw={"location": {"name": "Remote"}})
-    requirement = Claim(value=ApplicationRequirement(kind="work_authorization", country="US"),
-                        source="description", ref="description", quote=description)
-    old_facts = PostingFacts(application_requirements=Fact(claims=[requirement])).model_dump(mode="json")
-    old_facts["mandatory_duties"] = {"claims": []}
-    previous_reply = "432f52e38c98f6b0d57f36419efca2231988ed1f81368ef248fbe08b8a431314"
+    # A reply saved before the detail reader changed, with a group the current reply no longer asks for.
     reply = {
         "application_requirements": [{"kind": "work_authorization", "country": "United States", "cadence": None,
                                       "quote": {"$at": [0, len(description)]}}],
         "employment": {"employment_types": [], "local_payroll_only": None},
         "pay": [], "employer_hq_country": None, "role_level": None, "primary_work": [],
     }
-    location, _ = index_match.fact_steps()
+    location, detail = index_match.fact_steps()
     key = description_facts.read_key(posting)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
-        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
-                        VALUES (%s, %s, %s, %s, %s)""", (previous_detail, key, Jsonb(old_facts), previous_reply, Jsonb(reply)))
+        store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
         store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
-    # A saved authorization conflict keeps the opening out of the ranked cut even before any location keys exist.
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    assert index_match.match(None, {}, settings) == []
+    assert len(index_match.match(None, {}, settings)) == 1
 
-    # A grounding-only revision can reapply the rules to the full historical reply without buying a model read.
-    monkeypatch.setattr(description_facts, "LEVEL_WORDS", description_facts.LEVEL_WORDS | {"entry": r"\bjunior\b"})
-    current = index_match.fact_steps()[1]
-    assert current != previous_detail
-    step = description_facts.STEP
-    assert read_reuse.carry_posting(step, key, posting).application_requirements.claims == [requirement]
+    # The index carries it to the current digest without a model read, so the requirement excludes the opening.
     with store.db(control=True) as conn:
+        uncarried = read_reuse.uncarried(conn, step)
+    assert index_facts.carry_reads(step, [uncarried]) == 1
+    with store.db(control=True) as conn:
+        assert read_reuse.uncarried(conn, step) == {}
         row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                           (current, key)).fetchone()
-        assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
+                           (detail, key)).fetchone()
+    assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
     assert index_match.match(None, {}, settings) == []
 
 

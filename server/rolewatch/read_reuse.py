@@ -84,21 +84,17 @@ KEPT = {
     description_facts.STEP: (
         Kept("407c99d631bcc8c9ed4db58a1349c84d1dcbcd181ae0e771051b4b35c2144db3", text=SWEDISH_MODES),
         Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3", places=EUROPEAN_UNION),
+        # The slim detail read (PR 554) dropped the duty, skill, language and primary-work groups and kept the other
+        # questions. Its paired benchmark read the kept fields the same, so every earlier reading carries, cut to them.
+        Kept("a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"),
     ),
-}
-# The slim detail reader retained the fields needed for grounding the full reply. A later grounding-only change
-# can use that reply too. A prompt or schema change must make its own reuse decision.
-REPLY_PREDECESSORS = {
-    "377d70c737d12263a47287745017e0e2a407dba2f7b753db95ed168e9326e1ea":
-        "432f52e38c98f6b0d57f36419efca2231988ed1f81368ef248fbe08b8a431314",
 }
 
 
 def lookup(step):
-    """Saved fact revisions that may carry and compatible reply revisions, with the current reply first."""
-    current = ai_steps.reading_digests([step])[step]
-    previous = REPLY_PREDECESSORS.get(current)
-    return [kept.step_digest for kept in KEPT.get(step, ())], (current, previous) if previous else (current,)
+    """The step digests whose saved reads may carry, and the reading digest a saved reading must have to be grounded
+    again as it is."""
+    return [kept.step_digest for kept in KEPT.get(step, ())], ai_steps.reading_digests([step])[step]
 
 
 def regrounded(step, reading, description):
@@ -123,18 +119,18 @@ def touched(facts, description, places):
 
 def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None:
     """The facts the step's current digest takes from an earlier saved read of this posting, or None to read it."""
-    _, reading_digests = lookup(step)
+    _, reading_digest = lookup(step)
     description = posting["description"]
 
     def carry_reply(row):
+        # A reply change can drop fields, so the reading keeps only the ones the current reply asks for.
         fields = description_facts.READINGS[step].model_fields
         reading = {field: value for field, value in row.reading.items() if field in fields}
-        return Carried(regrounded(step, reading, description), reading_digests[0], reading)
+        return Carried(regrounded(step, reading, description), reading_digest, reading)
 
-    for reading_digest in reading_digests:
-        for row in saved:
-            if row.reading is not None and row.reading_digest == reading_digest:
-                return carry_reply(row)
+    for row in saved:
+        if row.reading is not None and row.reading_digest == reading_digest:
+            return carry_reply(row)
     by_digest = {row.step_digest: row for row in saved}
     text = f"{posting['title']}\n{description}"
     kept = KEPT.get(step, ())
@@ -147,7 +143,7 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
         if any(change.text and change.text.search(text) for change in later):
             return None
         if row.reading is not None:
-            # No later change requires a new read. Carry only the fields the current reply asks for.
+            # No later change reads this posting differently, so the reading is the current reply.
             return carry_reply(row)
         if any(change.places and touched(row.facts, description, change.places) for change in later):
             return None
@@ -157,13 +153,12 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
 
 # The earlier reads of the given read keys that the step's current digest may carry.
 EARLIER = """FROM rolewatch_index.saved_facts
-    WHERE read_digest=ANY(%(keys)s) AND step_digest<>%(step)s
-      AND (step_digest=ANY(%(digests)s) OR reading_digest=ANY(%(readings)s))"""
+    WHERE read_digest=ANY(%(keys)s) AND step_digest<>%(step)s AND (step_digest=ANY(%(digests)s) OR reading_digest=%(reading)s)"""
 
 
 def earlier(step, keys):
-    digests, reading_digests = lookup(step)
-    return {"keys": list(keys), "step": ai_steps.facts_digest(step), "digests": digests, "readings": list(reading_digests)}
+    digests, reading_digest = lookup(step)
+    return {"keys": list(keys), "step": ai_steps.digests([step])[step], "digests": digests, "reading": reading_digest}
 
 
 def saved(conn, step, keys) -> dict[str, list[Saved]]:
@@ -179,7 +174,7 @@ def saved(conn, step, keys) -> dict[str, list[Saved]]:
 def carry(conn, step, postings: dict[str, dict], *, save=True) -> dict[str, PostingFacts]:
     """Save the facts the step's current digest takes from earlier reads of these postings, keyed by read key, and
     return them. A read saved meanwhile stays. With save off, nothing is saved."""
-    step_digest = ai_steps.facts_digest(step)
+    step_digest = ai_steps.digests([step])[step]
     rows = saved(conn, step, postings)
     kept = {key: result for key, found in rows.items() if (result := carried(step, found, postings[key])) is not None}
     for key, result in kept.items() if save else ():
@@ -196,6 +191,22 @@ def carry_posting(step, read_digest, posting) -> PostingFacts | None:
 
 # The saved fact reads every screening shares, for the worker and for a signed-out preview.
 SAVED_FACTS = FactStore(store.saved_posting_facts, store.save_posting_facts, store.claim_posting_facts, carry_posting)
+
+
+# Open versions with an earlier read the step's current digest may carry and no read at that digest yet.
+UNCARRIED = """
+    SELECT DISTINCT ON (f.read_digest) f.read_digest, v.opening_id, v.version FROM rolewatch_index.saved_facts f
+    JOIN rolewatch_index.posting_versions v ON v.read_digest=f.read_digest
+    JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='open'
+    WHERE f.step_digest<>%(step)s AND (f.step_digest=ANY(%(digests)s) OR f.reading_digest=%(reading)s)
+      AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts c WHERE c.step_digest=%(step)s AND c.read_digest=f.read_digest)
+"""
+
+
+def uncarried(conn, step) -> dict[str, tuple]:
+    """The open versions, by read key, whose earlier read of the step has not been carried to its current digest."""
+    return {row["read_digest"]: (row["opening_id"], row["version"])
+            for row in conn.execute(UNCARRIED, earlier(step, ()))}
 
 
 def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str, PostingFacts]:

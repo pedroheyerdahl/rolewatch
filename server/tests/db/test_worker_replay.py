@@ -469,9 +469,9 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         screening_runs.settle_run(conn, run_id, collected=True)
 
     if path == "retain_cached_location":
-        from rolewatch.ai_steps import facts_digest
+        from rolewatch.ai_steps import digests
         step = description_facts.LOCATION_STEP
-        store.save_posting_facts(facts_digest(step), description_facts.read_key(posting), PostingFacts())
+        store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
 
     limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason=INFERENCE_CEILING)
     seen = []

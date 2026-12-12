@@ -70,7 +70,7 @@ def carry_reads(step, backlogs, *, save=True):
                 del backlog[key]
             carried += len(kept)
     if carried:
-        event("index_location_reads_carried", reads=carried, saved=save)
+        event("index_reads_carried", step=step, reads=carried, saved=save)
     return carried
 
 
@@ -119,7 +119,7 @@ def settle_silent(backlogs, *, save=True):
 def read_details(postings):
     """Read the detail facts of these silent board-remote postings at once, under the index budget, and settle their
     location read beside each. Returns how many settled."""
-    location, detail = index_match.fact_steps()
+    location, detail = ai_steps.digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
     reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
 
     def read(key, posting):
@@ -269,6 +269,11 @@ def run_index_facts(*, announce=None, select=False):
             return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
+        # Matching reads detail facts at the current digest, so a detail reader change carries the earlier reads of
+        # open postings here, free, instead of leaving their requirements unseen until a screening carries each one.
+        with db(control=True) as conn:
+            details = read_reuse.uncarried(conn, description_facts.STEP)
+        carry_reads(description_facts.STEP, [details], save=not (announce and budget <= 0))
         with db(control=True) as conn:
             keys = location_keys_scan(conn)
         with db(control=True) as conn:

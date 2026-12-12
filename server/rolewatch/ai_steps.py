@@ -152,14 +152,6 @@ def digests(steps=None):
     return {step: _digest(STEPS[step]) for step in (STEPS if steps is None else steps)}
 
 
-def facts_digest(step):
-    """The shared fact cache key. The slim detail reply removed unused facts, so the retained facts share a key."""
-    digest = digests([step])[step]
-    if step == "description_facts" and digest == "49a88d5f4be630f9a39ac2556745b502877b59d9e540f96e7da0820eab2e3cf5":
-        return "a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"
-    return digest
-
-
 def reading_digests(steps):
     """Each step's digest without its grounding refs: the same while the model would reply the same way."""
     return {step: _digest(ref for ref in STEPS[step] if ref not in GROUNDING_REFS) for step in steps}

@@ -20,7 +20,7 @@ from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field
 
 from . import application_facts, description_facts, employer
-from .ai_steps import digests, facts_digest, reading_digests
+from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
@@ -243,7 +243,7 @@ def saved_read(runtime, step, read_digest, read, posting=None):
     facts and the model's reading when the step keeps it. A step that reads the posting's text passes the posting, so
     an earlier read it still holds carries. Returns the facts and the number of model calls made."""
     store = attempt_of(runtime).saved_facts
-    step_digest = facts_digest(step)
+    step_digest = digests([step])[step]
     if not store:
         check_screening_call()
         return read()[0], 1
