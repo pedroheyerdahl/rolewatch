@@ -1894,11 +1894,13 @@ def dedup_pairs(conn, opening_ids, closed_within):
         CROSS JOIN LATERAL (
             SELECT c.id FROM (
                 (SELECT o.id,0 AS rank FROM rolewatch_index.openings o
-                 WHERE (o.employer_key,o.role_key,o.city_keys,o.country_keys)=(n.employer_key,n.role_key,n.city_keys,n.country_keys)
-                   AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
+                 WHERE (o.employer_key,o.role_key,COALESCE(o.city_keys[1],''),COALESCE(o.country_keys[1],''))
+                       =(n.employer_key,n.role_key,COALESCE(n.city_keys[1],''),COALESCE(n.country_keys[1],''))
+                   AND (o.city_keys,o.country_keys)=(n.city_keys,n.country_keys) AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
                 UNION ALL
                 (SELECT o.id,1 FROM rolewatch_index.openings o
-                 WHERE (o.employer_key,o.role_key,o.city_keys,o.country_keys)=(n.employer_key,n.role_key,'{{}}','{{}}')
+                 WHERE (o.employer_key,o.role_key,COALESCE(o.city_keys[1],''),COALESCE(o.country_keys[1],''))
+                       =(n.employer_key,n.role_key,'','') AND (o.city_keys,o.country_keys)=('{{}}','{{}}')
                    AND cardinality(n.city_keys)+cardinality(n.country_keys)>0 AND {live} ORDER BY o.id DESC LIMIT %(pairs)s)
                 UNION ALL
                 (SELECT o.id,2 FROM (
