@@ -2,8 +2,9 @@
 
 Run with the pinned source: `uv run --group gazetteer python -m rolewatch.city_names`.
 
-Every city of 15,000 people or more is listed by its own name and by the other Latin-script names GeoNames gives it,
-such as `Bangalore` for Bengaluru, `Milano` for Milan and `Warszawa` for Warsaw. An other name never replaces a city's
+Every city of 15,000 people or more is listed by its own name, and every city of 100,000 or more also by the other
+Latin-script names GeoNames gives it, such as `Bangalore` for Bengaluru, `Milano` for Milan and `Warszawa` for Warsaw
+(other names of smaller towns would triple the table, held in every process, for few labels). An other name never replaces a city's
 own name or a country, state or region name: it only fills a name nothing else reads. `major` lists the names of
 cities of 100,000 people or more, the only ones a word found inside a longer label may stand for, since a small
 city's name is often an ordinary word, as `Summit` or `Hub` are.
@@ -36,7 +37,7 @@ def city_names(cities):
 
     for city in cities:
         add(own, folded(city["name"]), city)
-    for city in cities:
+    for city in (city for city in cities if city["population"] >= MAJOR_POPULATION):
         for name in filter(OTHER_NAME.fullmatch, city.get("alternatenames", ())):
             key = folded(name)
             if key not in own and key not in COUNTRY_CODES_BY_FOLDED_NAME and key not in SUBDIVISION_COUNTRIES \
