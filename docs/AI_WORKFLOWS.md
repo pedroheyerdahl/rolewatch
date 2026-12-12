@@ -344,6 +344,14 @@ python -m rolewatch.evals index_match --dataset ../data/evals/index-match-filter
 
 Pass `--workspace` to the builder when the local environment has no configured
 owner. For fresh provider calls, use `--cache` with an explicit `--max-usd`.
+
+Private reports made before this change use different input fingerprints.
+To refresh a report, replay the retained cases with `--out` and omit
+`--baseline`. If the effective replay settings override `index_match.RRF_K`,
+rename it to `evals.targets.index_match.RRF_K` in a private copy of those
+settings. Keep the original runner and artifacts together for historical
+paired comparisons or replay of the retired half- and double-length cases.
+
 The [offline backtest](OPERATIONS.md#index-matching) measures recall at each
 cut and reports positives dropped by eligibility checks. A positive is an open
 opening the workspace applied to, restored, saved, or hand-labeled. Dismissed

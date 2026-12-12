@@ -1,6 +1,6 @@
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 from uuid import uuid4
 
 import psycopg
@@ -249,11 +249,16 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     brief = store.criteria_from(profile)
     settings = Settings(residence="BR")
     expected = [(postings[i]["id"], postings[i]["version"]) for i in (0, 2)]
+    demand = Mock(wraps=index_store.demand_reads)
+    monkeypatch.setattr(index_store, "demand_reads", demand)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         for workspace, refs in ((LOCAL_WORKSPACE_ID, expected[1:]), (None, expected)):
+            hydrate.reset_mock()
+            demand.reset_mock()
             rows = index_match.match(workspace, brief, settings, limit=2)
             assert [(row["id"], row["version"]) for row in rows] == refs
-            assert hydrate.call_args.args[1] == refs
+            hydrate.assert_called_once_with(ANY, refs)
+            demand.assert_called_once_with(ANY, refs)
     assert index_rows("SELECT opening_id,version FROM rolewatch_index.read_demand ORDER BY opening_id") == [
         {"opening_id": opening, "version": version} for opening, version in expected
     ]
