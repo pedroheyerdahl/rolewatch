@@ -84,6 +84,8 @@ KEPT = {
     description_facts.STEP: (
         Kept("407c99d631bcc8c9ed4db58a1349c84d1dcbcd181ae0e771051b4b35c2144db3", text=SWEDISH_MODES),
         Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3", places=EUROPEAN_UNION),
+        # The slim detail reply asks for a subset of the previous facts. Their evidence still carries.
+        Kept("a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"),
     ),
 }
 
@@ -133,8 +135,10 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
         if any(change.text and change.text.search(text) for change in later):
             return None
         if row.reading is not None:
-            # No later change reads this posting differently, so the reading is the current reply.
-            return Carried(regrounded(step, row.reading, description), reading_digest, row.reading)
+            # No later change requires a new read. Carry only the fields the current reply asks for.
+            fields = description_facts.READINGS[step].model_fields
+            reading = {field: value for field, value in row.reading.items() if field in fields}
+            return Carried(regrounded(step, reading, description), reading_digest, reading)
         if any(change.places and touched(row.facts, description, change.places) for change in later):
             return None
         return Carried(row.facts, None, None)

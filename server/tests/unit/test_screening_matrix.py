@@ -115,8 +115,7 @@ def run(board, raw, text, readings, residence, modes, requirements=(), failed=()
         "work_options": [{"hiring_area": None, "worksites": [], "attendance": None, "zone_words": None} | item
                          for item in readings],
         "application_requirements": list(requirements), "employment": {"employment_types": [], "local_payroll_only": None},
-        "pay": [], "employer_hq_country": None, "required_languages": [], "role_level": None,
-        "duties_and_skills": {"statements": []}, "primary_work": []})
+        "pay": [], "employer_hq_country": None, "role_level": None})
     description_read, dropped = description_facts.ground(reading, text)
     description_read = description_read.model_copy(update={field: Fact(unread_cause="read_failed") for field in failed})
     stages = {"board_facts": board_read, "application_facts": PostingFacts(), "description_facts": description_read,
