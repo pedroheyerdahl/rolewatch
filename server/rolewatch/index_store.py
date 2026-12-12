@@ -1445,15 +1445,45 @@ def demand_reads(conn, versions):
                               ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""", sorted(versions))
 
 
-def prune_read_demand(conn, step_digest):
-    """Drop the demand for versions that are read at the step or are no longer an open opening's current version."""
+def free_read_demand(conn, step_digest, limit):
+    """Pick a bounded page before joining the current openings. Repeated ranking does not reset the free pass."""
     return conn.execute("""
-        DELETE FROM rolewatch_index.read_demand d WHERE NOT EXISTS (
+        WITH page AS MATERIALIZED (
+            SELECT opening_id,version,free_checked_at FROM rolewatch_index.read_demand
+            ORDER BY free_checked_at NULLS FIRST,opening_id,version
+            LIMIT %(limit)s
+        )
+        SELECT p.opening_id,p.version,v.read_digest,f.read_digest IS NOT NULL AS saved
+        FROM page p
+        LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(p.opening_id,p.version) AND o.state='open'
+        LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        LEFT JOIN rolewatch_index.saved_facts f ON f.read_digest=v.read_digest AND f.step_digest=%(step)s
+        WHERE p.free_checked_at IS NULL OR p.free_checked_at <= now() - interval '1 hour'
+        ORDER BY p.free_checked_at NULLS FIRST,p.opening_id,p.version
+    """, {"step": step_digest, "limit": limit}).fetchall()
+
+
+def finish_free_read_demand(conn, page, step_digest):
+    opening_ids = [row["opening_id"] for row in page]
+    prune_read_demand(conn, step_digest, opening_ids)
+    conn.execute("""UPDATE rolewatch_index.read_demand d SET free_checked_at=now()
+                    FROM unnest(%s::bigint[],%s::text[]) p(opening_id,version)
+                    WHERE (d.opening_id,d.version)=(p.opening_id,p.version)""",
+                 (opening_ids, [row["version"] for row in page]))
+
+
+def prune_read_demand(conn, step_digest, opening_ids=None):
+    """Drop the demand for versions that are read at the step or are no longer an open opening's current version."""
+    scope = "d.opening_id=ANY(%(ids)s) AND" if opening_ids is not None else ""
+    return conn.execute(f"""
+        DELETE FROM rolewatch_index.read_demand d
+        WHERE {scope} NOT EXISTS (
             SELECT FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             WHERE (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open' AND NOT EXISTS (
-                SELECT FROM rolewatch_index.saved_facts f WHERE f.step_digest=%s AND f.read_digest=v.read_digest))
-        """, (step_digest,)).rowcount
+                SELECT FROM rolewatch_index.saved_facts f
+                WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest))
+        """, {"step": step_digest, "ids": opening_ids}).rowcount
 
 
 def coverage_rows(conn, step_digest):
@@ -1470,9 +1500,10 @@ def coverage_rows(conn, step_digest):
         yield from cursor
 
 
-def keys_due_versions(conn, step_digest, detail_digest, keys_revision):
+def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, opening_ids=None):
     """Stream the open index's current versions with a saved read at the step whose location keys are missing or no
     longer match their rules or saved location and detail reads, newest first."""
+    scope = "o.id=ANY(%(ids)s) AND" if opening_ids is not None else ""
     with conn.cursor("keys_due_versions") as cursor:
         cursor.execute(f"""
             SELECT v.opening_id
@@ -1483,32 +1514,33 @@ def keys_due_versions(conn, step_digest, detail_digest, keys_revision):
                 SELECT array_agg(saved_at ORDER BY step_digest,read_digest) AS saved FROM rolewatch_index.saved_facts
                 WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST})
             ) reads
-            WHERE o.state='open' AND NOT EXISTS (
+            WHERE o.state='open' AND {scope} NOT EXISTS (
                 SELECT FROM rolewatch_index.location_keys k
                 WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
                   AND k.reads_saved=reads.saved)
             ORDER BY v.seen_at DESC,v.opening_id DESC
-        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision})
+            LIMIT %(limit)s
+        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
+              "limit": limit, "ids": opening_ids})
         yield from cursor
 
 
-def stale_key_openings(conn, step_digests):
-    """The openings with location keys and a location or detail read saved at or after the last keys scan's snapshot
-    horizon, which that scan may not have seen."""
+def stale_key_openings(conn, step_digests, revision):
+    """Find openings with reads newer than both the complete scan and the scan that wrote their own keys."""
     return [row["opening_id"] for row in conn.execute("""
         SELECT DISTINCT k.opening_id FROM rolewatch_index.saved_facts f
         JOIN rolewatch_index.location_keys k ON k.read_digests @> ARRAY[f.read_digest]
         WHERE f.step_digest=ANY(%s) AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan)
-    """, (list(step_digests),))]
+          AND k.revision=%s AND f.saved_xid >= k.snapshot_xmin
+    """, (list(step_digests), revision))]
 
 
 class LocationKeys(NamedTuple):
-    """A facts scan's location keys: its ID, its snapshot horizon, the (opening ID, version, board read, read digests,
-    reads saved, keys) rows it computed, and the openings whose keys were due but left for a later scan."""
+    """A scan's keys and snapshot horizon. Only a complete scan advances the horizon for all rows."""
     scan_id: UUID
     horizon: str
     rows: list
-    left: list
+    complete: bool
 
 
 def start_location_keys_scan(conn):
@@ -1521,22 +1553,21 @@ def start_location_keys_scan(conn):
 
 
 def save_location_keys(conn, keys, revision):
-    """Publish a scan's keys under the keys revision, drop the stale keys it left, and record its horizon: every key
-    row then holds every read saved before it. Only the last scan to start may publish, so an older scan's keys never
-    replace keys computed from newer reads, and publishes run one at a time. Returns whether the scan was published."""
-    if not conn.execute("""UPDATE rolewatch_index.location_keys_scan SET snapshot_xmin=%s
-                           WHERE scan_id=%s RETURNING 1""", (keys.horizon, keys.scan_id)).fetchone():
+    """Publish the latest scan. Each computed row holds every read saved before the scan's horizon."""
+    if not conn.execute("""UPDATE rolewatch_index.location_keys_scan
+                           SET snapshot_xmin=COALESCE(%s,snapshot_xmin)
+                           WHERE scan_id=%s RETURNING 1""",
+                        (keys.horizon if keys.complete else None, keys.scan_id)).fetchone():
         return False
     with conn.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO rolewatch_index.location_keys
-                (opening_id,version,revision,read_digests,reads_saved,keys,confirmed)
-            VALUES (%s,%s,%s,%s,%s,%s,%s)
+                (opening_id,version,revision,read_digests,reads_saved,keys,confirmed,snapshot_xmin)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,
                 read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys,
-                confirmed=EXCLUDED.confirmed
-        """, [(opening_id, version, revision, *rest) for opening_id, version, *rest in keys.rows])
-    conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=ANY(%s)", (keys.left,))
+                confirmed=EXCLUDED.confirmed,snapshot_xmin=EXCLUDED.snapshot_xmin
+        """, [(opening_id, version, revision, *rest, keys.horizon) for opening_id, version, *rest in keys.rows])
     return True
 
 

@@ -55,8 +55,7 @@ OPEN_POSTINGS = """
 """
 
 # Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
-# the rules call on worksite labels (which change keys without changing saved facts). A change to any recomputes
-# every key; the keys table is small, so this is cheap.
+# the rules call on worksite labels (which change keys without changing saved facts).
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
                             for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
@@ -66,13 +65,14 @@ KEYS_CODE_REVISION = sha256("\n".join([
 
 @cache
 def location_keys_revision():
+    # Detail reads supply residence and attendance requirements. A new detail digest may remove the only cached
+    # evidence for one of those requirements, even when the location step and its saved facts are unchanged.
     return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
 
 
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
-# saved location and detail read of the posting's text. The last scan saw every read saved by a transaction older
-# than its snapshot horizon, so the openings with a read saved since then (`stale`), even one that scan could not
-# see yet, keep no keys until the next scan.
+# saved location and detail read of the posting's text. A scan saw every read saved by a transaction older than
+# its snapshot horizon. A read beyond both the last complete scan and the key's own scan makes the key stale.
 CURRENT_KEYS = """(k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
       AND k.opening_id <> ALL(%(stale)s::bigint[])"""
 # A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys.
@@ -330,12 +330,6 @@ def rank_pool(conn, pool, params, brief, engine, limit, vectors):
     return rank_legs(engine, limit, dense, lexical)
 
 
-def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
-    return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
-            "excluded": list(excluded), "keys_revision": location_keys_revision(),
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
-
-
 def nearest(conn, vector, params, depth, *, exact=False):
     """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
     nearest the query vector, nearest first. `exact` sorts every eligible text instead of scanning the graph."""
@@ -406,9 +400,10 @@ def search_settings(conn):
 
 
 def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
+    revision = location_keys_revision()
     return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
-            "excluded": list(excluded), "keys_revision": location_keys_revision(),
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
+            "excluded": list(excluded), "keys_revision": revision,
+            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps(), revision)}
 
 
 def rank(conn, brief, vectors, settings, limit=None, *, opening_ids=None, excluded=()):

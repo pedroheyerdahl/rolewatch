@@ -101,9 +101,11 @@ Set `INDEX_FACTS_DAILY_USD` on the hosted worker before deploying it. Use `0` to
 
 Run from the server environment against the target database to count location
 reads due, estimate their cost, and check how many earlier reads can be reused.
-With a zero budget, the command reports prospective reuse and skips provider
-calls. It still refreshes location keys and crawl coverage in the database, so
-use a restore when inspecting the backlog without changing production.
+With a zero budget, the command reports prospective reuse without saving facts,
+refreshing keys or calling the provider. Worker polls process up to 500 demanded
+versions for free, even when new paid reads are disabled or every batch slot is
+full. Demanded versions still waiting for a read can be checked again after an
+hour.
 
 ```sh
 INDEX_FACTS_DAILY_USD=0 python -m rolewatch.index_crawl facts-backlog

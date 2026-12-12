@@ -80,3 +80,12 @@ def board_facts_at_read(conn, _version):
         -- A screening queued without a version reads the version its posting key now shows.
         GRANT SELECT (version) ON rolewatch_index.posting_presence TO rolewatch_workspace;
     """)
+
+
+def incremental_location_keys(conn, _version):
+    conn.execute("""
+        ALTER TABLE rolewatch_index.location_keys ADD COLUMN snapshot_xmin xid8 NOT NULL DEFAULT '0';
+        ALTER TABLE rolewatch_index.read_demand ADD COLUMN free_checked_at timestamptz;
+        CREATE INDEX read_demand_free ON rolewatch_index.read_demand
+            (free_checked_at NULLS FIRST, opening_id, version);
+    """)

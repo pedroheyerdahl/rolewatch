@@ -18,7 +18,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
-from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
+from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
 from rolewatch import index_facts, title_triage
 from tests.index_fixtures import (
@@ -26,10 +26,16 @@ from tests.index_fixtures import (
 )
 
 
-def settled_scan(conn):
+def scan_keys(conn, opening_ids=None):
+    with store.db(control=True) as registry:
+        scan_id = index_store.start_location_keys_scan(registry)
+    return index_facts.location_keys_scan(conn, scan_id, opening_ids)
+
+
+def settled_scan(conn, opening_ids=None):
     """A facts scan whose horizon is past every read saved so far. Another test's open transaction can hold the real
     horizon back, which keeps keys stale and the opening in the pool."""
-    keys = index_facts.location_keys_scan(conn)
+    keys = scan_keys(conn, opening_ids)
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
 
 
@@ -103,13 +109,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         store.save_posting_facts(index_match.fact_steps()[1], description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=screening)
         with store.db(control=True) as scan:
-            stale = index_facts.location_keys_scan(scan)
+            stale = scan_keys(scan, [excluded_id])
             assert [row[0] for row in stale.rows] == [excluded_id]
             index_store.save_location_keys(scan, stale, revision)
     with store.db(control=True) as conn:
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
-        keys = index_facts.location_keys_scan(conn)
+        keys = scan_keys(conn)
         index_store.save_location_keys(conn, keys, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
@@ -119,17 +125,50 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         conn.execute("DELETE FROM rolewatch_index.location_keys")
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (detail,))
     with store.db(control=True) as conn:
-        slow = index_facts.location_keys_scan(conn)
+        slow = scan_keys(conn, [excluded_id])
     assert [row[0] for row in slow.rows] == [excluded_id]
     with store.db(control=True) as conn:
         store.save_posting_facts(detail, description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
     for _ in range(2):
         with store.db(control=True) as conn:
-            assert index_store.save_location_keys(conn, index_facts.location_keys_scan(conn), revision)
+            assert index_store.save_location_keys(conn, scan_keys(conn), revision)
     with store.db(control=True) as conn:
         assert not index_store.save_location_keys(conn, slow, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
+
+
+def test_targeted_keys_follow_detail_freshness_and_step_revision(boards, monkeypatch):
+    text = "Applicants must reside in the United States."
+    posting = index_posting(1, description=text, raw={"location": {"name": "Remote"}})
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    residence = Claim(value=ApplicationRequirement(kind="residency", country="US"), source="description",
+                      ref="description", quote=text)
+    location, detail = index_match.fact_steps()
+    read_key = description_facts.read_key(posting)
+    with store.db(control=True) as conn:
+        opening = list_posting(conn, BOARD, posting)
+        store.save_posting_facts(location, read_key, PostingFacts(), conn=conn)
+        store.save_posting_facts(detail, read_key, PostingFacts(application_requirements=Fact(claims=[residence])),
+                                 conn=conn)
+    revision = index_match.location_keys_revision()
+    with store.db(control=True) as conn:
+        assert index_store.save_location_keys(conn, settled_scan(conn, [opening]), revision)
+        assert conn.execute("SELECT snapshot_xmin::text AS xmin FROM rolewatch_index.location_keys_scan"
+                            ).fetchone()["xmin"] == "0"
+        assert opening not in index_match.unranked(conn, settings, [])
+        store.save_posting_facts(detail, read_key, PostingFacts(), conn=conn)
+        assert opening in index_match.unranked(conn, settings, [])
+        store.save_posting_facts(detail, read_key, PostingFacts(application_requirements=Fact(claims=[residence])),
+                                 conn=conn)
+    with store.db(control=True) as conn:
+        assert index_store.save_location_keys(conn, settled_scan(conn, [opening]), revision)
+        assert opening not in index_match.unranked(conn, settings, [])
+        # Even a prompt-only change makes the old detail evidence unavailable to matching.
+        monkeypatch.setattr(description_facts, "DETAIL_PROMPT", "new details prompt")
+        monkeypatch.setattr(index_match, "location_keys_revision", index_match.location_keys_revision.__wrapped__)
+        assert index_match.fact_steps()[0] == location
+        assert opening in index_match.unranked(conn, settings, [])
 
 
 @pytest.fixture
