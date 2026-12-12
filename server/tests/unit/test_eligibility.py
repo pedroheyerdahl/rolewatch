@@ -255,6 +255,14 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
 
 
+def test_a_board_place_under_an_unread_mode_field_keeps_another_sources_exclusion_open():
+    """Workday's `Flexible` names no mode, so the São Paulo office may be how the job is worked from Brazil."""
+    result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]}, work_options=fact(
+        option(None, worksites=["São Paulo, Brazil"], uncertain=True),
+        option("onsite", "description", "Onsite in the US.", hiring_area=["US"])))
+    assert result.outcome == "continue"
+
+
 @pytest.mark.parametrize("remote", [option("remote"), option("remote", uncertain=True)])
 def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_uncertain(remote):
     """Alone, such a worksite is a failed read that holds the job (see test_graph)."""

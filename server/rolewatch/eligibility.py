@@ -93,7 +93,8 @@ def without_uncertain(facts, settings):
 
     def fits(option):
         area = option.hiring_area
-        return option.mode in allowed and (area in (None, "anywhere") or not settings.residence
+        # An option whose mode no source reads, as under Workday's `Flexible`, may be any mode the search allows.
+        return (option.mode is None or option.mode in allowed) and (area in (None, "anywhere") or not settings.residence
                                            or settings.residence in area)
 
     claims = facts.work_options.claims

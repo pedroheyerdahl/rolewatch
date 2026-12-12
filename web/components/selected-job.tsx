@@ -110,7 +110,9 @@ function useUnknownSentences(unknowns: Unknown[]) {
   const settings = new Map<keyof typeof unknownCauses, Set<string>>();
   for (const unknown of unknowns) {
     const cause = unknown.disagreement ? 'disagreement' : (unknown.unread_cause ?? unknown.state);
-    if (cause === 'unread' || !(unknown.criterion in unknownSettings)) continue;
+    // A cause this client does not know yet, from a newer server, gets no sentence rather than breaking the card.
+    if (cause === 'unread' || !(cause in unknownCauses) || !(unknown.criterion in unknownSettings))
+      continue;
     const names = settings.get(cause) ?? new Set<string>();
     names.add(t(unknownSettings[unknown.criterion]));
     settings.set(cause, names);

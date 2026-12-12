@@ -178,7 +178,7 @@ def schema_posting(job, req, url):
                                   if address.get(k) and not no_place(str(address[k])))
                 if label:
                     places.append(label)
-            elif isinstance(address, str) and address.strip():
+            elif isinstance(address, str) and address.strip() and not no_place(address):
                 places.append(address.strip())
     return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
             "company": employer_name(job.get("hiringOrganization")), "place_labels": places, "screening_locations": screening,

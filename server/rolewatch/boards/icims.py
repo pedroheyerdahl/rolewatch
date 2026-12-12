@@ -59,10 +59,11 @@ def _with_header_locations(job, page):
     locations = job.get("jobLocation") or []
     addresses = [item.get("address") for item in (locations if isinstance(locations, list) else [locations])
                  if isinstance(item, dict)]
-    parts = [value for address in addresses if isinstance(address, dict) for key, value in address.items()
-             if not key.startswith("@") and isinstance(value, str) and value.strip()]
+    parts = [address for address in addresses if isinstance(address, str) and address.strip()] + [
+        value for address in addresses if isinstance(address, dict) for key, value in address.items()
+        if not key.startswith("@") and isinstance(value, str) and value.strip()]
     header = _HEADER_LOCATIONS.search(page)
-    if not header or any(not no_place(part) for part in parts) or any(isinstance(a, str) for a in addresses):
+    if not header or any(not no_place(part) for part in parts):
         return job
     places = [" ".join(html.unescape(place).split()) for place in header["places"].split("|")]
     return {**job, "jobLocation": [{"@type": "Place", "address": place} for place in places if place]}
