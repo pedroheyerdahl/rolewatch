@@ -503,10 +503,13 @@ Rolling the release back does not merge the openings again.
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
 and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
-revision hashes the raw contents of each file in [`_FACT_READER_FILES`](../server/rolewatch/index_version.py)
-in list order. A rename preserves the digest if the entry keeps its position and
-the file keeps its bytes. The API and worker activate the revision at startup.
-A changed digest also invalidates the location keys used for matching. Until
+revision is the constant `index_version.BOARD_FACTS_REVISION`. Change it only when the
+reader's output changes: every change rewrites the board facts of every version, which
+takes hours and bloats `posting_versions` and its indexes. A unit test in
+`tests/unit/test_board_facts.py` hashes the reader's files and fails on any edit until its
+`READER_DIGEST` is updated, so each edit decides whether to bump the revision. The API
+and worker activate the revision at startup.
+A changed revision also invalidates the location keys used for matching. Until
 each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan rebuilds keys for up
 to 50,000 openings.
@@ -519,9 +522,8 @@ requests or paid reads.
 Check the share of open postings with current board facts and the number of new
 posting versions during the first few crawls after deploy.
 
-Keep these inputs out of formatting and comment-only sweeps. Treat a move or split
-as a data migration. Keep every file that supplies reader behavior, including the
-location data, covered by the digest. Compare the reader and location-key revisions
+Keep every file that supplies reader behavior, including the location data, in the
+test's `READER_FILES`. When unsure whether an edit changes output, compare the reader
 on both trees and replay the same fixtures to check saved board facts and posting
 version keys. For equivalent behavior, preserve the active revisions or provide a
 migration for existing facts and keys. When saved facts need to change, replay
