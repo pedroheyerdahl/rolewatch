@@ -740,7 +740,7 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     with monkeypatch.context() as version_nine:
         version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
         assert store.migrate(provision_local=True) == 2
-    # Today's writer saves each job's employer key, a column migration 52 adds, so it is there only while it writes.
+    # Today's writer saves each job's employer key, a column migration 53 adds, so it is there only while it writes.
     with store.db(control=True) as conn:
         conn.execute("ALTER TABLE jobs ADD COLUMN employer_key text")
     with store.db() as conn, monkeypatch.context() as old_inputs:

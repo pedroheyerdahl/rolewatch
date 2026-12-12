@@ -447,7 +447,7 @@ The applied changes persist across release rollbacks.
 
 ### Employer registry and dedup recheck
 
-Migration 52 adds the employer registry, drops `openings.employer`, keys
+Migration 53 adds the employer registry, drops `openings.employer`, keys
 `jobs` and blocked companies by employer key, and adds the dedup decision log.
 It backfills `jobs.employer_key` and rekeys blocked companies and source
 discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
@@ -461,7 +461,7 @@ about 0.25 ms and comparing up to about 2 ms per opening, so the backlog takes
 a few chained passes of `DEDUP_PASS_SECONDS`; later passes sign and compare only
 new and changed openings. Until a version is signed, workspaces see the
 posting's own company name and coverage lookups don't find it by employer and
-role. A rollback release that knows only migration 51 refuses to start on the
+role. A rollback release that knows only migration 52 refuses to start on the
 migrated database.
 
 After the deploy, report which past merges today's rules would not make:
@@ -633,6 +633,11 @@ database, point `PGWEB_DATABASE_URL` at it too. To remove access, delete the
 service and run `DROP ROLE agent_ro`.
 
 ## Job index crawls
+
+A board is one source however its links spell it: Greenhouse, Ashby, SmartRecruiters and Workday ignore the letter
+case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`, migration 52, which merged the
+1,392 boards registered twice by case and retired the second spelling; deploy it while no Workday file import runs, as
+`feed_files.finished_at` shows, since an import from the previous release could still save to a retired spelling). Lever's IDs are case-sensitive.
 
 The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
 migrations 33 and 40): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,

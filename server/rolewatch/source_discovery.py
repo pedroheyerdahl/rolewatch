@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
 from .employers import employer_key
-from .boards import ats_lead
+from .boards import ats_lead, board_identity
 from .boards.common import host_of
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
 from .index_harvest import (boards_and_sites, candidate_board, harvest_domains, register_boards, run_labeled,
@@ -138,7 +138,7 @@ def _read_by_index(sources):
         known = index_store.employer_source_urls(conn)
     hosts = {host_of(url) for url in known}  # Without www., since a site's sitemaps may be registered on either.
     return {source["url"] for source in sources
-            if source["url"] in known or (source["kind"] == "jsonld" and host_of(source["url"]) in hosts)}
+            if board_identity(source["kind"], source["url"]) in known or (source["kind"] == "jsonld" and host_of(source["url"]) in hosts)}
 
 
 def due_employers():
