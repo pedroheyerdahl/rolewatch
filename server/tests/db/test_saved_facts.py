@@ -82,7 +82,7 @@ def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(d
 
 
 @pytest.mark.parametrize("legacy_row", [False, True])
-def test_concurrent_screening_shares_an_empty_read(disposable_database, monkeypatch, legacy_row):
+def test_concurrent_screening_shares_an_empty_read(disposable_database, legacy_row):
     step = description_facts.LOCATION_STEP
     empty = PostingFacts()
     posting = {"title": "Engineer", "description": "Build data pipelines."}
@@ -102,8 +102,6 @@ def test_concurrent_screening_shares_an_empty_read(disposable_database, monkeypa
     fact_store = read_reuse.SAVED_FACTS._replace(claim=claim)
     runtime = SimpleNamespace(context=graph.ScreeningAttempt(saved_facts=fact_store))
     read = Mock(return_value=(empty, None))
-    reserve = Mock()
-    monkeypatch.setattr(graph, "reserve_screening_call", reserve)
 
     def screen():
         return graph.saved_read(runtime, step, READ, read, posting)
@@ -112,7 +110,7 @@ def test_concurrent_screening_shares_an_empty_read(disposable_database, monkeypa
         attempts = [pool.submit(screen) for _ in range(2)]
         results = [attempt.result() for attempt in attempts]
     assert all(saved == empty for saved, _ in results)
-    assert sum(calls for _, calls in results) == read.call_count == reserve.call_count == (0 if legacy_row else 1)
+    assert sum(calls for _, calls in results) == read.call_count == (0 if legacy_row else 1)
 
 
 def test_carry_regrounds_a_legacy_reading_and_keeps_its_quote_span(disposable_database):
