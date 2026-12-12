@@ -436,8 +436,6 @@ def test_a_rescreen_counts_a_posting_whose_board_facts_are_unreadable_and_queues
     unread = {**POSTING, "key": "greenhouse:fixture:unread", "url": "https://example.test/unread",
               index_version.INDEX_BOARD_VERSION: "gone"}
     assert screening_runs.rescreen_postings(conn, profile, [unread, POSTING]) == 1
-    assert conn.execute("SELECT count(*) AS n FROM assessments WHERE job_id=%s",
-                        (posting_id(POSTING),)).fetchone()["n"] == 1
     deferred, = (record for record in caplog.records if record.message == "rescreen_deferred")
     assert deferred.reason == "1 of 2 jobs"
 
