@@ -627,9 +627,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                                (opening["id"], version, Jsonb(_stored_posting(posting, kind)), source_id,
                                 index_version.embedding_key(posting), description_facts.read_key(posting))).rowcount > 0
     # A version saved without facts, or trimmed (which drops them), gets them; saved facts stay for the refresh.
-    conn.execute("""INSERT INTO rolewatch_index.version_board_facts (version,opening_id,revision,facts)
-                    VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                 (version, opening["id"], index_version.BOARD_FACTS_REVISION, Jsonb(facts)))
+    _write_board_facts(conn, {(opening["id"], version): facts}, first_read=True)
     if not new_opening:
         conn.execute("""UPDATE rolewatch_index.openings SET
                             identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %(keys)s::text[]) ORDER BY 1),
@@ -778,6 +776,8 @@ def _listed_keys(conn, source_id):
 
 
 def _write_board_facts(conn, facts_by_version, *, first_read=False):
+    """Save versions' board facts: with first_read, only for versions that have none; otherwise over facts an older
+    reader saved. Returns the versions written."""
     opening_ids, versions = map(list, zip(*facts_by_version))
     # Merges lock openings before moving their versions.
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
