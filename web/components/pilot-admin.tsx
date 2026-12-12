@@ -22,7 +22,6 @@ type Workspace = {
   blocked_at: string | null;
   is_self: boolean;
   last_admin_action: AdminAction | null;
-  searches: number;
   matches: number;
   applications: number;
   opened_posts: number;
@@ -34,16 +33,7 @@ type Workspace = {
 };
 
 type SortKey =
-  | 'account'
-  | 'joined'
-  | 'active'
-  | 'searches'
-  | 'matches'
-  | 'opened'
-  | 'applied'
-  | 'skipped'
-  | 'openai'
-  | 'exa';
+  'account' | 'joined' | 'active' | 'matches' | 'opened' | 'applied' | 'skipped' | 'openai' | 'exa';
 
 // Text starts A to Z; counts and dates start with the largest or newest.
 const firstSort = (key: SortKey) => ({ key, desc: key !== 'account' });
@@ -56,8 +46,6 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
       return row.joined_at;
     case 'active':
       return row.last_activity_at;
-    case 'searches':
-      return row.searches;
     case 'matches':
       return row.matches;
     case 'opened':
@@ -76,7 +64,6 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
 type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
-  invite_only: boolean;
   occupied_seats?: number;
   workspace_limit: number | null;
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
@@ -365,7 +352,6 @@ export function PilotAdmin() {
     ['account', t('Account')],
     ['joined', t('Joined')],
     ['active', t('Last active')],
-    ['searches', t('Searches')],
     ['matches', t('Matches')],
     ['opened', t('Post opened')],
     ['applied', t('Applied')],
@@ -413,13 +399,12 @@ export function PilotAdmin() {
       {data && (
         <>
           <dl className="pilot-admin-limits">
-            <div>
-              <dt>{t('Workspaces')}</dt>
-              <dd>
-                {occupiedSeats !== undefined && limit(occupiedSeats, data.workspace_limit)}
-                <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
-              </dd>
-            </div>
+            {occupiedSeats !== undefined && (
+              <div>
+                <dt>{t('Workspaces')}</dt>
+                <dd>{limit(occupiedSeats, data.workspace_limit)}</dd>
+              </div>
+            )}
             <div>
               <dt>{t('AI spend today')}</dt>
               <dd>
@@ -603,9 +588,6 @@ export function PilotAdmin() {
                             t('Unrecorded')
                           )}
                         </td>
-                        <td role="cell" data-label={t('Searches')}>
-                          {number.format(row.searches)}
-                        </td>
                         <td role="cell" data-label={t('Matches')}>
                           {number.format(row.matches)}
                         </td>
@@ -638,7 +620,7 @@ export function PilotAdmin() {
                       </tr>
                       {selected === row.id && (
                         <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>
-                          <td colSpan={10} role="cell">
+                          <td colSpan={columns.length} role="cell">
                             <dl>
                               <div>
                                 <dt>{t('WorkOS ID')}</dt>

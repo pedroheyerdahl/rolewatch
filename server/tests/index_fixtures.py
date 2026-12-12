@@ -1,11 +1,12 @@
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
-from rolewatch import index_crawl, index_store, index_version, source_http, store
+from rolewatch import index_crawl, index_match, index_store, index_version, source_http, store
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -85,3 +86,8 @@ def workday_posting(requisition, title, *, url_requisition=None, site="WVUH"):
     return {"key": f"workday:wvu.wd1.myworkdayjobs.com:wvu:{requisition.lower()}", "title": title,
             "url": f"https://wvu.wd1.myworkdayjobs.com/{site}/job/Morgantown/{title}_{url_requisition or requisition}",
             "company": "WVU Medicine", "location": "Morgantown", "description": "Care for patients."}
+
+
+def ranked_scores(conn, vectors, settings, limit=None):
+    order = index_match.ordered_candidates(conn, vectors, settings, limit or index_match.MATCH_CANDIDATES)
+    return list(islice(order, limit))

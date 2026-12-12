@@ -23,9 +23,9 @@ from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
-from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
+from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
-from .migrations import (consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
+from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
                          index_board_facts, index_cascade, index_dedup, index_facts, index_match, inference_ceiling,
                          job_index, jsonld_sites, posting_click,
@@ -59,7 +59,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
               (53, employer_registry.migrate), (54, guest_preview.migrate),
-              (55, inference_ceiling.migrate))
+              (55, companies_to_cover.migrate), (56, inference_ceiling.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -289,11 +289,11 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
     reading they were grounded from when the step keeps it. A later save replaces the earlier one, except a save that
     carries an earlier read, which passes `replace=False`."""
     reading_digest, reply = reading if reading and reading[1] is not None else (None, None)
+    payload = facts.model_dump(mode="json", exclude_defaults=True, exclude_computed_fields=True)
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute(f"""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
                          VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
-                     (step_digest, read_digest, Jsonb(facts.model_dump(mode="json")), reading_digest,
-                      None if reply is None else Jsonb(reply)))
+                     (step_digest, read_digest, Jsonb(payload), reading_digest, None if reply is None else Jsonb(reply)))
 
 
 def saved_reply(step_digest: str, input_digest: str) -> dict | None:
@@ -915,9 +915,11 @@ def screening_content(posting: dict, employer: str | None = None) -> dict:
 
 
 def screening_profile(profile: dict) -> dict:
-    criteria = criteria_from(profile) | LEGACY_SCREENING_DEFAULTS
+    criteria = criteria_from(profile)
+    # Retain the null slot in the hash material used by existing assessments.
+    criteria["salary_target"] = None
     # Keep code-only screening settings in the snapshot and assessment version.
-    for field in ("pay_period", "preferred_employers", "target_levels"):
+    for field in ("pay_period", "target_levels"):
         del criteria[field]
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
@@ -1099,57 +1101,44 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
-        known_versions = (current["current_version"], current["previous_assessment_version"])
-        saved_assessments = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
-                                WHERE job_id=%s AND (input->>'policy'=%s OR review IS NOT NULL)
-                                AND (version IN (%s,%s) AND state IN ('queued','running','complete','review')
-                                     OR state='complete' AND {SCREENING_INPUT}#>>'{{profile,criteria,salary_target}}' IS NOT NULL
-                                         AND input->'posting'=%s)
-                                ORDER BY (version=%s) DESC,(version=%s) DESC,(review IS NOT NULL) DESC,version""",
-                                (job_id, POLICY, *known_versions, Jsonb(material), *known_versions)).fetchall()
-        for index, previous in enumerate(saved_assessments):
+        current_version = current["current_version"]
+        previous_version = current["previous_assessment_version"]
+        previous = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
+                                    WHERE job_id=%s AND version IN (%s,%s)
+                                    AND (input->>'policy'=%s OR review IS NOT NULL)
+                                    AND state IN ('queued','running','complete','review')
+                                    ORDER BY (version=%s) DESC LIMIT 1""",
+                                (job_id, current_version, previous_version, POLICY, current_version)).fetchone()
+        if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             try:
                 old_posting = with_board_facts(old_posting, conn=conn)
-            except LookupError:  # A version the index no longer holds cannot rebuild the old assessment's context.
-                continue
+            except LookupError:  # The index no longer holds the version needed to rebuild the context.
+                old_posting = None
             previous_policy = previous["input"].get("policy")
-            same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
-            previous_result = previous["result"] or {}
-            conflict = previous_result.get("preference_conflict")
-            if previous["state"] in ("queued", "running"):
-                conflict = previous["input"].get("preference_conflict")
-            if (index == 0 and previous["version"] in known_versions and conflict and same_context
-                    and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
-                    and old_posting.get("description") == material.get("description")):
-                envelope["preference_conflict"] = conflict
-            old_criteria = old_profile.get("criteria")
-            retired_target = old_criteria is not None and old_criteria.get("salary_target") is not None
-            if old_criteria is not None:
-                # The original snapshot still determines the version above.
-                old_criteria = old_criteria | LEGACY_SCREENING_DEFAULTS
-                old_profile = old_profile | {"criteria": old_criteria}
-            if previous["version"] != current["current_version"]:
-                # A returning posting can still have a completed assessment under its old hash.
-                if (retired_target and same_context and previous_policy == POLICY and previous["state"] == "complete"
-                        and old_posting == material and old_profile == profile):
-                    version = previous["version"]
-                    break
-                continue
-            reusable = old_profile == profile or (
-                previous_policy == POLICY and old_criteria == profile["criteria"]
-                and previous["state"] == "complete"
-                and profile_independent_exclusion(previous["result"])
-            )
-            if (reuse and same_context and reusable
-                    and screening_content(old_posting, previous["input"].get("employer_key"))
-                    == screening_content(material, envelope["employer_key"])):
-                conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
-                                WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
-                             (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
-                              fingerprint))
-                record_run_posting(conn, run_id, job_id, "reused")
-                return False
+            if old_posting is not None and assessment_version(old_posting, old_profile, previous_policy) == previous["version"]:
+                previous_result = previous["result"] or {}
+                conflict = (previous["input"].get("preference_conflict") if previous["state"] in ("queued", "running")
+                            else previous_result.get("preference_conflict"))
+                if (conflict and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
+                        and old_posting.get("description") == material.get("description")):
+                    envelope["preference_conflict"] = conflict
+                if previous_policy != POLICY:
+                    old_profile = screening_profile(old_profile)
+                reusable = old_profile == profile or (
+                    previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
+                    and previous["state"] == "complete"
+                    and profile_independent_exclusion(previous["result"])
+                )
+                if (reuse and previous["version"] == current_version and reusable
+                        and screening_content(old_posting, previous["input"].get("employer_key"))
+                        == screening_content(material, envelope["employer_key"])):
+                    conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
+                                    WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
+                                 (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
+                                  fingerprint))
+                    record_run_posting(conn, run_id, job_id, "reused")
+                    return False
     conn.execute(
         """INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,review_fingerprint)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)

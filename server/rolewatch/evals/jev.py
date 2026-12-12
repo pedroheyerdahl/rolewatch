@@ -35,7 +35,8 @@ def evaluate(state, questions, *, step):
         maximum_cost = input_rate * context_tokens * max(1, len(questions)) / 1_000_000
 
     def invoke():
-        request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload)
+        request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload,
+                                crawler=False)
         request.add_unredirected_header("Authorization", f"Bearer {api_key()}")
         started = monotonic()
         if maximum_cost is None:

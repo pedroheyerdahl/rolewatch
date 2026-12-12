@@ -152,7 +152,8 @@ def _send_email(kind: str, identity: str, message: Callable[[str, str], dict], *
             return False
         api_key, sender, callback = config
         origin = f"{callback.scheme}://{callback.netloc}"
-        request = build_request("https://api.resend.com/emails", "application/json", message(sender, origin))
+        request = build_request("https://api.resend.com/emails", "application/json", message(sender, origin),
+                                crawler=False)
         request.add_header("Authorization", f"Bearer {api_key}")
         identity = f"{callback.netloc}\n{identity}"
         if delivery_version is not None:

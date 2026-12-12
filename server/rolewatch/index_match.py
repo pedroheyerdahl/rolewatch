@@ -1,11 +1,10 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
 import heapq
-from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from functools import cache
 from hashlib import sha256
-from itertools import batched, islice
+from itertools import batched
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -33,9 +32,6 @@ EMBEDDING_CONCURRENCY = 8
 # UTF-8 byte limits bound tokens for a single input and a provider request.
 EMBEDDING_REQUEST_BYTES = 280_000
 BRIEF_TEXT = "{title}\n{skills}"
-RANKING_ENGINE = "dense_per_title"
-ENGINES = ("dense", "dense_per_title", "fused")
-RRF_K = 60
 EMBEDDING_STEP = "index_embedding"
 # The daily_budgets name embedding calls count under.
 EMBEDDING_BUDGET = "index_embedding"
@@ -43,8 +39,6 @@ QUERY_STEP = "index_match"
 MATCH_PAGE = 250
 # 2,000 kept about 166 of 193 strong positives on the 2026-12-11 recall check, against 159 at 1,000 (owner's choice).
 MATCH_CANDIDATES = 2000
-RANK_DEPTHS = (300, 600, 1000, 2000, 5000)
-MATCH_P95_SECONDS = 10
 
 OPEN_POSTINGS = """
     SELECT o.id, v.version, v.posting, v.embedding_key
@@ -88,19 +82,19 @@ CONFIRMED_BY_LOCATION = f"""EXISTS (
     WHERE {CURRENT_KEYS} AND k.confirmed && %(search_keys)s::text[]
 )"""
 
-RANK_POOL = sql.SQL("""
-    SELECT p.id, p.posting->>'title' AS title, p.posting->>'description' AS description, e.embedding
+UNEMBEDDED = sql.SQL("""
+    SELECT p.id
     FROM ({postings}) p
     LEFT JOIN rolewatch_index.embeddings e ON e.text_digest = p.embedding_key AND e.model = %(model)s
-    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
-      AND {kept}
+    WHERE p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
+      AND {kept} AND e.embedding IS NULL
+    ORDER BY p.id
 """).format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
 
-# The open current versions a search may rank, or only the confirmed ones: the same pool as RANK_POOL, without
-# reading posting text.
+# The open current versions a search may rank, or only the confirmed ones.
 POOL = """
     SELECT p.id, p.embedding_key FROM ({postings}) p
-    WHERE (%(ids)s::bigint[] IS NULL OR p.id = ANY(%(ids)s)) AND p.id <> ALL(%(excluded)s::bigint[]) AND {location}
+    WHERE p.id <> ALL(%(excluded)s::bigint[]) AND {location}
 """
 ELIGIBLE = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.SQL(KEPT_BY_LOCATION))
 CONFIRMED = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.SQL(CONFIRMED_BY_LOCATION))
@@ -154,10 +148,10 @@ def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
 
 
-def query_vectors(brief, engine):
+def query_vectors(brief):
     brief = stage_brief(brief, "index_match")
     titles, skills = brief.get("titles", []), "\n".join(brief.get("skills", []))
-    targets = titles if engine == "dense_per_title" and titles else ["\n".join(titles)]
+    targets = titles or [""]
     texts = [BRIEF_TEXT.format(title=title, skills=skills).strip() for title in targets]
     return embed(texts, step=QUERY_STEP)[0] if any(texts) else []
 
@@ -277,58 +271,6 @@ def _settle_pages(done, total, error):
     return total, error
 
 
-def rank_legs(engine, limit, dense, lexical):
-    if engine != "fused":
-        return dense(limit)
-
-    scores = defaultdict(float)
-    # RRF ranks are over the whole pool, so a request for a smaller page keeps the same ordering.
-    for ids in ([opening_id for opening_id, _ in dense(None)], lexical()):
-        for position, opening_id in enumerate(ids, 1):
-            scores[opening_id] += 1 / (RRF_K + position)
-    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
-
-
-def rank_pool(conn, pool, params, brief, engine, limit, vectors):
-    def dense(depth):
-        if not vectors:
-            return []
-        distances = sql.SQL(", ").join(sql.SQL("embedding <=> {}::halfvec").format(sql.Placeholder(f"v{i}"))
-                                       for i in range(len(vectors)))
-        rows = conn.execute(sql.SQL("""
-            SELECT id, 1 - least({distances}) AS score
-            FROM ({pool}) p WHERE embedding IS NOT NULL
-            ORDER BY score DESC, id LIMIT %(depth)s
-        """).format(distances=distances, pool=pool),
-            params | {"depth": depth} | {f"v{i}": vector_text(v) for i, v in enumerate(vectors)})
-        return [(row["id"], row["score"]) for row in rows]
-
-    def lexical():
-        terms = " ".join([*brief.get("titles", []), *brief.get("skills", [])])
-        rows = conn.execute(sql.SQL("""
-            WITH terms AS (
-                SELECT to_tsquery('simple', string_agg(quote_literal(term), ' | ')) AS query
-                FROM unnest(tsvector_to_array(to_tsvector('simple', %(terms)s))) term
-            ), documents AS (
-                SELECT id, to_tsvector('simple', title || ' ' ||
-                    left(coalesce(description, ''), %(chars)s)) AS document
-                FROM ({pool}) p
-            )
-            SELECT id FROM documents, terms
-            WHERE document @@ query
-            ORDER BY ts_rank_cd(document, query) DESC, id
-        """).format(pool=pool), params | {"terms": terms})
-        return [row["id"] for row in rows]
-
-    return rank_legs(engine, limit, dense, lexical)
-
-
-def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
-    return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
-            "excluded": list(excluded), "keys_revision": location_keys_revision(),
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
-
-
 def nearest(conn, vector, params, depth, *, exact=False):
     """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
     nearest the query vector, nearest first. `exact` sorts every eligible text instead of scanning the graph."""
@@ -392,43 +334,20 @@ def boosted(conn, vectors, params, depth):
             yield opening, -score
 
 
-def search_settings(conn):
-    """Bound the transaction's HNSW scans by the depth asked, not by pgvector's defaults."""
-    for name, value in ANN_SEARCH.items():
-        conn.execute("SELECT set_config(%s, %s, true)", (name, value))
-
-
-def _pool_params(conn, settings, *, opening_ids=None, excluded=()):
-    return {"model": embedding_model(), "ids": opening_ids, "chars": index_version.EMBEDDING_TEXT_CHARS,
+def _pool_params(conn, settings, *, excluded=()):
+    return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": location_keys_revision(),
             "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps())}
 
 
-def rank(conn, brief, vectors, settings, limit=None, *, opening_ids=None, excluded=()):
-    """Return (opening ID, score) pairs from the open index in the caller's snapshot, leaving out the openings
-    whose location keys rule out the search."""
-    search_settings(conn)
-    params = _pool_params(conn, settings, opening_ids=opening_ids, excluded=excluded)
-    return list(islice(boosted(conn, vectors, params, FIRST_DEPTH * (limit or MATCH_CANDIDATES)), limit))
-
-
-def unranked(conn, settings, ranked_or_excluded):
-    """Open openings without an embedding yet, which the location keys keep, so an embedding backlog hides none."""
-    rows = conn.execute(sql.SQL("SELECT id FROM ({pool}) p WHERE embedding IS NULL ORDER BY id").format(pool=RANK_POOL),
-                        _pool_params(conn, settings, excluded=ranked_or_excluded))
-    return [row["id"] for row in rows]
-
-
-def pool_order(conn, settings, vectors, excluded, depth, counts):
-    """Yield the pool's openings in match order: ranked best first, then, only once ranking has read the whole
-    embedded pool, the openings without an embedding. `counts["embedded"]` holds how many were ranked."""
+def ordered_candidates(conn, vectors, settings, limit, excluded=()):
+    for name, value in ANN_SEARCH.items():
+        conn.execute("SELECT set_config(%s, %s, true)", (name, value))
     params = _pool_params(conn, settings, excluded=excluded)
-    counts["embedded"] = 0
-    for opening, _ in boosted(conn, vectors, params, depth):
-        counts["embedded"] += 1
-        yield opening
-    # Ranking reads only embedded openings, so none of them can be unranked.
-    yield from unranked(conn, settings, excluded)
+    yield from boosted(conn, vectors, params, FIRST_DEPTH * limit)
+    # Embedding backlogs must not hide verified openings.
+    for row in conn.execute(UNEMBEDDED, params):
+        yield row["id"], None
 
 
 def ann_index_name(model):
@@ -520,87 +439,47 @@ def location_key_rows(conn, opening_ids):
             for facts in (index_facts(board, saved, location, detail),)]
 
 
-def _check_posting(board, saved, location, detail, settings):
-    return check(index_facts(board, saved, location, detail), settings)
-
-
 def fact_steps():
     steps = digests([description_facts.LOCATION_STEP, description_facts.STEP])
     return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
 
-def _label_checks(conn, openings, settings, location, detail):
-    """The check's drops among the open labeled openings, and the open ones it keeps."""
-    drops, kept = {}, set()
-    for page in batched(sorted(openings), MATCH_PAGE):
-        for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
-            result = _check_posting(board, saved, location, detail, settings)
-            if result.outcome == "excluded":
-                drops[str(row["id"])] = result.model_dump(mode="json", include={"criterion", "evidence"})
-            else:
-                kept.add(row["id"])
-    return drops, kept
+def checked_openings(conn, openings, settings, steps, *, limit=None):
+    """Check pages in order, stopping once enough openings pass when a cut is set."""
+    location, detail = steps
+    for page in batched(openings, MATCH_PAGE):
+        for row, board, saved in index_store.match_facts(conn, page, steps):
+            result = check(index_facts(board, saved, location, detail), settings)
+            yield (row["id"], row["version"]), result, location not in saved
+            if limit is not None and result.outcome == "continue":
+                limit -= 1
+                if limit == 0:
+                    return
 
 
-def check_labels(openings, settings):
-    """Audit known postings even when replay data cannot support ranking."""
-    with db(control=True, read_snapshot=True) as conn:
-        return _label_checks(conn, openings, settings, *fact_steps())[0]
-
-
-def match(workspace, brief, settings, *, evidence=None, limit=None, watched=None):
-    """Fill the cut from the ranked index. An audit includes jobs with saved decisions. A guest has no workspace, so
-    nothing is left out for a decision."""
+def match(workspace, brief, settings, *, limit=None):
+    """Return the ranked postings that pass eligibility in one read snapshot."""
     limit = MATCH_CANDIDATES if limit is None else limit
     if limit <= 0:
         return []
-    audit = watched is not None
     excluded = []
-    if not audit and workspace is not None:
+    if workspace is not None:
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
-    vectors = query_vectors(brief, RANKING_ENGINE)
-    location, detail = fact_steps()
-    candidates, versions, rejected, unread = [], {}, {}, []
+    vectors = query_vectors(brief)
+    steps = fact_steps()
+    candidates, unread = [], []
     with db(control=True, read_snapshot=True) as conn:
-        search_settings(conn)
-        # Ranking reads only as deep as the check needs. An embedding backlog must not hide verified openings.
-        counts, ranked = {"embedded": 0}, []
-        order = pool_order(conn, settings, vectors, excluded, FIRST_DEPTH * limit, counts)
-        pending = set(watched) if audit else set()
-        checked = 0
-        for page in batched(order, MATCH_PAGE):
-            ranked.extend(page)
-            for row, board, saved in index_store.match_facts(conn, page, (location, detail)):
-                checked += 1
-                opening = row["id"]
-                result = _check_posting(board, saved, location, detail, settings)
-                pending.discard(opening)
-                if location not in saved:
-                    unread.append((opening, row["version"]))
-                if result.outcome == "continue":
-                    candidates.append(opening)
-                    if not audit:
-                        versions[opening] = row["version"]
-                    if len(candidates) == limit:
-                        break
-                elif audit and (opening in watched or checked <= max(RANK_DEPTHS)):
-                    rejected[str(opening)] = result.model_dump(mode="json", include={"criterion", "evidence"})
-            if len(candidates) == limit:
-                break
-        if audit:
-            # Audit every labeled opening, including those the check never reached and those the location keys
-            # left out of the pool, so each open label counts toward recall.
-            drops, kept = _label_checks(conn, pending, settings, location, detail)
-            rejected.update(drops)
-            evidence.update(eligible_openings=candidates, ranked_openings=ranked[:max(RANK_DEPTHS)],
-                            ranked_labels=sorted(watched.intersection(ranked)),
-                            unpooled_labels=sorted(kept.difference(ranked)),
-                            pool_size=len(ranked), embedded_pool=counts["embedded"], ranked=True, check_drops=rejected)
-        elif evidence is not None:
-            evidence["postings"] = index_store.match_postings(conn, list(versions.items()))
-    if unread and not audit:
-        # The location reads take what searches rank first, so the next match can tell these openings apart.
+        order = ordered_candidates(conn, vectors, settings, limit, excluded)
+        openings = (opening for opening, _ in order)
+        for ref, result, needs_location in checked_openings(conn, openings, settings, steps, limit=limit):
+            if needs_location:
+                unread.append(ref)
+            if result.outcome == "continue":
+                candidates.append(ref)
+        postings = index_store.match_postings(conn, candidates)
+    if unread:
+        # Read locations in demand before the backlog.
         with db(control=True) as conn:
             index_store.demand_reads(conn, unread)
-    return candidates
+    return postings

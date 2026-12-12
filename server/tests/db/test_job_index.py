@@ -10,8 +10,9 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl,
-                       index_dedup, index_match, index_retention, index_store, paid_usage, pilot, screening_runs, source_http, store)
+from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl, index_dedup,
+                       index_match, index_retention, index_store, index_version, paid_usage, pilot, screening_runs,
+                       source_http, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -21,19 +22,31 @@ from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.index_fixtures import (
     ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_rows, list_posting, listing, openings,
-    workday_posting,
+    ranked_scores, workday_posting,
 )
+from tests.saved_feeds import ATS_FEEDS, saved_feed
+
 
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
-    boards.rows[BOARD] = [listing(1), listing(2)]
+    pay = {"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD", "title": "US"}
+    paid = listing(2, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}], pay_input_ranges=[pay])
+    boards.rows[BOARD] = [listing(1), paid]
     crawl()
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
 
-    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."), listing(2)]
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
+                         {**paid, "pay_input_ranges": [{**pay, "max_cents": 14000000}]}]
     crawl(12)
-    versions = index_rows("""SELECT o.title,count(*) AS n FROM rolewatch_index.posting_versions v
-                             JOIN rolewatch_index.openings o ON o.id=v.opening_id GROUP BY o.title""")
-    assert {row["title"]: row["n"] for row in versions} == {"Engineer 1": 2, "Engineer 2": 1}
+    versions = index_rows("""SELECT o.title,v.board_facts,v.embedding_key,v.read_digest,
+                                    (v.posting->'raw') ? 'data_compliance' AS compliance,o.published_at
+                             FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.openings o ON o.id=v.opening_id""")
+    assert Counter(row["title"] for row in versions) == {"Engineer 1": 2, "Engineer 2": 2}
+    before, after = [row for row in versions if row["title"] == "Engineer 2"]
+    assert before["board_facts"] != after["board_facts"]
+    assert before["embedding_key"] == after["embedding_key"] and before["read_digest"] == after["read_digest"]
+    assert all(not row["compliance"] and row["published_at"] == datetime(2026, 11, 1, tzinfo=UTC)
+               for row in (before, after))
 
     boards.rows[BOARD] = OSError("Board unavailable")
     crawl(24)
@@ -152,13 +165,15 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert "description" not in record["posting"]
 
     # Listed again with the same text, the posting gets its full text back.
-    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    boards.rows[BOARD] = [listing(1, content=long_text),
+                         listing(2, content=long_text + " Now hiring.", data_compliance=[])] + stay
     crawl(36)
     reopened, = index_rows("""SELECT o.state,v.posting FROM rolewatch_index.openings o
                               JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                               WHERE o.title='Engineer 2'""")
     assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
     assert reopened["posting"]["description"].endswith("Now hiring.")
+    assert "data_compliance" not in reopened["posting"]["raw"]
 
     # The worker's daily run is a dry run until retention is turned on, and saves what it would remove.
     index_retention.retention_tick()
@@ -337,19 +352,31 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
 
 
-def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(boards, profile):
-    boards.rows[BOARD] = [listing(1)]
+@pytest.mark.parametrize(("kind", "body_field"), [("personio", "descriptions"), ("recruitee", "requirements")])
+def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
+    disposable_database, monkeypatch, profile, kind, body_field,
+):
+    case = next(case for case in ATS_FEEDS if case["kind"] == kind)
+    watched = next(posting for posting in saved_feed(monkeypatch, case) if posting["raw"].get(body_field))
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, kind, case["board"], watched["company"], "workspace")
+    monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     crawl()
-    indexed, = index_rows("SELECT posting FROM rolewatch_index.posting_versions")
-    watched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})[0]
-    assert indexed["posting"] == json.loads(json.dumps(watched))
+    indexed, = index_rows("""SELECT posting,version,board_facts FROM rolewatch_index.posting_versions
+                             WHERE posting->>'key'=%s""", watched["key"])
+    expected = json.loads(json.dumps(watched))
+    expected["raw"].pop(body_field)
+    assert indexed["posting"] == expected
+    assert indexed["version"] == index_version.posting_version(kind, watched) == index_version.posting_version(kind, expected)
+    assert indexed["board_facts"] == index_version.read_board_facts(kind, expected)
 
     def ingest(posting):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             with conn.transaction(force_rollback=True):
                 run_id = store.enqueue_run(conn, "live")
                 job_id, _, _ = store.ingest_posting(conn, posting, profile, run_id)
-                return conn.execute("SELECT id,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
+                return conn.execute("""SELECT id,current_version,review_fingerprint,posting-'raw' AS posting
+                                       FROM jobs WHERE id=%s""", (job_id,)).fetchone()
 
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
@@ -366,7 +393,7 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchone()["url"] == BOARD
         with pytest.raises(InsufficientPrivilege), conn.transaction():
-            conn.execute("SELECT source_id FROM rolewatch_index.posting_presence")
+            conn.execute("SELECT last_seen FROM rolewatch_index.posting_presence")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE rolewatch_index.sources SET state='retired'")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
@@ -556,7 +583,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
         # A version saved before board facts existed is read from its payload until the fill saves its facts.
         assert board.work_options.state == "stated"
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
-        assert index_match.rank(conn, {}, [[1, 0]], Settings()) == [(opening, 1.0)]
+        assert ranked_scores(conn, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
         items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
         archive_ref, duplicate_ref = tuple(items["input"][:2]), tuple(items["duplicate"][:2])
