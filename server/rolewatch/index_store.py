@@ -20,9 +20,9 @@ from .config import workday_feed_enabled
 from . import description_facts, employers, index_version
 from .employers import employer_key
 from .posting_facts import PostingFacts
-from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SKIPPED
-from .screening_runs import LEASE_DURATION
-from .store import MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
+from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SAME_BOARD, SKIPPED
+from .screening_runs import LEASE_DURATION, queue_match
+from .store import APPLICATION_STAGES, MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -106,6 +106,7 @@ def watch_board(conn, name, kind, url, link):
     board link the user gave."""
     board = add_source(conn, name, kind, url)
     register_workspace_board(conn, kind, url, link)
+    queue_match(conn)
     return board
 
 
@@ -385,24 +386,25 @@ def crawl_sources(conn, run, *, generate_extractors=False):
     dataset covers, as our Workday capacity is a small share of what reading them all would take. A source is on a
     platform host when that host lists at least PLATFORM_HOST_SOURCES active sources, so a subset run paces its reads
     as a full crawl would."""
-    return conn.execute("""
+    return conn.execute(f"""
         WITH active AS (
             SELECT s.*, count(*) OVER (PARTITION BY substring(s.url FROM '^https://([^/?#:]+)')) AS host_sources
             FROM rolewatch_index.sources s
             WHERE s.state='active' OR (s.state='paused' AND s.kind<>'extracted' AND s.consecutive_failures>=%(failures)s
                                        AND s.updated_at<now()-%(retry)s)
         )
-        SELECT a.id, a.kind, a.url, a.employer AS name, a.aggregator, a.last_complete_read,
-               a.host_sources>=%(platform)s AS platform
-        FROM active a LEFT JOIN rolewatch_index.extractors x ON x.source_id=a.id
-        WHERE (a.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
+        SELECT i.id, i.kind, i.url, i.employer AS name, i.aggregator, i.last_complete_read,
+               EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD}) AS watched,
+               i.host_sources>=%(platform)s AS platform
+        FROM active i LEFT JOIN rolewatch_index.extractors x ON x.source_id=i.id
+        WHERE (i.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
           AND CASE WHEN %(ids)s::bigint[] IS NULL
-                   THEN CASE WHEN a.kind='workday' THEN 'workday' WHEN a.kind=ANY(%(slow)s) THEN 'slow' ELSE 'boards'
-                        END=%(scope)s AND NOT coalesce(a.feed_read_at>now()-%(covered)s,false)
-                   ELSE a.id=ANY(%(ids)s) END
-          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=a.id)
-        ORDER BY CASE WHEN a.kind='extracted' THEN a.consecutive_failures END NULLS FIRST,
-                 a.last_complete_read NULLS FIRST, a.id
+                   THEN CASE WHEN i.kind='workday' THEN 'workday' WHEN i.kind=ANY(%(slow)s) THEN 'slow' ELSE 'boards'
+                        END=%(scope)s AND NOT coalesce(i.feed_read_at>now()-%(covered)s,false)
+                   ELSE i.id=ANY(%(ids)s) END
+          AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=i.id)
+        ORDER BY CASE WHEN i.kind='extracted' THEN i.consecutive_failures END NULLS FIRST,
+                 i.last_complete_read NULLS FIRST, i.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
           "failures": SOURCE_FAILURE_LIMIT, "retry": PAUSED_RETRY,
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
@@ -1329,15 +1331,60 @@ def repair_split_links(conn, openings, job_ids):
         ), moved AS (
             DELETE FROM index_job_openings x USING native n,rolewatch_index.openings o
             WHERE x.job_id=n.job_id AND x.opening_id<>n.opening_id AND o.id=x.opening_id AND o.state='open'
-            RETURNING x.job_id
+            RETURNING x.job_id,x.ranked
         ), relink AS (
-            INSERT INTO index_job_openings(job_id,opening_id)
-            SELECT DISTINCT n.job_id,n.opening_id FROM native n JOIN moved USING (job_id)
-            ON CONFLICT DO NOTHING
+            INSERT INTO index_job_openings AS x(job_id,opening_id,ranked)
+            SELECT n.job_id,n.opening_id,bool_or(m.ranked) FROM native n JOIN moved m USING (job_id)
+            GROUP BY n.job_id,n.opening_id
+            ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked
         )
         SELECT DISTINCT job_id FROM moved
     """, (openings, job_ids))
     return {row["job_id"] for row in rows}
+
+
+def watched_sources(conn):
+    return [row["id"] for row in conn.execute(f"""
+        SELECT DISTINCT i.id FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
+        WHERE w.watched AND i.state='active' ORDER BY i.id
+    """)]
+
+
+def watched_application_urls(conn, source):
+    """Use only the public paths of saved Workday applications to resolve listing IDs without URLs."""
+    host = urlsplit(source["url"]).hostname
+    urls = conn.execute(f"""
+        SELECT DISTINCT j.url FROM sources w JOIN jobs j USING (workspace_id)
+        JOIN rolewatch_index.sources i ON i.id=%(id)s AND {SAME_BOARD}
+        WHERE w.watched
+          AND j.duplicate_of IS NULL AND j.status=ANY(%(stages)s)
+          AND j.url LIKE %(host)s
+    """, {**source, "stages": list(APPLICATION_STAGES), "host": f"https://{host}/%"})
+    return [urlsplit(row["url"])._replace(query="", fragment="").geturl()
+            for row in urls if public_url(row["url"])]
+
+
+def watched_refs(conn):
+    return [(row["id"], row["current_version"]) for row in conn.execute(f"""
+        SELECT DISTINCT o.id,o.current_version FROM sources w
+        JOIN rolewatch_index.sources i ON {SAME_BOARD}
+        JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.present
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
+        WHERE w.watched ORDER BY o.id
+    """)]
+
+
+def watched_listings(conn, sources):
+    """Repost identity may use absence only from the latest complete board read."""
+    listings = {}
+    for row in conn.execute("""
+        SELECT s.kind,s.url AS board,v.posting->>'url' AS url FROM rolewatch_index.sources s
+        JOIN rolewatch_index.posting_presence p ON p.source_id=s.id AND p.present
+        JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+        WHERE s.id=ANY(%s) AND s.state='active' AND s.last_complete_read>=s.read_started_at
+    """, (sources,)):
+        listings.setdefault(board_identity(row["kind"], row["board"]), set()).add(row["url"])
+    return listings
 
 
 def match_postings(conn, refs, *, lock=False):
@@ -1784,9 +1831,10 @@ def unmerge_opening(conn, opening_id):
                         DELETE FROM index_job_openings x USING jobs j
                         WHERE x.opening_id=%(into)s AND (j.workspace_id,j.id)=(x.workspace_id,x.job_id)
                           AND j.posting->>'key'=ANY(%(keys)s)
-                        RETURNING x.workspace_id,x.job_id)
-                    INSERT INTO index_job_openings(workspace_id,job_id,opening_id)
-                    SELECT workspace_id,job_id,%(opening)s FROM moved ON CONFLICT DO NOTHING""",
+                        RETURNING x.workspace_id,x.job_id,x.ranked)
+                    INSERT INTO index_job_openings AS x(workspace_id,job_id,opening_id,ranked)
+                    SELECT workspace_id,job_id,%(opening)s,ranked FROM moved
+                    ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked""",
                  {"into": into_id, "keys": merge["posting_keys"], "opening": opening_id})
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
     held = [row["posting"] for row in conn.execute(

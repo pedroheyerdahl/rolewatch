@@ -16,9 +16,9 @@ from uuid import uuid4
 import psycopg
 
 from . import extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, posting_key, url_identity_key, with_greenhouse_pay, workday
 from .boards.common import opening_path, url_parts
-from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, normalize_board_rows
+from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, index_facts_daily_usd, model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
@@ -107,6 +107,23 @@ def read_source(source, *, outcomes):
     outcomes.setdefault("started", datetime.now(UTC))
     if source["kind"] == "extracted":
         return read_extractor(source, outcomes)
+    if source["kind"] == "greenhouse" and source.get("watched"):
+        postings = collect(source)
+        with _known_reads, db(control=True) as conn:
+            known = index_store.known_postings(conn, source)
+        pay_reads = 5
+        for i, posting in enumerate(postings):
+            previous = known.get(posting["key"], {}).get("raw", {})
+            revision = posting["raw"].get("updated_at")
+            if revision and revision == previous.get("updated_at") and "pay_input_ranges" in previous:
+                postings[i] = with_greenhouse_pay(posting, previous["pay_input_ranges"])
+            elif revision and pay_reads:
+                pay_reads -= 1
+                try:
+                    postings[i] = enrich_greenhouse_pay(source, posting)
+                except (OSError, ValueError) as error:
+                    event("greenhouse_pay_unavailable", level="warn", reason=failure_reason(error))
+        return postings
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
@@ -114,11 +131,13 @@ def read_source(source, *, outcomes):
         known = index_store.known_postings(conn, source)
         pages = index_store.pages_without_posting(conn, source["id"])
         due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
+        saved = index_store.watched_application_urls(conn, source) if source["kind"] == "workday" else []
     expired = ADAPTERS[source["kind"]].expired
+    due.update(identity.removeprefix("ats:") for url in saved if (identity := url_identity_key(url)))
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
     try:
-        postings = collect(source, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
+        postings = collect(source, known_urls=saved, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
     except PartialBoardRead as failure:
         outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
@@ -209,10 +228,13 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     # A read the run's stop cut short keeps what it fetched, and is no failure of its source.
     stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, source_http.ReadStopped)
     revision = pages.get("extractor_revision")
+    gone = pages.get("gone", ()) if failure is None else ()
+    if isinstance(failure, PartialBoardRead) and source["kind"] == "workday":
+        gone = [posting_key(source["kind"], source["url"], req) for req in failure.closed_requisitions]
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
                                               duration_ms=duration_ms, started=pages["started"],
-                                              gone=pages.get("gone", ()) if failure is None else (),
+                                              gone=gone,
                                               without_posting=pages.get("without_posting", ()),
                                               retry=pages.get("retry", ()),
                                               fetched=pages.get("fetched"),
@@ -471,6 +493,27 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
         return run, finish(run)
     finally:
         renewed.set()
+
+
+def refresh_watched(run):
+    """Use the shared crawl, coalescing concurrent workspace requests for the same sources."""
+    with db() as conn:
+        store.check_run_cancelled(conn, run["id"])
+        sources = index_store.watched_sources(conn)
+    if not sources:
+        return
+    with db(control=True) as conn:
+        conn.execute("""SELECT pg_advisory_xact_lock(hashtextextended('watch:' || id, 0))
+                        FROM unnest(%s::bigint[]) AS source(id) ORDER BY id""", (sources,))
+        with db() as workspace:
+            store.check_run_cancelled(workspace, run["id"])
+            subscribed = index_store.watched_sources(workspace)
+        due = [row["id"] for row in conn.execute("""
+            SELECT id FROM rolewatch_index.sources WHERE id=ANY(%s)
+            AND (read_started_at IS NULL OR read_started_at < LEAST(now() - interval '1 minute', %s))
+        """, (list(set(sources).intersection(subscribed)), run["collection_started_at"]))]
+        if due:
+            crawl_subset(source_ids=due)
 
 
 def main(argv=None):

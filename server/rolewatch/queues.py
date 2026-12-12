@@ -1,6 +1,11 @@
 """Shared predicates for jobs and assessment queues."""
 
+from .boards import ADAPTERS
+
 CANONICAL_JOB = "j.duplicate_of IS NULL"
+_CASELESS_BOARDS = ",".join(f"'{kind}'" for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
+SAME_BOARD = f"""i.kind=w.kind AND i.state<>'retired' AND
+    (i.url=w.url OR i.kind IN ({_CASELESS_BOARDS}) AND lower(i.url)=lower(w.url))"""
 
 # JOBS exposes j for the job, a for the saved result, and current_assessment for the active review.
 # The worker supplies its own a when evaluating the current assessment.
@@ -17,17 +22,25 @@ END AND a.workspace_id = j.workspace_id"""
 # A watched board's refresh or the index crawl keeps a job's posting state. The index owns every job it is linked to.
 INDEX_TRACKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
 # The index openings a job links to, followed through merges to the opening that carries them now.
-JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at) AS (
-            SELECT o.id,o.state,o.merged_into,o.closed_at
+JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at,ranked) AS (
+            SELECT o.id,o.state,o.merged_into,o.closed_at,x.ranked
             FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
             WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
             UNION ALL
-            SELECT o.id,o.state,o.merged_into,o.closed_at
+            SELECT o.id,o.state,o.merged_into,o.closed_at,l.ranked
             FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
             WHERE l.state='merged'
         )"""
-ON_BOARD = f"""(EXISTS (SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id) = (j.workspace_id,j.id) AND s.on_board)
-    OR EXISTS ({JOB_OPENINGS} SELECT FROM lineage WHERE state='open'))"""
+ON_BOARD = f"""(EXISTS ({JOB_OPENINGS}
+        SELECT FROM lineage l WHERE l.state='open' AND (l.ranked OR j.status<>'Not applied yet' OR EXISTS (
+            SELECT FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.sources i ON i.id=p.source_id
+            JOIN sources w ON {SAME_BOARD} AND w.workspace_id=j.workspace_id
+            WHERE p.opening_id=l.id AND p.present AND w.watched
+        )))
+    OR EXISTS (
+        SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND s.on_board
+    ))"""
 # An application's posting is gone: nothing shows it open, and the index or a source check says it left.
 POSTING_CLOSED = f"""NOT {ON_BOARD}
     AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)

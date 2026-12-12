@@ -26,6 +26,8 @@ def boards(disposable_database, monkeypatch):
 
     def fetch(url, **_):
         board = url.split("?")[0]
+        if url.endswith("?pay_transparency=true"):
+            return {"id": int(board.rsplit("/", 1)[1]), "pay_input_ranges": []}
         state.reads.append(board)
         rows = state.rows[board]
         if isinstance(rows, Exception):

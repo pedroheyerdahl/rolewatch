@@ -1,3 +1,5 @@
+from tests.search_fixtures import record_presence, record_absences
+
 import gc
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
@@ -211,7 +213,7 @@ def test_worker_claims_across_workspaces_on_reused_connections(disposable_databa
     with store.bind_workspace(bob), store.db() as conn:
         run_id = store.enqueue_run(conn, 'live')
         assert store.version_posting(conn, POSTING, profile, run_id)
-        store.record_presence(conn, 'fixture', [store.posting_id(POSTING)])
+        record_presence(conn, 'fixture', [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
     with store.connection_pool() as pool, store.bind_connection_pool(pool):
@@ -256,7 +258,7 @@ def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_clien
             insert_job('shared-job')
             with store.db() as conn:
                 board = store.add_source(conn, 'Shared board', 'lever', board_url)
-                store.record_presence(conn, board['id'], ['shared-job'])
+                record_presence(conn, board['id'], ['shared-job'])
 
     alice, bob = pilot_accounts
     assert pilot_client.delete(f"/api/sources/{board['id']}", headers=alice).status_code == 200
@@ -384,7 +386,7 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
                      (version, Jsonb({'outcome': 'needs_review', 'profile_question': {
                          'experience': 'maintaining APIs', 'fact_id': 'experience-api', 'quote': 'API maintenance required.',
                      }})))
-        store.record_presence(conn, 'alice-source', ['alice-only'])
+        record_presence(conn, 'alice-source', ['alice-only'])
     assert pilot_client.post('/api/jobs/alice-only/review', headers=bob,
                              json={'decision': 'yes', 'version': version}).status_code == 409
     assert pilot_client.get('/api/jobs/alice-only', headers=alice).json()['profile_question']
@@ -393,9 +395,9 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         assert pilot_client.patch('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
-            store.record_presence(conn, 'shared-source', ['same-opening'])
+            record_presence(conn, 'shared-source', ['same-opening'])
             if subject == 'user_alice':
-                store.record_absences(conn, 'shared-source')
+                record_absences(conn, 'shared-source')
     detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
     assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None
@@ -687,7 +689,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 job_id, _, _ = store.ingest_posting(conn, posting, {"facts": [], "languages": []}, run_id)
                 conn.execute("UPDATE assessments SET run_id=NULL WHERE job_id=%s", (job_id,))
-                store.record_presence(conn, "fixture", [store.posting_id(posting)])
+                record_presence(conn, "fixture", [store.posting_id(posting)])
     first_worker, second_worker = uuid4(), uuid4()
     with store.db(control=True) as conn:
         first = screening_runs.claim_assessments(conn, first_worker)
@@ -716,7 +718,7 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
             for index in range(2):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 assert store.version_posting(conn, posting, profile, run_id)
-                store.record_presence(conn, "fixture", [store.posting_id(posting)])
+                record_presence(conn, "fixture", [store.posting_id(posting)])
             screening_runs.settle_run(conn, run_id, collected=True)
 
     with store.db(control=True) as conn:
@@ -874,10 +876,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     assert store.migrate() == len(store.MIGRATIONS) - 1
     assert store.migrate() == 0
 
-    def already_checked(*_args, **_kwargs):
-        pytest.fail('Collection repeated a step saved before the upgrade')
-
-    monkeypatch.setattr(worker, 'collect', already_checked)
+    monkeypatch.setattr(worker.index_crawl, 'collect', lambda *_args, **_kw: [])
     with store.bind_workspace(alice):
         with store.db() as conn:
             saved = conn.execute("""SELECT step_id,position,name,payload FROM run_steps

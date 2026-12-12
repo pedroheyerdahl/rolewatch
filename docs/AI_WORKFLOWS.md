@@ -232,9 +232,13 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.4 Watched boards
 
-**Contract.** A board the user watches is read in full on every run, and its new openings go through title triage and screening. The user chose the board, so the `MATCH_CANDIDATES` cut on index matches does not apply to it. An application saved from a watched board is linked to that board, so a listing that disappears after a complete read shows as closed unless its index opening is still open; the same requisition on another watched board does not link it. Other applications follow their index opening. A failed read keeps the last known state.
+**Contract.** Subscribers share a public board read. Present openings on a
+watched board go to matching beyond the ranked cutoff. The workspace applies
+its own title triage and screening once per opening. Shared posting evidence
+determines closure, and a failed read preserves the last known state.
 
-**Structure.** Code only, with the same adapters as the crawl. Title triage (5.1) decides new titles before Workday detail reads.
+**Structure.** The shared crawl reads and saves public postings. Matching
+unions watched and ranked openings and runs title triage before screening.
 
 ### 5.5 Posting screening
 

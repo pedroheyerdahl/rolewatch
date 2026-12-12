@@ -5,6 +5,7 @@ from itertools import batched
 from psycopg.types.json import Jsonb
 
 from . import graph, index_match, index_store, screening_runs, store, title_triage
+from .boards import ats_lead, board_identity
 from .criteria import stage_brief
 
 SAVE_BATCH_SIZE = 25
@@ -59,9 +60,17 @@ def live_run(run):
     evidence = {}
     index_match.match(run["workspace_id"], brief, settings, evidence=evidence, limit=candidate_limit())
     candidates = evidence["postings"]
+    ranked = {row["id"] for row in candidates}
+    with store.db() as conn:
+        watched = index_store.watched_refs(conn)
+        sources = index_store.watched_sources(conn)
+    with store.db(control=True) as conn:
+        candidates.extend(index_store.match_postings(conn, [ref for ref in watched if ref[0] not in ranked]))
+        listings = index_store.watched_listings(conn, sources) if watched else {}
     # A candidate a daily dataset file left out is checked first by the next Workday run. Screening never waits for it.
     with store.db(control=True) as index:
         index_store.request_closure_checks(index, [row["id"] for row in candidates])
+    watched_ids = {opening for opening, _ in watched}
     snapshot = store.screening_profile(profile)
     triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
@@ -69,7 +78,9 @@ def live_run(run):
         reusable = {row["version"]: row for row in conn.execute("""
             SELECT a.version,a.job_id,j.identity_keys,
                    ARRAY(SELECT x.opening_id FROM index_job_openings x
-                         WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)) AS openings
+                         WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)) AS openings,
+                   ARRAY(SELECT x.opening_id FROM index_job_openings x
+                         WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id) AND x.ranked) AS ranked
             FROM assessments a JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             WHERE a.version=ANY(%s) AND a.state IN ('complete','review','queued','running')
               AND j.duplicate_of IS NULL AND j.status='Not applied yet'
@@ -102,40 +113,26 @@ def live_run(run):
                     if (known and known["job_id"] not in repaired and row["id"] in known["openings"]
                             and aliases.issubset(known["identity_keys"] or ())):
                         store.record_run_posting(conn, run["id"], known["job_id"], "reused")
+                        if row["id"] in ranked and row["id"] not in known["ranked"]:
+                            links.append((known["job_id"], row["id"], True))
                         seen += 1
                         continue
-                    # A job a watched board showed during this run is newer than the index's copy, whichever of the
-                    # opening's postings represents it: link it and keep its aliases, never its text. A job this run
-                    # saved from the index before a resume is not, and a job another open opening owns after a split
-                    # is not this opening's.
-                    if (read_now := conn.execute(f"""
-                            SELECT j.id FROM run_postings r JOIN jobs j ON (j.workspace_id,j.id)=(r.workspace_id,r.job_id)
-                            JOIN runs run ON (run.workspace_id,run.id)=(r.workspace_id,r.run_id)
-                            WHERE r.run_id=%(run)s AND j.duplicate_of IS NULL AND EXISTS (
-                                SELECT FROM job_sources s JOIN sources w ON (w.workspace_id,w.id)=(s.workspace_id,s.source_id)
-                                WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND w.watched
-                                  AND s.last_seen_at >= run.collection_started_at)
-                              AND (j.posting->>'key'=%(key)s OR j.identity_keys && %(keys)s)
-                              AND NOT ({store.INDEX_IDENTITY_CONFLICT})
-                            ORDER BY j.posting->>'key'=%(key)s DESC, j.id LIMIT 1""",
-                            {"run": run["id"], "key": posting["key"], "keys": sorted(aliases),
-                             "opening": row["id"]}).fetchone()) is not None:
-                        job_id = read_now["id"]
-                        store.remember_identities(conn, job_id, sorted(aliases))
-                        links.append((job_id, row["id"]))
-                        seen += 1
+                    if row["id"] not in watched_ids and known is None and posting["title"] in skipped:
                         continue
-                    if known is None and posting["title"] in skipped:
-                        continue
-                    job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"])
+                    lead = ats_lead(posting["url"]) if row["id"] in watched_ids else None
+                    board = board_identity(lead[0]["kind"], lead[0]["url"]) if lead else None
+                    job_id, inserted, _ = store.ingest_posting(conn, posting, profile, run["id"], aliases=aliases, opening_id=row["id"],
+                                                               listed_urls=listings.get(board),
+                                                               allow_new=known is not None or posting["title"] not in skipped)
                     if job_id:
-                        links.append((job_id, row["id"]))
+                        links.append((job_id, row["id"], row["id"] in ranked))
                         seen += 1
                         queued += inserted
                 if links:
                     with conn.cursor() as cursor:
-                        cursor.executemany("""INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)
-                                              ON CONFLICT DO NOTHING""", links)
+                        cursor.executemany("""INSERT INTO index_job_openings AS x(job_id,opening_id,ranked) VALUES (%s,%s,%s)
+                                              ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
+                                              WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
                 if seen:
                     screening_runs.record_run_progress(conn, run["id"], seen=seen, new_versions=queued, inbox_changed=bool(links))
 

@@ -230,7 +230,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert len([call for call in calls if call[1] is None]) == len(requisitions)
     # A saved opening listed without a link stays: a watched board reads its saved page, and a crawl reuses it.
     saved = public.replace("JR1234", "R34097")
-    watched = collector.collect(board, saved_urls=[saved])
+    watched = collector.collect(board, known_urls=[saved])
     known, = (posting for posting in watched if posting["key"].endswith(":r34097"))
     calls.clear()
     crawled = collector.collect(board, history=DetailHistory({known["key"]: known}, lambda _key: False))
@@ -251,13 +251,10 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
         return {**fetch(url, payload), "total": len(rows) - 1} if payload and payload["offset"] == 0 else fetch(url, payload)
 
     monkeypatch.setattr(workday, "fetch_json", moving)
-    listings = []
     with pytest.raises(collector.PartialBoardRead) as partial:
-        collector.collect(board, known_urls=[public],
-                          skip_titles=lambda _titles, *, complete: listings.append(complete) or set())
+        collector.collect(board, known_urls=[public])
     # Even the saved page that is gone closes nothing, as the listing may have missed its live alternate.
     assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_requisitions
-    assert listings == [False]  # Title triage keeps its decisions on titles the listing may have skipped.
 
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
@@ -792,19 +789,6 @@ def test_a_workday_403_with_the_closed_posting_code_is_a_closed_posting_and_any_
     monkeypatch.setattr(workday, "fetch_json", forbidden(b'{"errorCode": "other"}'))
     with pytest.raises(HTTPError):
         workday._workday_detail({"url": board}, path)
-
-
-def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_known(monkeypatch):
-    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
-    rows = [{"externalPath": "/job/Remote/Known_JR1", "title": "Janitor"},
-            {"externalPath": "/job/Remote/New_JR2", "title": "Janitor"},
-            # A saved identity keeps a dashed requisition exact, while routing cuts it to jr26.
-            {"externalPath": "/job/Remote/Replacement_JR26-51933", "title": "Janitor"}]
-    monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 3, "jobPostings": rows})
-    known = {ADAPTERS["workday"].posting_key("workday", board, req) for req in ("jr1", "jr26-51933")}
-    targets = workday._workday_targets({"url": board}, (), exact_only=False,
-                                       skip_titles=lambda titles, complete: set(titles), known_keys=known)
-    assert targets == ["/job/Remote/Known_JR1", "/job/Remote/Replacement_JR26-51933"]
 
 
 def test_workday_detail_failure_without_success_is_an_error(monkeypatch):

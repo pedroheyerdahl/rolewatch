@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (FEEDS, ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
+from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
 from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
@@ -30,7 +30,7 @@ from .migrations import (consolidate, continuous_matching, coverage_bench, crawl
                          index_board_facts, index_cascade, index_dedup, index_facts, index_match, job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
                          screening_funnel,
-                         slow_crawl, source_discovery, stops, work_leases, workday_feed, workday_queue)
+                         slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import PROFILE_DIGEST, SCREENING_INPUT
 from .employers import employer_key
@@ -57,7 +57,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (47, continuous_matching.migrate), (48, saved_replies.migrate),
               (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
               (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
-              (53, employer_registry.migrate), (54, guest_preview.migrate))
+              (53, employer_registry.migrate), (54, guest_preview.migrate), (55, watched_index.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -1206,7 +1206,7 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     active_board = match and web_id and conn.execute(
         "SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1",
         (match["id"],)).fetchone()
-    if match and (active_board or match["id"] != native):
+    if match and (active_board or match["id"] != native or match["status"] != "Not applied yet"):
         job_id = match["id"]
         remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet":
@@ -1260,60 +1260,3 @@ def record_status(conn, job_id: str, status: str, *, closed_at_stage=_USE_CURREN
         "INSERT INTO application_events(job_id,status,closed_at_stage) VALUES (%s,%s,%s) RETURNING id",
         (job_id, status, closed_at_stage),
     ).fetchone()["id"]
-
-
-def lock_board_for_write(conn, run_id, board_id, *, allow_unregistered=False):
-    """Serialize board writes with run cancellation and board removal."""
-    check_run_cancelled(conn, run_id, lock=True)
-    board = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board_id,)).fetchone()
-    return allow_unregistered if board is None else board["watched"]
-
-
-def record_presence(conn, source_id: str, job_ids: list[str]):
-    with conn.cursor() as cursor:
-        cursor.executemany(
-            """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
-               ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
-            [(job_id, source_id) for job_id in job_ids],
-        )
-
-
-def record_absences(conn, source_id: str, seen_ids: list[str] | None = None) -> int:
-    """Close source links absent from a verified listing, without rewriting sightings."""
-    return conn.execute(
-        """UPDATE job_sources SET on_board=false,last_check_present=false
-           WHERE source_id=%s AND (on_board OR last_check_present IS DISTINCT FROM false)
-             AND NOT (job_id = ANY(%s))""",
-        (source_id, seen_ids or []),
-    ).rowcount
-
-
-def record_requisition_absences(conn, board, missing):
-    """Close the links of jobs whose requisitions a partial read confirmed closed.
-
-    An application also known by another requisition on this board keeps its link until that one is confirmed closed
-    too: a partial read says nothing about the requisitions it did not reach."""
-    keys = [posting_key(board["kind"], board["url"], req) for req in missing]
-    ats_keys = [ats_identity_key(key) for key in keys]
-    rows = conn.execute("""SELECT j.id,j.url,(j.id=ANY(%(ids)s) OR j.identity_keys && %(keys)s) AS linked
-        FROM job_sources s JOIN jobs j ON j.id=s.job_id
-        WHERE s.source_id=%(source_id)s AND j.duplicate_of IS NULL
-          AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)
-          AND NOT (j.status=ANY(%(tracked)s) AND EXISTS (SELECT FROM unnest(j.identity_keys) k
-                   WHERE starts_with(k, %(board_key)s) AND k<>ALL(%(keys)s)))""",
-        {"ids": [posting_id({"key": key}) for key in keys], "keys": ats_keys,
-         "source_id": board["id"], "tracked": list(APPLICATION_STAGES),
-         "board_key": ats_identity_key(posting_key(board["kind"], board["url"], ""))})
-    absent = []
-    for job in rows:
-        # The current link wins when a live repost replaced the original requisition.
-        current = ats_lead(job["url"])
-        if current and current[0]["url"] == board["url"]:
-            if current[1] in missing or url_identity_key(job["url"]) in ats_keys:
-                absent.append(job["id"])
-        elif job["linked"]:
-            absent.append(job["id"])
-    if absent:
-        return conn.execute("UPDATE job_sources SET on_board=false,last_check_present=false WHERE source_id=%s AND job_id=ANY(%s)",
-                            (board["id"], absent)).rowcount
-    return 0

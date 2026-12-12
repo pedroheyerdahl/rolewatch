@@ -469,77 +469,23 @@ slow-site runs publish so newly indexed openings can link. The command keeps
 existing links and checks that confirmed a page was gone. Repeating it is safe.
 The applied changes persist across release rollbacks.
 
-### Preview watched-board links for the shared collection cutover
+### Cut over watched boards to the shared index
 
-```sh
-python -m rolewatch.pilot hand-over-postings --watched
-```
+Drain the old worker before applying migration 55. The migration links
+existing canonical jobs only when the active public board and native key
+identify one uncontested index opening. It retires the old sighting for a
+verified open posting or a closure newer than the workspace's last sighting
+and confirmed by a complete shared read. Unresolved sightings retain their
+last known state. Existing job IDs, saved application URLs and history carry
+over. Rehearse from schema 54 and keep a backup before the upgrade.
+The old worker also needs its board title cache column back if rolling back
+the release. Restore the pre-upgrade database for a rollback of the data.
 
-This preview reports distinct canonical workspace jobs marked present on
-watched boards. A job qualifies when the same board URL, adapter and native
-posting key resolve to present postings on an active public source and one
-uncontested open index opening. It reports why other jobs were deferred.
-The watched-board option carries out its own check and makes no discovery
-cleanup changes. Existing links and sightings are preserved.
-
-At cutover, rerun the preview after a fresh shared read. Reconcile deferred
-jobs against the exact board and posting key, including jobs whose existing
-links require review. For a posting missing from a complete read, check the
-read and the exact posting's closure evidence before retiring its sighting.
-On a failed or incomplete read, carry the last known
-sighting forward until there is evidence for closure. Resolve a split or
-competing job individually without merging workspace decisions or changing a
-saved application URL.
-
-Audit active applications separately. The preview starts from sightings
-marked present, and the workspace worker also checks saved application pages
-that are off-board. Use production read-only SQL to list watched-board
-applications that still rely on workspace tracking.
-
-```sql
-SELECT j.workspace_id, j.id AS job_id, j.status, j.url AS saved_url,
-       w.url AS board_url, s.on_board, s.last_check_present
-FROM sources w
-JOIN job_sources s ON (s.workspace_id, s.source_id) = (w.workspace_id, w.id)
-JOIN jobs j ON (j.workspace_id, j.id) = (s.workspace_id, s.job_id)
-WHERE w.watched AND j.duplicate_of IS NULL
-  AND j.status IN ('Submitted', 'Recruiter screen', 'Interviewing',
-                   'Technical interview', 'Final interview', 'Offer')
-  AND NOT EXISTS (
-      SELECT FROM index_job_openings x
-      WHERE (x.workspace_id, x.job_id) = (j.workspace_id, j.id)
-  )
-ORDER BY j.workspace_id, j.id, w.url
-```
-
-For a new watch that the workspace worker has yet to check, also match
-active applications' saved URLs to that board. They may have no source
-sighting yet. Before removing `tracked_application_keys`, verify that the
-replacement can recheck each saved requisition and its known replacements
-even when the index has no posting for it. Rehearse a relisting that updates
-the same application and clears its posting closure label. Keep the last
-confirmed closure evidence until the replacement owns it.
-
-Use `--watched --apply` only in the cutover window, with workspace and index
-writers paused. The command fails if it cannot lock the tables it checks.
-It inserts links in one transaction and a repeat run reports them as already
-linked. Apply alongside the subscription-aware change. Today, unwatch clears
-workspace sightings and an index link can independently keep a job open.
-These links will also remain after a release rollback.
-
-Before disabling workspace reads, route watch requests through the shared
-crawl and coalesce them by source ID. Verify prompt refresh and retry with
-two subscribing workspaces. Include the board's present postings outside
-the ranked cutoff, deduplicate them against ranked results, and run the
-workspace's title triage and screening. Compare Greenhouse pay,
-Workday saved application requisitions, partial and complete reads, and
-unwatch against the existing behavior. Then retire the workspace sightings
-that have shared coverage or confirmed closure. Remove
-`worker.source_run`, `worker.tracked_application_keys`, both calls in
-`worker.process_run`, and the fresh-board precedence branch in
-`index_cascade.live_run` together. Remove their board step and title-triage
-cache callers and source presence writes once their remaining callers are
-reconciled. Keep the shared collector used by index crawls.
+Before deploying, check active applications separately from present sightings.
+Compare unlinked applications with watched boards using their saved URLs and
+known requisitions, including applications already marked off-board. A later
+shared read relinks a verified repost to the existing application. Keep
+closure evidence for applications the shared index has yet to see.
 
 ### Employer registry and dedup recheck
 

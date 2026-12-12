@@ -216,11 +216,11 @@ def confirmed_closures(source, exact, targets, closed):
     return requisitions | {page for req, page in pages if req in requisitions}
 
 
-def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=(), saved=()):
+def _workday_targets(source, exact, *, exact_only, saved=()):
     targets, moving = {_detail_path(path) for _, path in exact}, None
     if not exact_only:
         board = source["url"]
-        candidates, unlinked = {}, set()
+        candidates, unlinked = set(), set()
         try:
             # Workday reports the board total only on the first page.
             listing = pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
@@ -238,22 +238,12 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
-            candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+            candidates.add(path)
         # A saved opening listed without a link is still listed: its saved page decides whether it closed.
         targets.update(_detail_path(path) for requisition, path in saved if requisition in unlinked)
         if check_cancelled := _check_cancelled.get():
             check_cancelled()
-        # A moving listing's titles are not all of the board's, so they keep the board's other saved decisions.
-        skipped = skip_titles(candidates.values(), complete=moving is None) if skip_titles else set()
-        parts, site = urlsplit(board), board.split("/")[-2]
-        for path, title in candidates.items():
-            if title not in skipped:
-                targets.add(path)
-                continue
-            # Saved identities keep the exact requisition; routing keys are cut (see _requisition).
-            leads = [_workday_lead(parts, f"/{site}{path}", exact=exact) for exact in (False, True)]
-            if not all(leads) or any(ADAPTER.posting_key("workday", board, lead[2]) in known_keys for lead in leads):
-                targets.add(path)
+        targets.update(candidates)
     if moving:
         moving.targets = sorted(targets)
         raise moving

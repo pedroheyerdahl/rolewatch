@@ -1,3 +1,5 @@
+from tests.search_fixtures import record_presence
+
 from uuid import uuid4
 
 import base64
@@ -1015,7 +1017,7 @@ def test_old_policy_backfill_queues_shown_jobs_and_automatic_location_research_a
                 if key != "current":
                     save(conn, run_id, posting, results[key])
         save(conn, run_id, postings["current"], results["current"])
-        store.record_presence(conn, "fixture", [store.posting_id(posting) for posting in postings.values()])
+        record_presence(conn, "fixture", [store.posting_id(posting) for posting in postings.values()])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
 
     pilot.rescreen_old_policy(apply=False)

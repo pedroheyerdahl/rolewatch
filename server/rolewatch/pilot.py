@@ -158,96 +158,6 @@ def hand_over_postings(apply):
         print("Nothing changed. Pass --apply to hand them over.")
 
 
-WATCHED_HANDOVER = """
-    WITH RECURSIVE watched AS MATERIALIZED (
-        SELECT j.workspace_id,j.id,j.posting->>'key' AS key,j.identity_keys,w.kind,w.url
-        FROM sources w JOIN job_sources s ON (w.workspace_id,w.id)=(s.workspace_id,s.source_id)
-        JOIN jobs j ON (j.workspace_id,j.id)=(s.workspace_id,s.job_id)
-        WHERE w.watched AND s.on_board AND j.duplicate_of IS NULL
-    ), evidence AS MATERIALIZED (
-        SELECT w.*, p.opening_id,
-            CASE
-                WHEN i.id IS NULL THEN 'no active public source'
-                WHEN p.opening_id IS NULL THEN 'no exact posting'
-                WHEN NOT p.present OR o.state<>'open' OR o.merged_into IS NOT NULL THEN 'posting not open'
-                WHEN p.feed_missing_since IS NOT NULL THEN 'posting awaiting source check'
-                WHEN ('ats:' || lower(w.key))=ANY(w.identity_keys)
-                 AND ('ats:' || lower(w.key))=ANY(o.identity_keys) THEN NULL
-                ELSE 'native identity missing'
-            END AS issue
-        FROM watched w LEFT JOIN rolewatch_index.sources i
-            ON i.url=w.url AND i.kind=w.kind AND i.state='active' AND NOT i.aggregator
-        LEFT JOIN rolewatch_index.posting_presence p ON p.source_id=i.id AND p.posting_key=w.key
-        LEFT JOIN rolewatch_index.openings o ON o.id=p.opening_id
-    ), candidates AS MATERIALIZED (
-        SELECT workspace_id,id,key,min(opening_id) AS opening_id,
-            CASE WHEN count(DISTINCT opening_id)>1 THEN 'multiple index owners' ELSE min(issue) END AS issue
-        FROM evidence GROUP BY workspace_id,id,key
-    ), lineage AS (
-        SELECT DISTINCT workspace_id,opening_id AS target,opening_id FROM candidates WHERE issue IS NULL
-        UNION ALL
-        SELECT l.workspace_id,l.target,o.id FROM lineage l
-        JOIN rolewatch_index.openings o ON o.merged_into=l.opening_id AND o.state='merged'
-    ), workspace_jobs AS MATERIALIZED (
-        SELECT j.workspace_id,j.id,j.posting->>'key' AS key,j.identity_keys
-        FROM jobs j JOIN (SELECT DISTINCT workspace_id FROM watched) w USING (workspace_id)
-        WHERE j.duplicate_of IS NULL
-    ), linked_owners AS MATERIALIZED (
-        SELECT l.workspace_id,l.target,x.job_id
-        FROM index_job_openings x JOIN lineage l
-          ON (x.workspace_id,x.opening_id)=(l.workspace_id,l.opening_id)
-    )
-    SELECT c.workspace_id,c.id,c.key,c.opening_id,
-        CASE
-            WHEN c.issue IS NOT NULL THEN c.issue
-            WHEN EXISTS (SELECT FROM rolewatch_index.posting_presence p
-                         WHERE p.posting_key=c.key AND p.opening_id<>c.opening_id) THEN 'multiple index owners'
-            WHEN EXISTS (SELECT FROM index_job_openings x
-                         WHERE (x.workspace_id,x.job_id)=(c.workspace_id,c.id)
-                           AND x.opening_id<>c.opening_id) THEN 'existing link requires review'
-            WHEN EXISTS (
-                SELECT FROM workspace_jobs j
-                WHERE j.workspace_id=c.workspace_id AND j.id<>c.id
-                AND (j.key=c.key OR j.identity_keys && o.identity_keys OR EXISTS (
-                    SELECT FROM linked_owners l
-                    WHERE (l.workspace_id,l.target,l.job_id)=(c.workspace_id,c.opening_id,j.id)
-                ))
-            ) THEN 'other workspace job claims opening'
-            WHEN EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(c.workspace_id,c.id))
-                THEN 'already linked'
-            ELSE 'ready'
-        END AS reason
-    FROM candidates c LEFT JOIN rolewatch_index.openings o ON o.id=c.opening_id
-    ORDER BY c.workspace_id,c.id
-"""
-
-
-def hand_over_watched_postings(apply):
-    """Link existing watched sightings without changing a workspace job or its last observed state."""
-    with db(control=True, read_snapshot=not apply) as conn:
-        if apply:
-            # Ownership and unwatch must stay put between checking the evidence and committing the links.
-            conn.execute("""LOCK TABLE sources,job_sources,jobs,rolewatch_index.sources,
-                            rolewatch_index.posting_presence,rolewatch_index.openings,index_job_openings
-                            IN SHARE ROW EXCLUSIVE MODE NOWAIT""")
-        rows = conn.execute(WATCHED_HANDOVER).fetchall()
-        if apply:
-            conn.cursor().executemany(
-                "INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
-                [(r["workspace_id"], r["id"], r["opening_id"]) for r in rows if r["reason"] == "ready"],
-            )
-    counts = Counter(row["reason"] for row in rows)
-    ready = counts.pop("ready", 0)
-    print(f"{len(rows)} watched jobs. {ready} {'linked' if apply else 'ready to link'}.")
-    for reason, count in sorted(counts.items()):
-        print(f"{count} {reason}")
-        if reason != "already linked":
-            for row in (r for r in rows if r["reason"] == reason):
-                print(f"  {row['workspace_id']}/{row['id']} {row['key']} (index opening {row['opening_id']})")
-    if not apply:
-        print("Nothing changed.")
-
-
 def fill_board_facts(apply):
     """Parse board facts from the saved posting of each open current version that has none: the versions the
     idx-4f rekey (migration 35) left unread. Their saved postings are the full detail reads a fresh fetch would
@@ -335,8 +245,6 @@ def main():
     handover = commands.add_parser("hand-over-postings",
                                    help="Report, or with --apply make, the index the owner of discovery jobs' posting state")
     handover.add_argument("--apply", action="store_true")
-    handover.add_argument("--watched", action="store_true",
-                          help="Link exact open watched postings for the shared collection cutover")
     fill = commands.add_parser("fill-board-facts",
                                help="Count, or with --apply fill, open versions' board facts from their saved postings")
     fill.add_argument("--apply", action="store_true")
@@ -350,7 +258,7 @@ def main():
     elif args.command == "rescreen-old-policy":
         rescreen_old_policy(args.apply)
     elif args.command == "hand-over-postings":
-        (hand_over_watched_postings if args.watched else hand_over_postings)(args.apply)
+        hand_over_postings(args.apply)
     elif args.command == "fill-board-facts":
         fill_board_facts(args.apply)
     elif args.command == "recheck-merges":

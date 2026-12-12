@@ -4,7 +4,8 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from rolewatch import paid_usage, worker
+from rolewatch import index_cascade, paid_usage
+from rolewatch.criteria import criteria_from, stage_brief
 
 
 URL = "https://acme.com/jobs/42"
@@ -43,29 +44,21 @@ def capture_payload():
 
 
 @pytest.fixture
-def stub_db(monkeypatch, profile):
+def stub_db(monkeypatch):
     def stub(module):
         conn = Mock()
         conn.execute.return_value = cursor = MagicMock()
         cursor.fetchall.return_value = []
         cursor.fetchone.return_value = None
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
-        monkeypatch.setattr(module, "check_run_cancelled", Mock())
-        monkeypatch.setattr(module, "profile_data", lambda _: profile)
         return cursor
 
     return stub
 
 
-def test_title_triage_payload(stub_db, monkeypatch, capture_payload):
-    stub_db(worker).fetchall.return_value = [
-        {"id": "board", "url": URL, "kind": "workday", "title_triage": None}
-    ]
-
-    def collect_boards(checks, *_args, **_kwargs):
-        checks[0][1]["skip_titles"](["Data Engineer"])
-
-    monkeypatch.setattr(worker, "collect_boards", collect_boards)
-    capture_payload(lambda: worker.source_run({"id": "run"}), "title_triage",
+def test_title_triage_payload(stub_db, profile, capture_payload):
+    stub_db(index_cascade.store)
+    brief = stage_brief(criteria_from(profile), "title_triage")
+    capture_payload(lambda: index_cascade._triage(["Data Engineer"], brief), "title_triage",
                     {"search_brief": {**WORK, "titles": ["data engineer", "Platform Engineer"]},
                      "titles": {0: "Data Engineer"}})

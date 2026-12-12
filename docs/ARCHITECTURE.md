@@ -7,8 +7,8 @@ model step’s contract, its tooling, and the benchmark a change to it must pass
 
 ## Collection and assessment
 
-A run refreshes the workspace's watched boards and then matches the shared job
-index. Both paths feed the same screening workflow.
+A run requests a shared refresh for stale watched boards and matches the
+shared job index through one screening workflow.
 
 The shared index schedules two full board crawls per day. When a full crawl
 finishes, the worker queues matching for active accounts with saved search
@@ -63,10 +63,11 @@ linked to its index opening, and the index decides when it closes.
 
 ### Watched boards
 
-Users still add boards to watch. A run reads them in full, groups exact
-requisitions across boards, and refreshes applications listed on a watched
-board so the inbox can confirm when a listing closes. An application found
-through the index closes when its index opening closes.
+Watching a board queues matching. Subscribers reuse the same board read, and
+present openings on watched boards join the workspace candidates beyond the
+ranked cutoff. Removing a watch stops showing that board's subscription-only
+jobs. Linked applications and jobs also found by ranking continue to follow
+the shared opening.
 
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment

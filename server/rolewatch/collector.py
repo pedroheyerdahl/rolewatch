@@ -97,7 +97,7 @@ class DetailHistory:
     pages: dict[str, bool] = dataclasses.field(default_factory=dict)
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), saved_urls=(), skip_titles=None, known_keys=(),
+def collect(source: dict, *, exact_urls=(), known_urls=(),
             history: DetailHistory | None = None, outcomes=None) -> list[dict]:
     """Read a whole board, or read detail pages when requested or required by the adapter.
 
@@ -120,9 +120,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), saved_urls=(), skip_t
     exact = tuple(routes) if kind == "workday" else dict(routes)
     options = {}
     if kind == "workday" and not exact_urls:
-        if skip_titles:
-            options.update(skip_titles=skip_titles, known_keys=known_keys)
-        saved = saved_urls or ([posting["url"] for posting in history.postings.values()] if history else ())
+        saved = (posting["url"] for posting in history.postings.values()) if history else ()
         options["saved"] = tuple(exact_routes(source, adapter, saved, strict=False))
     listing_error = None
     try:

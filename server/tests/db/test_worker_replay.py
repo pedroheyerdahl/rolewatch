@@ -1,9 +1,11 @@
+from tests.search_fixtures import record_presence
+
 import gc
 import json
 import sys
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import ContextVar, copy_context
+from contextvars import ContextVar
 from datetime import datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
@@ -17,10 +19,10 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import POSTING, cancel_search, expire_claims, match_runs, process_next, start_search
+from tests.search_fixtures import POSTING, cancel_search, match_runs, process_next, start_search
 
 from rolewatch import screening_runs
-from rolewatch import api, description_facts, exa_client, graph, index_match, store, title_triage, worker
+from rolewatch import api, description_facts, exa_client, graph, index_crawl, index_match, index_store, store, title_triage, worker
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.config import OPENAI_MODEL
@@ -155,7 +157,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
             store.add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
             run_id = store.enqueue_run(conn, "live")
             assert store.version_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
-            store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+            record_presence(conn, "fixture", [store.posting_id(POSTING)])
 
     code = """
 import os
@@ -178,7 +180,7 @@ def send(_admin, email):
 
 # The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
 worker.worker_slot = lambda: nullcontext(True)
-worker.collect = collect
+worker.index_crawl.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
 description_facts.extract = lambda _posting, _step: (PostingFacts(), {})
@@ -216,11 +218,13 @@ worker.main()
             }
 
 
-def test_worker_process_death_resumes_from_committed_run_steps(workspace_database, tmp_path):
+def test_worker_process_death_resumes_after_a_shared_board_read(workspace_database, tmp_path, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
         for name in ("finished", "interrupted"):
-            store.add_source(conn, name, "lever", f"https://api.lever.co/v0/postings/{name}")
+            url = f"https://api.lever.co/v0/postings/{name}"
+            index_store.watch_board(conn, name, "lever", url, url)
     first_log = tmp_path / "original.log"
     with worker_process("""
 from datetime import timedelta
@@ -228,35 +232,34 @@ from time import sleep
 from rolewatch import screening_runs, worker
 
 def collect(source):
-    if source["name"] == "interrupted":
+    if source["url"].endswith("/interrupted"):
         sleep(60)
     return []
 
 screening_runs.LEASE_DURATION = timedelta(seconds=3)
 worker.SCHEDULE_CHECK_SECONDS = 1
-worker.collect = collect
+worker.index_crawl.collect = collect
 worker.main()
 """, first_log) as original:
-        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM run_steps WHERE name='finished'").fetchone(), first_log)
+        wait_for_database(lambda conn: conn.execute(
+            "SELECT 1 FROM rolewatch_index.sources WHERE url LIKE '%%/finished' AND last_complete_read IS NOT NULL"
+        ).fetchone(), first_log)
         original.kill()
         original.wait(timeout=5)
     second_log = tmp_path / "replacement.log"
     with worker_process("""
 from rolewatch import worker
-
 def collect(source):
-    assert source["name"] == "interrupted", "Completed board was fetched again"
+    assert source["url"].endswith("/interrupted"), "Completed board was fetched again"
     return []
-
 worker.SCHEDULE_CHECK_SECONDS = 1
-worker.collect = collect
+worker.index_crawl.collect = collect
 worker.main()
 """, second_log):
         wait_for_database(lambda conn: conn.execute("SELECT 1 FROM runs WHERE state='complete'").fetchone(), second_log)
     with store.db() as conn:
         assert conn.execute("SELECT id,state FROM runs").fetchone() == {"id": run_id, "state": "complete"}
         assert conn.execute("SELECT name,state FROM run_steps ORDER BY position").fetchall() == [
-            {"name": "finished", "state": "ok"}, {"name": "interrupted", "state": "ok"},
             {"name": "Index matching", "state": "ok"},
         ]
 
@@ -272,7 +275,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
         with store.bind_workspace(workspace), store.db() as conn:
             run_id = store.enqueue_run(conn, "live")
             assert store.version_posting(conn, POSTING, profile, run_id)
-            store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+            record_presence(conn, "fixture", [store.posting_id(POSTING)])
             screening_runs.settle_run(conn, run_id, collected=True)
 
     queue(slow)
@@ -313,7 +316,7 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, POSTING, profile, run_id)
-        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        record_presence(conn, "fixture", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
     monkeypatch.setattr(store, "_worker_draining", Event())
     monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
@@ -352,7 +355,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     with store.db() as conn:
         run = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, posting, profile, run)
-        store.record_presence(conn, "fixture", [store.posting_id(posting)])
+        record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
     owner = uuid4()
     with store.db(control=True) as conn:
@@ -398,7 +401,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, POSTING, profile, run_id)
-        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        record_presence(conn, "fixture", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
     owner = uuid4()
     with store.db(control=True) as conn:
@@ -466,7 +469,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "rescreen")
         assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
-        store.record_presence(conn, "fixture", [store.posting_id(posting)])
+        record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
     if path == "retain_cached_location":
@@ -569,13 +572,15 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     # The stand-in reads any text, so no description is silent here.
     monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
-    monkeypatch.setattr(worker, "collect", lambda _: postings)
+    monkeypatch.setattr(index_crawl, "collect", lambda _source, **_kw: postings)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
-            store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
+            url = "https://api.lever.co/v0/postings/example"
+            store.add_source(conn, "Example", "lever", url)
+            index_store.register_workspace_board(conn, "lever", url)
         worker.maintenance_tick()
         yield client, pool
 
@@ -587,7 +592,7 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             old.setattr(store, "POLICY", "previous-policy")
             run_id = store.enqueue_run(conn, "rescreen")
             assert store.version_posting(conn, POSTING, DEMO_PROFILE, run_id)
-            store.record_presence(conn, "fixture", [job_id])
+            record_presence(conn, "fixture", [job_id])
             prior = conn.execute(f"SELECT version,{SCREENING_INPUT} AS input FROM assessments a WHERE job_id=%s",
                                  (job_id,)).fetchone()
             # Board facts read under an earlier policy may be stale. The upgrade reads them again from the job.
@@ -685,6 +690,8 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
             pass
         postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
         postings.append(sample)
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.sources SET read_started_at=NULL")
         evaluate = graph.assess_fit
         screened = []
 
@@ -878,6 +885,7 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
         cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
+            posting = conn.execute("SELECT posting FROM jobs WHERE id=%s", (old["job_id"],)).fetchone()["posting"]
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
             new_run = store.enqueue_run(conn, "live")
@@ -980,7 +988,7 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
             store.save_profile(conn, profile)
             run_id = store.enqueue_run(conn, "search")
             assert store.version_posting(conn, posting, profile, run_id)
-            store.record_presence(conn, "previous-discovery", [job_id])
+            record_presence(conn, "previous-discovery", [job_id])
             conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({
                 "outcome": "strong", "primary_work": "target", "requirements_fit": "met", "location_scope": "unknown",
             }), job_id))
@@ -1044,7 +1052,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         with store.db() as conn, monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
             assert store.version_posting(conn, legacy, DEMO_PROFILE, run_id)
-            store.record_presence(conn, "web:legacy", [legacy_id])
+            record_presence(conn, "web:legacy", [legacy_id])
             conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s",
                          (Jsonb({"outcome": "strong", "location_scope": "unknown"}), legacy_id))
         old_version = client.get(f"/api/jobs/{legacy_id}").json()["version"]
@@ -1057,135 +1065,3 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         assert detail("ambiguous")["version"] == accepted["version"]
         tracked = detail("agent")
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)
-
-
-def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_database, monkeypatch):
-    from rolewatch.criteria import SearchCriteria
-    from tests.search_fixtures import POSTING
-
-    criteria = SearchCriteria(residence="BR", skills=["Build systems"]).model_dump()
-    postings = [
-        {**POSTING, "key": f"fixture:batch-{index}", "url": f"https://jobs.lever.co/batch-fixture/{index}",
-         "raw": {"id": str(index)}}
-        for index in range(2)
-    ]
-    with store.db() as conn:
-        store.save_profile(conn, {"facts": [], "languages": [], "criteria": criteria})
-        store.add_source(conn, "Batch board", "lever", "https://api.lever.co/v0/postings/batch-fixture")
-        run_id = store.enqueue_run(conn, "live")
-        conn.execute("UPDATE runs SET state='running' WHERE id=%s", (run_id,))
-        run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-
-    module = worker
-    monkeypatch.setattr(module, "BOARD_WRITE_BATCH_SIZE", 1)
-    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
-    monkeypatch.setattr(module, "collect_boards", lambda checks, *_args, **_kwargs: [
-        (checks[0][0], 1, postings, None),
-    ])
-    process = lambda: module.source_run(run)
-
-    first_batch, resume = Event(), Event()
-    worker_db = module.db
-    record_progress = screening_runs.record_run_progress
-    committed_batch = False
-
-    def note_progress(conn, current_run, **kwargs):
-        nonlocal committed_batch
-        record_progress(conn, current_run, **kwargs)
-        if kwargs.get("new_versions") and not first_batch.is_set():
-            committed_batch = True
-
-    @contextmanager
-    def pause_after_commit(*args, **kwargs):
-        nonlocal committed_batch
-        with worker_db(*args, **kwargs) as conn:
-            yield conn
-        if committed_batch:
-            committed_batch = False
-            first_batch.set()
-            assert resume.wait(10)
-
-    monkeypatch.setattr(screening_runs, "record_run_progress", note_progress)
-    monkeypatch.setattr(module, "db", pause_after_commit)
-    with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
-        processing = pool.submit(copy_context().run, process)
-        try:
-            assert first_batch.wait(3), "The first batch did not commit independently"
-            assert client.put("/api/criteria", json={**criteria, "salary_minimum": 90000}).status_code == 200
-            with store.db() as conn:
-                assert conn.execute("SELECT 1 FROM runs WHERE kind='rescreen' AND state='queued'").fetchone()
-                jobs = conn.execute("SELECT id FROM jobs").fetchall()
-                assert jobs == [{"id": store.posting_id(postings[0])}]
-        finally:
-            resume.set()
-        processing.result(timeout=10)
-
-    with store.db() as conn:
-        second = conn.execute(f"""SELECT {SCREENING_INPUT} AS input FROM jobs j
-                                  JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""",
-                              (store.posting_id(postings[1]),)).fetchone()
-        assert second["input"]["profile"]["criteria"]["salary_minimum"] == 90000
-        assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {"new_versions": 2}
-        assert conn.execute("SELECT count(*) AS count FROM job_sources WHERE on_board").fetchone()["count"] == 2
-
-
-def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_read(workspace_database, monkeypatch):
-    from rolewatch.criteria import SearchCriteria
-    from tests.search_fixtures import POSTING
-
-    criteria = SearchCriteria(residence="BR", skills=["Build systems"]).model_dump()
-    postings = [
-        {**POSTING, "key": f"fixture:replay-{index}", "url": f"https://example.test/replay/{index}"}
-        for index in range(2)
-    ]
-    old = {**POSTING, "key": "fixture:old", "url": "https://example.test/old"}
-    with store.db() as conn:
-        profile = {"facts": [], "languages": [], "criteria": criteria}
-        store.save_profile(conn, profile)
-        board = store.add_source(conn, "Batch board", "lever", "https://api.lever.co/v0/postings/batch-fixture")
-        previous_run = store.enqueue_run(conn, "live")
-        store.version_posting(conn, old, profile, previous_run)
-        store.record_presence(conn, board["id"], [store.posting_id(old)])
-        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
-        run_id = store.enqueue_run(conn, "live")
-        conn.execute("UPDATE runs SET state='running' WHERE id=%s", (run_id,))
-        run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-
-    monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
-    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
-    monkeypatch.setattr(worker, "collect_boards", lambda checks, *_args, **_kwargs: [
-        (checks[0][0], 1, postings, None),
-    ])
-    ingest_posting = worker.ingest_posting
-    calls = 0
-
-    def interrupt_second_posting(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise KeyboardInterrupt
-        return ingest_posting(*args, **kwargs)
-
-    with monkeypatch.context() as interrupted:
-        interrupted.setattr(worker, "ingest_posting", interrupt_second_posting)
-        with pytest.raises(KeyboardInterrupt):
-            worker.source_run(run)
-
-    with store.db() as conn:
-        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {
-            "on_board": True,
-        }
-        assert conn.execute("SELECT seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {
-            "seen": 0, "new_versions": 1,
-        }
-        assert not conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s", (run_id,)).fetchone()
-        expire_claims(conn)
-        run = screening_runs.claim_run(conn, uuid4())
-    worker.source_run(run)
-    with store.db() as conn:
-        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {
-            "on_board": False,
-        }
-        progress = conn.execute("SELECT seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone()
-        assert (progress["seen"], progress["new_versions"]) == (2, 2)
-        assert conn.execute("SELECT state FROM run_steps WHERE run_id=%s", (run_id,)).fetchall() == [{"state": "ok"}]

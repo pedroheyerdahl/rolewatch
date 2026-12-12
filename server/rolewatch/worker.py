@@ -3,7 +3,6 @@ import gc
 import logging
 import os
 import signal
-from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
@@ -11,35 +10,28 @@ from datetime import datetime, timedelta, UTC
 from functools import partial
 from threading import Event, Thread
 from time import monotonic, sleep
-from heapq import nsmallest
 from uuid import uuid4
 
 from openai import APIError
 from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
-from psycopg.types.json import Jsonb
 
 from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
-               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, title_triage, workday_feed)
-from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
-from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
+               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, workday_feed)
 from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
-from .content_hash import digest
-from .criteria import criteria_from, stage_brief
 from .graph import ScreeningAttempt, build_graph, screening_call_guard
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
-from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, drain_worker,
-                    ingest_posting, lock_board_for_write, profile_data,
-                    record_absences, record_presence, record_requisition_absences, remember_identities,
+                    profile_data,
                     require_database_schema,
                     save_employer_pages, saved_employer_pages,
                     refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, version_posting, worker_draining)
-from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
+from .telemetry import context, event, failure_reason, stage
 
 
 def periodic_jobs():
@@ -66,176 +58,8 @@ READS_SELECTION_SECONDS = 3600
 # On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
 SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
-GREENHOUSE_PAY_DETAILS_PER_RUN = 5
-BOARD_WRITE_BATCH_SIZE = 25
-SCREENING_GRAPH = build_graph()
-
-
-def enrich_board_pay(run_id, source, postings, skipped):
-    """Read missing pay only for shortlisted Greenhouse revisions."""
-    with db() as conn:
-        cached = {row["id"]: row["revision"] for row in conn.execute("""
-            SELECT j.posting#>>'{raw,id}' AS id, j.posting#>>'{raw,updated_at}' AS revision
-            FROM job_sources s JOIN jobs j ON j.id=s.job_id
-            WHERE s.source_id=%s AND j.duplicate_of IS NULL
-              AND (j.posting->'raw') ? 'pay_input_ranges'
-        """, (source["id"],))}
-    targets = []
-    for posting in postings:
-        raw = posting.get("raw") or {}
-        revision = raw.get("updated_at")
-        if (posting["title"] not in skipped and isinstance(revision, str) and revision
-                and cached.get(str(raw.get("id"))) != revision):
-            targets.append(posting)
-    # Rotate candidates across runs so a bad detail endpoint cannot starve a board.
-    shortlist = nsmallest(GREENHOUSE_PAY_DETAILS_PER_RUN, targets,
-                         key=lambda posting: digest([str(run_id), posting["key"]]))
-    enriched = {}
-    for posting in shortlist:
-        with db() as conn:
-            if not screening_runs.reserve_greenhouse_pay_read(conn, run_id, GREENHOUSE_PAY_DETAILS_PER_RUN):
-                break
-        try:
-            enriched[posting["key"]] = enrich_greenhouse_pay(source, posting)
-        except (OSError, ValueError) as error:
-            reason = failure_reason(error)
-            event("greenhouse_pay_unavailable", level="warn", reason=reason)
-            if reason == "rate_limited":
-                break
-    return [enriched.get(posting["key"], posting) for posting in postings]
-
-
-def skip_board_titles(triage, titles, *, complete=True):
-    return triage.select(titles, complete=complete).skipped
-
-
-def save_board_step(conn, run_id, triage, step):
-    if triage and triage.usage:
-        step["payload"] = {"title_triage_usage": triage.usage}
-    screening_runs.save_run_step(conn, run_id, **step)
-
-
-def source_run(run, *, tracked_board_keys=None):  # noqa: C901
-    def check_cancelled():
-        with db() as conn:
-            check_run_cancelled(conn, run["id"])
-
-    known = defaultdict(list)
-    workday_keys = defaultdict(set, tracked_board_keys or {})
-    workday_urls = defaultdict(list)
-    with db() as conn:
-        criteria = criteria_from(profile_data(conn))
-        sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
-        for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
-            FROM sources s
-            JOIN job_sources p ON p.source_id=s.id
-            JOIN jobs j ON j.id=p.job_id
-            WHERE s.watched AND s.kind IN ('workday','smartrecruiters') AND j.duplicate_of IS NULL
-              AND (j.status='Not applied yet' AND p.on_board
-                   -- An application's saved page decides its status even before a sighting links it.
-                   OR s.kind='workday' AND (p.on_board OR j.status=ANY(%s)))""", (list(APPLICATION_STAGES),)):
-            if row["status"] == "Not applied yet":
-                known[row["id"]].append(row["url"])
-            if row["kind"] == "workday":
-                workday_urls[row["id"]].append(row["url"])
-                workday_keys[row["id"]].add(row["key"])
-                workday_keys[row["id"]].update(key.removeprefix("ats:") for key in row["identity_keys"] or ()
-                                               if key.startswith("ats:workday:"))
-
-        finished = {row["step_id"] for row in conn.execute(
-            "SELECT step_id FROM run_steps WHERE run_id=%s", (run["id"],))}
-    brief = title_triage.ordered_brief(stage_brief(criteria, "title_triage"))
-    board_triage = {}
-    checks = []
-    for source in sources:
-        source_id = source["id"]
-        if source_id in finished or is_jobgether_repost_board(source["url"]):
-            continue
-        options = {"known_urls": known[source_id]} if known[source_id] else {}
-        if workday_urls[source_id]:
-            options["saved_urls"] = workday_urls[source_id]
-        if brief["titles"] or brief["skills"]:
-            triage = board_triage[source_id] = title_triage.Triage(brief, source["title_triage"])
-            if source["kind"] == "workday":
-                options.update(skip_titles=partial(skip_board_titles, triage), known_keys=workday_keys[source_id])
-        checks.append((source, options))
-    for source, duration_ms, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
-        check_cancelled()
-        step = {"step_id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
-        triage = board_triage.get(source["id"])
-        reason = None
-        try:
-            if failure is not None:
-                if not postings and not isinstance(failure, PartialBoardRead):
-                    raise failure
-                step.update(state="partial", error=str(failure)[:ERROR_DETAIL_LIMIT],
-                               category=source_failure_category(failure_reason(failure)))
-            step["seen"] = len(postings)
-            complete = failure is None
-            skipped = (skip_board_titles(triage, (posting["title"] for posting in postings), complete=complete)
-                       if triage and source["kind"] != "workday" else set())
-            if source["kind"] == "greenhouse" and postings:
-                postings = enrich_board_pay(run["id"], source, postings, skipped)
-            if triage and (triage_issue := triage.issue):
-                if failure is None:
-                    step.update(state="partial", category=triage_issue)
-                else:
-                    step["triage_issue"] = triage_issue
-            seen_ids = []
-            listed_urls = {posting["url"] for posting in postings} if complete else None
-            board_active = True
-            for offset in range(0, len(postings), BOARD_WRITE_BATCH_SIZE):
-                with db() as conn:
-                    if not lock_board_for_write(conn, run["id"], source["id"]):
-                        board_active = False
-                        break
-                    profile = profile_data(conn, lock=True)
-                    batch_ids = []
-                    new = 0
-                    for posting in postings[offset:offset + BOARD_WRITE_BATCH_SIZE]:
-                        job_id, queued, _ = ingest_posting(
-                            conn, posting, profile, run["id"], listed_urls=listed_urls,
-                            allow_new=posting["title"] not in skipped,
-                        )
-                        new += queued
-                        if job_id:
-                            batch_ids.append(job_id)
-                    # Make each committed posting visible to a preference change before the next batch.
-                    record_presence(conn, source["id"], batch_ids)
-                    screening_runs.record_run_progress(conn, run["id"], new_versions=new, inbox_changed=bool(batch_ids))
-                    seen_ids.extend(batch_ids)
-            if not board_active:
-                continue
-            with db() as conn:
-                if not lock_board_for_write(conn, run["id"], source["id"]):
-                    continue
-                if triage and triage.cache != source["title_triage"]:
-                    conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
-                                 (Jsonb(triage.cache), source["id"]))
-                closed = 0
-                if complete:
-                    closed = record_absences(conn, source["id"], seen_ids)
-                elif isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
-                    closed = record_requisition_absences(conn, source, failure.closed_requisitions)
-                screening_runs.record_run_progress(conn, run["id"], seen=len(postings), inbox_changed=bool(closed))
-                save_board_step(conn, run["id"], triage, step)
-        except CancelledError:
-            raise
-        except Exception as exc:
-            reason = failure_reason(exc)
-            step.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}",
-                           category=source_failure_category(reason))
-            with db() as conn:
-                check_run_cancelled(conn, run["id"], lock=True)
-                save_board_step(conn, run["id"], triage, step)
-        event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
-              reason=reason,
-              kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
-              outcome=step["state"], seen=step["seen"],
-              duration_ms=duration_ms)
-
-
 RESCREEN_BATCH_SIZE = 25
+SCREENING_GRAPH = build_graph()
 
 
 def process_rescreen(run):
@@ -260,56 +84,19 @@ def process_rescreen(run):
                 return
 
 
-def tracked_application_keys(run_id):
-    """Link applications to the watched board of their saved page, so the refresh can confirm when a listing closes.
-
-    Returns each watched board's tracked requisition keys, from the saved link and every requisition the application
-    is known by (a replacement can sit on another board), so title triage never skips them. The index tracks every
-    other application's opening."""
-    with db() as conn:
-        check_run_cancelled(conn, run_id, lock=True)
-        watched, boards = {}, defaultdict(set)
-        for row in conn.execute("SELECT id,kind,url FROM sources WHERE watched"):
-            watched[row["url"]] = row["id"]
-            # Workday keys name the tenant, not the career site, so sites of one tenant share a prefix.
-            boards[posting_key(row["kind"], row["url"], "").casefold()].add(row["id"])
-        keys, links = defaultdict(set), set()
-        for job in conn.execute("SELECT id,url,identity_keys FROM jobs WHERE duplicate_of IS NULL AND status=ANY(%s)",
-                                (list(APPLICATION_STAGES),)).fetchall():
-            known = job["identity_keys"] or ()
-            tracked = {alias.removeprefix("ats:") for alias in known if alias.startswith("ats:")}
-            if lead := ats_lead(job["url"]):
-                tracked.add(posting_key(lead[0]["kind"], lead[0]["url"], lead[1]))
-                # The saved identity keeps the requisition as the URL writes it; the lead's may be cut for routing.
-                if (identity := url_identity_key(job["url"])) and identity not in known:
-                    remember_identities(conn, job["id"], [identity])
-                    tracked.add(identity.removeprefix("ats:"))
-                # Only the saved page's board links the job: the refresh can read that page even when the board
-                # lists it by ID alone, so its absence there is a real closure.
-                if (source_id := watched.get(lead[0]["url"])) is not None:
-                    links.add((job["id"], source_id))
-            for key in tracked:
-                for board, source_ids in boards.items():
-                    if key.casefold().startswith(board):
-                        for source_id in source_ids:
-                            keys[source_id].add(key)
-        if links:
-            conn.cursor().executemany("""INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,%s,false)
-                                         ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", sorted(links))
-        return keys
-
-
 def process_run(run):
     if run["kind"] == "rescreen":
         process_rescreen(run)
         return
-    with stage("collection"):
-        source_run(run, tracked_board_keys=tracked_application_keys(run["id"]))
     with db() as conn:
         matched = conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s AND step_id='index_match' AND state='ok'",
                                (run["id"],)).fetchone()
     try:
         if not matched:  # A resumed run keeps the matching it already committed.
+            with stage("collection"):
+                index_crawl.refresh_watched(run)
+            with db() as conn:
+                check_run_cancelled(conn, run["id"])
             with stage("index_match"):
                 index_cascade.live_run(run)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
@@ -345,14 +132,14 @@ def process_run(run):
                     LIMIT 100
                 """, (POLICY,)).fetchall())
         job_ids = [job["id"] for job in jobs]
-        for offset in range(0, len(job_ids), BOARD_WRITE_BATCH_SIZE):
+        for offset in range(0, len(job_ids), RESCREEN_BATCH_SIZE):
             with db() as conn:
                 check_run_cancelled(conn, run_id, lock=True)
                 profile = profile_data(conn, lock=True)
                 batch = conn.execute(f"""
                     SELECT j.posting {open_assessments} AND j.id=ANY(%s)
                       AND (a.state='cancelled' OR (%s AND {old_policy_match}))
-                """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
+                """, (job_ids[offset:offset + RESCREEN_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
                 queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in batch)
                 if queued:
                     screening_runs.record_run_progress(conn, run_id, new_versions=queued)
