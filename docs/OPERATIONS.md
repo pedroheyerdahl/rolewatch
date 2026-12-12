@@ -590,6 +590,7 @@ apply to the documented target schema and release.
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
 | 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
+| 56 → 57 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
