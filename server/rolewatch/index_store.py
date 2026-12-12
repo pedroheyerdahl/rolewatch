@@ -1378,7 +1378,7 @@ def matching_labels(conn):
 
 def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
     """Keep a workspace job with the exact posting that was returned to it by an index split."""
-    # Migration 38 repairs those same links before migration 56 adds their ranking provenance.
+    # Migration 38 repairs those same links before migration 57 adds their ranking provenance.
     ranked = ",ranked" if ranked_column else ""
     moved_rank = ",x.ranked" if ranked_column else ""
     rank = ",bool_or(m.ranked)" if ranked_column else ""

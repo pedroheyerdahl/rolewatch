@@ -510,13 +510,13 @@ The applied changes persist across release rollbacks.
 
 ### Cut over watched boards to the shared index
 
-Drain the old worker before applying migration 56. The migration links
+Drain the old worker before applying migration 57. The migration links
 existing canonical jobs only when the active public board and native key
 identify one uncontested index opening. It retires the old sighting for a
 verified open posting or a closure newer than the workspace's last sighting
 and confirmed by a complete shared read. Unresolved sightings retain their
 last known state. Existing job IDs, saved application URLs and history carry
-over. Rehearse from schema 55 and keep a backup before the upgrade.
+over. Rehearse from schema 56 and keep a backup before the upgrade.
 The old worker also needs its board title cache column back if rolling back
 the release. Restore the pre-upgrade database for a rollback of the data.
 
