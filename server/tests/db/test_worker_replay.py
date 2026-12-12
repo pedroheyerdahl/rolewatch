@@ -50,7 +50,7 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     executor = SimpleNamespace(submit=Mock(side_effect=submit))
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
     monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(), monotonic=monotonic))
+    monkeypatch.setattr(worker, "sleep", Mock())
 
     with pytest.raises(RuntimeError, match="harvest failed"):
         worker.worker_loop(uuid4(), executor, executor, None, True, 0)
@@ -59,7 +59,8 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     assert len(scheduled) == worker.BACKGROUND_TASKS + 1
     assert scheduled.count(harvest) == 2
     for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
-                worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.source_discovery.discovery_tick):
+                worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
+                worker.source_discovery.discovery_tick):
         assert scheduled.count(job) == 1
 
 
