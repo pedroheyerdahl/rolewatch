@@ -94,7 +94,8 @@ export async function guestPreviewStep(
   }).catch(() => null);
   const result = await response?.json().catch(() => null);
   // A spent daily budget still keeps the answers, so signup can carry them over.
-  if (result?.preview_id) session.previewId = result.preview_id;
+  if (path === 'guest-preview' && response?.status === 410) session.previewId = crypto.randomUUID();
+  else if (result?.preview_id) session.previewId = result.preview_id;
   await session.save();
   if (response?.status === 429) return Response.json({ full: true }, { status: 503 });
   if (path === 'guest-preview' && response?.status === 422 && Array.isArray(result?.detail)) {

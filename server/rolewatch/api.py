@@ -1622,9 +1622,8 @@ async def create_resume_preview(request: Request):
 @app.post("/internal/guest-preview/resume")
 async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
     with bind_connection_pool(request.app.state.guest_pool):
-        # Capture this before reading the upload. Parsing can outlast a match started in another tab.
-        started = await run_in_threadpool(guest_preview.resume_started_at) if x_preview_id else None
-        preview_id, titles, skills = await _read_resume(request, guest_preview.read_resume, x_preview_id, started)
+        reservation = await run_in_threadpool(guest_preview.reserve_resume, x_preview_id) if x_preview_id else None
+        preview_id, titles, skills = await _read_resume(request, guest_preview.read_resume, reservation)
     return {"preview_id": preview_id, "titles": titles, "skills": skills}
 
 
@@ -1648,6 +1647,9 @@ def guest_matches(request: GuestPreviewRequest, http: Request):
         except guest_preview.PreviewInProgress:
             http.state.reason = "guest_preview_in_progress"
             return Response(status_code=409)
+        except guest_preview.PreviewExpired:
+            http.state.reason = "guest_preview_expired"
+            return Response(status_code=410)
     if matches is None:
         return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)
     return {"preview_id": preview_id, "matches": matches}

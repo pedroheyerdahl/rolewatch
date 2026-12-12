@@ -215,8 +215,9 @@ cookie. Signing in with a new account, or one with no profile or preferences yet
 carries them into the account. Its first search starts at once when the visitor
 described the work they want; otherwise the account confirms it first.
 
-The browser gets its preview cookie before starting a match. Starting a match
-refreshes the preview's one-day retention period and takes a database lease.
+The browser gets its preview cookie before starting a match. Starting a résumé
+upload or match refreshes the preview's one-day retention period. A match takes
+a database lease. An expired preview needs a fresh ID before matching again.
 A duplicate attempt returns 409. The lease clears when the match finishes and
 expires after ten minutes if the API stops first. Deploy the expanded focus-area
 API and let the outgoing API finish its in-flight preview requests before the web

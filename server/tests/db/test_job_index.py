@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, BrokenBarrierError, Event
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1376,7 +1376,8 @@ def test_workday_postings_join_only_by_requisition(index_conn):
 
 
 
-def test_guest_resume_prefills_search_skills_and_keeps_the_full_profile(disposable_database, monkeypatch):
+@pytest.mark.parametrize("newer_operation", ["match", "resume"])
+def test_guest_resume_prefills_skills_and_rejects_a_superseded_upload(disposable_database, monkeypatch, newer_operation):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     titles = ["Data Engineer", "Analytics Engineer", "Data Analyst", "Data Lead", "ETL Developer"]
     skills = ["SQL", "Python", "dbt", "Airflow", "PostgreSQL", "Snowflake"]
@@ -1391,13 +1392,15 @@ def test_guest_resume_prefills_search_skills_and_keeps_the_full_profile(disposab
         preview_id = response.json()["preview_id"]
         parse = api._resume_text
 
-        async def parse_after_match(request):
-            with store.db(control=True) as conn:
-                conn.execute("UPDATE rolewatch_control.guest_previews SET created_at=clock_timestamp() WHERE id=%s",
-                             (preview_id,))
+        async def parse_after_newer_operation(request):
+            if newer_operation == "resume":
+                guest_preview.reserve_resume(UUID(preview_id))
+            else:
+                with store.db(control=True) as conn:
+                    guest_preview._reserve_preview(conn, UUID(preview_id))
             return await parse(request)
 
-        monkeypatch.setattr(api, "_resume_text", parse_after_match)
+        monkeypatch.setattr(api, "_resume_text", parse_after_newer_operation)
         stale = client.post("/internal/guest-preview/resume", content="Late résumé",
                             headers={"content-type": "text/plain", "x-preview-id": preview_id})
         assert stale.status_code == 422
@@ -1566,8 +1569,6 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=1) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         workspace, _ = store.provision_workspace("user_retry", "retry@example.test")
-        with store.db(control=True) as conn:
-            resume_started_at = conn.execute("SELECT clock_timestamp() AS started").fetchone()["started"]
         original = requests.submit(post)
         try:
             assert matching.wait(timeout=10)
@@ -1577,8 +1578,6 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
                 assert conn.execute("""SELECT criteria->'titles' AS titles FROM rolewatch_control.guest_previews
                                        WHERE id=%s AND match_lease_expires_at>now()""",
                                     (preview_id,)).fetchone() == {"titles": ["Data Engineer"]}
-                assert guest_preview._save(conn, preview_id, profile={"facts": [{}]},
-                                           resume_started_at=resume_started_at) is None
             with store.bind_workspace(workspace):
                 assert guest_preview.claim(preview_id)
             assert post().status_code == 409
@@ -1586,16 +1585,19 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
         finally:
             finish.set()
         assert original.result(timeout=10).status_code == 200
-        # Simulate an abandoned match and an expired preview on the same cookie.
+        # An abandoned match can be retried after its lease expires.
         with store.db(control=True) as conn:
-            conn.execute("""UPDATE rolewatch_control.guest_previews SET created_at=now()-interval '2 days',
-                            match_lease_expires_at=now()-interval '1 second', profile='{"facts":[{}]}'
+            conn.execute("""UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=now()-interval '1 second'
                             WHERE id=%s""", (preview_id,))
         retried = post()
         assert (retried.status_code, retried.json()["preview_id"]) == (200, str(preview_id))
         with store.db(control=True) as conn:
-            assert conn.execute("SELECT profile FROM rolewatch_control.guest_previews WHERE id=%s",
-                                (preview_id,)).fetchone()["profile"] == {}
+            conn.execute("""UPDATE rolewatch_control.guest_previews SET created_at=now()-interval '2 days'
+                            WHERE id=%s""", (preview_id,))
+        # A stale cookie needs a new ID. An earlier signup claim cannot take the new preview.
+        assert post().status_code == 410
+        with store.bind_workspace(workspace):
+            assert not guest_preview.claim(preview_id)
         assert calls == [["Data Engineer"], ["Data Engineer"]]
 
 

@@ -853,10 +853,13 @@ test.describe('open signup', () => {
     const prepared = await page.request.put('/preview/matches', { headers: { origin } });
     expect(prepared.status()).toBe(204);
     expect(prepared.headers()['set-cookie']).toContain('rolewatch-preview=');
-    const preview = await page.request.post('/preview/matches', {
-      data: answers,
-      headers: { origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
-    });
+    const post = (data: typeof answers) =>
+      page.request.post('/preview/matches', {
+        data,
+        headers: { origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
+      });
+    expect((await post({ ...answers, titles: ['Expired preview fixture'] })).status()).toBe(410);
+    const preview = await post(answers);
     expect(preview.status()).toBe(502);
 
     await page.goto('/sign-in?mode=register&signup_entry=preview');

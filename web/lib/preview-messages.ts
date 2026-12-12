@@ -164,6 +164,7 @@ export const previewMessages = {
     'Não conseguimos concluir sua prévia.',
     'No pudimos completar tu vista previa.',
   ],
+  'Your preview expired.': ['Sua prévia expirou.', 'Tu vista previa caducó.'],
   'Your preview timed out.': [
     'O tempo de espera da prévia se esgotou.',
     'Se agotó el tiempo de espera de tu vista previa.',

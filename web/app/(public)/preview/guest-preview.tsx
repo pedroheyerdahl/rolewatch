@@ -145,6 +145,7 @@ export function GuestPreview({
     if (status === 429) return 'Too many tries. Try again later.';
     if (status === 403) return 'We couldn’t confirm you’re a person. Try again.';
     if (status === 409) return 'Your preview is still running.';
+    if (status === 410) return 'Your preview expired.';
     if (status === 504) return 'Your preview timed out.';
     return 'We couldn’t finish your preview.';
   }
