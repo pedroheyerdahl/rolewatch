@@ -195,9 +195,10 @@ background share.
 
 ### Signed-out preview
 
-Where signup is open, the landing button opens `/preview`. A visitor gives job
-titles (or a résumé that suggests them), a country, work setups and an optional
-minimum pay. The API matches the answers against the job index, screens the best
+Where signup is open, the landing button opens `/preview`. A visitor gives up to
+five job titles, optional skills or focus areas, a country, work setups and an
+optional minimum pay. Résumé import leaves one title slot open for editing. The
+API matches the answers against the job index, screens the best
 5 openings and shows up to 3. Location checks run first, and an opening whose
 location is unclear stays in with a flag. Guests never see posting links.
 
@@ -213,6 +214,11 @@ The answers stay in `rolewatch_control.guest_previews` for a day, keyed by a sig
 cookie. Signing in with a new account, or one with no profile or preferences yet,
 carries them into the account. Its first search starts at once when the visitor
 described the work they want; otherwise the account confirms it first.
+
+Retry keeps the same preview ID. A match still running for that ID returns 409
+and keeps its lock until the API finishes. Deploy the expanded focus-area API
+before the web release. The web reads both limits from `GET /internal/guest-preview`
+and allows one focus area while the older API is still serving.
 
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered
@@ -304,9 +310,10 @@ release supports the restored schema before reopening traffic.
 
 The database accepts 97 app connections (`max_connections` 100, 3 reserved). A deploy replaces the old worker, which drains
 for up to 90 seconds, while the new one starts, so a worker holds the worker slot (an advisory lock on a session of its
-own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (65 connections, plus 1 for the lease heartbeat)
-exists, and the API's two overlapping pools (8 each) and the sessions outside any pool fit beside it; a test checks
-the sum. A process that finds no free connection while starting (the pre-deploy migration, the API's schema check)
+own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (67 connections, plus 1 for the lease heartbeat)
+exists. Each overlapping API can use eight workspace connections, five guest connections, and one session shared
+by all its in-flight guest locks. A test checks the connection budget. A process that finds no free connection while
+starting (the pre-deploy migration, the API's schema check)
 retries for 60 seconds before it fails, so a burst of deploys queues instead of failing the release. A worker's wait
 for the slot logs nothing and ends when its deploy is replaced. Each Railway service has watch paths set on the
 service itself (not in this repository): `api` and `worker` use `/server/**` and `web` uses `/web/**`, so a commit

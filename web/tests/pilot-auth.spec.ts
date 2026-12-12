@@ -699,6 +699,17 @@ test.describe('open signup', () => {
         };`,
       }),
     );
+    const attempts: unknown[] = [];
+    await page.route('**/preview/matches', async (route) => {
+      attempts.push(route.request().postDataJSON());
+      if (attempts.length === 1) {
+        return route.fulfill({ status: 504, contentType: 'text/html', body: 'Gateway Timeout' });
+      }
+      if (attempts.length === 2) {
+        return route.fulfill({ status: 409, json: {} });
+      }
+      return route.continue();
+    });
     await page.goto('/?utm_source=community');
     await page.getByRole('link', { name: 'Start my search' }).first().click();
     await expect(page).toHaveURL('/preview?utm_source=community');
@@ -711,7 +722,18 @@ test.describe('open signup', () => {
       buffer: Buffer.from('Data Engineer at Acme'),
     });
     await page.getByRole('button', { name: 'Read my résumé' }).click();
-    await page.getByLabel('Skills or focus').fill('Build data pipelines');
+    const titles = page.getByRole('group', { name: 'Job titles' });
+    await expect(titles.getByRole('button', { name: /^Remove / })).toHaveCount(4);
+    await titles.getByRole('textbox', { name: 'Add a job title' }).fill('Data Platform Engineer');
+    await titles.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(titles.getByRole('button', { name: /^Remove / })).toHaveCount(5);
+    await titles.getByRole('button', { name: 'Remove Data Analyst' }).click();
+    const focus = page.getByRole('group', { name: 'Skills or focus' });
+    await expect(focus.getByRole('button', { name: 'Remove Python' })).toBeVisible();
+    await focus.getByRole('button', { name: 'Remove SQL' }).click();
+    const newFocus = focus.getByRole('textbox', { name: 'Add a skill or focus area' });
+    await newFocus.fill('Build data pipelines');
+    await newFocus.press('Enter');
     await page.getByRole('button', { name: 'Continue' }).click();
     // Continue stays visible on the location step and asks for the missing country.
     await page.getByRole('button', { name: 'Continue' }).click();
@@ -720,9 +742,45 @@ test.describe('open signup', () => {
     await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
     await expect(needsCountry).toBeHidden();
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Show my matches' }).click();
+    await expect(page.getByRole('heading', { name: 'How do you want to work?' })).toBeFocused();
+    await expect(page.getByRole('checkbox', { name: 'Remote' })).toBeChecked();
+    const hybrid = page.getByRole('checkbox', { name: 'Hybrid' });
+    await hybrid.press('Space');
+    await expect(hybrid).toBeChecked();
+    await expect(hybrid).toBeFocused();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: /Back/ }).click();
+    await expect(hybrid).toBeChecked();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await chooseOption(page.getByRole('combobox', { name: 'Pay currency' }), /^BRL /);
+    await chooseOption(page.getByRole('combobox', { name: 'Pay period' }), 'Per month');
+    const paySlider = page.getByRole('slider', { name: 'Adjust minimum pay' });
+    const minimum = page.getByRole('textbox', { name: 'Minimum pay' });
+    await minimum.click();
+    await minimum.pressSequentially('150');
+    await expect(minimum).toBeFocused();
+    await expect(minimum).toHaveValue('150');
+    await minimum.pressSequentially('.000');
+    const showMatches = page.getByRole('button', { name: 'Show my matches' });
+    await showMatches.click();
+    await expect(minimum).toBeFocused();
+    await expect(minimum).toHaveAttribute('aria-invalid', 'true');
+    expect(attempts).toHaveLength(0);
+    await paySlider.press('Home');
+    await expect(paySlider).toHaveAttribute('aria-valuetext', 'No minimum');
+    await paySlider.press('ArrowRight');
+    await expect(minimum).toHaveValue('500');
+    await showMatches.click();
+    const tryAgain = page.getByRole('button', { name: 'Try again', exact: true });
+    await expect(page.getByRole('heading', { name: 'Your preview timed out.' })).toBeFocused();
+    await tryAgain.click();
+    await expect(
+      page.getByRole('heading', { name: 'Your preview is still running.' }),
+    ).toBeFocused();
+    await tryAgain.click();
 
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your best matches today');
+    expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
     const matches = page.getByRole('listitem').filter({ has: page.getByRole('heading') });
     await expect(matches).toHaveCount(2);
     await expect(matches.first()).toContainText('Remote · Brazil · R$ 18,000 a month');
@@ -747,10 +805,13 @@ test.describe('open signup', () => {
     await expect(page).toHaveURL('/inbox');
     const claimed = await page.request.get('/api/guest-preview/claim');
     expect(await claimed.json()).toMatchObject({
-      titles: ['Data Engineer', 'Analytics Engineer'],
-      skills: ['Build data pipelines'],
+      titles: ['Data Engineer', 'Analytics Engineer', 'Data Lead', 'Data Platform Engineer'],
+      skills: ['Python', 'Build data pipelines'],
       residence: 'BR',
-      work_arrangements: ['remote'],
+      work_arrangements: ['remote', 'hybrid'],
+      pay_currency: 'BRL',
+      pay_period: 'monthly',
+      salary_minimum: 6000,
     });
   });
 

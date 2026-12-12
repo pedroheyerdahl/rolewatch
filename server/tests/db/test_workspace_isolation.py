@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import expire_claims, process_next, refresh_index, run_issues
 
 from rolewatch import screening_runs
-from rolewatch import api, index_crawl, pilot, store, worker
+from rolewatch import api, guest_preview, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.employers import employer_key
 from rolewatch.queues import SCREENING_INPUT
@@ -1121,7 +1121,6 @@ def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
 
 
 def test_pools_fit_the_database_connection_limit():
-    # The database allows 97 app connections (max_connections 100, 3 reserved for superusers). Count the API's pool
-    # twice (a deploy overlaps two APIs), one worker's pool and the lease heartbeat's pool of one, and 10 sessions outside
-    # any pool.
-    assert 2 * store.API_POOL_SIZE + worker.WORKER_POOL_SIZE + 1 + 10 <= 97
+    # Count both pools and the shared guest-lock session twice during API rollouts, plus the worker's lease heartbeat.
+    api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE + 1
+    assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 < 97

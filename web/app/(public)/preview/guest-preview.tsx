@@ -18,13 +18,23 @@ import { previewMessages } from '../../../lib/preview-messages';
 import '../../../components/settings.css';
 import './preview.css';
 
-type Step = 'start' | 'resume' | 'titles' | 'where' | 'pay' | 'checking' | 'results' | 'full';
+type Step =
+  | 'start'
+  | 'resume'
+  | 'titles'
+  | 'where'
+  | 'work'
+  | 'pay'
+  | 'checking'
+  | 'failed'
+  | 'results'
+  | 'full';
 type Arrangement = 'remote' | 'hybrid' | 'onsite';
 const messages = { ...previewMessages, ...resumeDropzoneMessages };
 type Message = keyof typeof previewMessages | ResumeFileError;
 type Answers = {
   titles: string[];
-  skills: string;
+  skills: string[];
   residence: string;
   work_arrangements: Arrangement[];
   salary_minimum: number | null;
@@ -45,16 +55,27 @@ const back: Partial<Record<Step, Step>> = {
   resume: 'start',
   titles: 'start',
   where: 'titles',
-  pay: 'where',
+  work: 'where',
+  pay: 'work',
+  failed: 'pay',
 };
+const forward: Partial<Record<Step, Step>> = { titles: 'where', where: 'work', work: 'pay' };
+
+function focusQuestion(node: HTMLHeadingElement | null) {
+  node?.focus();
+}
 
 export function GuestPreview({
   siteKey,
   countries,
+  titleLimit,
+  focusLimit,
   signupHref,
 }: {
   siteKey?: string;
   countries: Record<string, string>;
+  titleLimit: number;
+  focusLimit: number;
   signupHref: string;
 }) {
   const t = useT(messages);
@@ -62,7 +83,7 @@ export function GuestPreview({
   const [step, setStep] = useState<Step>('start');
   const [answers, setAnswers] = useState<Answers>({
     titles: [],
-    skills: '',
+    skills: [],
     residence: '',
     work_arrangements: ['remote'],
     salary_minimum: null,
@@ -114,7 +135,9 @@ export function GuestPreview({
   function failure(status: number | undefined): Message {
     if (status === 429) return 'Too many tries. Try again later.';
     if (status === 403) return 'We couldn’t confirm you’re a person. Try again.';
-    return 'We couldn’t finish your preview. Try again.';
+    if (status === 409) return 'Your preview is still running.';
+    if (status === 504) return 'Your preview timed out.';
+    return 'We couldn’t finish your preview.';
   }
 
   async function readResume({ file, contentType }: ResumeFile) {
@@ -137,7 +160,11 @@ export function GuestPreview({
             : failure(status),
       );
     }
-    setAnswers((current) => ({ ...current, titles: result.titles }));
+    setAnswers((current) => ({
+      ...current,
+      titles: result.titles,
+      skills: result.skills ?? [],
+    }));
     go('titles');
     if (!result.titles.length)
       setError('We found no job titles in your résumé. Enter the ones you want.');
@@ -146,18 +173,17 @@ export function GuestPreview({
   async function findMatches(next = answers) {
     setAnswers(next);
     go('checking');
-    const { skills, ...rest } = next;
     const response = await send('matches', {
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...rest, skills: skills.trim() ? [skills.trim()] : [] }),
+      body: JSON.stringify(next),
     });
-    const result = response?.ok ? await response.json() : null;
-    if (result) {
+    const result = await response?.json().catch(() => null);
+    if (response?.ok && Array.isArray(result?.matches)) {
       setMatches(result.matches);
       return go('results');
     }
-    if ((await response?.json().catch(() => null))?.full) return go('full');
-    setStep('pay');
+    if (result?.full) return go('full');
+    go('failed');
     setError(failure(response?.status));
   }
 
@@ -177,13 +203,14 @@ export function GuestPreview({
   );
   const question = (heading: Message, help?: Message) => (
     <>
-      <h1 tabIndex={-1} ref={(node) => node?.focus()}>
+      <h1 id="guest-preview-question" tabIndex={-1} ref={focusQuestion}>
         {t(heading)}
       </h1>
       {help && <p>{t(help)}</p>}
     </>
   );
   // Each question step keeps Continue visible and names the answer it still needs.
+  const nextStep = forward[step];
   const missing: Message | undefined =
     step === 'titles' && !answers.titles.length
       ? 'Add at least one job title to continue.'
@@ -194,9 +221,7 @@ export function GuestPreview({
   const problem = error ?? (showMissing ? missing : undefined);
   function next() {
     if (missing) return setShowMissing(true);
-    if (step === 'titles') go('where');
-    else if (step === 'where') go('pay');
-    else void findMatches();
+    if (nextStep) go(nextStep);
   }
 
   return (
@@ -225,13 +250,13 @@ export function GuestPreview({
       {step === 'start' && (
         <section>
           {question(
-            'See today’s best jobs for you, before you sign up',
-            'Answer three quick questions. We check every open job in our index against them and show you the best fits in under a minute.',
+            'See today’s best jobs for you',
+            'We check every open job in our index against your answers and show you the best fits.',
           )}
           <div className="guest-choices">
             <button type="button" className="guest-choice" onClick={() => go('resume')}>
               <strong>{t('Start from my résumé')}</strong>
-              <span>{t('We suggest titles from your work history. PDF or Word, up to 5 MB.')}</span>
+              <span>{t('We suggest job titles and skills. PDF or Word, up to 5 MB.')}</span>
             </button>
             <button type="button" className="guest-choice" onClick={() => go('titles')}>
               <strong>{t('Start with job titles')}</strong>
@@ -245,7 +270,7 @@ export function GuestPreview({
         <section>
           {question(
             'Put your résumé to work',
-            'We read your work history and suggest job titles to search for. You can edit them next.',
+            'We suggest job titles and skills from your résumé. You can edit them next.',
           )}
           <ResumeDropzone
             disabled={pending}
@@ -283,29 +308,36 @@ export function GuestPreview({
 
       {step === 'titles' && (
         <section>
-          {question('Add up to 5 job titles you’d be glad to see in your inbox.')}
+          {question('What kind of work are you looking for?')}
           <fieldset className="guest-field">
             <legend>{t('Job titles')}</legend>
             <TagList
               values={answers.titles}
-              disabled={answers.titles.length >= 5}
-              onChange={(titles) => setAnswers({ ...answers, titles: titles.slice(0, 5) })}
+              maxItems={titleLimit}
+              onChange={(titles) => setAnswers((current) => ({ ...current, titles }))}
               inputLabel={t('Add a job title')}
               removeLabel={(value) => t('Remove {value}', { value })}
             />
+            {answers.titles.length >= titleLimit && (
+              <p className="field-help">{t('Remove a job title to add another.')}</p>
+            )}
           </fieldset>
-          <label className="guest-field">
-            {t('Skills or focus')}
-            <input
-              value={answers.skills}
+          <fieldset className="guest-field">
+            <legend>{t('Skills or focus')}</legend>
+            <TagList
+              values={answers.skills}
+              maxItems={focusLimit}
               maxLength={2000}
-              aria-describedby="guest-skills-help"
-              onChange={(event) => setAnswers({ ...answers, skills: event.target.value })}
+              onChange={(skills) => setAnswers((current) => ({ ...current, skills }))}
+              inputLabel={t('Add a skill or focus area')}
+              removeLabel={(value) => t('Remove {value}', { value })}
             />
-          </label>
-          <p id="guest-skills-help" className="field-help">
-            {t('Optional. Helps rank close matches.')}
-          </p>
+            <p className="field-help">
+              {answers.skills.length >= focusLimit
+                ? t('Remove a skill or focus area to add another.')
+                : t('Optional. Helps rank close matches.')}
+            </p>
+          </fieldset>
         </section>
       )}
 
@@ -313,13 +345,19 @@ export function GuestPreview({
         <section>
           {question('Where are you based?', 'We only show jobs that can hire where you live.')}
           <WorkspaceSelect
+            className="guest-field guest-country"
             label={t('Country')}
             value={answers.residence}
             options={countryOptions}
             onChange={(residence) => setAnswers({ ...answers, residence })}
           />
-          <fieldset className="guest-field guest-modes">
-            <legend>{t('How do you want to work?')}</legend>
+        </section>
+      )}
+
+      {step === 'work' && (
+        <section>
+          {question('How do you want to work?', 'Select all that apply.')}
+          <fieldset className="guest-field guest-modes" aria-labelledby="guest-preview-question">
             {arrangements.map(([value, label]) => (
               <label className="check-option" key={value}>
                 <input
@@ -349,29 +387,42 @@ export function GuestPreview({
             'What pay would make a move worthwhile?',
             'Optional. Jobs that publish pay below this are left out. Jobs without published pay stay in.',
           )}
-          <PayPreferences criteria={answers} onChange={setAnswers} saving={false} />
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void findMatches();
+            }}
+          >
+            <PayPreferences criteria={answers} onChange={setAnswers} saving={false} />
+            <div className="guest-actions">
+              <button type="submit">{t('Show my matches')}</button>
+            </div>
+          </form>
         </section>
       )}
 
-      {(step === 'titles' || step === 'where' || step === 'pay') && (
+      {nextStep && (
         <div className="guest-actions">
           <button type="button" onClick={next}>
-            {step === 'pay' ? t('Show my matches') : t('Continue')}
+            {t('Continue')}
           </button>
         </div>
       )}
 
       {step === 'checking' && (
-        <section aria-live="polite" aria-busy="true">
+        <section className="guest-loading progress-spinner" aria-live="polite" aria-busy="true">
           {question('Finding your best matches…')}
-          <ol className="guest-progress" role="list">
-            <li data-done>{t('Open jobs that can hire in {country}', { country })}</li>
-            <li data-done>{t('Ranked by your job titles')}</li>
-            <li aria-current="step">
-              {t('Reading the top 5 closely…')}
-              <span>{t('This takes about 20 seconds.')}</span>
-            </li>
-          </ol>
+        </section>
+      )}
+
+      {step === 'failed' && (
+        <section>
+          {question(error ?? 'We couldn’t finish your preview.', 'Your answers are still here.')}
+          <div className="guest-actions">
+            <button type="button" onClick={() => findMatches()}>
+              {t('Try again')}
+            </button>
+          </div>
         </section>
       )}
 
@@ -476,7 +527,7 @@ export function GuestPreview({
         </section>
       )}
 
-      {problem && (
+      {problem && step !== 'failed' && (
         <p className="error" role="alert">
           {t(problem)}
         </p>

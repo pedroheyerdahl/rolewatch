@@ -4,19 +4,18 @@ import type { Messages } from './locale';
 export const previewMessages = {
   ...domainMessages,
   'Preview your matches': ['Veja suas vagas', 'Ve tus vacantes'],
-  'See today’s best jobs for you, before you sign up': [
-    'Veja as melhores vagas de hoje para você, antes de criar sua conta',
-    'Ve los mejores empleos de hoy para ti, antes de crear tu cuenta',
+  'See today’s best jobs for you': [
+    'Veja as melhores vagas de hoje para você',
+    'Ve los mejores empleos de hoy para ti',
   ],
-  'Answer three quick questions. We check every open job in our index against them and show you the best fits in under a minute.':
-    [
-      'Responda três perguntas rápidas. Comparamos suas respostas com todas as vagas abertas do nosso índice e mostramos as melhores em menos de um minuto.',
-      'Responde tres preguntas rápidas. Comparamos tus respuestas con todos los empleos abiertos de nuestro índice y te mostramos los mejores en menos de un minuto.',
-    ],
+  'We check every open job in our index against your answers and show you the best fits.': [
+    'Comparamos suas respostas com todas as vagas abertas do nosso índice e mostramos as melhores.',
+    'Comparamos tus respuestas con todos los empleos abiertos de nuestro índice y te mostramos los mejores.',
+  ],
   'Start from my résumé': ['Começar pelo meu currículo', 'Empezar con mi currículum'],
-  'We suggest titles from your work history. PDF or Word, up to 5 MB.': [
-    'Sugerimos cargos a partir da sua experiência. PDF ou Word, até 5 MB.',
-    'Sugerimos puestos a partir de tu experiencia. PDF o Word, hasta 5 MB.',
+  'We suggest job titles and skills. PDF or Word, up to 5 MB.': [
+    'Sugerimos cargos e habilidades. PDF ou Word, até 5 MB.',
+    'Sugerimos puestos y habilidades. PDF o Word, hasta 5 MB.',
   ],
   'Start with job titles': ['Começar pelos cargos', 'Empezar con los puestos'],
   'Tell us the roles you want. Takes about a minute.': [
@@ -34,9 +33,9 @@ export const previewMessages = {
     'Elige el país donde vives para continuar.',
   ],
   'Put your résumé to work': ['Use seu currículo', 'Usa tu currículum'],
-  'We read your work history and suggest job titles to search for. You can edit them next.': [
-    'Lemos sua experiência e sugerimos cargos para buscar. Você pode editá-los em seguida.',
-    'Leemos tu experiencia y sugerimos puestos para buscar. Puedes editarlos después.',
+  'We suggest job titles and skills from your résumé. You can edit them next.': [
+    'Sugerimos cargos e habilidades com base no seu currículo. Você pode editá-los em seguida.',
+    'Sugerimos puestos y habilidades a partir de tu currículum. Puedes editarlos después.',
   ],
   'Rolewatch sends the text to its AI provider to read it.': [
     'O Rolewatch envia o texto ao seu provedor de IA para lê-lo.',
@@ -47,14 +46,26 @@ export const previewMessages = {
   'Read my résumé': ['Ler meu currículo', 'Leer mi currículum'],
   'Reading your résumé…': ['Lendo seu currículo…', 'Leyendo tu currículum…'],
   'Enter job titles myself': ['Digitar os cargos', 'Escribir los puestos'],
-  'Add up to 5 job titles you’d be glad to see in your inbox.': [
-    'Adicione até 5 cargos que você gostaria de ver na sua caixa de entrada.',
-    'Agrega hasta 5 puestos que te gustaría ver en tu bandeja de entrada.',
+  'What kind of work are you looking for?': [
+    'Que tipo de trabalho você está procurando?',
+    '¿Qué tipo de trabajo estás buscando?',
   ],
   'Job titles': ['Cargos', 'Puestos'],
   'Add a job title': ['Adicionar cargo', 'Agregar puesto'],
+  'Remove a job title to add another.': [
+    'Remova um cargo para adicionar outro.',
+    'Quita un puesto para agregar otro.',
+  ],
   'Remove {value}': ['Remover {value}', 'Quitar {value}'],
   'Skills or focus': ['Habilidades ou foco', 'Habilidades o enfoque'],
+  'Add a skill or focus area': [
+    'Adicionar habilidade ou área de interesse',
+    'Agregar habilidad o área de interés',
+  ],
+  'Remove a skill or focus area to add another.': [
+    'Remova uma habilidade ou área de interesse para adicionar outra.',
+    'Quita una habilidad o área de interés para agregar otra.',
+  ],
   'Optional. Helps rank close matches.': [
     'Opcional. Ajuda a ordenar as vagas mais próximas.',
     'Opcional. Ayuda a ordenar los empleos más cercanos.',
@@ -67,6 +78,10 @@ export const previewMessages = {
   Country: ['País', 'País'],
   'Choose a country': ['Escolha um país', 'Elige un país'],
   'How do you want to work?': ['Como você quer trabalhar?', '¿Cómo quieres trabajar?'],
+  'Select all that apply.': [
+    'Selecione todas as opções que se aplicam.',
+    'Selecciona todas las opciones que correspondan.',
+  ],
   'What pay would make a move worthwhile?': [
     'Que salário faria a mudança valer a pena?',
     '¿Qué salario haría que el cambio valga la pena?',
@@ -77,16 +92,6 @@ export const previewMessages = {
   ],
   'Show my matches': ['Ver minhas vagas', 'Ver mis vacantes'],
   'Finding your best matches…': ['Buscando suas melhores vagas…', 'Buscando tus mejores empleos…'],
-  'Open jobs that can hire in {country}': [
-    'Vagas abertas que podem contratar em {country}',
-    'Empleos abiertos que pueden contratar en {country}',
-  ],
-  'Ranked by your job titles': ['Ordenadas pelos seus cargos', 'Ordenados por tus puestos'],
-  'Reading the top 5 closely…': [
-    'Lendo as 5 primeiras com atenção…',
-    'Leyendo los 5 primeros con atención…',
-  ],
-  'This takes about 20 seconds.': ['Leva cerca de 20 segundos.', 'Toma cerca de 20 segundos.'],
   'Your best matches today': ['Suas melhores vagas hoje', 'Tus mejores empleos de hoy'],
   'We matched your answers against every open job in our index that can hire in {country} and read the top 5 closely. Here are the best.':
     [
@@ -151,10 +156,20 @@ export const previewMessages = {
     'Não conseguimos confirmar que você é uma pessoa. Tente de novo.',
     'No pudimos confirmar que eres una persona. Inténtalo de nuevo.',
   ],
-  'We couldn’t finish your preview. Try again.': [
-    'Não conseguimos concluir sua prévia. Tente de novo.',
-    'No pudimos completar tu vista previa. Inténtalo de nuevo.',
+  'We couldn’t finish your preview.': [
+    'Não conseguimos concluir sua prévia.',
+    'No pudimos completar tu vista previa.',
   ],
+  'Your preview timed out.': [
+    'O tempo de espera da prévia se esgotou.',
+    'Se agotó el tiempo de espera de tu vista previa.',
+  ],
+  'Your preview is still running.': [
+    'Sua prévia ainda está em andamento.',
+    'Tu vista previa sigue en curso.',
+  ],
+  'Your answers are still here.': ['Suas respostas continuam aqui.', 'Tus respuestas siguen aquí.'],
+  'Try again': ['Tentar de novo', 'Volver a intentar'],
   'Choose a résumé that’s 5 MB or smaller.': [
     'Escolha um currículo de até 5 MB.',
     'Elige un currículum de 5 MB o menos.',

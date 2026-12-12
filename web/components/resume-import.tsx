@@ -211,7 +211,7 @@ export function ResumeImport({
             </div>
           )}
           {autofill.isPending && (
-            <p className="resume-progress" role="status">
+            <p className="resume-progress progress-spinner" role="status">
               {t('Reading résumé and preparing profile suggestions…')}
             </p>
           )}
@@ -343,7 +343,7 @@ function ResumeReviewForm({
           </button>
         </div>
         {saving && (
-          <p className="resume-progress" role="status">
+          <p className="resume-progress progress-spinner" role="status">
             {t('Saving résumé details to your profile…')}
           </p>
         )}

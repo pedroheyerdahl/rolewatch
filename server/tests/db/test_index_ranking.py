@@ -239,10 +239,10 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
         assert ranked_scores(conn, vectors, Settings(), limit=10) == exact[:10]
         assert ranked_scores(conn, vectors, Settings(), limit=1) == exact[:1]
         conn.execute("SET LOCAL enable_seqscan = off")
-        plan = conn.execute(sql.SQL("EXPLAIN {}").format(sql.SQL(index_match.NEAREST).format(
-            dims=sql.Literal(2), model=sql.Literal(model), eligible=index_match.ELIGIBLE, exact=sql.SQL(""))),
+        plan = conn.execute(sql.SQL("EXPLAIN {}").format(index_match.nearest_query(2)),
             index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
         assert index_match.ann_index_name(model) in str(plan)
+        assert "SubPlan" in str(plan)
     with store.db(control=True) as conn:
         assert ranked_scores(conn, vectors, Settings()) == exact
     # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.

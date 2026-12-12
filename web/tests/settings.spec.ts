@@ -50,6 +50,7 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   await requiredDuty.fill('on-call');
   await requiredDuty.press('Enter');
   const minimum = page.getByLabel('Minimum pay', { exact: true });
+  const paySlider = page.getByRole('slider', { name: 'Adjust minimum pay' });
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(minimum).toHaveValue('');
   await save.press('Enter');
@@ -59,6 +60,7 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
     await expect(page.getByRole('combobox', { name: 'Pay currency' })).toBeDisabled();
     await expect(page.getByRole('combobox', { name: 'Pay period' })).toBeDisabled();
     await expect(minimum).toBeDisabled();
+    await expect(paySlider).toBeDisabled();
   } finally {
     releaseSave.resolve();
   }
@@ -101,6 +103,7 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   await chooseOption(page.getByRole('combobox', { name: 'Pay period' }), 'Per month');
   await expect(minimum).toHaveValue('9000');
   await save.click();
+  await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await expect.poll(() => saved?.pay_period).toBe('monthly');
   expect(saved?.salary_minimum).toBe(108005);
 
@@ -116,9 +119,17 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   expect(saved?.target_levels).toEqual([]);
   await page.reload();
   await expect(minimum).toHaveValue('15000000');
+  await expect(paySlider).toHaveValue('15000000');
+  await paySlider.press('ArrowLeft');
+  await expect(paySlider).toHaveAttribute('max', '15000000');
+  await paySlider.press('Home');
+  await chooseOption(page.getByRole('combobox', { name: 'Pay currency' }), /^USD /);
+  await expect(paySlider).toHaveAttribute('max', '33500');
+  await minimum.fill('15000000');
   await chooseOption(page.getByRole('combobox', { name: 'Pay period' }), 'Per year');
   await expect(minimum).toHaveValue('180000000');
   await minimum.clear();
+  await expect(paySlider).toHaveAttribute('aria-valuetext', 'No minimum');
   await save.click();
   await expect.poll(() => saved?.salary_minimum).toBeNull();
 });

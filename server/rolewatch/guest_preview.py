@@ -7,8 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
-from typing import Annotated, Literal
-from uuid import UUID
+from threading import Lock
+from typing import Annotated
+from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,12 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import graph, index_match, read_reuse, resume, screening_runs
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
-from .criteria import SearchCriteria, Term, WorkStatement, criteria_from
+from .criteria import MinimumPay, PayCurrency, PayPeriod, SearchCriteria, Term, WorkStatement, criteria_from
 from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
 from .telemetry import event, failure_reason
-from .store import (bind_workspace, db, normalize_screening_posting, profile_data, save_profile, screening_envelope)
+from .store import (bind_workspace, connect, current_conninfo, db, normalize_screening_posting, profile_data,
+                    save_profile, screening_envelope)
 
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
 SCREENED = 5
@@ -31,23 +33,69 @@ SHOWN = 3
 PARALLEL = 2
 POOL_SIZE = 2 * PARALLEL + 1
 _screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
-SUGGESTED_TITLES = 5
+MAX_JOB_TITLES = 5
+MAX_FOCUS_AREAS = 8
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
 
 
 class Answers(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    titles: Annotated[list[Term], Field(min_length=1, max_length=SUGGESTED_TITLES)]
-    skills: Annotated[list[WorkStatement], Field(max_length=1)] = []
+    titles: Annotated[list[Term], Field(min_length=1, max_length=MAX_JOB_TITLES)]
+    skills: Annotated[list[WorkStatement], Field(max_length=MAX_FOCUS_AREAS)] = []
     residence: Country
     work_arrangements: Annotated[list[WorkArrangement], Field(max_length=3)] = []
-    salary_minimum: int | None = None
-    pay_currency: str | None = None
-    pay_period: Literal["annual", "monthly"] = "annual"
+    salary_minimum: MinimumPay = None
+    pay_currency: PayCurrency | None = None
+    pay_period: PayPeriod = "annual"
 
     def criteria(self):
         return SearchCriteria(**self.model_dump()).model_dump()
+
+
+class PreviewInProgress(Exception):
+    """The same guest preview already has a match in flight."""
+
+
+class MatchLocks:
+    """Share one database session for preview locks without holding a screening pool connection."""
+
+    def __init__(self):
+        self._guard = Lock()
+        self._active = set()
+        self._connection = None
+
+    @contextmanager
+    def claim(self, preview_id):
+        key = f"rolewatch:guest-preview:{preview_id}"
+        with self._guard:
+            # PostgreSQL session locks are reentrant, so check the IDs held by this session too.
+            if key in self._active:
+                raise PreviewInProgress
+            if self._connection is None:
+                self._connection = connect(current_conninfo(), autocommit=True)
+            connection = self._connection
+            try:
+                if not connection.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", (key,)).fetchone()[0]:
+                    raise PreviewInProgress
+                self._active.add(key)
+            finally:
+                if not self._active:
+                    connection.close()
+                    self._connection = None
+        try:
+            yield
+        finally:
+            with self._guard:
+                self._active.remove(key)
+                if not self._active:
+                    connection.close()
+                    self._connection = None
+                elif not connection.closed:
+                    connection.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (key,))
+
+
+_match_locks = MatchLocks()
 
 
 @contextmanager
@@ -70,7 +118,7 @@ def _save(conn, preview_id, *, profile=None, criteria=None):
 
 
 def read_resume(text: str, filename: str, preview_id: UUID | None):
-    """Build a profile from the résumé, keep it with the preview, and suggest the titles it held."""
+    """Save the résumé profile and return starting job titles and skills for the search."""
     with guest_spend():
         draft = resume.preview(EMPTY_PROFILE, text, filename)
     profile = resume.merge(EMPTY_PROFILE, resume.ResumeImport.model_validate(draft), datetime.now(UTC).isoformat())
@@ -80,7 +128,8 @@ def read_resume(text: str, filename: str, preview_id: UUID | None):
     for role in profile.get("work_history", []):
         if (title := role["title"].strip()) and len(title) <= 100:
             titles.setdefault(title.casefold(), title)
-    return saved["id"], list(titles.values())[:SUGGESTED_TITLES]
+    skills = [resume.skill_name(fact) for fact in profile["facts"] if fact["id"].startswith("skill-")]
+    return saved["id"], list(titles.values())[:MAX_JOB_TITLES - 1], skills[:5]
 
 
 def _card(posting, result):
@@ -132,13 +181,15 @@ def preview(answers: Answers, preview_id: UUID | None):
     """The preview's id and the best matches for the answers, best first, or None when today's guest budget is spent.
     The answers are kept either way, so signing up can carry them over."""
     criteria = answers.criteria()
-    with db(control=True) as conn:
-        saved = _save(conn, preview_id, criteria=criteria)
-    profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
-    try:
-        envelopes, results = _screen_best(criteria, profile)
-    except PaidUsageLimit:
-        return saved["id"], None
+    preview_id = preview_id or uuid4()
+    with _match_locks.claim(preview_id):
+        with db(control=True) as conn:
+            saved = _save(conn, preview_id, criteria=criteria)
+        profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
+        try:
+            envelopes, results = _screen_best(criteria, profile)
+        except PaidUsageLimit:
+            return saved["id"], None
     shown = [(envelope["posting"], result) for envelope, result in zip(envelopes, results)
              if result and result["outcome"] != "excluded"]
     # Strong fits first, keeping the index's order otherwise.
