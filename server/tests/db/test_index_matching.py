@@ -58,8 +58,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
-        store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
-                                 PostingFacts(work_options=Fact(claims=[quoted])), conn=conn)
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
+                     (digests([step])[step], description_facts.read_key(excluded),
+                      Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
     monkeypatch.setattr(index_match, "MATCH_PAGE", 1, raising=False)
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
@@ -71,6 +72,18 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         demanded, *rest = index_facts.unread_backlogs(conn, location, 10)
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
+        store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        assert index_match.match(LOCAL_WORKSPACE_ID, {}, settings) == [unknown_id]
+    with monkeypatch.context() as one_demand:
+        one_demand.setattr(index_facts, "DEMAND_PER_POLL", 1)
+        one_demand.setattr(index_facts, "model_configured", lambda: False)
+        assert not index_facts.poll_index_facts(select=False)
+    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
+        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                     (location, description_facts.read_key(tagged)))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()

@@ -635,9 +635,10 @@ def test_index_reads_only_descriptions_that_name_a_work_mode_once_each(boards, l
     location_batch.terminal = True
     summary = index_facts.run_index_facts()
     assert summary["unread_share"] == 0
-    claims = [row["facts"]["work_options"]["claims"] for row in index_rows(
-        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s ORDER BY facts::text", detail)]
-    assert sorted(map(len, claims)) == [0, 0, 1, 1]
+    facts = [row["facts"] for row in index_rows(
+        "SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest<>%s", detail)]
+    assert facts.count({}) == 2
+    assert sorted(len(PostingFacts.model_validate(value).work_options.claims) for value in facts) == [0, 0, 1, 1]
 
 
 def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):
