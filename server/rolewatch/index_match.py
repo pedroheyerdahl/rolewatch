@@ -54,11 +54,13 @@ OPEN_POSTINGS = """
     WHERE o.state = 'open'
 """
 
-# Keys follow the rules and the facts they read: the board reader, the location read and the detail read. A change
-# to any of them recomputes every key.
+# Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
+# the rules call on worksite labels (which change keys without changing saved facts). A change to any recomputes
+# every key; the keys table is small, so this is cheap.
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                            for name in ("eligibility.py", "posting_facts.py", "countries.json", "utc_offsets.json")),
+                            for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
+                                         "countries.json", "city_countries.json", "utc_offsets.json")),
 ]).encode()).hexdigest()
 
 
