@@ -126,9 +126,12 @@ submits a location batch when the background share has room. It collects finishe
 
 Run from the server environment against the target database to count location
 reads due, estimate their cost, and check how many earlier reads can be reused.
-With a zero ceiling, the command reports prospective reuse and skips provider
-calls. It still refreshes location keys and crawl coverage in the database, so
-use a restore when inspecting the backlog without changing production.
+With a zero ceiling, the command reports prospective reuse without saving facts,
+refreshing keys or calling the provider. Worker polls process up to 500 demanded
+versions for free, even when new paid reads are disabled or every batch slot is
+full. Demanded versions still waiting for a read can be checked again after an
+hour. Remote hiring-area details still use the paid selection even when another
+opening has already supplied a location read for the same text.
 
 ```sh
 INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog
@@ -591,6 +594,7 @@ apply to the documented target schema and release.
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
 | 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
 | 56 → 57 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
+| 57 → 58 | Incremental location keys. Stop the outgoing worker and let its facts task and any older `facts-backlog` commands finish before enabling matching on the new API. Earlier builds can prune outstanding detail demand after a location read, including a backlog command invoked with a zero ceiling. Start only the upgraded worker and use the upgraded build for post-deploy backlog reports. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.

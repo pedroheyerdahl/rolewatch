@@ -73,8 +73,11 @@ def submit(client, step_digest, backlogs, claim_id):
     flight already holds.
 
     Each page's input counts are saved as they arrive, so a submit cut short by a deploy resumes where it stopped."""
+    minimum = minimum_cost()
     with store.db(control=True) as conn:
         dollars = paid_usage.remaining_background(conn)
+        if dollars < minimum:
+            return 0
         in_flight = {key for job in pending(conn) for key in job["items"]}
         # A count belongs to one step's request.
         conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest<>%s", (step_digest,))
@@ -85,7 +88,6 @@ def submit(client, step_digest, backlogs, claim_id):
     # Keyed by the description's digest, so the batch never holds a second copy of every text.
     readers = {}
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
-    minimum = minimum_cost()
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
         while requests < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
             store.check_worker_stopping()
