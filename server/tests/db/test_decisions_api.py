@@ -83,9 +83,10 @@ def test_skipped_restore_preserves_screening_snapshot_and_offboard_screened_rest
 
 def test_restoring_a_skipped_job_requires_unblocking_its_employer(conn, api_client):
     version = 'a' * 64
-    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-        VALUES ('blocked-job','Role','Blocked Company','https://example.test',%s,'{}','Decided not to apply')""", (version,))
-    company = {'name': 'Blocked Company'}
+    conn.execute("""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,status)
+        VALUES ('blocked-job','Role','Globex','globex','https://example.test',%s,'{}',
+                'Decided not to apply')""", (version,))
+    company = {'name': 'Globex'}
     assert api_client.put('/api/companies/block', json={**company, 'blocked': True}).status_code == 200
     restore = '/api/jobs/blocked-job/restore'
     response = api_client.post(restore, json={'version': version})

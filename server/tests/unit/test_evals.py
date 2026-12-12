@@ -582,9 +582,9 @@ def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(("target", "dataset", "override", "allowed", "excluded"), [
-    ("screening", "screening_eval.json", "config.UNKNOWN", "graph.FIT_MODEL", "jev.MODEL"),
+    ("screening", "screening_eval.json", "config.UNKNOWN", "graph.FIT_MODEL", "evals.jev.MODEL"),
     ("skill_analysis", "skill_analysis_eval.json", "application_stats.BATCH_SIZE",
-     "application_stats.OPENAI_MODEL", "jev.MODEL"),
+     "application_stats.OPENAI_MODEL", "evals.jev.MODEL"),
 ])
 def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys, target, dataset,
                                                               override, allowed, excluded):

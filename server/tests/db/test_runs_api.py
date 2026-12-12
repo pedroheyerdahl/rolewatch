@@ -31,6 +31,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
+    screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     screening_runs.settle_run(conn, run_id, collected=True)
     conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true")
 
@@ -501,7 +502,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert total("review", pay="published") == 0
     assert total("review", eligibility="eligible") == 2
     assert total("review", eligibility="unknown") == 0
-    applications = api_client.get("/api/jobs/metadata", params={"queue": "applications"}).json()
+    applications = api_client.get("/api/jobs/metadata", params={"queue": "applications", "scope": "filtered"}).json()
     assert applications["facets"]["status"] == [{"value": "Submitted", "count": 1}]
     filters = {"queue": "review", "status": "Needs review"}
     filtered = api_client.get("/api/jobs/metadata", params={**filters, "scope": "filtered"}).json()
@@ -511,9 +512,6 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {
         "totals": totals, "inbox_revision": "0",
     }
-    assert api_client.get("/api/jobs/metadata", params=filters).json() == {
-        "totals": totals, "facets": filtered["facets"],
-    }
     assert filtered["facets"]["status"] == [
         {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
     ]
@@ -522,10 +520,10 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     ]
     submitted = preset_jobs["submitted"][0]
     path = f"/api/jobs/{submitted}/application"
-    stale = api_client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
+    stale = api_client.patch(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
     assert stale.status_code == 409
     assert total("applications") == 1
-    retry = api_client.put(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
+    retry = api_client.patch(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
     assert retry.status_code == 200
 
 
@@ -534,18 +532,18 @@ def test_application_undo_requires_the_latest_submission_event(api_client, prese
     path = f"/api/jobs/{job_id}/application"
     click = f"/api/jobs/{job_id}/posting-click"
     submit = {"status": "Submitted", "expected_status": "Not applied yet"}
-    first = api_client.put(path, json=submit).json()["event_id"]
-    repeated = api_client.put(path, json=submit)
+    first = api_client.patch(path, json=submit).json()["event_id"]
+    repeated = api_client.patch(path, json=submit)
     assert repeated.status_code == 200 and repeated.json()["event_id"] is None
-    assert api_client.put(path, json={"status": "Not applied yet"}).status_code == 200
+    assert api_client.patch(path, json={"status": "Not applied yet"}).status_code == 200
     assert api_client.patch(click, json={"action": "open"}).status_code == 200
-    latest = api_client.put(path, json=submit).json()["event_id"]
+    latest = api_client.patch(path, json=submit).json()["event_id"]
     assert latest > first
     assert api_client.patch(click, json={"action": "open"}).status_code == 404
 
     undo = {"status": "Not applied yet", "expected_status": "Submitted"}
-    assert api_client.put(path, json={**undo, "expected_event_id": first}).status_code == 409
-    assert api_client.put(path, json={**undo, "expected_event_id": latest}).status_code == 200
+    assert api_client.patch(path, json={**undo, "expected_event_id": first}).status_code == 409
+    assert api_client.patch(path, json={**undo, "expected_event_id": latest}).status_code == 200
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     assert detail["status"] == "Not applied yet"
     assert detail["posting_clicked_at"] is None
@@ -560,11 +558,11 @@ def test_closed_application_retains_its_stage_in_applications(api_client, preset
     job_id = preset_jobs["submitted"][0]
     detail_path = f"/api/jobs/{job_id}"
     path = f"{detail_path}/application"
-    advance = api_client.put(path, json={"status": stage, "expected_status": "Submitted"})
+    advance = api_client.patch(path, json={"status": stage, "expected_status": "Submitted"})
     assert advance.status_code == 200
     assert api_client.get(detail_path).json()["status"] == stage
 
-    close = api_client.put(path, json={"status": outcome, "expected_status": stage})
+    close = api_client.patch(path, json={"status": outcome, "expected_status": stage})
     assert close.status_code == 200
     detail = api_client.get(detail_path).json()
     assert (detail["status"], detail["closed_at_stage"]) == (outcome, stage)
@@ -577,7 +575,7 @@ def test_can_correct_a_closed_stage_without_changing_the_outcome(api_client, pre
     job_id = preset_jobs["submitted"][0]
     detail_path = f"/api/jobs/{job_id}"
     path = f"{detail_path}/application"
-    initial = api_client.put(path, json={"status": "Rejected", "closed_at_stage": None})
+    initial = api_client.patch(path, json={"status": "Rejected", "closed_at_stage": None})
     assert initial.status_code == 200
     assert api_client.get(detail_path).json()["closed_at_stage"] is None
 
@@ -586,9 +584,9 @@ def test_can_correct_a_closed_stage_without_changing_the_outcome(api_client, pre
     corrected = api_client.patch(path, json={**correction, "expected_event_id": first_event})
     assert corrected.status_code == 200 and corrected.json()["event_id"] > first_event
     assert api_client.get(detail_path).json()["closed_at_stage"] == "Technical interview"
-    assert api_client.put(path, json={**correction, "expected_event_id": first_event}).status_code == 409
-    assert api_client.put(path, json=correction).json()["event_id"] is None
-    assert api_client.put(path, json={**correction, "status": "Submitted"}).status_code == 422
+    assert api_client.patch(path, json={**correction, "expected_event_id": first_event}).status_code == 409
+    assert api_client.patch(path, json=correction).json()["event_id"] is None
+    assert api_client.patch(path, json={**correction, "status": "Submitted"}).status_code == 422
 
 
 def test_stale_stage_edit_cannot_overwrite_an_import_without_events(api_client, conn, preset_jobs):
@@ -599,8 +597,8 @@ def test_stale_stage_edit_cannot_overwrite_an_import_without_events(api_client, 
     assert api_client.get(detail_path).json()["application_event_id"] is None
 
     edit = {"status": "Rejected", "expected_status": "Rejected", "expected_event_id": None}
-    assert api_client.put(path, json={**edit, "closed_at_stage": "Technical interview"}).status_code == 200
-    assert api_client.put(path, json={**edit, "closed_at_stage": "Final interview"}).status_code == 409
+    assert api_client.patch(path, json={**edit, "closed_at_stage": "Technical interview"}).status_code == 200
+    assert api_client.patch(path, json={**edit, "closed_at_stage": "Final interview"}).status_code == 409
     assert api_client.get(detail_path).json()["closed_at_stage"] == "Technical interview"
 
 

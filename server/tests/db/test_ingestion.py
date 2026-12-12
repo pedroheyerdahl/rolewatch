@@ -99,7 +99,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
     assert version_posting(conn, revised, profile, revised_run)
     screening_runs.settle_run(conn, revised_run, collected=True)
     retry, = claim_test_assessments(conn)
-    metadata = api_client.get("/api/jobs/metadata?queue=review").json()
+    metadata = api_client.get("/api/jobs/metadata?scope=queues").json()
     assert metadata["totals"]["review"] == 0
     assert jobs_in("screened_out") == []
 
@@ -247,7 +247,7 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
         job_ids.append(job_id)
         # Unapplied jobs a partial read can close by their own page; applications wait for a complete read.
         if outcome != "mixed_workday":
-            assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+            assert client.patch(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     if previously_seen:
         record_presence(conn, digest(board["url"])[:20], job_ids)
     add_source(conn, postings[0]["company"], board["kind"], board["url"])
@@ -294,7 +294,7 @@ def test_watched_board_refresh_updates_application_posting_status(search_stack, 
         )
     if "not_listed" in states and outcome != "mixed_workday":
         params = {"queue": "applications", "status": "Closed"}
-        status_facets = client.get("/api/jobs/metadata", params=params).json()["facets"]["status"]
+        status_facets = client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()["facets"]["status"]
         assert {"value": "Closed", "count": 1} in status_facets
         jobs = client.get("/api/jobs/browse", params=params).json()["jobs"]
         assert [(job["id"], job["posting_status"]) for job in jobs] == [(job_ids[0], "Closed")]
@@ -309,7 +309,7 @@ def test_partial_read_keeps_an_application_open_until_every_known_requisition_cl
     board, _ = ats_lead(jr1["url"])
     run = enqueue_run(conn, "live")
     job_id, _, _ = ingest_posting(conn, jr1, profile, run)
-    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    assert client.patch(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     # A complete refresh links the repost to the same application.
     assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
     source = add_source(conn, "Repostfixture", board["kind"], board["url"])
@@ -331,7 +331,7 @@ def test_a_closed_workday_page_closes_the_application_saved_under_its_exact_requ
     saved, sibling = [f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR26-{n}" for n in (51933, 55555)]
     posting = {**repost_fixture(), "key": "workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr26-51933", "url": saved}
     job_id, _, _ = ingest_posting(conn, posting, profile, enqueue_run(conn, "live"))
-    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    assert client.patch(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     board, _ = ats_lead(saved)
     source = add_source(conn, "Repostfixture", board["kind"], board["url"])
     record_presence(conn, source["id"], [job_id])
@@ -356,7 +356,7 @@ def test_an_off_board_application_keeps_its_replacement_requisitions_tracked(sea
                  "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"} for n in (1, 2)]
     run = enqueue_run(conn, "live")
     job_id, _, _ = ingest_posting(conn, jr1, profile, run)
-    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    assert client.patch(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     assert ingest_posting(conn, jr2, profile, run, listed_urls={jr2["url"]}) == (job_id, False, "tracked")
     board, _ = ats_lead(jr1["url"])
     source = add_source(conn, "Repostfixture", board["kind"], board["url"])
@@ -444,6 +444,20 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     assert conn.execute("SELECT posting->>'location' AS name FROM jobs WHERE id=%s",
                         (job_id,)).fetchone()["name"] == visible["location"]
     assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, run_id)
+
+
+def test_a_registry_name_change_reuses_the_assessment_by_the_saved_employer_key(conn, profile):
+    posting = {**POSTING, "company": "artefactlinkedin", "employer_key": "artefactlinkedin"}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, run)
+    job_id = posting_id(posting)
+    saved = conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s RETURNING input",
+                         (job_id,)).fetchone()["input"]
+    assert saved["employer_key"] == "artefactlinkedin"
+    # The index matches a posting with its board's saved facts and the registry's name for the employer.
+    renamed = {**posting, "company": "LinkedIn Job Wrapping", "board_facts": saved["posting"]["board_facts"]}
+    assert not version_posting(conn, renamed, profile, run)
+    assert version_posting(conn, {**renamed, "company": "Other Co", "employer_key": "otherco"}, profile, run)
 
 
 def test_board_team_change_updates_review_group_without_rescreening(conn, profile):
@@ -903,7 +917,8 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
 
 
 def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_database, monkeypatch):
-    from rolewatch import graph, jev, paid_usage, store
+    from rolewatch import graph, paid_usage, store
+    from rolewatch.evals import jev
 
     monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "1")
     assert paid_usage.reserve_call("jev", Decimal("0.01"))
@@ -911,7 +926,7 @@ def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_databas
     token = graph.screening_call_guard.set(screening_runs.reserve_screening_call)
     try:
         with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
-            jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="early_exclusion")
+            jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
     finally:
         graph.screening_call_guard.reset(token)
     with store.db() as conn:
@@ -1181,15 +1196,13 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
     assert (row["finished_at"] is not None) == (expected in ("complete", "partial"))
 
 
-def test_exact_employer_or_domain_exclusions_suppress_without_blocking_tracked_refresh(conn):
-    from rolewatch.store import employer_suppression, lead_suppression, posting_id
+def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn):
+    from rolewatch.store import employer_suppression, posting_id
 
-    posting = {"key": "feed:role", "company": "Acme", "url": "https://jobs.example.org/role"}
+    posting = {"key": "feed:role", "company": "Acme Inc.", "url": "https://jobs.example.org/role"}
     job_id = posting_id(posting)
-    conn.execute("INSERT INTO employer_exclusions(name) VALUES ('acme'), ('domain:example.org')")
-    assert employer_suppression(conn, {**posting, "url": "https://somewhere.test"}) == "excluded"
-    assert lead_suppression(conn, "https://careers.example.org/role") == "excluded"
-    assert lead_suppression(conn, "https://notexample.org/role") is None
+    conn.execute("INSERT INTO employer_exclusions(key,label) VALUES ('acme','Acme')")
+    assert employer_suppression(conn, posting) == "excluded"
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
                     VALUES (%s,'Engineer','Acme',%s,'v1','{}','Submitted')""", (job_id, posting["url"]))
     assert employer_suppression(conn, posting) == "tracked"

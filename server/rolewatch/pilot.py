@@ -6,6 +6,8 @@ from decimal import Decimal
 from .api import INBOX_FILTER, REVIEW_AD_JOIN
 from .auth import local_workspace_id
 from .boards import ats_identity_key, posting_key, url_identity_key
+from . import index_dedup, index_store
+from .config import INDEX_WORKSPACE_ID
 from .index_store import WORKSPACE_OPENINGS, _write_board_facts
 from .index_version import read_board_facts
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
@@ -187,6 +189,49 @@ def fill_board_facts(apply):
     print(f"Open versions without board facts: {len(openings)}. Filled: {filled}.")
 
 
+def recheck_merges(apply):
+    """Reverse the past dedup merges today's rules would not make: openings of two roles, places that disagree,
+    stated work modes that conflict, or descriptions that share too little text. Each reversal is saved as a dedup
+    decision, so the next crawl leaves the pair apart. Without --apply, the change is rolled back after the report."""
+    reversed_count, examples, kept = 0, [], set()
+    with (bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn,
+          conn.transaction(force_rollback=not apply)):
+        # A reversal moves a posting off its survivor, so the survivor's other merges are compared again against the
+        # postings it still holds; look again until no merge is left unchecked.
+        while merges := [merge for merge in index_store.dedup_merges(conn)
+                         if (merge["opening_id"], merge["into_id"]) not in kept]:
+            changed = set()
+            for merge in merges:
+                pair = (merge["opening_id"], merge["into_id"])
+                if merge["into_id"] in changed:
+                    continue
+                if not merge["merged"] or not merge["survivor"]:
+                    kept.add(pair)
+                    continue
+                merged, survivor = (index_dedup.comparable(side["posting"], index_dedup.board_facts(side))
+                                    for side in (merge["merged"], merge["survivor"]))
+                if index_dedup.candidate(merged, survivor):
+                    scores = index_dedup.similarity(merged, survivor)
+                    if index_dedup.similarity_verdict(scores) != "different":
+                        kept.add(pair)
+                        continue
+                    evidence = {"method": "recheck", **scores}
+                else:
+                    evidence = {"method": "recheck_candidate"}
+                index_store.unmerge_opening(conn, merge["opening_id"])
+                index_store.record_dedup_decisions(conn, merge["opening_id"], [(merge["into_id"], "different", evidence)])
+                reversed_count += 1
+                changed.add(merge["into_id"])
+                kept = {other for other in kept if other[1] != merge["into_id"]}
+                if len(examples) < 20:
+                    examples.append((merge["method"], merged["title"], merged["location"], survivor["title"],
+                                     survivor["location"]))
+        totals = {"kept": len(kept), "reversed": reversed_count}
+    print(totals)
+    for example in examples:
+        print(" | ".join(example))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -203,6 +248,9 @@ def main():
     fill = commands.add_parser("fill-board-facts",
                                help="Count, or with --apply fill, open versions' board facts from their saved postings")
     fill.add_argument("--apply", action="store_true")
+    recheck = commands.add_parser("recheck-merges",
+                                  help="Count, or with --apply reverse, past dedup merges today's rules would not make")
+    recheck.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
     if args.command == "migrate":
@@ -213,6 +261,8 @@ def main():
         hand_over_postings(args.apply)
     elif args.command == "fill-board-facts":
         fill_board_facts(args.apply)
+    elif args.command == "recheck-merges":
+        recheck_merges(args.apply)
     else:
         invitation = allow_workspace_email(args.email)
         print({

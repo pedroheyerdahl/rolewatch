@@ -21,7 +21,7 @@ from ..content_hash import digest
 from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace
 from ..telemetry import failure_reason
-from . import scorecard
+from . import jev, scorecard
 from .recordings import (
     CaseCalls, CaseStopped, Recorder, dump_json, private_path, read_json, recording_metadata, shared_replies,
     write_atomic, write_json,
@@ -60,11 +60,16 @@ def revision():
 
 
 def overrides_for(options, refs, stack, recorded):
-    planned = dict(recorded.get("overrides", {}))
+    # Reports and CLI commands from before the judge moved into evals use jev.MODEL and jev.TIMEOUT.
+    def current_ref(ref):
+        return f"evals.{ref}" if ref.startswith("jev.") else ref
+
+    planned = {current_ref(ref): value for ref, value in recorded.get("overrides", {}).items()}
     for option in options:
         ref, separator, value = option.partition("=")
         if not separator:
             raise ValueError("Use --set module.CONSTANT=value.")
+        ref = current_ref(ref)
         try:
             planned[ref] = json.loads(value)
         except json.JSONDecodeError:
@@ -310,7 +315,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
             if "openai" in providers and not config.model_configured():
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")
-            if "jev" in providers and not config.jev_api_key():
+            if "jev" in providers and not jev.api_key():
                 raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
         step_digests = ai_steps.digests(steps)
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
