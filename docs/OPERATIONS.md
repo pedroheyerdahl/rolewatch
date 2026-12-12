@@ -771,6 +771,10 @@ worker's environment. It prints a scorecard and saves nothing.
 
 ### Index retention
 
+New employer posting versions save a smaller raw payload. Existing versions continue to work with their original
+payload. An unchanged sighting keeps its version and does not rewrite the row. Use normal retention to reclaim closed
+history. Review new-version counts and board-facts coverage in the first crawls after deploying the change.
+
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
 opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
