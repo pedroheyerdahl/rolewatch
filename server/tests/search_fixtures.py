@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, description_facts, graph, index_cascade, screening_runs, source_http, store, worker
+from rolewatch import api, description_facts, graph, index_cascade, screening_runs, source_http, store, title_triage, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
 
@@ -65,7 +65,7 @@ def search_stack(api_client, conn, monkeypatch, search_connections):
 
     def review(_model, schema, _prompt, **_options):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
-        if schema is graph.TitleTriage:
+        if schema is title_triage.TitleTriage:
             return SimpleNamespace(invoke=lambda _, **_config: reply({"excluded": []}))
         assert schema is graph.FitAssessment
         return SimpleNamespace(invoke=lambda _, **_config: reply({

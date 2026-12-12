@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import (api, closure_audit, countries, description_facts, employers, index_cascade, index_crawl,
                        index_dedup, index_facts_batch, index_match, index_retention, index_store, index_version,
-                       paid_usage, pilot, screening_runs, source_http, store, worker)
+                       paid_usage, pilot, screening_runs, source_http, store, title_triage, worker)
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch import index_facts
 from rolewatch.boards.facts import board_facts
@@ -3115,7 +3115,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         pytest.fail("The backtest must not triage or screen")
 
     monkeypatch.setattr(index_match, "query_vectors", query)
-    monkeypatch.setattr(worker, "triage_titles", unexpected)
+    monkeypatch.setattr(title_triage, "read_batch", unexpected)
     monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=unexpected))
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
@@ -3185,7 +3185,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         title_batches.append(batch)
         raise TimeoutError
 
-    monkeypatch.setattr(worker, "triage_titles", unavailable)
+    monkeypatch.setattr(title_triage, "read_batch", unavailable)
     posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions
                               WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
@@ -3458,15 +3458,30 @@ def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "complete"}]
 
 
-def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
-    run, _, _ = match_search
+def test_live_index_triage_retries_after_the_limit_and_reuses_saved_decisions(match_search, monkeypatch):
+    from rolewatch import graph
 
-    def limit(*_):
-        raise paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_openai")
+    run, profile, _ = match_search
+    reply = Mock(return_value={"raw": None, "parsed": {"excluded": [0, 1, 2]}})
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=reply))
 
-    monkeypatch.setattr(worker, "triage_titles", limit)
-    run_id = run()
+    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_screening")
+    with monkeypatch.context() as capped:
+        capped.setattr(screening_runs, "reserve_screening_call", Mock(side_effect=limit))
+        run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial", "category": "account_openai"},
+        {"state": "partial", "category": "account_screening"},
     ]
+    reply.assert_not_called()
+
+    run()
+    run()
+    assert reply.call_count == 1
+    assert index_rows("SELECT used FROM screening_usage") == [{"used": 1}]
+    assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 0}]
+
+    profile["criteria"]["skills"] = ["Build streaming pipelines"]
+    run()
+    assert reply.call_count == 2
+    assert index_rows("SELECT used FROM screening_usage") == [{"used": 2}]

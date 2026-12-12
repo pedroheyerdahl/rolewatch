@@ -8,7 +8,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from openai import RateLimitError
 
-from rolewatch import graph, paid_usage, worker
+from rolewatch import graph, paid_usage, title_triage as title_step
 from rolewatch.collector import PartialBoardRead
 from rolewatch.content_hash import digest
 from rolewatch.evals import scorecard
@@ -21,33 +21,33 @@ BRIEF = {"titles": ["Data Engineer"], "skills": [], "avoid": []}
 
 
 def test_title_triage_keeps_decisions_from_batches_around_a_failure(monkeypatch):
-    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
-    source = {"title_triage": None}
+    monkeypatch.setattr(title_step, "TITLE_TRIAGE_BATCH", 2)
 
     def triage(batch, brief):
         if batch == ("C", "D"):
-            assert source["title_triage"]["titles"] == {"A": True, "B": False}
             raise TimeoutError
         return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
-    monkeypatch.setattr(worker, "triage_titles", triage)
-    select = worker.board_title_filter(source, BRIEF)
-    assert select("ABCDEF") == {"A", "E"}
-    assert source["title_triage"]["titles"] == {"A": True, "B": False, "E": True, "F": False}
-    assert source["title_triage_usage"] == {
+    monkeypatch.setattr(title_step, "read_batch", triage)
+    triage = title_step.Triage(BRIEF)
+    triage.select("ABCDEF")
+    assert triage.excluded == {"A", "E"}
+    assert triage.cache["titles"] == {"A": True, "B": False, "E": True, "F": False}
+    assert triage.usage == {
         "model_calls": 3, "input_tokens": 20, "output_tokens": 4, "failed_batches": 1,
     }
-    assert select("ABCDEF") == {"A", "E"}
+    assert triage.select("ACEG").excluded == {"A", "E"}
+    assert triage.usage["model_calls"] == 3
 
 
 def test_invalid_reply_passes_titles_through_and_reports_tokens(monkeypatch):
     usage = {"model_calls": 1, "input_tokens": 20, "output_tokens": 2}
     raw = SimpleNamespace(usage_metadata={"input_tokens": 20, "output_tokens": 2})
     monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kw: {"parsed": {"excluded": [7]}, "raw": raw})
-    source = {"title_triage": None}
-    assert worker.board_title_filter(source, BRIEF)(["Data Engineer"]) == set()
-    assert source["title_triage"] is None
-    assert source["title_triage_usage"] == {**usage, "failed_batches": 1}
+    result = title_step.Triage(BRIEF).select(["Data Engineer"])
+    assert result.skipped == set()
+    assert result.cache is None
+    assert result.usage == {**usage, "failed_batches": 1}
 
 
 @pytest.mark.parametrize("failure", ["refusal", "length"])
@@ -62,12 +62,12 @@ def test_a_refused_or_cut_reply_passes_titles_through_and_reports_tokens(monkeyp
         raise graph.LengthFinishReasonError(completion=completion)
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
-    assert graph.triage_titles(["Data Engineer"], BRIEF) == (
+    assert title_step.read_batch(["Data Engineer"], BRIEF) == (
         None, {"model_calls": 1, "input_tokens": 20, "output_tokens": 2})
 
 
 def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
-    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
+    monkeypatch.setattr(title_step, "TITLE_TRIAGE_BATCH", 2)
     calls = []
 
     def triage(batch, _brief):
@@ -77,38 +77,39 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
             raise RateLimitError("Out of credits", response=response, body={"code": "insufficient_quota"})
         return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
-    monkeypatch.setattr(worker, "triage_titles", triage)
-    source = {"title_triage": None}
-    assert worker.board_title_filter(source, BRIEF)("ABCDEF") == {"A"}
+    monkeypatch.setattr(title_step, "read_batch", triage)
+    result = title_step.Triage(BRIEF).select("ABCDEF")
+    assert result.skipped == {"A"}
     assert calls == [("A", "B"), ("C", "D")]
-    assert source["triage_billing_blocked"]
-    assert source["title_triage_usage"] == {
+    assert result.issue == "openai_billing"
+    assert result.usage == {
         "model_calls": 2, "input_tokens": 10, "output_tokens": 2, "failed_batches": 1,
     }
-    assert source["title_triage"]["titles"] == {"A": True, "B": False}
+    assert result.cache["titles"] == {"A": True, "B": False}
 
 
 def test_title_triage_does_not_count_a_local_allowance_refusal_as_a_provider_call(monkeypatch):
     def triage(_batch, _brief):
         raise paid_usage.PaidUsageLimit("Local allowance reached", None, reason="account_screening")
 
-    monkeypatch.setattr(worker, "triage_titles", triage)
-    source = {"title_triage": None}
-    assert worker.board_title_filter(source, BRIEF)(["Data Engineer"]) == {"Data Engineer"}
-    assert source["triage_deferred"] == "account_screening"
-    assert source["title_triage_usage"]["model_calls"] == 0
+    monkeypatch.setattr(title_step, "read_batch", triage)
+    result = title_step.Triage(BRIEF).select(["Data Engineer"])
+    assert result.excluded == set()
+    assert result.deferred == {"Data Engineer"}
+    assert result.issue == "account_screening"
+    assert result.usage["model_calls"] == 0
 
 
-def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeypatch, tmp_path):
+def test_title_triage_replays_saved_batches_with_a_legacy_override(monkeypatch, tmp_path):
     from rolewatch.evals import __main__ as runner
 
-    assert worker.TITLE_TRIAGE_BATCH == 0
+    assert title_step.TITLE_TRIAGE_BATCH == 0
     calls = []
 
     def invoke(_model, messages, **_config):
         calls.append(json.loads(messages[-1][1])["titles"])
         return {"raw": AIMessage(content="", usage_metadata={"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}),
-                "parsed": graph.TitleTriage(excluded=[]), "parsing_error": None}
+                "parsed": title_step.TitleTriage(excluded=[]), "parsing_error": None}
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
@@ -118,14 +119,31 @@ def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeyp
     dataset = tmp_path / "cases.json"
     dataset.write_text(json.dumps({"cases": [case]}))
     report = tmp_path / "report.json"
-    assert runner.main(["title_triage", "--dataset", str(dataset), "--set", "worker.TITLE_TRIAGE_BATCH=50",
-                        "--record", str(tmp_path / "recording"), "--out", str(report)]) == 0
-    score = json.loads(report.read_text())["items"][0]
+    recording = tmp_path / "recording"
+    assert runner.main(["title_triage", "--dataset", str(dataset), "--set", "title_triage.TITLE_TRIAGE_BATCH=50",
+                        "--record", str(recording), "--out", str(report)]) == 0
+    recorded = json.loads(report.read_text())
+    score = recorded["items"][0]
     assert [len(call) for call in calls] == [50, 50, 20]
     assert [call["step"] for call in score["calls"]] == ["title_triage"] * 3
     assert score["forwarded"] == 120
     assert score["failed_batches"] == 0
-    assert worker.TITLE_TRIAGE_BATCH == 0
+    assert title_step.TITLE_TRIAGE_BATCH == 0
+
+    manifest = recording / "recording.json"
+    metadata = json.loads(manifest.read_text())
+    metadata["overrides"] = {"worker.TITLE_TRIAGE_BATCH": 50}
+    manifest.write_text(json.dumps(metadata))
+    monkeypatch.delenv("OPENAI_API_KEY")
+    replay = tmp_path / "replay.json"
+    assert runner.main(["title_triage", "--dataset", str(dataset), "--replay", str(recording),
+                        "--baseline", str(report), "--out", str(replay)]) == 0
+    result = json.loads(replay.read_text())
+    assert result["coverage"]["completed"] == 1
+    assert result["header"]["overrides"] == {"title_triage.TITLE_TRIAGE_BATCH": 50}
+    assert result["header"]["step_digests"] == recorded["header"]["step_digests"]
+    assert result["comparison"]["items"][0]["changed_fields"] == []
+    assert [len(call) for call in calls] == [50, 50, 20]
 
 
 def test_drop_audit_includes_shared_drops_with_no_saved_job_row(monkeypatch):
@@ -135,7 +153,7 @@ def test_drop_audit_includes_shared_drops_with_no_saved_job_row(monkeypatch):
                                     "brief": BRIEF, "unseen_titles": [{"id": 0, "title": "Data Engineer"}],
                                     "listings": [listing]},
             "expected": {"labels": {"0": "protected"}}}
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: ({"Data Engineer"}, {}))
+    monkeypatch.setattr(title_step, "read_batch", lambda *_: ({"Data Engineer"}, {}))
     drop = {"id": "board", "input_digest": digest(case["input"]), **title_triage.score(case, title_triage.run(case))}
     assert drop["protected_drops"] == [0]
 
@@ -207,9 +225,9 @@ def test_scorecard_formats_whole_and_unknown_usage_counts():
 
 @pytest.mark.parametrize("value", [-1, None])
 def test_title_triage_rejects_invalid_batch_cap(monkeypatch, value):
-    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", value)
+    monkeypatch.setattr(title_step, "TITLE_TRIAGE_BATCH", value)
     with pytest.raises(ValueError, match="TITLE_TRIAGE_BATCH"):
-        worker.board_title_filter({"title_triage": None}, BRIEF)
+        title_step.Triage(BRIEF)
 
 
 def test_a_private_title_triage_panel_keeps_its_report_under_data_evals(monkeypatch, tmp_path, capsys):
@@ -229,7 +247,7 @@ def test_title_triage_panel_scores_the_default_panel(monkeypatch, tmp_path):
     from rolewatch.evals import __main__ as runner
 
     def invoke(_model, _messages, **_config):
-        return {"raw": AIMessage(content=""), "parsed": graph.TitleTriage(excluded=[]), "parsing_error": None}
+        return {"raw": AIMessage(content=""), "parsed": title_step.TitleTriage(excluded=[]), "parsing_error": None}
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)

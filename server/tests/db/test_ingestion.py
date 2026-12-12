@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next, run_issues
 
 from rolewatch import screening_runs
-from rolewatch import worker
+from rolewatch import title_triage, worker
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, workday
 from rolewatch.content_hash import digest
 from rolewatch.store import (
@@ -1263,7 +1263,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         return {"id": raw["id"], "title": "Detail title", "pay_input_ranges": ranges}
 
     monkeypatch.setattr(worker, "collect", collector.collect)
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: ({"Sales Manager"}, {}))
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: ({"Sales Manager"}, {}))
     monkeypatch.setattr(source_http, "fetch_json", fetch)
 
     versions = []
@@ -1434,7 +1434,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
                "Engineer_JR3": "Staff AI Engineer", "Specialist_JR4": "Senior Specialist"}
     criteria = store.screening_profile(store.profile_data(conn))["criteria"]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
-    previous = {"context": digest([worker.RESULT_SALT, brief]), "titles": {"Compliance Lead": False}}
+    previous = {"context": digest([title_triage.RESULT_SALT, brief]), "titles": {"Compliance Lead": False}}
     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s", (Jsonb(previous), board["id"]))
     old = {**POSTING, "key": posting_key("workday", board["url"], "jr1"),
            "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
@@ -1489,6 +1489,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     from types import SimpleNamespace
     from unittest.mock import Mock
     from rolewatch import graph, paid_usage, store
+    from rolewatch.collector import PartialBoardRead
 
     client, _ = search_stack
     board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
@@ -1517,7 +1518,6 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
             budget.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
             screening_runs.reserve_screening_call()
         if quota == "shared-and-partial-read":
-            from rolewatch.collector import PartialBoardRead
             budget.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
         capped = refresh()
     assert capped["state"] == "partial" and capped["seen"] == len(postings)
@@ -1533,6 +1533,13 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
         "Compliance Lead": True, "Tax Accountant": True,
     }
     postings.remove(new)
+    if quota == "shared-and-partial-read":
+        with monkeypatch.context() as partial_read:
+            partial_read.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
+            assert refresh()["state"] == "partial"
+        assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
+            "Compliance Lead": True, "Tax Accountant": True,
+        }
     refresh()
     assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {"Compliance Lead": True}
 
@@ -1556,7 +1563,7 @@ def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack
     ]
     monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
     monkeypatch.setattr(worker, "collect", lambda source: postings if source["id"] == board["id"] else [])
-    monkeypatch.setattr(worker, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "enrich_board_pay", lambda _run, _board, values, _skipped: values)
     run = enqueue_run(conn, "live")
     worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run,)).fetchone())

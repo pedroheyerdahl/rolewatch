@@ -19,8 +19,8 @@ STEPS = {
         "index_version.EMBEDDING_INPUT_BYTES", "index_match.RANKING_ENGINE", "index_match.RRF_K",
         "index_match.CONFIRMED_BOOST",
     ),
-    "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
-                     "worker.TITLE_TRIAGE_BATCH"),
+    "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL",
+                     "title_triage.TITLE_TRIAGE_BATCH"),
     "screening_fit": (
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL",
         "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE",
@@ -105,6 +105,10 @@ STEPS = {
 # A constant that moved keeps the name its steps were digested under, so the move alone re-buys no saved reads. Drop
 # an entry when its steps' digests change for another reason.
 DIGESTED_AS = {
+    "title_triage.TITLE_TRIAGE_PROMPT": "graph.TITLE_TRIAGE_PROMPT",
+    "title_triage.TitleTriage": "graph.TitleTriage",
+    "title_triage.TITLE_TRIAGE_MODEL": "graph.TITLE_TRIAGE_MODEL",
+    "title_triage.TITLE_TRIAGE_BATCH": "worker.TITLE_TRIAGE_BATCH",
     "evals.jev.MODEL": "jev.MODEL", "evals.jev.TIMEOUT": "jev.TIMEOUT",
     "posting_facts.MODE_WORDS": "criteria.MODE_WORDS", "countries.REGIONS": "criteria.REGIONS",
     "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",

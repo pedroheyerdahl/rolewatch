@@ -13,7 +13,7 @@ from psycopg import OperationalError
 import pytest
 from pydantic import ValidationError, create_model
 
-from rolewatch import api, graph, paid_usage, resume, telemetry
+from rolewatch import api, paid_usage, resume, telemetry, title_triage
 from rolewatch.store import WorkspaceBlocked
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
@@ -167,7 +167,7 @@ def test_openai_replay_preserves_provider_errors(monkeypatch, record_provider_re
     with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=response))) as http:
         monkeypatch.setattr(paid_usage, "init_chat_model", lambda name, **options:
                             ChatOpenAI(model=name.removeprefix("openai:"), api_key="fixture", http_client=http, **options))
-        model = paid_usage.structured_model.__wrapped__("openai:gpt-6-luna", graph.TitleTriage, "prompt")
+        model = paid_usage.structured_model.__wrapped__("openai:gpt-6-luna", title_triage.TitleTriage, "prompt")
         original = run()
         with record_provider_replies() as (records, replay):
             assert str(run()) == str(original)
