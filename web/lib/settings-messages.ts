@@ -172,11 +172,6 @@ export const settingsMessages = {
   'Résumé imported.': ['Currículo importado.', 'Currículum importado.'],
   'Privacy notice': ['Aviso de privacidade', 'Aviso de privacidad'],
   '(opens in a new tab)': ['(abre em uma nova aba)', '(se abre en una pestaña nueva)'],
-  'or drop it here': ['ou solte aqui', 'o suéltalo aquí'],
-  'PDF with selectable text, DOCX, or TXT · 5 MB max': [
-    'PDF com texto selecionável, DOCX ou TXT · máximo de 5 MB',
-    'PDF con texto seleccionable, DOCX o TXT · máximo de 5 MB',
-  ],
   'Selected file': ['Arquivo selecionado', 'Archivo seleccionado'],
   'Clear file': ['Limpar arquivo', 'Quitar archivo'],
   'Autofill profile': ['Preencher perfil automaticamente', 'Completar perfil automáticamente'],
@@ -209,12 +204,6 @@ export const settingsMessages = {
   ],
   'Choose a file': ['Escolher arquivo', 'Elegir archivo'],
   'Review and save': ['Revisar e salvar', 'Revisar y guardar'],
-  'Choose another résumé': ['Escolher outro currículo', 'Elegir otro currículum'],
-  'Choose résumé': ['Escolher currículo', 'Elegir currículum'],
-  'Choose one PDF, DOCX, or TXT file.': [
-    'Escolha um arquivo PDF, DOCX ou TXT.',
-    'Elige un archivo PDF, DOCX o TXT.',
-  ],
   'No profile details were found. Try a different file or add your experience manually.': [
     'Nenhum dado de perfil encontrado. Tente outro arquivo ou adicione sua experiência manualmente.',
     'No se encontraron datos del perfil. Prueba otro archivo o añade tu experiencia manualmente.',
@@ -423,9 +412,6 @@ export const settingsMessages = {
   Internship: ['Estágio', 'Prácticas'],
   Volunteer: ['Voluntariado', 'Voluntariado'],
   Other: ['Outro', 'Otro'],
-  Remote: ['Remoto', 'Remoto'],
-  Hybrid: ['Híbrido', 'Híbrido'],
-  'On-site': ['Presencial', 'Presencial'],
   'Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service to draft your profile. You can also fill in your profile below.':
     [
       'O preenchimento automático envia o texto do currículo, incluindo dados de contato, ao serviço de IA do Rolewatch para criar um rascunho do perfil. Você também pode preencher seu perfil abaixo.',

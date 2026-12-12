@@ -17,7 +17,7 @@ from rolewatch import api, index_harvest, index_match, index_store, paid_usage, 
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from datetime import UTC
 
-pytest_plugins = ("tests.search_fixtures",)
+pytest_plugins = ("tests.index_fixtures", "tests.search_fixtures")
 JSONLD_SITES = json.loads((Path(__file__).parent / "fixtures" / "jsonld_sites.json").read_text())
 
 

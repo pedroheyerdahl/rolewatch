@@ -17,7 +17,7 @@ def search_connections(monkeypatch, conn):
     for module in (screening_runs, worker):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
     # Index matching commits in its own transactions, which cannot see the rollback connection's rows.
-    # tests/db/test_job_index.py covers it on a disposable database.
+    # tests/db/test_index_matching.py covers it on a disposable database.
     monkeypatch.setattr(index_cascade, "live_run", lambda *_: None)
 
 

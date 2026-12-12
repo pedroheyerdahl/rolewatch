@@ -218,7 +218,7 @@ Every pull request needs a completed review cycle, which the `review-cycle` chec
 
 ### Browser checks
 
-Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). For the hosted browser tests, use `ROLEWATCH_TEST_PILOT_URL` for the invite-only WorkOS fixture, `ROLEWATCH_TEST_OPEN_SIGNUP_URL` for the open signup fixture with `UMAMI_WEBSITE_ID=fixture`, and `ROLEWATCH_TEST_UNCONFIGURED_URL` for the unconfigured Railway fixture.
+Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). For the hosted browser tests, use `ROLEWATCH_TEST_PILOT_URL` for the invite-only WorkOS fixture, `ROLEWATCH_TEST_OPEN_SIGNUP_URL` for the open signup fixture with `UMAMI_WEBSITE_ID=fixture` and Cloudflare's Turnstile test keys, and `ROLEWATCH_TEST_UNCONFIGURED_URL` for the unconfigured Railway fixture.
 
 For manual testing with the WorkOS fixture, sign in with `pilot@example.test` and
 `Fixture password 74!`, or choose the test account on a social sign-in screen.
@@ -285,8 +285,9 @@ environment the same across captures.
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
 that verifies assessment restart, review acceptance, and application history.
 
-For matching changes, run `tests/db/test_job_index.py` and try a representative
-search in a disposable workspace. When checking a screening decision, compare
+For matching changes, run `tests/db/test_index_matching.py` and try a representative
+search in a disposable workspace. For embedding and ranking changes, run
+`tests/db/test_index_ranking.py`. When checking a screening decision, compare
 the explanation with the posting evidence. Verify that openings stay visible
 when eligibility or pay is unknown and that exclusions cite evidence of a conflict.
 

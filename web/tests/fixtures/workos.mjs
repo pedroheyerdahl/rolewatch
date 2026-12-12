@@ -49,6 +49,26 @@ const invitations = new Map();
 const requests = new Map();
 const accounts = new Map([[user.email, { user, resendRequests: 0 }]]);
 const authorizationCodes = new Map();
+const guestPreviews = new Map();
+const guestClaims = new Map();
+const guestMatches = [
+  {
+    title: 'Data Engineer',
+    company: 'Acme',
+    location: 'Remote',
+    salary: 'R$ 18,000 a month',
+    work_location: { arrangement: 'remote', places: ['Brazil'] },
+    needs_review: false,
+  },
+  {
+    title: 'Analytics Engineer',
+    company: 'Lumen Freight',
+    location: 'Remote',
+    salary: null,
+    work_location: null,
+    needs_review: true,
+  },
+];
 const pendingVerifications = new Map();
 const fixturePassword = 'Fixture password 74!';
 const providerNames = new Map([
@@ -287,6 +307,19 @@ createServer(async (request, response) => {
     }
     return response.writeHead(201).end(JSON.stringify({ ok: true }));
   }
+  if (request.method === 'GET' && url.pathname === '/api/countries') {
+    return sendJson(response, { countries: { BR: 'Brazil', US: 'United States' } });
+  }
+  if (request.method === 'POST' && url.pathname === '/internal/guest-preview/resume') {
+    await text(request);
+    const preview_id = request.headers['x-preview-id'] || randomUUID();
+    return sendJson(response, { preview_id, titles: ['Data Engineer', 'Analytics Engineer'] });
+  }
+  if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
+    const { preview_id = randomUUID(), answers } = await json(request);
+    guestPreviews.set(preview_id, answers);
+    return sendJson(response, { preview_id, matches: guestMatches });
+  }
   const authenticated = sessions.get(request.headers.authorization);
   const existingOnly = url.pathname === '/api/session/existing';
   if (
@@ -307,6 +340,15 @@ createServer(async (request, response) => {
     const open_signup_completed = !inviteOnly && !workspaceOwners.has(authenticated.id);
     workspaceOwners.add(authenticated.id);
     return response.end(JSON.stringify({ ok: true, open_signup_completed }));
+  }
+  if (authenticated && request.method === 'POST' && url.pathname === '/api/guest-preview/claim') {
+    const { preview_id } = await json(request);
+    guestClaims.set(authenticated.id, guestPreviews.get(preview_id) ?? null);
+    return sendJson(response, { claimed: guestPreviews.has(preview_id) });
+  }
+  // Fixture only: what signup carried into the account.
+  if (authenticated && request.method === 'GET' && url.pathname === '/api/guest-preview/claim') {
+    return sendJson(response, guestClaims.get(authenticated.id) ?? null);
   }
   if (authenticated?.id === user.id) {
     if (request.method === 'GET' && url.pathname === '/api/admin/product-feedback') {
