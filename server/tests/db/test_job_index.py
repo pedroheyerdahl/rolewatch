@@ -457,6 +457,31 @@ def test_enterprise_migration_resumes_only_the_workday_sources_idx1_registered_p
     assert rows == [{"employer": "failing", "state": "paused"}, {"employer": "registered", "state": "active"}]
 
 
+def test_board_facts_migration_moves_saved_facts_and_follows_their_versions(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 59])
+        store.migrate()
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        source = conn.execute("SELECT id FROM rolewatch_index.sources").fetchone()["id"]
+        openings = [conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
+                                    VALUES ('{}','Engineer',%s) RETURNING id""", (version,)).fetchone()["id"]
+                    for version in ("read", "unread")]
+        for opening, version, facts, revision in ((openings[0], "read", Jsonb({"seniority": {}}), "r1"),
+                                                  (openings[1], "unread", None, None)):
+            conn.execute("""INSERT INTO rolewatch_index.posting_versions
+                                (opening_id,version,posting,source_id,embedding_key,read_digest,board_facts,
+                                 board_facts_revision)
+                            VALUES (%s,%s,'{}',%s,'','',%s,%s)""", (opening, version, source, facts, revision))
+    store.migrate()
+    assert index_rows("SELECT version,opening_id,revision,facts FROM rolewatch_index.version_board_facts") == [
+        {"version": "read", "opening_id": openings[0], "revision": "r1", "facts": {"seniority": {}}}]
+    # A merge moves a version to another opening, and its facts go with it.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.posting_versions SET opening_id=%s WHERE version='read'", (openings[1],))
+    assert index_rows("SELECT opening_id FROM rolewatch_index.version_board_facts") == [{"opening_id": openings[1]}]
+
+
 def test_dedup_migration_records_each_source_posting_with_its_current_version(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 21])

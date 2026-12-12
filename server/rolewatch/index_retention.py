@@ -163,9 +163,9 @@ def _trim_excerpts(conn, apply, totals, bench):
     while roots := _closed_roots(conn, EXCERPT_DAYS, after, DELETE_DAYS):
         args = {"roots": roots, "bench": bench, "chars": index_dedup.DEDUP_DESCRIPTION_CHARS}
         old = conn.execute(f"""{FAMILY}
-            SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.*)),0) AS bytes,
+            SELECT count(*) AS rows,coalesce(sum(pg_column_size(v.*)+coalesce(pg_column_size(b.facts),0)),0) AS bytes,
                    array_agg(v.opening_id) AS ids,array_agg(v.version) AS versions
-            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id {index_version.BOARD_FACTS_JOIN}
             WHERE {UNLABELED}
               AND NOT {SHOWN}""",
                            args).fetchone()

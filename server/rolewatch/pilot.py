@@ -181,7 +181,8 @@ def fill_board_facts(apply):
                 FROM rolewatch_index.openings o
                 JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                 JOIN rolewatch_index.sources s ON s.id=v.source_id
-                WHERE o.id=ANY(%s) AND o.state='open'""",
+                WHERE o.id=ANY(%s) AND o.state='open' AND NOT EXISTS (
+                    SELECT FROM rolewatch_index.version_board_facts b WHERE (b.version,b.opening_id)=(o.current_version,o.id))""",
                 (openings[start:start + 1000],)).fetchall()
             if rows:
                 filled += len(_write_board_facts(conn, {
