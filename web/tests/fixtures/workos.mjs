@@ -394,7 +394,7 @@ createServer(async (request, response) => {
             source: requests.get(email)?.source,
           })),
           invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
-          providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
+          spend: { today: 0, ceiling: 20, background: 0, background_ceiling: 15 },
         }),
       );
     }

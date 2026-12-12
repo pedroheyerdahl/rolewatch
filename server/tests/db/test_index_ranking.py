@@ -160,13 +160,13 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
 
-def test_crawls_share_the_daily_embedding_cap_and_pick_up_older_open_postings(boards, monkeypatch):
+def test_crawls_share_the_daily_background_ceiling_and_pick_up_older_open_postings(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     boards.rows[BOARD].pop()
     monkeypatch.setattr(index_crawl, "model_configured", lambda: True)
     monkeypatch.setattr(index_match, "EMBEDDING_BATCH", 1)
-    monkeypatch.setenv("INDEX_EMBEDDING_DAILY_USD", "0.000001")
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.0000013334")  # Index work may spend $0.000001: one embedding a day.
     now = SLOT
 
     class Clock(datetime):
@@ -218,8 +218,16 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
                         FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
                      (model,))
+    with store.db(control=True) as conn:
+        conn.execute("CREATE INDEX openings_role_places ON rolewatch_index.openings (city_keys)")
     assert sorted(ensure_search_indexes(dimensions=2)) == sorted(index_match.search_indexes(2))
     assert ensure_search_indexes(dimensions=2) == []
+    # The retired index is gone, and a posting naming hundreds of stores still fits the dedup indexes.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',role_key='advisor',
+                        city_keys=ARRAY(SELECT 'store-town-number-' || n || '/fr/idf' FROM generate_series(1,400) n)
+                        WHERE id=(SELECT min(id) FROM rolewatch_index.openings)""")
+        assert conn.execute("SELECT to_regclass('rolewatch_index.openings_role_places') AS old").fetchone()["old"] is None
     vectors = [[1, 0], [0, 1]]
     with store.db(control=True) as conn:
         exact = [(row["id"], row["score"]) for row in conn.execute("""

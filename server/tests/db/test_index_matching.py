@@ -531,23 +531,21 @@ def test_live_index_triage_retries_after_the_limit_and_reuses_saved_decisions(ma
     reply = Mock(return_value={"raw": None, "parsed": {"excluded": [0, 1, 2]}})
     monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=reply))
 
-    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_screening")
+    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason=paid_usage.INFERENCE_CEILING)
     with monkeypatch.context() as capped:
-        capped.setattr(screening_runs, "reserve_screening_call", Mock(side_effect=limit))
+        capped.setattr(screening_runs, "check_screening_call", Mock(side_effect=limit))
         run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial", "category": "account_screening"},
+        {"state": "partial", "category": paid_usage.INFERENCE_CEILING},
     ]
     reply.assert_not_called()
 
     run()
     run()
     assert reply.call_count == 1
-    assert index_rows("SELECT used FROM screening_usage") == [{"used": 1}]
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 0}]
 
     profile["criteria"]["skills"] = ["Build streaming pipelines"]
     run()
     assert reply.call_count == 2
-    assert index_rows("SELECT used FROM screening_usage") == [{"used": 2}]
