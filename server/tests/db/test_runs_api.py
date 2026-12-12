@@ -13,6 +13,7 @@ from tests.search_fixtures import claim_test_assessments, expire_claims, process
 
 from rolewatch import api, collector, screening_runs, store, worker
 from rolewatch.store import add_source, enqueue_run, profile_data, record_presence, record_status, version_posting
+from rolewatch.paid_usage import INFERENCE_CEILING
 
 from tests.search_fixtures import POSTING
 
@@ -133,45 +134,26 @@ def test_billing_status_stays_in_its_workspace(pilot_client, token):
     assert pilot_client.get("/api/matching", headers=bob).json()["checking"]["delay"] is None
 
 
-@pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
-def test_worker_recovery_preserves_applicable_budget_waits(workspace_database, profile, used_today):
+def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
     with store.db() as conn:
         run_id = enqueue_run(conn, "live")
         conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
         for kind, error, deferred in (
-            ("workspace", "account_screening", bool(used_today)),
-            ("provider", "shared_openai", True),
+            ("ceiling", INFERENCE_CEILING, True),
             ("timeout", "TimeoutError: Request timed out", False),
         ):
             posting = {**POSTING, "key": f"fixture:{kind}"}
             assert store.version_posting(conn, posting, profile, run_id)
-            retry = kind != "workspace" or used_today
-            conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,
-                retry_at=CASE WHEN %s THEN now()+interval '1 hour' END WHERE job_id=%s""",
-                (error, deferred, bool(retry), store.posting_id(posting)))
-        conn.execute("""
-            INSERT INTO screening_usage(day,used) VALUES ((now() AT TIME ZONE 'UTC')::date-%s,%s)
-        """, (0 if used_today else 1, used_today or 2000))
-        existing_retries = conn.execute(
-            "SELECT job_id,retry_at FROM assessments WHERE error IN ('shared_openai','TimeoutError: Request timed out')"
-            " ORDER BY job_id"
-        ).fetchall()
+            conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,retry_at=now()+interval '1 hour'
+                WHERE job_id=%s""", (error, deferred, store.posting_id(posting)))
+        existing_retries = conn.execute("SELECT job_id,retry_at FROM assessments ORDER BY job_id").fetchall()
 
     checking = TestClient(api.app).get("/api/matching").json()["checking"]
-    # A check from a past day can run again at once, so it does not wait on a limit.
-    assert checking["delay"] == ("limit" if used_today else None) and checking["count"] == 3
+    assert checking["delay"] == "limit" and checking["count"] == 2
     worker.maintenance_tick()
     with store.db() as conn:
-        assert conn.execute(
-            "SELECT job_id,retry_at FROM assessments WHERE error IN ('shared_openai','TimeoutError: Request timed out')"
-            " ORDER BY job_id"
-        ).fetchall() == existing_retries
-        job_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
-        if used_today == screening_runs.DAILY_SCREENING_CALLS:
-            assert not claim_test_assessments(conn)
-            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
-        resumed, = claim_test_assessments(conn)
-        assert resumed["job_id"] == job_id
+        assert conn.execute("SELECT job_id,retry_at FROM assessments ORDER BY job_id").fetchall() == existing_retries
+        assert not claim_test_assessments(conn)
 
 
 def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeypatch):

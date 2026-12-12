@@ -5,7 +5,7 @@ import os
 import signal
 from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
@@ -24,14 +24,14 @@ from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup,
                workday_feed)
 from .boards import ats_lead, is_jobgether_repost_board, posting_key, url_identity_key
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd, index_facts_daily_usd,
+from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
 from .content_hash import digest
 from .criteria import criteria_from, stage_brief
 from .graph import ScreeningAttempt, build_graph, screening_call_guard
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check, system_work
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .store import (APPLICATION_STAGES, PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, drain_worker,
@@ -379,7 +379,7 @@ def assess(task, graph):
             if not screening_runs.start_final_attempt(conn, task):
                 return
     token = screening_call_guard.set(
-        partial(screening_runs.reserve_screening_call, task),
+        partial(screening_runs.check_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
                                saved_facts=read_reuse.SAVED_FACTS,
@@ -389,7 +389,6 @@ def assess(task, graph):
             if not screening_runs.prepare_assessment(conn, task):
                 return
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
-              system_work() if task["run_kind"] == "rescreen" else nullcontext(),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
             process_assessment(task, graph, attempt=attempt)
@@ -483,7 +482,6 @@ def maintenance_tick():
                 event("worker_recovered", recovered_assessments=count)
 
     with db(control=True) as conn:
-        screening_runs.release_screening_deferrals(conn)
         # A reply no re-screen used for a month belongs to a profile or posting that has moved on. Blocked workspaces
         # get no maintenance, so expiry runs for every workspace here.
         conn.execute("DELETE FROM screening_replies WHERE used_at < now() - interval '30 days'")
@@ -513,7 +511,7 @@ def run_claimed(run):
             if waited >= timedelta(minutes=1):
                 event("scheduled_run_delayed", level="warn", kind=run["kind"],
                       queue_age_ms=round(waited.total_seconds() * 1000))
-        token = screening_call_guard.set(partial(screening_runs.reserve_screening_call, run_id=run["id"]))
+        token = screening_call_guard.set(partial(screening_runs.check_screening_call, run_id=run["id"]))
         try:
             with db() as conn:
                 check_run_cancelled(conn, run["id"])
@@ -630,7 +628,7 @@ def lease_heartbeat(worker_id):
         thread.join()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):  # noqa: C901
+def worker_loop(worker_id, runs, assessments, admin, send_emails):  # noqa: C901
     active_runs = set()
     active_assessments = set()
     maintenance = email_delivery = final_attempt = draining_since = None
@@ -679,7 +677,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, facts_budget):
                 if facts is not None:
                     retry_reads = facts.result()
                 reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
-                facts = runs.submit(copy_context().run, index_facts.poll_index_facts, facts_budget,
+                facts = runs.submit(copy_context().run, index_facts.poll_index_facts,
                                     select=retry_reads or reads_selection != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, reads_selection
             # Embeddings fill in on their own schedule too: every hour, and at once again while a pass embedded some.
@@ -770,9 +768,7 @@ def main():
     index_cascade.title_triage_enabled()
     index_store.crawl_scopes()
     local = not pilot_enabled()
-    if not local:
-        validate_pilot_limits()
-    facts_budget = index_facts_daily_usd()
+    validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
     require_database_schema(local=local, wait_seconds=0 if local else SCHEMA_WAIT_SECONDS)
     if not local and not (email_configured() and admin_subject()):
@@ -792,7 +788,7 @@ def main():
                     return
                 worker_id = uuid4()
                 with lease_heartbeat(worker_id):
-                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, facts_budget)
+                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise
