@@ -72,7 +72,9 @@ BATCH = 200
 
 def latest_file():
     """The dataset's current Workday file, as the manifest describes it. The manifest overwrites one URL daily."""
-    manifest = source_http.fetch_json(MANIFEST_URL)
+    # The dataset is a download, not a crawl, so neither request carries the crawler's identity.
+    manifest = json.loads(source_http.read_response(
+        source_http.build_request(MANIFEST_URL, "application/json", crawler=False), 25))
     entry = manifest["by_ats"]["workday"]
     return {"url": entry["parquet"], "sha256": entry["parquet_sha256"],
             "published": datetime.fromisoformat(manifest["generated_at"]).date()}
@@ -81,7 +83,8 @@ def latest_file():
 def download(file, directory):
     """Stream the file to directory and check its hash, so an import is pinned to the file the manifest named."""
     path, digest = Path(directory) / "workday.parquet", hashlib.sha256()
-    with source_http.open_response(source_http.build_request(file["url"], "application/octet-stream"), 120) as body, \
+    with source_http.open_response(source_http.build_request(file["url"], "application/octet-stream", crawler=False),
+                                  120) as body, \
             path.open("wb") as out:
         while chunk := body.read(1 << 20):
             digest.update(chunk)

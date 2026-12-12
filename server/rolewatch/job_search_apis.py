@@ -33,7 +33,7 @@ def _get(provider, step, url, request, maximum_cost, secrets):
         call = reserve_call(provider, maximum_cost)
         started = monotonic()
         try:
-            body = read_response(build_request(f"{url}?{urlencode({**request, **secrets})}", "application/json"),
+            body = read_response(build_request(f"{url}?{urlencode({**request, **secrets})}", "application/json", crawler=False),
                                  timeout=30, max_bytes=4_000_000)
             result = json.loads(body)
         except (OSError, ValueError) as error:
