@@ -41,7 +41,7 @@ _MODE_FIRST = re.compile(rf"(?P<mode>{_MODE_WORD})\b", re.I)
 _MODE_LAST = re.compile(rf"\W(?P<mode>{_MODE_WORD})\Z", re.I)
 # The text from the first word character to the last.
 _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
-_ANYWHERE = frozenset({"anywhere", "worldwide", "global"})
+_ANYWHERE = frozenset({"anywhere", "worldwide", "world wide", "global"})
 # A mode word left inside a place the label parser could not split, as in `100% Remote, Brazil`.
 _MODE_INSIDE = re.compile(rf"\b(?:{_MODE_WORD})\b", re.I)
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
@@ -472,6 +472,10 @@ def place_country(pieces):
 _WORD = re.compile(r"[^\W\d_]+")
 # The most words a name of a country, state or city spans, as `New York City` or `Bosnia and Herzegovina`.
 _NAME_WORDS = 4
+# Words that name a facility rather than a place, beside a city in a label such as `Bangalore Office`.
+_FACILITY_WORDS = frozenset({"office", "offices", "hub", "campus", "area", "metro", "downtown", "city", "center",
+                             "centre", "hq", "headquarters", "head", "site", "branch", "region", "greater", "corporate",
+                             "support", "general", "main", "plant", "building", "tower", "park", "remote"})
 
 
 def scanned_country(where):
@@ -479,30 +483,42 @@ def scanned_country(where):
     three-letter code as the label's first or last word (as `PHL-Taguig City-CitiPlaza`), or a US state's or
     Canadian province's name decides, else the city names do, as `Bangalore Office` or `NSW - SHS 2 Holt Street Surry
     Hills`. One word stands for a city only when a city of 100,000 people or more has that name, since a smaller
-    town's name is often an ordinary word. Names that point to different countries leave the place unplaced."""
-    words = _WORD.findall(where)
-    stated, cities, start = set(), set(), 0
-    while start < len(words):
-        for size in range(min(_NAME_WORDS, len(words) - start), 0, -1):
-            name = " ".join(words[start:start + size])
-            key = folded(name)
-            alpha3 = size == 1 and name.isupper() and start in (0, len(words) - 1) and COUNTRIES["alpha3"].get(name)
-            if key in STATE_NAMES:
-                return []  # A name that is a country and a US state, as Georgia, leaves the label ambiguous.
-            if found := country_named(name) if len(key) > 3 else alpha3:
-                stated.add(found)
-            elif len(key) > 3 and key not in STATE_NAMES and (state := subdivision_country(key)):
-                stated.add(state)
-            elif key in CITY_COUNTRIES and (size > 1 or key in MAJOR_CITIES):
-                cities.add(CITY_COUNTRIES[key][0])
+    town's name is often an ordinary word, and only when the rest of its piece is a facility word or a code, since
+    beside another name it may be a street, as `Lima` in São Paulo's `Faria Lima`. Names that point to different
+    countries leave the place unplaced."""
+    stated, cities, either = set(), set(), set()
+    for piece in PLACE_PIECE.split(where):
+        words, start, lone = _WORD.findall(piece), 0, []
+        while start < len(words):
+            for size in range(min(_NAME_WORDS, len(words) - start), 0, -1):
+                name = " ".join(words[start:start + size])
+                key = folded(name)
+                edge = start == 0 and not stated and not cities or start + size == len(words)
+                alpha3 = size == 1 and name.isupper() and edge and COUNTRIES["alpha3"].get(name)
+                if key in STATE_NAMES:
+                    # A name that is a country and a US state, as Georgia, places the label only beside another name
+                    # of one of the two.
+                    either.update({country_code(name), subdivision_country(key)})
+                elif found := country_named(name) if len(key) > 3 else alpha3:
+                    stated.add(found)
+                elif len(key) > 3 and (state := subdivision_country(key)):
+                    stated.add(state)
+                elif key in CITY_COUNTRIES and size > 1:
+                    cities.add(CITY_COUNTRIES[key][0])
+                elif key in MAJOR_CITIES and key in CITY_COUNTRIES and key not in _FACILITY_WORDS:
+                    lone.append((start, CITY_COUNTRIES[key][0]))
+                else:
+                    continue
+                words[start:start + size] = [""] * size  # Read: no longer another word beside a lone city.
+                start += size
+                break
             else:
-                continue
-            start += size
-            break
-        else:
-            start += 1
+                start += 1
+        cities.update(country for at, country in lone
+                      if all(not word or word.casefold() in _FACILITY_WORDS or word.isupper() and len(word) <= 4
+                             for index, word in enumerate(words) if index != at))
     found = stated or cities
-    return list(found) if len(found) == 1 else []
+    return list(found) if len(found) == 1 and (not either or found <= either) else []
 
 
 def scanned(where):
