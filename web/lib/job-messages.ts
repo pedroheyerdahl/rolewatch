@@ -316,6 +316,10 @@ export const jobMessages = {
       'Esta vaga pode ter sido encerrada: a lista diária de vagas do empregador não a mostra mais. O Rolewatch está verificando.',
       'Esta oferta puede estar cerrada: la lista diaria de empleos del empleador ya no la muestra. Rolewatch lo está comprobando.',
     ],
+  'The employer closed this posting on {date}.': [
+    'O empregador encerrou esta vaga em {date}.',
+    'El empleador cerró esta oferta el {date}.',
+  ],
   'Restored from your history. The current availability of this posting is unconfirmed.': [
     'Restaurada do seu histórico. A disponibilidade atual desta vaga não foi confirmada.',
     'Restaurado de tu historial. La disponibilidad actual de esta oferta no está confirmada.',
@@ -328,10 +332,6 @@ export const jobMessages = {
   'After this, new jobs are checked twice a day.': [
     'Depois disso, novas vagas são verificadas duas vezes por dia.',
     'Después de esto, las vacantes nuevas se revisan dos veces al día.',
-  ],
-  'Checked {jobs} open jobs from {employers} employers against your preferences.': [
-    '{jobs} vagas abertas de {employers} empregadores verificadas com suas preferências.',
-    'Se revisaron {jobs} vacantes abiertas de {employers} empleadores según tus preferencias.',
   ],
   'Checking new jobs': ['Verificando novas vagas', 'Revisando vacantes nuevas'],
   'Checking stopped for a moment on our side. We’re on it, and no jobs are lost.': [
@@ -350,6 +350,10 @@ export const jobMessages = {
   'Next check after {time}.': [
     'Próxima verificação depois de {time}.',
     'Próxima revisión después de {time}.',
+  ],
+  'The shared job index has {jobs} open jobs. The last crawl attempted {sources} sources.': [
+    'O índice compartilhado tem {jobs} vagas abertas. A última coleta tentou consultar {sources} fontes.',
+    'El índice compartido tiene {jobs} vacantes abiertas. En la última recopilación se intentó consultar {sources} fuentes.',
   ],
   'Updated {time}': ['Atualizado {time}', 'Actualizado {time}'],
   'Updated {time}.': ['Atualizado {time}.', 'Actualizado {time}.'],

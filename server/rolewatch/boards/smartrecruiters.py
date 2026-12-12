@@ -47,7 +47,7 @@ _JOB_HOSTS = ("jobs.smartrecruiters.com",)
 
 
 ADAPTER = Adapter(
-    (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({SITE_SLUG})/postings/?")),
+    (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({SITE_SLUG})/postings/?")), case_insensitive=True,
     opening=(rf"/(?P<company>{SITE_SLUG})/(?P<req>\d+)(?:-[^/]+)?",
              "https://api.smartrecruiters.com/v1/companies/{name}/postings", None),
     public_host=_JOB_HOSTS, search_domains=_JOB_HOSTS, detail_targets=_smart_targets, fetch_detail=_smart_detail,

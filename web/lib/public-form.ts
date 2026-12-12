@@ -4,7 +4,7 @@ import { headers } from 'next/headers';
 const requestsByIp = new Map<string, number>();
 let requestWindow = 0;
 
-export async function publicFormAttempt(form: 'invite' | 'signup' | 'feedback') {
+export async function publicFormAttempt(form: 'invite' | 'signup' | 'feedback' | 'preview') {
   const requestHeaders = await headers();
   const address = requestHeaders.get('x-real-ip') ?? '';
   const ipAddress = isIP(address) ? address : undefined;

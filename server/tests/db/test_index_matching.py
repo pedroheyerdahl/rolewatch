@@ -8,7 +8,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
-    api, description_facts, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
+    api, description_facts, index_cascade, index_match, index_store, index_version, paid_usage,
     screening_runs, store, worker,
 )
 from rolewatch.ai_steps import digests
@@ -20,6 +20,7 @@ from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
+from rolewatch import index_facts, title_triage
 from tests.index_fixtures import (
     ACME_JOB, BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
 )
@@ -28,7 +29,7 @@ from tests.index_fixtures import (
 def settled_scan(conn):
     """A facts scan whose horizon is past every read saved so far. Another test's open transaction can hold the real
     horizon back, which keeps keys stale and the opening in the pool."""
-    keys = index_crawl.location_keys_scan(conn)
+    keys = index_facts.location_keys_scan(conn)
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
 
 
@@ -61,7 +62,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     # The openings the match checked without a location read go to the front of the reads, until each is read.
     location = digests([step])[step]
     with store.db(control=True) as conn:
-        demanded, *rest = index_crawl.unread_backlogs(conn, location, 10)
+        demanded, *rest = index_facts.unread_backlogs(conn, location, 10)
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
@@ -102,13 +103,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         store.save_posting_facts(index_match.fact_steps()[1], description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=screening)
         with store.db(control=True) as scan:
-            stale = index_crawl.location_keys_scan(scan)
+            stale = index_facts.location_keys_scan(scan)
             assert [row[0] for row in stale.rows] == [excluded_id]
             index_store.save_location_keys(scan, stale, revision)
     with store.db(control=True) as conn:
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
-        keys = index_crawl.location_keys_scan(conn)
+        keys = index_facts.location_keys_scan(conn)
         index_store.save_location_keys(conn, keys, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
@@ -118,14 +119,14 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         conn.execute("DELETE FROM rolewatch_index.location_keys")
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (detail,))
     with store.db(control=True) as conn:
-        slow = index_crawl.location_keys_scan(conn)
+        slow = index_facts.location_keys_scan(conn)
     assert [row[0] for row in slow.rows] == [excluded_id]
     with store.db(control=True) as conn:
         store.save_posting_facts(detail, description_facts.read_key(excluded),
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
     for _ in range(2):
         with store.db(control=True) as conn:
-            assert index_store.save_location_keys(conn, index_crawl.location_keys_scan(conn), revision)
+            assert index_store.save_location_keys(conn, index_facts.location_keys_scan(conn), revision)
     with store.db(control=True) as conn:
         assert not index_store.save_location_keys(conn, slow, revision)
         assert index_match.unranked(conn, settings, []) == sorted([excluded_id, tagged_id, unknown_id])
@@ -182,7 +183,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         pytest.fail("The backtest must not triage or screen")
 
     monkeypatch.setattr(index_match, "query_vectors", query)
-    monkeypatch.setattr(worker, "triage_titles", unexpected)
+    monkeypatch.setattr(title_triage, "read_batch", unexpected)
     monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=unexpected))
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
@@ -252,7 +253,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         title_batches.append(batch)
         raise TimeoutError
 
-    monkeypatch.setattr(worker, "triage_titles", unavailable)
+    monkeypatch.setattr(title_triage, "read_batch", unavailable)
     posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions
                               WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
@@ -274,6 +275,9 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         {"state": "complete", "outcome": "strong"},
     ]
     run()
+    with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}','"gone"')
+                        WHERE input->'posting' ? 'index_board_version'""")
     profile["criteria"]["target_levels"] = ["senior"]
     run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
@@ -390,7 +394,6 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
     bridge = index_posting(4, url=ACME_JOB + "1", application_url=ACME_JOB + "2")
     with store.db(control=True) as conn:
         assert list_posting(conn, BOARD, bridge) == older
-        assert index_store.opening_aliases(conn, [newer])[newer] == older
         if newer_representative:
             conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
                 SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s
@@ -521,15 +524,30 @@ def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "complete"}]
 
 
-def test_live_title_limit_records_partial_index_step(match_search, monkeypatch):
-    run, _, _ = match_search
+def test_live_index_triage_retries_after_the_limit_and_reuses_saved_decisions(match_search, monkeypatch):
+    from rolewatch import graph
 
-    def limit(*_):
-        raise paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_openai")
+    run, profile, _ = match_search
+    reply = Mock(return_value={"raw": None, "parsed": {"excluded": [0, 1, 2]}})
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=reply))
 
-    monkeypatch.setattr(worker, "triage_titles", limit)
-    run_id = run()
+    limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason="account_screening")
+    with monkeypatch.context() as capped:
+        capped.setattr(screening_runs, "reserve_screening_call", Mock(side_effect=limit))
+        run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial", "category": "account_openai"},
+        {"state": "partial", "category": "account_screening"},
     ]
+    reply.assert_not_called()
+
+    run()
+    run()
+    assert reply.call_count == 1
+    assert index_rows("SELECT used FROM screening_usage") == [{"used": 1}]
+    assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 0}]
+
+    profile["criteria"]["skills"] = ["Build streaming pipelines"]
+    run()
+    assert reply.call_count == 2
+    assert index_rows("SELECT used FROM screening_usage") == [{"used": 2}]

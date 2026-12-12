@@ -15,7 +15,6 @@ OPENAI_MODEL = "openai:gpt-6-luna"
 # Salts saved assessment versions and title decisions. It once named the search model, and its value is kept
 # so that nothing re-versions. Change it only to invalidate every saved result.
 RESULT_SALT = "openai:gpt-6.1-terra"
-JEV_MODEL = "typesafe-ai/jev-1.14.0"
 DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
 DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
 
@@ -65,6 +64,17 @@ def shared_reads_daily_usd() -> Decimal:
     return budget
 
 
+def guest_preview_daily_usd() -> Decimal:
+    """The daily dollar budget every signed-out preview shares."""
+    try:
+        budget = Decimal(os.getenv("GUEST_PREVIEW_DAILY_USD", "15") or "15")
+    except InvalidOperation:
+        budget = Decimal(-1)
+    if not budget.is_finite() or budget < 0:
+        raise RuntimeError("Set GUEST_PREVIEW_DAILY_USD to a nonnegative dollar amount")
+    return budget
+
+
 def extractor_writer_daily_usd() -> Decimal:
     try:
         budget = Decimal(os.getenv("EXTRACTOR_WRITER_DAILY_USD", "0") or "0")
@@ -81,10 +91,6 @@ def workday_feed_enabled() -> bool:
     if value not in ("on", "off"):
         raise RuntimeError("ROLEWATCH_WORKDAY_FEED must be on or off")
     return value == "on"
-
-
-def jev_api_key():
-    return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 
 
 def exa_configured():

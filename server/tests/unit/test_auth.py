@@ -87,11 +87,11 @@ def test_valid_auth_token_resolves_existing_workspace(token, workspace_lookup):
 def test_store_and_background_import_boundaries():
     subprocess.run([sys.executable, "-c", """
 import sys
+sys.modules['rolewatch.evals'] = None
 import rolewatch.store
 assert 'rolewatch.collector' not in sys.modules
 assert 'openai' not in sys.modules
-import rolewatch.jev
-assert 'fastapi' not in sys.modules
 import rolewatch.worker
 assert 'fastapi' not in sys.modules
+import rolewatch.api
 """], check=True)

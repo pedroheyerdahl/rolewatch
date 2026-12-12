@@ -1,5 +1,7 @@
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -8,20 +10,19 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch.migrations import workday_feed as workday_feed_migration
-from rolewatch import (
-    closure_audit, description_facts, index_crawl, index_dedup, index_match, index_store, pilot,
-    screening_runs, source_http, store,
-)
+from rolewatch import (closure_audit, description_facts, employers, guest_preview, index_crawl,
+                       index_dedup, index_match, index_retention, index_store, paid_usage, pilot, screening_runs, source_http, store)
+from rolewatch.ai_steps import digests
+from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
-from rolewatch.posting_facts import PostingFacts
+from rolewatch.index_match import ensure_search_indexes
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.index_fixtures import (
-    ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_rows, list_posting,
-    listing, openings, workday_posting,
+    ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_rows, list_posting, listing, openings,
+    workday_posting,
 )
-
 
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     boards.rows[BOARD] = [listing(1), listing(2)]
@@ -80,6 +81,89 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
         ("closed", "3"), ("inbox", "2"), ("open", "2")]
     assert card["scorecard"]["present_by_read"] == {"greenhouse": {"fresh": 2}}
     assert card["scorecard"]["closure_lag"]["greenhouse"]["closed"] == 1
+
+
+ENGINEERS = {f"Engineer {n}" for n in range(1, 6)}
+
+
+def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch):
+    long_text = "Build data pipelines. " * 200
+    # Ten more listings stay open, so closing four isn't held as a mass closure.
+    stay = [listing(n) for n in range(6, 16)]
+    boards.rows[BOARD] = [listing(n, content=long_text) for n in range(1, 6)] + stay
+    crawl()
+    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    crawl(12)
+    boards.rows[BOARD] = [listing(1, content=long_text)] + stay
+    crawl(24)
+    ensure_search_indexes()
+    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
+    with store.db(control=True) as conn:
+        for title, days in (("Engineer 2", 15), ("Engineer 3", 15), ("Engineer 4", 31), ("Engineer 5", 91)):
+            conn.execute("UPDATE rolewatch_index.openings SET closed_at=now()-make_interval(days=>%s) WHERE id=%s",
+                         (days, ids[title]))
+        # Every posting is embedded and read. Engineer 1, still open, shares Engineer 2's first text.
+        conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+                        SELECT DISTINCT embedding_key,'test','[1,0]'::halfvec FROM rolewatch_index.posting_versions""")
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
+                        SELECT DISTINCT 'step',read_digest,'{}'::jsonb FROM rolewatch_index.posting_versions""")
+        shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
+                                     SELECT read_digest FROM rolewatch_index.posting_versions
+                                     WHERE opening_id=%s AND posting->>'description' NOT LIKE '%%Now hiring.')
+                                 WHERE opening_id=%s RETURNING read_digest""",
+                              (ids["Engineer 2"], ids["Engineer 1"])).fetchone()["read_digest"]
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        # An application pins Engineer 3.
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}','Submitted')""", (f"{ACME_JOB}3",))
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('three',%s)", (ids["Engineer 3"],))
+
+    def versions():
+        return {(row["title"], row["trimmed"]): row["n"] for row in index_rows("""
+            SELECT o.title,v.posting->>'trimmed' AS trimmed,count(*) AS n FROM rolewatch_index.posting_versions v
+            JOIN rolewatch_index.openings o ON o.id=v.opening_id GROUP BY 1,2""")}
+
+    before = versions()
+    assert before[("Engineer 2", None)] == 2
+    dry = index_retention.trim(lambda: None, apply=False)
+    assert versions() == before
+    assert {step: total["rows"] for step, total in dry["steps"].items()} == {
+        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
+
+    applied = index_retention.trim(lambda: None, apply=True)
+    assert applied["steps"]["openings"]["rows"] == 1
+    assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
+        ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
+    # Only open postings keep their embeddings, and its text keeps the saved read it shares.
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
+    assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
+    excerpt, = index_rows("""SELECT v.posting,v.board_facts_revision FROM rolewatch_index.posting_versions v
+                             JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
+    assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
+    assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
+    assert excerpt["board_facts_revision"] is None
+
+    # Past dedup's window only a record stays.
+    record, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+                            JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 4'""")
+    assert "description" not in record["posting"]
+
+    # Listed again with the same text, the posting gets its full text back.
+    boards.rows[BOARD] = [listing(1, content=long_text), listing(2, content=long_text + " Now hiring.")] + stay
+    crawl(36)
+    reopened, = index_rows("""SELECT o.state,v.posting FROM rolewatch_index.openings o
+                              JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                              WHERE o.title='Engineer 2'""")
+    assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
+    assert reopened["posting"]["description"].endswith("Now hiring.")
+
+    # The worker's daily run is a dry run until retention is turned on, and saves what it would remove.
+    index_retention.retention_tick()
+    card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
+    assert card["scorecard"]["applied"] is False
 
 
 def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source(boards):
@@ -286,8 +370,8 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE rolewatch_index.sources SET state='retired'")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
-            conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
-                            VALUES ('{}','Engineer','Acme','v1')""")
+            conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
+                            VALUES ('{}','Engineer','v1')""")
 
 
 def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_database):
@@ -370,7 +454,52 @@ def test_dedup_migration_records_each_source_posting_with_its_current_version(un
     ]
 
 
-def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrated_database, monkeypatch):
+def test_case_twin_migration_keeps_one_source_per_board_and_its_sightings(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 52])
+        store.migrate()
+    twins = ["https://api.smartrecruiters.com/v1/companies/SIXT/postings",
+             "https://api.smartrecruiters.com/v1/companies/sixt/postings"]
+    levers = ["https://api.lever.co/v0/postings/Acme", "https://api.lever.co/v0/postings/acme"]
+    key = "smartrecruiters:api.smartrecruiters.com:sixt:{}".format
+    with store.db(control=True) as conn:
+        for kind, url in [("smartrecruiters", url) for url in twins] + [("lever", url) for url in levers]:
+            index_store.register_source(conn, kind, url, "Sixt", "harvest")
+        ids = {row["url"]: row["id"] for row in conn.execute("SELECT id,url FROM rolewatch_index.sources")}
+        conn.execute("UPDATE rolewatch_index.sources SET last_complete_read=now() WHERE id=%s", (ids[twins[1]],))
+        opening, split = [conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
+                                          VALUES ('{}','Engineer','Sixt','v') RETURNING id""").fetchone()["id"]
+                          for _ in range(2)]
+        conn.execute("""INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,embedding_key,read_digest)
+                        VALUES (%s,'v',%s,%s,'v','v'),(%s,'v2',%s,%s,'v2','v2'),(%s,'v',%s,%s,'v','v')""",
+                     (opening, Jsonb({"key": key(1)}), ids[twins[0]], opening, Jsonb({"key": key(2)}), ids[twins[0]],
+                      split, Jsonb({"key": key(3)}), ids[twins[0]]))
+        # Both read requisitions 1 and 3; only the older spelling still has requisition 2. An unmerge left the older
+        # spelling's requisition 3 on an opening of its own.
+        conn.cursor().executemany("""INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version)
+                                     VALUES (%s,%s,%s,%s)""",
+                                  [(ids[twins[0]], key(1), opening, "v"), (ids[twins[1]], key(1), opening, "v"),
+                                   (ids[twins[0]], key(2), opening, "v2"), (ids[twins[0]], key(3), split, "v"),
+                                   (ids[twins[1]], key(3), opening, "v")])
+    store.migrate()
+    assert index_rows("SELECT state FROM rolewatch_index.openings WHERE id=%s", split) == [{"state": "closed"}]
+    assert index_rows("SELECT url,state FROM rolewatch_index.sources ORDER BY id") == [
+        {"url": twins[0], "state": "retired"}, {"url": twins[1], "state": "active"},
+        {"url": levers[0], "state": "active"}, {"url": levers[1], "state": "active"}]
+    assert index_rows("SELECT source_id,posting_key FROM rolewatch_index.posting_presence ORDER BY 2") == [
+        {"source_id": ids[twins[1]], "posting_key": key(n)} for n in (1, 2, 3)]
+    # The moved sighting's version moves with it, and so does the one the keeper shows; the twin keeps the rest.
+    assert index_rows("""SELECT opening_id=%s AS split,version,source_id FROM rolewatch_index.posting_versions
+                         ORDER BY 1,2""", split) == [
+        {"split": False, "version": "v", "source_id": ids[twins[1]]},
+        {"split": False, "version": "v2", "source_id": ids[twins[1]]},
+        {"split": True, "version": "v", "source_id": ids[twins[0]]}]
+    with store.db(control=True) as conn:
+        assert not index_store.register_source(
+            conn, "smartrecruiters", "https://api.smartrecruiters.com/v1/companies/SiXt/postings", "Sixt", "workspace")
+
+
+def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unmigrated_database, monkeypatch):
     with monkeypatch.context() as before:
         before.setattr(store, "MIGRATIONS", [step for step in store.MIGRATIONS if step[0] < 35])
         store.migrate()
@@ -424,8 +553,9 @@ def test_index_board_migration_rekeys_history_and_waits_for_a_full_read(unmigrat
         row, board, saved = next(index_store.match_facts(conn, [opening], [location]))
         version = row["version"]
         assert version != "current" and location in saved
-        assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
-        assert board.work_options.state == "unread"
+        # A version saved before board facts existed is read from its payload until the fill saves its facts.
+        assert board.work_options.state == "stated"
+        assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
         assert index_match.rank(conn, {}, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
         items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
@@ -453,12 +583,15 @@ ORACLE_BOARD = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en
 
 def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_ago(disposable_database, monkeypatch):
     listed, detail_reads = ["1", "2"], []
+    broken = set()
 
     def fetch(url, **_):
         if "recruitingCEJobRequisitions?" in url:
             return {"items": [{"TotalJobsCount": len(listed), "requisitionList": [{"Id": req} for req in listed]}]}
         req = url.split('Id="')[1].split('"')[0]
         detail_reads.append(req)
+        if req in broken:
+            raise ValueError("Invalid Oracle posting detail")
         return {"items": [{"Id": req, "Title": f"Analyst {req}", "ExternalDescriptionStr": "Model risk.",
                            "PrimaryLocation": "Austin, TX, United States", "PrimaryLocationCountry": "US"}]}
 
@@ -485,6 +618,20 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
         crawl(hours, "slow")
         assert detail_reads == (["1"] if hours == 36 else [])
 
+    # A listed ad with a broken detail keeps its saved posting, while a delisted ad closes.
+    listed.remove("3")
+    broken.add("2")
+    with store.db(control=True) as conn:
+        aged = conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-%s
+                              WHERE posting_key LIKE %s RETURNING detail_read_at""",
+                            (index_crawl.KNOWN_DETAIL_REFRESH_AGE, "%:2")).fetchone()
+    detail_reads.clear()
+    crawl(60, "slow")
+    assert detail_reads == ["2"]
+    assert openings() == {"Analyst 1": "open", "Analyst 2": "open", "Analyst 3": "closed"}
+    assert index_rows("""SELECT detail_read_at FROM rolewatch_index.posting_presence
+                         WHERE posting_key LIKE %s""", "%:2") == [aged]
+
 
 def test_crawl_lease_renews_while_a_source_write_runs(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
@@ -510,7 +657,6 @@ def jobstream(boards, monkeypatch):
     """Register Arbetsförmedlingen's feed and serve its saved ads: a snapshot body, then one window per crawl."""
     from contextlib import contextmanager
     from io import BytesIO
-    from pathlib import Path
 
     from rolewatch.boards import jobtech
 
@@ -548,7 +694,6 @@ def feed_source():
 
 
 def test_a_change_feed_first_reads_its_snapshot_into_openings_and_registers_the_boards_its_ads_link(jobstream):
-    from rolewatch.boards import ats_lead
     from rolewatch.boards.common import plain
 
     jobstream.linked["application_details"]["url"] = "https://forenadecare.teamtailor.com/jobs/8848190-personlig"
@@ -762,12 +907,13 @@ def test_a_whole_snapshot_closes_the_ads_an_earlier_snapshot_cut_short_had_saved
     assert feed_source()["last_complete_read"] is not None
 
 
-def test_crawl_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_reverses(boards):
+def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_reverses(boards):
     repost = {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."}
     boards.rows[BOARD] = [listing(1), listing(2), listing(3, **repost)]
     crawl()
     boards.rows[BOARD] = [listing(1), listing(2), listing(4, **repost)]
     crawl(12)
+    index_dedup.dedup_tick()
     rows = {row["key"]: row for row in index_rows("""
         SELECT o.id,o.state,o.merged_into,v.posting->>'key' AS key FROM rolewatch_index.posting_versions v
         JOIN rolewatch_index.openings o ON o.id=v.opening_id""")}
@@ -782,10 +928,11 @@ def test_crawl_merges_a_repost_into_the_opening_its_board_closed_and_the_merge_r
     states = {row["id"]: row["state"] for row in index_rows("SELECT id,state FROM rolewatch_index.openings")}
     assert (states[original["id"]], states[merged["id"]]) == ("closed", "open")
     crawl(24)
+    index_dedup.dedup_tick()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'")[0]["n"] == 0
 
 
-def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_the_rest(boards, monkeypatch):
+def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
@@ -797,28 +944,127 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_crawl_and_compares_
     boards.rows[second_board] = [
         listing(number + 6, absolute_url=f"https://job-boards.greenhouse.io/acmejobs/jobs/{number + 6}", **role)
         for number, role in roles.items()]
-    compare = index_dedup._repeated_opening
+    compare = index_dedup._decide_new
 
-    def fail_data_engineer(new, *args):
-        if new["title"] == "Data Engineer":
+    def fail_data_engineer(new, olders, postings, totals):
+        if postings[new]["title"] == "Data Engineer":
             raise ValueError("invalid reply")
-        return compare(new, *args)
+        return compare(new, olders, postings, totals)
 
-    monkeypatch.setattr(index_dedup, "_repeated_opening", fail_data_engineer)
+    monkeypatch.setattr(index_dedup, "_decide_new", fail_data_engineer)
     crawl(12)
+    index_dedup.dedup_tick()
     rows = index_rows("""SELECT title,state,dedup_checked_at IS NOT NULL AS checked FROM rolewatch_index.openings
                          WHERE id>2 ORDER BY id""")
     assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
                     {"title": "Product Manager", "state": "merged", "checked": True}]
 
 
-def test_dedup_marks_ads_without_an_employer_compared_without_comparing_them(boards):
+def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(boards):
+    boards.rows[BOARD] = [
+        listing(1, title="Data Engineer (m/w/d) - Berlin", location={"name": "Berlin, Germany"},
+                content="At ACME Health we build software for clinics. Visit acmehealth.com."),
+        listing(2, title="Nurse"),
+    ]
     with store.db(control=True) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,employer,current_version)
-                        VALUES ('{a}','Nurse','Not disclosed','v'),('{b}','Nurse','Acme','v')""")
-        assert index_store.dedup_pending_employers(conn) == ["acme"]
-    assert index_rows("SELECT employer FROM rolewatch_index.openings WHERE dedup_checked_at IS NULL") == [
-        {"employer": "Acme"}]
+        conn.execute("UPDATE rolewatch_index.sources SET employer='acmehealth'")
+    crawl()
+    index_dedup.dedup_tick()
+    assert index_rows("""SELECT employer_key,role_key,city_keys,country_keys,dedup_checked_at IS NOT NULL AS checked
+                         FROM rolewatch_index.openings ORDER BY id""") == [
+        {"employer_key": "acmehealth", "role_key": "data engineer", "city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"],
+         "checked": True},
+        {"employer_key": "acmehealth", "role_key": "nurse", "city_keys": [], "country_keys": [], "checked": True}]
+    # A version saved before the board stated work options is placed by the board reader from its payload.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts=NULL")
+        conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL,city_keys='{}',country_keys='{}'")
+    index_dedup.sign_openings(lambda: None, Counter())
+    assert index_rows("SELECT city_keys,country_keys FROM rolewatch_index.openings ORDER BY id")[0] == {
+        "city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"]}
+    assert index_rows("SELECT key,name,quality FROM rolewatch_index.employers") == [
+        {"key": "acmehealth", "name": "ACME Health", "quality": employers.SPELLED}]
+    with store.db(control=True) as conn:
+        posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
+            "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
+    assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("ACME Health", "acmehealth")
+    # A version dedup has not signed yet keeps its own company, not the identity signed for an earlier version.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL")
+        posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
+            "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
+    assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("acmehealth", None)
+
+
+def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys):
+    boards.rows[BOARD] = [listing(1, title="Data Engineer"), listing(2, title="Product Manager"),
+                          listing(3, title="Nurse"), listing(4, title="Nurse"),
+                          listing(5, title="Analyst", location={"name": "Berlin, Germany"}),
+                          listing(6, title="Analyst", location={"name": "Munich, Germany"})]
+    crawl()
+    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
+    nurses, analysts = (sorted(row["id"] for row in index_rows(
+        "SELECT id FROM rolewatch_index.openings WHERE title=%s", title)) for title in ("Nurse", "Analyst"))
+    with store.db(control=True) as conn:
+        assert index_store.merge_openings(conn, ids["Product Manager"], ids["Data Engineer"], "model", {})
+        assert index_store.merge_openings(conn, nurses[1], nurses[0], "model", {})
+        assert index_store.merge_openings(conn, analysts[1], analysts[0], "similarity", {})
+        # Versions saved before board facts existed are placed by the board reader from their payload.
+        conn.execute("UPDATE rolewatch_index.posting_versions SET board_facts=NULL")
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        munich_key, = (row["posting_key"] for row in conn.execute(
+            "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s AND posting_key LIKE '%%:6'",
+            (analysts[0],)))
+    # A job found from the Munich posting while it sat in the Berlin opening is linked to that opening.
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('munich','Analyst','Acme','https://example.test/job','v1',%s)""",
+                     (Jsonb({"key": munich_key, "raw": {}}),))
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('munich',%s)", (analysts[0],))
+    pilot.recheck_merges(apply=False)
+    assert "{'kept': 1, 'reversed': 2}" in capsys.readouterr().out
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 3}]
+    pilot.recheck_merges(apply=True)
+    assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
+        {"id": nurses[1], "merged_into": nurses[0]}]
+    assert index_rows("""SELECT opening_id,other_id,verdict,method FROM rolewatch_index.dedup_decisions
+                         ORDER BY opening_id""") == [
+        {"opening_id": ids["Product Manager"], "other_id": ids["Data Engineer"], "verdict": "different",
+         "method": "recheck_candidate"},
+        {"opening_id": analysts[1], "other_id": analysts[0], "verdict": "different", "method": "recheck_candidate"}]
+    assert index_rows("SELECT opening_id FROM index_job_openings WHERE job_id='munich'") == [{"opening_id": analysts[1]}]
+
+
+def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back(boards, capsys):
+    others = [f"https://boards-api.greenhouse.io/v1/boards/acme{name}/jobs" for name in ("de", "jobs")]
+    with store.db(control=True) as conn:
+        for board in others:
+            index_store.register_source(conn, "greenhouse", board, "Acme", "workspace")
+    boards.rows[BOARD] = [listing(1, title="Analyst", location={"name": "Berlin, Germany"})]
+    boards.rows[others[0]] = [listing(2, title="Analyst", location={"name": "Berlin, Germany"})]
+    boards.rows[others[1]] = []
+    crawl()
+    boards.rows[others[1]] = [listing(3, title="Analyst", location={"name": "Munich, Germany"})]
+    crawl(12)
+    index_dedup.dedup_tick()
+    # Dedup merges the two Berlin copies; a past rule merged Munich into them too.
+    (berlin, survivor), = ((row["id"], row["merged_into"]) for row in index_rows(
+        "SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'"))
+    munich, = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings WHERE id NOT IN (%s,%s)",
+                                                berlin, survivor))
+    with store.db(control=True) as conn:
+        assert index_store.merge_openings(conn, munich, survivor, "similarity", {})
+        # Munich's posting is the survivor's newest, so Berlin's merge first meets it as the survivor's posting.
+        conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
+                        WHERE posting->>'key' LIKE '%%:' || %s""", (3, "3"))
+        conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
+                        WHERE posting->>'key' LIKE '%%:' || %s""", (2, "1"))
+    pilot.recheck_merges(apply=True)
+    assert "{'kept': 1, 'reversed': 1}" in capsys.readouterr().out
+    assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
+        {"id": berlin, "merged_into": survivor}]
 
 
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):
@@ -833,11 +1079,19 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
         listing(number, absolute_url=f"https://job-boards.greenhouse.io/acmejobs/jobs/{number}", **copy)
         for number in (7, 8)]
     crawl(12)
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 0}]
+    index_dedup.dedup_tick()
     rows = index_rows("""SELECT state,merged_into IS NOT NULL AS merged,dedup_checked_at IS NOT NULL AS checked
                          FROM rolewatch_index.openings ORDER BY id""")
     assert rows == [{"state": "open", "merged": False, "checked": True},
                     {"state": "merged", "merged": True, "checked": True},
                     {"state": "open", "merged": False, "checked": True}]
+    # The second board's other copy is no candidate at all, so it takes no place in the comparison budget.
+    first, _, second = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id"))
+    with store.db(control=True) as conn:
+        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == []
+        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (first,))
+        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == [(second, first)]
 
 
 @pytest.fixture
@@ -869,8 +1123,11 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     newer = list_posting(index_conn, OTHER_BOARD, dated_posting(2, 1))
     # The merged opening's earlier publication date is the survivor's until the merge reverses.
     before = {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)}
+    # Two openings one board lists at once stay two roles, however alike a pass found them.
+    same_board = list_posting(index_conn, BOARD, dated_posting(3, 2))
+    assert not index_store.merge_repeat(index_conn, same_board, older, "model", {"method": "model"})
 
-    assert index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
+    assert index_store.merge_repeat(index_conn, newer, older, "model", {"method": "model"})
     assert not index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
     merged = index_state(index_conn, older)
     assert index_state(index_conn, newer) | {"identity_keys": None, "published_at": None} == {
@@ -891,7 +1148,8 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     before[older]["postings"].append("custom:1")
     list_posting(index_conn, BOARD, index_posting(1))
     assert index_store.unmerge_opening(index_conn, newer)
-    assert index_store.current_postings(index_conn, [older])[older]["description"] == "Build data pipelines."
+    posting, = index_store.dedup_postings(index_conn, [older])
+    assert posting["posting"]["description"] == "Build data pipelines."
     assert {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)} == before
     assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == newer
     assert not index_store.unmerge_opening(index_conn, newer)
@@ -1043,7 +1301,7 @@ def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_
     assert index_state(index_conn, survivor)["state"] == "open"
 
 
-def test_workday_postings_join_only_by_requisition_and_a_collapsed_opening_splits_by_posting(index_conn):
+def test_workday_postings_join_only_by_requisition(index_conn):
     for url in WVU_SITES:
         index_store.register_source(index_conn, "workday", url, "WVU Medicine", "workspace")
     # The URL IDs of two requisitions used to be cut to the same alias, "jr26".
@@ -1057,19 +1315,48 @@ def test_workday_postings_join_only_by_requisition_and_a_collapsed_opening_split
     assert list_posting(index_conn, WVU_SITES[1], {**revised, "url": revised["url"].replace("WVUH", "Careers")}) == engineer
     assert set(store.identity_keys({"url": revised["url"]})) <= set(index_state(index_conn, engineer)["identity_keys"])
 
-    # Before the fix both requisitions were saved into one opening under the shared alias, with no merge record.
-    alias = "ats:workday:wvu.wd1.myworkdayjobs.com:wvu:jr26"
-    for table in ("posting_versions", "posting_presence"):
-        index_conn.execute(f"UPDATE rolewatch_index.{table} SET opening_id=%s WHERE opening_id=%s", (nurse, therapist))
-    index_conn.execute("DELETE FROM rolewatch_index.openings WHERE id=%s", (therapist,))
-    index_conn.execute("UPDATE rolewatch_index.openings SET identity_keys=identity_keys||%s WHERE id=%s",
-                       ([alias], nurse))
-    (split,) = workday_feed_migration.split_collapsed_openings(index_conn)[nurse]
-    assert index_state(index_conn, nurse)["postings"] == [workday_posting("JR26-51933", "Nurse")["key"]]
-    assert alias not in index_state(index_conn, nurse)["identity_keys"]
-    assert index_state(index_conn, split) | {"identity_keys": None} == {
-        "state": "open", "merged_into": None, "identity_keys": None, "published_at": None,
-        "postings": [workday_posting("JR26-33311", "Therapist")["key"]], "sources": [WVU_SITES[0]]}
-    assert list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist")) == split
-    # The opening that holds one requisition on two sites is left whole.
-    assert workday_feed_migration.split_collapsed_openings(index_conn) == {}
+
+
+def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answers_into_a_new_account(
+        boards, monkeypatch):
+    text = "This is a remote role. Applicants must live in the United States."
+    us_only, unread, brazil = (index_posting(number, title=f"Engineer {number}", description=f"{text} {number}")
+                               for number in (1, 2, 3))
+    location = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    with store.db(control=True) as conn:
+        for posting in (us_only, unread, brazil):
+            list_posting(conn, BOARD, posting)
+        for posting, area in ((us_only, ["US"]), (brazil, ["BR"])):
+            claim_ = Claim(value=WorkOption(mode="remote", hiring_area=area), source="description",
+                           ref="description", quote=posting["description"])
+            store.save_posting_facts(location, description_facts.read_key(posting),
+                                     PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    monkeypatch.setattr(description_facts, "extract", lambda posting, step: (PostingFacts(), None))
+    answers = guest_preview.Answers(titles=["Data Engineer"], residence="BR", work_arrangements=["remote"])
+    preview_id, matches = guest_preview.preview(answers, None)
+    # The US-only opening never reaches screening. The unread one stays, flagged, and the Brazil one is not.
+    assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
+        ("Engineer 2", None, True), ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False)]
+    # A spent guest budget keeps the answers under the same preview.
+    def spent(*_):
+        raise paid_usage.PaidUsageLimit("Guest previews reached today's limit.", None)
+
+    monkeypatch.setattr(index_match, "query_vectors", spent)
+    assert guest_preview.preview(answers, preview_id) == (preview_id, None)
+    # With the work they want described, signing up starts the account's first search.
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_control.guest_previews
+                        SET criteria = jsonb_set(criteria, '{skills}', '["Build data pipelines"]') WHERE id=%s""",
+                     (preview_id,))
+    monkeypatch.setattr(screening_runs, "model_configured", lambda: True)
+    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
+    with store.bind_workspace(workspace):
+        assert guest_preview.claim(preview_id)
+        assert not guest_preview.claim(preview_id)
+        with store.db() as conn:
+            saved = store.profile_data(conn)
+            assert conn.execute("SELECT count(*) AS total FROM runs WHERE kind='search'").fetchone()["total"] == 1
+    assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
+
+

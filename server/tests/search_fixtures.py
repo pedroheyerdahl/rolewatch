@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, description_facts, graph, index_cascade, screening_runs, source_http, store, worker
+from rolewatch import api, description_facts, graph, index_cascade, screening_runs, source_http, store, title_triage, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
 
@@ -33,13 +33,13 @@ def cancel_search(run_id):
 
 
 def match_runs():
-    """Every account's matching passes as the admin pipeline lists them, newest first."""
+    """Every account's matching passes as the admin Matching passes tab lists them, newest first."""
     with store.db(control=True) as conn:
         return conn.execute(api.ADMIN_MATCH_RUNS, (api.ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
 
 
 def run_issues(conn, run_id):
-    """The failed checks the admin pipeline shows for a matching pass."""
+    """The failed checks the admin Matching passes tab shows for a matching pass."""
     return conn.execute(f"SELECT {api.RUN_SOURCE_FAILURES} AS issues FROM runs r WHERE r.id=%s",
                         (run_id,)).fetchone()["issues"]
 
@@ -65,7 +65,7 @@ def search_stack(api_client, conn, monkeypatch, search_connections):
 
     def review(_model, schema, _prompt, **_options):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
-        if schema is graph.TitleTriage:
+        if schema is title_triage.TitleTriage:
             return SimpleNamespace(invoke=lambda _, **_config: reply({"excluded": []}))
         assert schema is graph.FitAssessment
         return SimpleNamespace(invoke=lambda _, **_config: reply({

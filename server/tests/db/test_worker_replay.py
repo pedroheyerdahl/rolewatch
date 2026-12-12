@@ -1,8 +1,9 @@
+import gc
 import json
 import sys
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
 from datetime import datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
@@ -19,7 +20,7 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import POSTING, cancel_search, expire_claims, match_runs, process_next, start_search
 
 from rolewatch import screening_runs
-from rolewatch import api, description_facts, exa_client, graph, index_match, store, worker
+from rolewatch import api, description_facts, exa_client, graph, index_match, store, title_triage, worker
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.config import OPENAI_MODEL
@@ -27,21 +28,43 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_database, monkeypatch):
-    pending = SimpleNamespace(done=lambda: False)
-    executor = SimpleNamespace(submit=Mock(return_value=pending))
-    monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=Mock(side_effect=[None, CancelledError()])))
+def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database, monkeypatch):
+    owner = ContextVar("owner")
+    owner.set("worker")
+    futures = {}
+    harvest = worker.index_harvest.harvest_tick
 
-    with pytest.raises(CancelledError):
-        worker.worker_loop(uuid4(), executor, executor, None, False, 0)
+    def submit(run_in_context, job, *args, **kwargs):
+        assert run_in_context(owner.set, job).old_value == "worker"
+        futures[job] = Future()
+        return futures[job]
+
+    def periods():
+        yield 0
+        yield 1  # All jobs are still running.
+        futures[harvest].set_result(None)
+        yield 2  # Only the completed harvest is eligible to run again.
+        futures[harvest].set_exception(RuntimeError("harvest failed"))
+        yield 3
+
+    executor = SimpleNamespace(submit=Mock(side_effect=submit))
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
+    monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
+    monkeypatch.setattr(worker, "sleep", Mock())
+
+    with pytest.raises(RuntimeError, match="harvest failed"):
+        worker.worker_loop(uuid4(), executor, executor, None, True, 0)
 
     scheduled = [call.args[1] for call in executor.submit.call_args_list]
-    assert scheduled.count(worker.maintenance_tick) == 1
-    assert scheduled.count(worker.index_store.refresh_board_facts) == 1
+    assert len(scheduled) == worker.BACKGROUND_TASKS + 1
+    assert scheduled.count(harvest) == 2
+    for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
+                worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
+                worker.source_discovery.discovery_tick):
+        assert scheduled.count(job) == 1
 
 
-def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database, monkeypatch):
+def test_lease_heartbeat_renews_a_run_while_a_write_holds_it_and_the_pool(workspace_database, monkeypatch):
     with store.db() as conn:
         store.enqueue_run(conn, "live")
     owner = uuid4()
@@ -50,8 +73,9 @@ def test_lease_heartbeat_renews_a_run_while_a_write_holds_it(workspace_database,
         conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
     monkeypatch.setattr(worker, "SCHEDULE_CHECK_SECONDS", 0.05)
 
-    # A write batch holds its run's row for longer than the lease.
-    with (worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
+    # A write batch holds its run's row for longer than the lease, and the work has taken the pool's only connection.
+    with (store.connection_pool(max_size=1) as work, store.bind_connection_pool(work),
+          worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
         store.check_run_cancelled(writing, claim["id"], lock=True)
         sleep(1.5)
 
@@ -135,6 +159,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
 
     code = """
 import os
+from contextlib import nullcontext
 from time import sleep
 from rolewatch import description_facts, store, worker
 from rolewatch.posting_facts import PostingFacts
@@ -151,6 +176,8 @@ def send(_admin, email):
     sleep(0.3)
     return True
 
+# The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
+worker.worker_slot = lambda: nullcontext(True)
 worker.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
@@ -264,7 +291,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             raise StopIteration
 
     monkeypatch.setattr(worker, "process_assessment", assess)
-    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    monkeypatch.setattr(worker, "sleep", tick)
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
         try:
@@ -291,8 +318,11 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
     monkeypatch.setattr(store, "_worker_draining", Event())
     monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
     store.drain_worker()
+    gc_state = gc.callbacks.copy(), gc.get_threshold()
     with ThreadPoolExecutor(max_workers=1) as process:
-        assert process.submit(worker.main).result(timeout=10) is None
+        for _ in range(2):
+            assert process.submit(worker.main).result(timeout=10) is None
+            assert (gc.callbacks, gc.get_threshold()) == gc_state
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
 
@@ -541,7 +571,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: (set(), {}))
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
@@ -1006,7 +1036,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
 
-        assert client.put(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
+        assert client.patch(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
         submitted_at = detail("agent")["status_changed_at"]
         assert submitted_at
         legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States"}
@@ -1048,7 +1078,7 @@ def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_da
 
     module = worker
     monkeypatch.setattr(module, "BOARD_WRITE_BATCH_SIZE", 1)
-    monkeypatch.setattr(module, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(module, "collect_boards", lambda checks, *_args, **_kwargs: [
         (checks[0][0], 1, postings, None),
     ])
@@ -1122,7 +1152,7 @@ def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_
         run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
 
     monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
-    monkeypatch.setattr(worker, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "collect_boards", lambda checks, *_args, **_kwargs: [
         (checks[0][0], 1, postings, None),
     ])
