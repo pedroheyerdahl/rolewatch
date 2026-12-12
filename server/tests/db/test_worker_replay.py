@@ -1,9 +1,9 @@
 import gc
 import json
 import sys
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
 from datetime import datetime, timedelta, UTC
 from subprocess import STDOUT, Popen
 from threading import Event
@@ -28,18 +28,40 @@ from rolewatch.paid_usage import PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def test_worker_schedules_board_refresh_separately_from_maintenance(workspace_database, monkeypatch):
-    pending = SimpleNamespace(done=lambda: False)
-    executor = SimpleNamespace(submit=Mock(return_value=pending))
-    monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
-    monkeypatch.setattr(worker, "sleep", Mock(side_effect=[None, CancelledError()]))
+def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database, monkeypatch):
+    owner = ContextVar("owner")
+    owner.set("worker")
+    futures = {}
+    harvest = worker.index_harvest.harvest_tick
 
-    with pytest.raises(CancelledError):
-        worker.worker_loop(uuid4(), executor, executor, None, False, 0)
+    def submit(run_in_context, job, *args, **kwargs):
+        assert run_in_context(owner.set, job).old_value == "worker"
+        futures[job] = Future()
+        return futures[job]
+
+    def periods():
+        yield 0
+        yield 1  # All jobs are still running.
+        futures[harvest].set_result(None)
+        yield 2  # Only the completed harvest is eligible to run again.
+        futures[harvest].set_exception(RuntimeError("harvest failed"))
+        yield 3
+
+    executor = SimpleNamespace(submit=Mock(side_effect=submit))
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
+    monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
+    monkeypatch.setattr(worker, "sleep", Mock())
+
+    with pytest.raises(RuntimeError, match="harvest failed"):
+        worker.worker_loop(uuid4(), executor, executor, None, True, 0)
 
     scheduled = [call.args[1] for call in executor.submit.call_args_list]
-    assert scheduled.count(worker.maintenance_tick) == 1
-    assert scheduled.count(worker.index_store.refresh_board_facts) == 1
+    assert len(scheduled) == worker.BACKGROUND_TASKS + 1
+    assert scheduled.count(harvest) == 2
+    for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
+                worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
+                worker.source_discovery.discovery_tick):
+        assert scheduled.count(job) == 1
 
 
 def test_lease_heartbeat_renews_a_run_while_a_write_holds_it_and_the_pool(workspace_database, monkeypatch):
