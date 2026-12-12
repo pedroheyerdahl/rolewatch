@@ -905,6 +905,10 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
 def test_search_preserves_review_acceptance_and_application_history(workspace_database, monkeypatch):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
     ids = {job["key"]: store.posting_id(job) for job in postings}
+    reviewed_posting = next(job for job in postings if job["key"] == "ambiguous")
+    reviewed_posting["salary_cap"] = {"currency": "USD", "annual_maximum": 150000}
+    snapshot = store.screening_profile(DEMO_PROFILE)
+    snapshot["criteria"]["salary_target"] = 185000
 
     with screening_replay(monkeypatch, postings) as (client, pool):
         def drain():
@@ -917,6 +921,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         with monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
             old.setattr(worker, "POLICY", store.POLICY)
+            old.setattr(store, "screening_profile", lambda _: snapshot)
             run_id = start_search()
             drain()
         # Leave an automatic check in the same run while the user keeps a reviewed job.
@@ -952,10 +957,18 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
             conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s",
                          (Jsonb({"outcome": "strong", "location_scope": "unknown"}), legacy_id))
         old_version = client.get(f"/api/jobs/{legacy_id}").json()["version"]
+        # The source can return the same amount as a decimal. Reuse still checks the original hash.
+        reviewed_posting["salary_cap"] = {"currency": "USD", "annual_maximum": 150000.0}
         search_id = start_search()
         drain()
         with store.db() as conn:
             assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (search_id,)).fetchone()["new_versions"] == 1
+            saved = conn.execute(f"""SELECT {SCREENING_INPUT} AS input FROM assessments a WHERE version=%s""",
+                                 (accepted["version"],)).fetchone()["input"]
+            assert saved["profile"] == snapshot
+            assert isinstance(saved["posting"]["salary_cap"]["annual_maximum"], int)
+            assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s AND job_id=%s",
+                                (search_id, ids["ambiguous"])).fetchone() == {"disposition": "reused"}
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
         assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
         assert detail("ambiguous")["version"] == accepted["version"]

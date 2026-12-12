@@ -527,34 +527,6 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 3
 
 
-def test_reviewed_posting_reuses_original_hash_after_pay_format_changes(conn, api_client, monkeypatch):
-    from rolewatch import store
-    from tests.search_fixtures import POSTING
-
-    posting = {**POSTING, "salary_cap": {"currency": "USD", "annual_maximum": 150000}}
-    profile = {"criteria": SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()}
-    snapshot = store.screening_profile(profile)
-    snapshot["criteria"]["salary_target"] = 185000
-    with monkeypatch.context() as old:
-        old.setattr(store, "POLICY", "previous-policy")
-        old.setattr(store, "screening_profile", lambda _: snapshot)
-        job_id, queued, _ = store.ingest_posting(conn, posting, profile, store.enqueue_run(conn, "live"))
-        assert queued
-    store.record_presence(conn, "criteria-fixture", [job_id])
-    version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
-    path = f"/api/jobs/{job_id}"
-    assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
-
-    refresh = store.enqueue_run(conn, "search")
-    returning = {**posting, "salary_cap": {"currency": "USD", "annual_maximum": 150000.0}}
-    assert store.ingest_posting(conn, returning, profile, refresh) == (job_id, False, "verified")
-    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (refresh,)).fetchone()["disposition"] == "reused"
-    assert api_client.get(path).json()["version"] == version
-    saved = conn.execute(f"SELECT {SCREENING_INPUT} AS input FROM assessments a").fetchone()["input"]
-    assert saved["profile"] == snapshot
-    assert isinstance(saved["posting"]["salary_cap"]["annual_maximum"], int)
-
-
 def test_workspace_startup_preserves_saved_search_preferences(workspace_database, profile):
     from rolewatch import store
 
