@@ -78,12 +78,12 @@ type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
   invite_only: boolean;
+  occupied_seats?: number;
   workspace_limit: number | null;
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
   invite_requests: { email: string; requested_at: string; source: string | null }[];
   providers: { openai: Usage; exa: Usage };
 };
-type AdminData = AdminOverview & { at_capacity: boolean };
 
 const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;
@@ -249,17 +249,14 @@ export function PilotAdmin() {
   const client = useQueryClient();
   const { data, error, isPending, refetch } = useQuery({
     queryKey: adminQueryKey,
-    queryFn: async ({ signal }): Promise<AdminData> => {
-      const overview = await api<AdminOverview>(adminQueryKey[0], { signal });
-      return {
-        ...overview,
-        at_capacity:
-          overview.workspace_limit !== null &&
-          overview.workspaces.length >= overview.workspace_limit,
-      };
-    },
+    queryFn: ({ signal }) => api<AdminOverview>(adminQueryKey[0], { signal }),
     retry: false,
   });
+  const occupiedSeats = data?.occupied_seats;
+  const workspaceLimit = data?.workspace_limit;
+  const atCapacity =
+    occupiedSeats !== undefined && workspaceLimit != null && occupiedSeats >= workspaceLimit;
+  const canEmail = occupiedSeats !== undefined && !atCapacity;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>();
@@ -284,7 +281,7 @@ export function PilotAdmin() {
     mutationKey: declineInviteKey,
     mutationFn: (email: string) => send('admin/invite-requests/decline', 'POST', { email }),
     onSuccess: async (_, email) => {
-      const updated = client.setQueryData<AdminData>(
+      const updated = client.setQueryData<AdminOverview>(
         adminQueryKey,
         (current) =>
           current && {
@@ -391,7 +388,7 @@ export function PilotAdmin() {
         <InviteUser
           initialEmail={inviteEmail}
           onClose={() => setInviteEmail(null)}
-          emailOnApproval={!data?.at_capacity}
+          emailOnApproval={canEmail}
           onSaved={async (result) => {
             trackDelivery(result);
             if (cancelInvite.variables?.email === result.email) cancelInvite.reset();
@@ -420,7 +417,7 @@ export function PilotAdmin() {
             <div>
               <dt>{t('Workspaces')}</dt>
               <dd>
-                {limit(data.workspaces.length, data.workspace_limit)}
+                {occupiedSeats !== undefined && limit(occupiedSeats, data.workspace_limit)}
                 <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
               </dd>
             </div>
@@ -728,7 +725,7 @@ export function PilotAdmin() {
                         {source && <small>{t('Source: {source}', { source: source })}</small>}
                       </div>
                       <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
-                        {!data.at_capacity && (
+                        {canEmail && (
                           <button
                             type="button"
                             className="quiet"
@@ -774,7 +771,7 @@ export function PilotAdmin() {
                   );
                 })}
               </ul>
-              {data.at_capacity && (
+              {atCapacity && (
                 <p>{t('You can send more invitations when a workspace slot opens.')}</p>
               )}
             </section>
