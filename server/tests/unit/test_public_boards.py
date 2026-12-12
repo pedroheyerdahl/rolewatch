@@ -254,7 +254,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     with pytest.raises(collector.PartialBoardRead) as partial:
         collector.collect(board, known_urls=[public])
     # Even the saved page that is gone closes nothing, as the listing may have missed its live alternate.
-    assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_requisitions
+    assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_keys
 
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
@@ -1018,7 +1018,7 @@ def enterprise_http(monkeypatch):
     ("taleo", _TALEO, "10034215", "10036733", "Patient Care Assistant I", "United States-California-Duarte"),
     ("successfactors", _SUCCESSFACTORS, "16539", None, "Corporate Auditor", "Attendorn|Cologne"),
 ])
-def test_enterprise_site_reads_listing_details_and_skips_closed_requisitions(
+def test_enterprise_site_reads_listing_details_and_skips_closed_keys(
         enterprise_http, kind, board, posted, closed, text, place):
     postings = collector.collect({"kind": kind, "url": board, "name": "Employer"})
 

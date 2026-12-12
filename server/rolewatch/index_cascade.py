@@ -82,8 +82,6 @@ def live_run(run):
     triage_brief = stage_brief(store.criteria_from(profile), "title_triage")
     versions = {row["id"]: _assessment_version(row["posting"], snapshot) for row in candidates}
     with store.db() as conn:
-        # Only historical workspace sightings can still need an ownership handover.
-        legacy_jobs = index_store.legacy_watched_jobs(conn) if watched else set()
         reusable = {row["version"]: row for row in conn.execute("""
             SELECT a.version,a.job_id,j.identity_keys,
                    ARRAY(SELECT x.opening_id FROM index_job_openings x
@@ -143,10 +141,8 @@ def live_run(run):
                                               ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
                                               WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
                 if matched_jobs:
-                    legacy = legacy_jobs.intersection(matched_jobs)
-                    retired = index_store.retire_watched_sightings(conn, list(legacy)) if legacy else 0
                     screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
-                                                       inbox_changed=bool(links or retired))
+                                                       inbox_changed=bool(links))
 
     issue = triage.issue if triage else None
     if not issue and saved != len(candidates):
@@ -154,5 +150,7 @@ def live_run(run):
     state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
+        if sources and index_store.retire_watched_sightings(conn):
+            screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
                                      seen=saved, category=issue, error=rank_error)

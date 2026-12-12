@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
-from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, pages, plain
+from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, opening_path, pages, plain
 from .facts import workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
@@ -202,7 +202,7 @@ def _detail_path(path):
     return _WORKDAY_POSTING.fullmatch(path)[2]
 
 
-def confirmed_closures(source, exact, targets, closed):
+def confirmed_closures(source, exact, targets, closed, known):
     parts = urlsplit(source["url"])
     pages = {(req, _workday_lead(parts, path, exact=True)[2]) for req, path in exact if _detail_path(path) in closed}
     requisitions = {req for req, _ in pages}
@@ -212,8 +212,16 @@ def confirmed_closures(source, exact, targets, closed):
         for path in targets:
             if path not in closed and (lead := _workday_lead(parts, f"/{site}{path}")):
                 requisitions.discard(lead[2])
-    # Saved identities keep the requisition as the closed page writes it, so it closes along with its routing ID.
-    return requisitions | {page for req, page in pages if req in requisitions}
+    aliases = {page for req, page in pages if req in requisitions}
+    if not aliases:
+        return set()
+    by_alias = {}
+    for key, posting in known.items():
+        url = urlsplit(posting["url"])
+        lead = _workday_lead(url, opening_path(url), exact=True)
+        if lead and lead[1].casefold() == source["url"].casefold() and lead[2] in aliases:
+            by_alias.setdefault(lead[2], []).append(key)
+    return {keys[0] for keys in by_alias.values() if len(keys) == 1}
 
 
 def _workday_targets(source, exact, *, exact_only, saved=()):

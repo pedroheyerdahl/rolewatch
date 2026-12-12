@@ -94,9 +94,14 @@ def process_run(run):
     try:
         if not matched:  # A resumed run keeps the matching it already committed.
             with stage("collection"):
-                index_crawl.refresh_watched(run)
+                failed = index_crawl.refresh_watched(run)
             with db() as conn:
-                check_run_cancelled(conn, run["id"])
+                check_run_cancelled(conn, run["id"], lock=True)
+                if failed:
+                    screening_runs.save_run_step(conn, run["id"], "watched_boards", "Watched boards",
+                                                 state="partial", error="Some watched boards could not be read.")
+                else:
+                    conn.execute("DELETE FROM run_steps WHERE run_id=%s AND step_id='watched_boards'", (run["id"],))
             with stage("index_match"):
                 index_cascade.live_run(run)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:

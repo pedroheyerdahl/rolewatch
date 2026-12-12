@@ -182,10 +182,11 @@ def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source
     assert boards.reads.count(BOARD) == 2
 
 
-def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boards):
+@pytest.mark.parametrize("unwatch", [False, True])
+def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boards, monkeypatch, unwatch):
     store.migrate(provision_local=True)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        store.add_source(conn, "Acme", "greenhouse", BOARD)
+        watch = store.add_source(conn, "Acme", "greenhouse", BOARD)
     boards.rows[BOARD] = [listing(n) for n in (1, 2, 3)]
     crawl()
 
@@ -195,11 +196,21 @@ def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boa
         assert set(openings().values()) == {"open"}
         assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "active"}]
 
+    save = index_store.record_source_read
+
+    def save_after_unwatch(run, source, postings, **kwargs):
+        assert source["watched"]
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            store.remove_watched_board(conn, watch["id"])
+        return save(run, source, postings, **kwargs)
+
+    if unwatch:
+        monkeypatch.setattr(index_store, "record_source_read", save_after_unwatch)
     boards.rows[BOARD] = []
     crawl(60)
-    assert set(openings().values()) == {"closed"}
+    assert set(openings().values()) == ({"open"} if unwatch else {"closed"})
     assert index_rows("SELECT state,pending_closure FROM rolewatch_index.sources WHERE url=%s", BOARD) == [
-        {"state": "active", "pending_closure": None},
+        {"state": "paused" if unwatch else "active", "pending_closure": None},
     ]
 
 

@@ -20,9 +20,9 @@ FAILED_PAGES_FLOOR = 5
 
 
 class PartialBoardRead(Exception):
-    def __init__(self, postings, error, *, closed_requisitions=()):
+    def __init__(self, postings, error, *, closed_keys=()):
         self.postings = postings
-        self.closed_requisitions = frozenset(closed_requisitions)
+        self.closed_keys = frozenset(closed_keys)
         super().__init__(f"{type(error).__name__}: {error}")
         self.__cause__ = error
 
@@ -65,7 +65,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
                 postings, failure = _board_result(future)
                 cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
                 if _throttled(source, cause):
-                    closed = failure.closed_requisitions if isinstance(failure, PartialBoardRead) else frozenset()
+                    closed = failure.closed_keys if isinstance(failure, PartialBoardRead) else frozenset()
                     deferred.append((getattr(cause, "attempted", True), source, options, started, postings, closed))
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
@@ -83,9 +83,9 @@ def collect_boards(checks, collect_board, *, check_cancelled=None, concurrency=4
                     postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
                 if earlier or closed:
                     if isinstance(failure, PartialBoardRead):
-                        closed |= failure.closed_requisitions
+                        closed |= failure.closed_keys
                         failure = failure.__cause__
-                    failure = PartialBoardRead(postings, failure, closed_requisitions=closed)
+                    failure = PartialBoardRead(postings, failure, closed_keys=closed)
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
@@ -135,7 +135,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(),
                               outcomes if outcomes is not None else {})
 
 
-def _pages_to_read(source, adapter, targets, history, outcomes):
+def _pages_to_read(source, adapter, targets, history, outcomes, forced):
     """Select details to fetch and retain listed postings that can be reused."""
     if history is None and adapter.new_detail_limit is None:
         return targets, {}, {}
@@ -153,6 +153,9 @@ def _pages_to_read(source, adapter, targets, history, outcomes):
         retrying.update(islice(retries, max(1, limit // RETRY_SHARE)))
     reused = {}
     for target, key in keys.items():
+        if target in forced:
+            unread.append(target)
+            continue
         retry = pages.get(key, False)
         if history and (key in history.postings or key in pages) and not retry:
             if not history.refresh(key):
@@ -171,7 +174,8 @@ def _pages_to_read(source, adapter, targets, history, outcomes):
 
 def _read_detail_pages(source, adapter, exact, targets, listing_error, history, outcomes):  # noqa: C901
     kind = source["kind"]
-    targets, keys, reused = _pages_to_read(source, adapter, targets, history, outcomes)
+    forced = {workday._detail_path(path) for _, path in exact} if kind == "workday" else set()
+    selected, keys, reused = _pages_to_read(source, adapter, targets, history, outcomes, forced)
     known = history.postings if history else {}
     rows, error = [], listing_error
     missing_schema, failed_pages = {}, []
@@ -180,9 +184,9 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
     keys_match = not known or (kind != "workday" and not known.keys().isdisjoint(keys.values()))
     closed_targets = set()
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
+        futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in selected]
         try:
-            for target, future in zip(targets, futures, strict=True):
+            for target, future in zip(selected, futures, strict=True):
                 try:
                     row = future.result()
                     if row is not None:
@@ -191,7 +195,8 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
                         closed_targets.add(target)
                     if row is None and target in keys:
                         gone = keys[target] in known
-                        outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
+                        if not gone or kind != "workday":
+                            outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
                 except career.MissingPostingSchema as exc:
                     missing_schema[target] = exc
                 except source_http.ReadStopped as exc:
@@ -242,13 +247,15 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
             outcomes.setdefault(outcome, set()).add(key)
     reused.update((posting["key"], posting) for posting in normalize_board_rows(source, rows))
     postings = list(reused.values())
+    # A moving listing may have missed a gone page's live alternate.
+    closed = (workday.confirmed_closures(source, exact, targets, closed_targets, known)
+              if closed_targets and listing_error is None else ())
     if error:
-        # A moving listing may have missed a gone page's live alternate, so its read closes nothing.
-        closed = (workday.confirmed_closures(source, exact, targets, closed_targets)
-                  if closed_targets and listing_error is None else ())
         if not postings and not closed:
             raise error
-        raise PartialBoardRead(postings, error, closed_requisitions=closed)
+        raise PartialBoardRead(postings, error, closed_keys=closed)
+    if closed:
+        outcomes.setdefault("gone", set()).update(closed)
     return postings
 
 

@@ -459,6 +459,17 @@ def known_postings(conn, source):
     return {row["posting"]["key"]: row["posting"] for row in rows}
 
 
+def greenhouse_pay_revisions(conn, source_id):
+    rows = conn.execute("""
+        SELECT p.posting_key,v.posting->'raw'->>'updated_at' AS revision,
+               v.posting->'raw'->'pay_input_ranges' AS ranges
+        FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        WHERE p.source_id=%s AND p.present AND v.posting->'raw' ? 'pay_input_ranges'
+    """, (source_id,))
+    return {row["posting_key"]: (row["revision"], row["ranges"]) for row in rows}
+
+
 def _published_at(raw):
     # The same fields as jobs.posting_published.
     value = raw.get("publishedAt") or raw.get("first_published")
@@ -650,7 +661,11 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     absent = linked - present_ids
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     pending = None
-    if held and complete_read and complete_read["watched"]:
+    watched = held and complete_read and conn.execute(f"""
+        SELECT 1 FROM rolewatch_index.sources i JOIN sources w ON {SAME_BOARD}
+        WHERE i.id=%s AND w.watched LIMIT 1 FOR SHARE OF w
+    """, (source_id,)).fetchone()
+    if watched:
         omitted = content_hash.digest(sorted(set(listed_keys) - set(read_keys) - set(gone_keys)))
         held = (omitted != complete_read["pending_closure"]
                 or complete_read["read_started_at"] < complete_read["last_complete_read"])
@@ -1026,6 +1041,7 @@ def closure_candidates(conn, *, due, limit):
     longest due first, or the others, those left out most recently first."""
     return conn.execute(f"""
         SELECT s.id AS source_id,s.kind,s.url AS source_url,s.employer AS name,p.posting_key,
+               p.version,p.feed_missing_since,p.last_seen,
                v.posting->>'url' AS url
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id
@@ -1042,13 +1058,20 @@ def _lock_unretired(conn, source_id):
                         (source_id,)).fetchone() is not None
 
 
-def record_closure_checks(source, live, gone):
-    """Save what a check of a source's closure candidates found: live maps each candidate key to the posting its page
-    still holds, and gone lists the candidates whose page is gone, which close. A source retired since its candidates
-    were listed saves nothing."""
+def record_closure_checks(source, candidates, checked_live, checked_gone):
+    """Save page checks for postings still in the same missing-feed episode at the same version."""
     def save(conn):
         if not _lock_unretired(conn, source["id"]):
             return {}
+        current = {row["posting_key"] for row in conn.execute("""
+            SELECT posting_key,version,feed_missing_since,last_seen FROM rolewatch_index.posting_presence
+            WHERE source_id=%s AND posting_key=ANY(%s) AND present AND feed_missing_since IS NOT NULL
+            ORDER BY posting_key FOR UPDATE
+        """, (source["id"], [*checked_live, *checked_gone]))
+                   if all(row[field] == candidates[row["posting_key"]][field]
+                          for field in ("version", "feed_missing_since", "last_seen"))}
+        live = {key: posting for key, posting in checked_live.items() if key in current}
+        gone = current.intersection(checked_gone)
         present, changed, _, _ = _save_postings(conn, source, list(live.values()))
         conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,feed_misses=0,
                             check_due_at=NULL
@@ -1171,9 +1194,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             listed = _listed_keys(conn, source["id"]) if complete and not extracted_source else []
             present, changed, leads, counts = _save_postings(conn, source, postings, fetched)
             counts["feed_leads"] = len(leads)
-            complete_read = {**read, "watched": source.get("watched", False)} if complete else None
             closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone,
-                                        complete_read=complete_read)
+                                        complete_read=read if complete else None)
             _refresh_openings(conn, sorted(changed))
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
@@ -1329,27 +1351,33 @@ def matching_labels(conn):
     return labels
 
 
-def repair_split_links(conn, openings, job_ids):
+def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
     """Keep a workspace job with the exact posting that was returned to it by an index split."""
-    rows = conn.execute("""
+    # Migration 38 repairs those same links before migration 55 adds their ranking provenance.
+    ranked = ",ranked" if ranked_column else ""
+    moved_rank = ",x.ranked" if ranked_column else ""
+    rank = ",bool_or(m.ranked)" if ranked_column else ""
+    conflict = "DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked" if ranked_column else "DO NOTHING"
+    rows = conn.execute(f"""
         WITH linked AS (
-            SELECT DISTINCT x.job_id FROM index_job_openings x
+            SELECT DISTINCT x.workspace_id,x.job_id FROM index_job_openings x
             WHERE x.opening_id=ANY(%s) OR x.job_id=ANY(%s)
         ), native AS (
-            SELECT j.id AS job_id,min(p.opening_id) AS opening_id FROM linked
-            JOIN jobs j ON j.id=linked.job_id
+            SELECT j.workspace_id,j.id AS job_id,min(p.opening_id) AS opening_id FROM linked
+            JOIN jobs j ON (j.workspace_id,j.id)=(linked.workspace_id,linked.job_id)
             JOIN rolewatch_index.posting_presence p ON p.posting_key=j.posting->>'key'
             JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-            GROUP BY j.id HAVING count(DISTINCT p.opening_id)=1
+            GROUP BY j.workspace_id,j.id HAVING count(DISTINCT p.opening_id)=1
         ), moved AS (
             DELETE FROM index_job_openings x USING native n,rolewatch_index.openings o
-            WHERE x.job_id=n.job_id AND x.opening_id<>n.opening_id AND o.id=x.opening_id AND o.state='open'
-            RETURNING x.job_id,x.ranked
+            WHERE (x.workspace_id,x.job_id)=(n.workspace_id,n.job_id)
+              AND x.opening_id<>n.opening_id AND o.id=x.opening_id AND o.state='open'
+            RETURNING x.workspace_id,x.job_id{moved_rank}
         ), relink AS (
-            INSERT INTO index_job_openings AS x(job_id,opening_id,ranked)
-            SELECT n.job_id,n.opening_id,bool_or(m.ranked) FROM native n JOIN moved m USING (job_id)
-            GROUP BY n.job_id,n.opening_id
-            ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked
+            INSERT INTO index_job_openings AS x(workspace_id,job_id,opening_id{ranked})
+            SELECT n.workspace_id,n.job_id,n.opening_id{rank} FROM native n JOIN moved m USING (workspace_id,job_id)
+            GROUP BY n.workspace_id,n.job_id,n.opening_id
+            ON CONFLICT (workspace_id,job_id,opening_id) {conflict}
         )
         SELECT DISTINCT job_id FROM moved
     """, (openings, job_ids))
@@ -1364,6 +1392,15 @@ def watched_sources(conn, *, stale_for=None):
                OR GREATEST(i.read_started_at,i.last_complete_read) < LEAST(now()-interval '1 minute',%(started)s))
         ORDER BY i.id
     """, {"started": stale_for})]
+
+
+def watched_read_failed(conn):
+    return conn.execute(f"""
+        SELECT 1 FROM sources w JOIN rolewatch_index.sources i ON {SAME_BOARD}
+        WHERE w.watched AND i.read_started_at IS NOT NULL
+          AND (i.last_complete_read IS NULL OR i.last_complete_read<i.read_started_at)
+        LIMIT 1
+    """).fetchone() is not None
 
 
 def watched_application_urls(conn, source):
@@ -1403,30 +1440,34 @@ def watched_listings(conn, sources):
     return listings
 
 
-def legacy_watched_jobs(conn):
-    return {row["job_id"] for row in conn.execute("""
-        SELECT DISTINCT s.job_id FROM sources w JOIN job_sources s
-          ON (s.workspace_id,s.source_id)=(w.workspace_id,w.id)
-        WHERE w.watched AND s.on_board
-    """)}
-
-
-def retire_watched_sightings(conn, jobs):
-    """Drop the open flag only once the exact shared posting owns a historical watched sighting."""
+def retire_watched_sightings(conn):
+    """Transfer historical sightings only after verified shared posting evidence."""
     return conn.execute(f"""
-        UPDATE job_sources s SET on_board=false
-        FROM jobs j JOIN index_job_openings x ON (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
-        JOIN rolewatch_index.openings o ON o.id=x.opening_id AND o.state='open'
-        JOIN rolewatch_index.posting_presence p ON p.opening_id=o.id AND p.present
-        JOIN rolewatch_index.sources i ON i.id=p.source_id AND i.state='active' AND NOT i.aggregator
-        JOIN sources w ON {SAME_BOARD} AND w.workspace_id=j.workspace_id
+        UPDATE job_sources s SET on_board=false,last_check_present=false
+        FROM jobs j JOIN sources w ON w.workspace_id=j.workspace_id
+        JOIN rolewatch_index.sources i ON {SAME_BOARD} AND i.state='active' AND NOT i.aggregator
+        JOIN rolewatch_index.posting_presence p ON p.source_id=i.id
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id
         WHERE (s.workspace_id,s.job_id,s.source_id)=(j.workspace_id,j.id,w.id)
-          AND s.on_board AND w.watched AND j.id=ANY(%s) AND p.posting_key=j.posting->>'key'
-          AND p.feed_missing_since IS NULL AND NOT EXISTS (
+          AND s.on_board AND w.watched AND p.feed_missing_since IS NULL
+          AND ('ats:' || lower(p.posting_key))=ANY(j.identity_keys)
+          AND NOT EXISTS (
               SELECT FROM rolewatch_index.posting_presence other
               WHERE other.posting_key=p.posting_key AND other.opening_id<>p.opening_id
           )
-    """, (jobs,)).rowcount
+          AND (
+              (p.posting_key=j.posting->>'key' AND NOT p.present AND o.state='closed'
+                  AND o.closed_at>s.last_seen_at AND i.last_complete_read>=o.closed_at)
+              OR (p.present AND o.state='open' AND EXISTS (
+                      SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id,x.opening_id)=(j.workspace_id,j.id,o.id)
+                  ) AND (p.posting_key=j.posting->>'key' OR (
+                      i.last_complete_read>=i.read_started_at AND NOT EXISTS (
+                          SELECT FROM rolewatch_index.posting_presence old
+                          WHERE old.source_id=i.id AND old.posting_key=j.posting->>'key' AND old.present
+                      )
+                  )))
+          )
+    """).rowcount
 
 
 def match_postings(conn, refs, *, lock=False):

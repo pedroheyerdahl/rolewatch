@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+from tests.index_fixtures import index_rows
 from tests.search_fixtures import POSTING, cancel_search, match_runs, process_next, start_search
 
 from rolewatch import screening_runs
@@ -247,16 +248,22 @@ worker.main()
         original.kill()
         original.wait(timeout=5)
     second_log = tmp_path / "replacement.log"
-    with worker_process("""
+    reads = tmp_path / "replacement-reads"
+    with worker_process(f"""
+from pathlib import Path
 from rolewatch import worker
 def collect(source):
-    assert source["url"].endswith("/interrupted"), "Completed board was fetched again"
+    with Path({str(reads)!r}).open("a") as log:
+        print(source["url"], file=log)
     return []
 worker.SCHEDULE_CHECK_SECONDS = 1
 worker.index_crawl.collect = collect
 worker.main()
 """, second_log):
         wait_for_database(lambda conn: conn.execute("SELECT 1 FROM runs WHERE state='complete'").fetchone(), second_log)
+    assert reads.read_text().splitlines() == ["https://api.lever.co/v0/postings/interrupted"]
+    assert index_rows("""SELECT url FROM rolewatch_index.sources
+                         WHERE url LIKE '%%/interrupted' AND last_complete_read IS NOT NULL""")
     with store.db() as conn:
         assert conn.execute("SELECT id,state FROM runs").fetchone() == {"id": run_id, "state": "complete"}
         assert conn.execute("SELECT name,state FROM run_steps ORDER BY position").fetchall() == [

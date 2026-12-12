@@ -32,7 +32,7 @@ def test_watched_greenhouse_pay_rotates_failed_details_and_reuses_success(monkey
     known, attempted = {}, []
     monkeypatch.setattr(index_crawl, "collect", lambda _: list(postings))
     monkeypatch.setattr(index_crawl, "db", lambda **_: nullcontext())
-    monkeypatch.setattr(index_crawl.index_store, "known_postings", lambda *_: known)
+    monkeypatch.setattr(index_crawl.index_store, "greenhouse_pay_revisions", lambda *_: known)
 
     def enrich(_, posting):
         attempted.append(posting["key"])
@@ -46,9 +46,9 @@ def test_watched_greenhouse_pay_rotates_failed_details_and_reuses_success(monkey
     assert len(attempted) == 5 and "posting-5" not in attempted
     enriched = index_crawl.read_source(source, outcomes={"started": second})[-1]
     assert attempted.count("posting-5") == 1 and len(attempted) == 10
-    known[enriched["key"]] = enriched
-    assert "pay_input_ranges" in index_crawl.read_source(source, outcomes={"started": second})[-1]["raw"]
-    assert attempted.count("posting-5") == 1
+    known[enriched["key"]] = (enriched["raw"]["updated_at"], enriched["raw"]["pay_input_ranges"])
+    assert "pay_input_ranges" in index_crawl.read_source(source | {"watched": False}, outcomes={"started": second})[-1]["raw"]
+    assert len(attempted) == 10
 
 
 @pytest.mark.parametrize("kind", ["workday", "extracted"])

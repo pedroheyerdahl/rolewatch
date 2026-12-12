@@ -2,6 +2,7 @@ from tests.search_fixtures import record_presence, record_absences
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import HTTPError
@@ -494,7 +495,7 @@ def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_
     assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": job}]
 
 
-def test_watched_index_links_existing_jobs_once_without_guessing(boards):
+def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeypatch):
     from rolewatch.migrations.watched_index import LINK_EXISTING_POSTINGS
 
     store.migrate(provision_local=True)
@@ -515,6 +516,14 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
         conn.execute("UPDATE rolewatch_index.posting_presence SET posting_key=%s WHERE opening_id=%s",
                      (posts[2]["posting"]["key"], separate))
         conn.execute("ALTER TABLE index_job_openings DROP COLUMN ranked")
+        # Migration 38 can move an existing link before migration 55 introduces ranking provenance.
+        conn.execute("INSERT INTO index_job_openings(workspace_id,job_id,opening_id) VALUES (%s,%s,%s)",
+                     (LOCAL_WORKSPACE_ID, present, posts[2]["opening_id"]))
+        assert index_store.repair_split_links(conn, [posts[2]["opening_id"]], [], ranked_column=False) == {present}
+        assert conn.execute("DELETE FROM index_job_openings RETURNING opening_id").fetchone() == {
+            "opening_id": posts[0]["opening_id"],
+        }
+        conn.execute("UPDATE sources SET url=%s WHERE url=%s", (BOARD.replace("/acme/", "/Acme/"), BOARD))
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=55")
     assert store.migrate(provision_local=True) == 1
@@ -529,6 +538,15 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards):
     assert posting_status(unknown)["open"]
     assert posting_status(split)["open"]
     assert posting_status(present)["open"]
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.posting_presence WHERE opening_id=%s", (separate,))
+    boards.rows[BOARD] = [listing(1)]
+    crawl(24)
+    monkeypatch.setattr(index_match, "match", lambda *_args, evidence, **_kw: evidence.update(postings=[]))
+    with store.db(control=True) as conn:
+        claimed = screening_runs.claim_run(conn, uuid4())
+    worker.run_claimed(claimed)
+    assert not posting_status(split)["open"]
 
 
 def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, monkeypatch, pilot_client, token):
@@ -579,6 +597,34 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
         assert totals["review"] == expected
 
 
+def test_cancelled_search_leaves_the_shared_refresh_wait(boards, monkeypatch):
+    store.migrate(provision_local=True)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
+        store.enqueue_run(conn, "live")
+    waiting, resume = Event(), Event()
+
+    def wait(_seconds):
+        waiting.set()
+        assert resume.wait(5)
+
+    monkeypatch.setattr(index_crawl, "sleep", wait)
+    with store.db(control=True) as conn:
+        run = screening_runs.claim_run(conn, uuid4())
+    with ThreadPoolExecutor(max_workers=1) as pool, store.db(control=True) as locked:
+        locked.execute("""SELECT pg_advisory_xact_lock(hashtextextended('watch:' || id, 0))
+                          FROM rolewatch_index.sources WHERE url=%s""", (BOARD,))
+        future = pool.submit(worker.run_claimed, run)
+        try:
+            assert waiting.wait(5)
+            with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+                conn.execute("UPDATE runs SET state='cancelled' WHERE id=%s", (run["id"],))
+        finally:
+            resume.set()
+        future.result(timeout=5)
+        assert BOARD not in boards.reads
+
+
 @pytest.mark.parametrize(("kind", "legacy_open"), [("greenhouse", False), ("workday", False), ("greenhouse", True)])
 def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, monkeypatch, kind, legacy_open):
     store.migrate(provision_local=True)
@@ -587,7 +633,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
     board_url, job_url, key = BOARD, ACME_JOB + "2", "2"
     state = {"result": None, "partial": False}
     if kind == "workday":
-        job_url = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Remote/Engineer_JR2"
+        job_url = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Remote/Engineer_JR2-1"
         board, key = ats_lead(job_url)
         board_url = board["url"]
 
@@ -601,7 +647,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
                 rows = [{"bulletFields": ["JR2"]}] if 2 in listed else []
                 rows += [{"externalPath": f"/job/Remote/Engineer_JR{n}"} for n in sorted(listed - {2})]
                 return {"jobPostings": rows, "total": len(rows)}
-            req = url.rsplit("_JR", 1)[-1]
+            req = url.rsplit("_JR", 1)[-1].split("-", 1)[0]
             if state["partial"] and req == "3":
                 raise TimeoutError("another detail is temporarily unavailable")
             if int(req) not in listed:
@@ -636,13 +682,18 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         with store.db(control=True) as conn:
             conn.execute("UPDATE rolewatch_index.sources SET read_started_at=NULL WHERE url=%s", (board_url,))
             if partial:
-                conn.execute("UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-interval '6 days'")
+                conn.execute("""UPDATE rolewatch_index.posting_presence SET detail_read_at=now()-interval '6 days'
+                                WHERE posting_key LIKE '%%:jr3'""")
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             store.enqueue_run(conn, "live")
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
         worker.run_claimed(claimed)
         assert posting_status(job) == expected
+        failed = partial or isinstance(result, Exception)
+        assert index_rows("SELECT state FROM run_steps WHERE run_id=%s AND step_id='watched_boards'", claimed["id"]) == (
+            [{"state": "partial"}] if failed else []
+        )
         if partial:
             assert index_rows("""SELECT c.state FROM rolewatch_index.crawl_steps c
                                  JOIN rolewatch_index.sources s ON s.id=c.source_id WHERE s.url=%s
