@@ -76,7 +76,6 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
 type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
-  invite_only: boolean;
   occupied_seats?: number;
   workspace_limit: number | null;
   invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
@@ -413,13 +412,12 @@ export function PilotAdmin() {
       {data && (
         <>
           <dl className="pilot-admin-limits">
-            <div>
-              <dt>{t('Workspaces')}</dt>
-              <dd>
-                {occupiedSeats !== undefined && limit(occupiedSeats, data.workspace_limit)}
-                <small>{data.invite_only ? t('Invite-only') : t('Open signup')}</small>
-              </dd>
-            </div>
+            {occupiedSeats !== undefined && (
+              <div>
+                <dt>{t('Workspaces')}</dt>
+                <dd>{limit(occupiedSeats, data.workspace_limit)}</dd>
+              </div>
+            )}
             <div>
               <dt>{t('AI spend today')}</dt>
               <dd>
