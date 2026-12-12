@@ -85,6 +85,10 @@ export const apiMessages = {
     'Remova esta empresa das empresas a evitar para poder acompanhá-la.',
     'Quita esta empresa de las empresas que quieres evitar para poder seguirla.',
   ],
+  'This company is no longer in your list.': [
+    'Esta empresa não está mais na sua lista.',
+    'Esta empresa ya no está en tu lista.',
+  ],
   'This posting has no company name.': [
     'Este anúncio não informa o nome da empresa.',
     'Esta oferta no indica el nombre de la empresa.',
