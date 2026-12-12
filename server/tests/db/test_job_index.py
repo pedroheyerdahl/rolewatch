@@ -366,7 +366,7 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchone()["url"] == BOARD
         with pytest.raises(InsufficientPrivilege), conn.transaction():
-            conn.execute("SELECT source_id FROM rolewatch_index.posting_presence")
+            conn.execute("SELECT last_seen FROM rolewatch_index.posting_presence")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE rolewatch_index.sources SET state='retired'")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
