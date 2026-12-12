@@ -713,7 +713,17 @@ test.describe('open signup', () => {
     await page.getByRole('button', { name: 'Read my résumé' }).click();
     await page.getByLabel('Skills or focus').fill('Build data pipelines');
     await page.getByRole('button', { name: 'Continue' }).click();
+    // Continue stays visible on the location step and asks for what is still missing.
+    const remote = page.getByRole('checkbox', { name: 'Remote', exact: true });
+    await remote.uncheck();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByText('Choose the country where you live to continue.')).toBeVisible();
     await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    const noArrangement = page.getByText('Choose at least one way to work.');
+    await expect(noArrangement).toBeVisible();
+    await remote.check();
+    await expect(noArrangement).toBeHidden();
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('button', { name: 'Show my matches' }).click();
 
