@@ -172,3 +172,4 @@ def merge_case_twins(conn, _version):
     conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
                             WHERE kind IN ({}) AND state<>'retired'""").format(
         sql.SQL(",").join(map(sql.Literal, kinds))))
+    conn.execute("SET LOCAL statement_timeout = '60s'")  # Later migrations keep the deploy's limit.
