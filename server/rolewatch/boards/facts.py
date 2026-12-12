@@ -485,7 +485,7 @@ def scanned_country(where):
     Hills`. One word stands for a city only when a city of 100,000 people or more has that name, since a smaller
     town's name is often an ordinary word, and only when the rest of its piece is a facility word or a code, since
     beside another name it may be a street, as `Lima` in São Paulo's `Faria Lima`. Names that point to different
-    countries leave the place unplaced."""
+    countries, or a region outside the one found, leave the place unplaced."""
     stated, cities, either = set(), set(), set()
     for piece in PLACE_PIECE.split(where):
         words, start, lone = _WORD.findall(piece), 0, []
@@ -517,15 +517,12 @@ def scanned_country(where):
         cities.update(country for at, country in lone
                       if all(not word or word.casefold() in _FACILITY_WORDS or word.isupper() and len(word) <= 4
                              for index, word in enumerate(words) if index != at))
-    found = stated or cities
-    return list(found) if len(found) == 1 and (not either or found <= either) else []
-
-
-def scanned(where):
-    """The country the names among a place's words put it in, unless one of its pieces is a region outside it, as
-    in `Austin, Latin America, US`."""
-    found = scanned_country(where)
-    return [] if any(outside_region(piece.strip(), found) for piece in PLACE_PIECE.split(where)) else found
+    found = list(stated or cities)
+    # A piece that is a region outside the country, as in `Austin, Latin America, US`, disputes it.
+    if len(found) != 1 or either and not set(found) <= either or any(
+            outside_region(piece.strip(), found) for piece in PLACE_PIECE.split(where)):
+        return []
+    return found
 
 
 def entries(location, labelled):
@@ -571,7 +568,7 @@ def entries(location, labelled):
                     entry.disputed = True
                     continue
             areas, site, reached, grounded = located(where, location.country)
-            if not (areas or reached) and (reached := scanned(where)):
+            if not (areas or reached) and (reached := scanned_country(where)):
                 entry.scanned = True
             entry.areas += areas
             entry.sites += [site] if site else []

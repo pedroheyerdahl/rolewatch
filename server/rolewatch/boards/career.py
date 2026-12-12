@@ -79,16 +79,21 @@ def _is_job_posting(item):
     return kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind)
 
 
-def page_job_postings(url):
-    """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
+def fetch_page(url):
+    """A page's text, or None when the page is gone."""
     try:
-        html = source_http.fetch_text(url)
+        return source_http.fetch_text(url)
     except HTTPError as exc:
         if exc.code in (404, 410):
             exc.close()
             return None
         raise
-    return job_postings_from_html(html)
+
+
+def page_job_postings(url):
+    """Every JobPosting in a page's JSON-LD, including inside a list or @graph. None when the page is gone."""
+    html = fetch_page(url)
+    return None if html is None else job_postings_from_html(html)
 
 
 def job_postings_from_html(html):
