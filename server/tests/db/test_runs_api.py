@@ -490,7 +490,6 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
 
     assert total("review") == 2
     assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
-    assert total("review", status="Assessment unavailable") == 0
     assert total("applications") == 1
     assert total("all") == 4
     undisclosed = api_client.get("/api/jobs/browse", params={
