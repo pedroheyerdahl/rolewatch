@@ -98,13 +98,14 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 
 #### Daily inference ceiling
 
-Every paid provider call, from any account or from the index, counts against one
-ceiling per UTC day: `INFERENCE_DAILY_USD` on the API and worker (default $20).
+Paid calls from user workspaces and the index share `INFERENCE_DAILY_USD`
+on the API and worker (default $20 per UTC day). Live evaluations outside a
+workspace can incur provider charges under their own evaluation limits.
 Each call holds its worst-case cost before it starts and settles to the reported
 cost after, so calls in flight count too. Background index work (location reads,
 embeddings, dedup and source discovery) stops at 75% of the ceiling, so the rest
 stays for the screening people wait on, the shared posting reads and the
-signed-out preview. `0`, with no backlog allowance set, stops every paid call. When the ceiling or the background
+signed-out preview. With no backlog allowance, `0` stops paid workspace and index calls. When the ceiling or the background
 share is reached, the call raises `paid_limit_reached` with reason
 `shared_inference` or `shared_background`, the stop is emailed at once, and the
 work resumes after midnight UTC.

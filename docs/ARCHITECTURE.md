@@ -55,9 +55,8 @@ that continue. The index's facts scan saves those keys once per posting
 version by running the location rules over its facts. Unknown facts never
 exclude at this step. Ranked openings still unread go to the front of the
 location reads. Each run evaluates the
-same free stages over the whole index. Only candidates without a current
-assessment go through title triage and screening. Ranking may still embed the
-Search Brief. A matched job links to its index opening, which owns closure.
+same free stages over the whole index. Ranking may still embed the Search Brief.
+Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage). A matched job links to its index opening, which owns closure.
 
 ### Watched boards
 
