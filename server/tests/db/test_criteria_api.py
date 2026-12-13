@@ -155,9 +155,8 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     # A name without letters or digits has no employer key to look up.
     blank = api_client.put("/api/companies/cover", json={"name": "---", "covered": True})
     assert (blank.status_code, blank.json()["detail"]) == (422, "Enter the company name.")
-    # A typed name has a length limit. A longer one covered from a job keeps its name, and its entry can still change.
+    # A company covered from a job can keep its longer name.
     long_name = {"name": "x" * 121, "covered": True}
-    assert api_client.put("/api/companies/cover", json=long_name).status_code == 422
     # A key names an entry the list shows, never a new one.
     assert api_client.put("/api/companies/cover", json={**long_name, "key": "unlisted"}).status_code == 404
     conn.execute("UPDATE covered_companies SET name=%s WHERE key='company3'", (long_name["name"],))
@@ -262,8 +261,6 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     assert conn.execute("SELECT id FROM runs").fetchall() == [{"id": previous_run}]
     assert api_client.get("/api/criteria").json() == criteria
     assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
-    duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
-    assert api_client.put("/api/profile", json=duplicate).status_code == 422
     credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
     qualified = api_client.put("/api/profile", json={**saved, "certifications": [credential]}).json()
     qualification, = [fact for fact in qualified["facts"] if fact["id"].startswith("credential-")]

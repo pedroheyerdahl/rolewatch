@@ -19,18 +19,27 @@ from rolewatch.store import WorkspaceBlocked
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
 
 
-def test_api_validation_logs_safe_reason_and_propagates_request_id(capsys):
-    prompt = "Private search preferences." * 100
-    response = TestClient(api.app).post("/api/profile/work-suggestions", json={"prompt": prompt},
-                                        headers={"x-request-id": REQUEST_ID})
+@pytest.mark.parametrize(("path", "body", "location", "error_type", "message"), [
+    ("profile", {"facts": [{"id": "dup", "text": "Private profile text"}] * 2, "languages": []},
+     ["body", "facts"], "value_error", "Profile fact IDs must be unique"),
+    ("companies/cover", {"name": "x" * 121, "url": "https://example.org/private", "covered": True},
+     ["body"], "value_error", "Company names can be up to 120 characters."),
+    ("profile", {"facts": [{"id": "id", "text": "Private" * 300}], "languages": []},
+     ["body", "facts", 0, "text"], "string_too_long", "String should have at most 2000 characters"),
+    ("criteria", {"private unknown key": "Private field value"},
+     ["body"], "extra_forbidden", "Extra inputs are not permitted"),
+])
+def test_api_validation_omits_submitted_data(path, body, location, error_type, message, capsys):
+    response = TestClient(api.app).put(f"/api/{path}", json=body, headers={"x-request-id": REQUEST_ID})
 
     assert response.status_code == 422
     assert response.headers["x-request-id"] == REQUEST_ID
+    assert response.json() == {"detail": [{"type": error_type, "loc": location, "msg": message}]}
     logs = capsys.readouterr().out
-    assert prompt not in logs
+    assert "private" not in logs.lower()
     event = json.loads(logs)
     assert event["request_id"] == REQUEST_ID
-    assert event["route"] == "/api/profile/work-suggestions"
+    assert event["route"] == f"/api/{path}"
     assert event["status"] == 422
     assert event["reason"] == "validation_error"
 
