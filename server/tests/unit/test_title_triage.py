@@ -29,22 +29,19 @@ def test_title_triage_keeps_decisions_from_batches_around_a_failure(monkeypatch)
         return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
     monkeypatch.setattr(title_step, "read_batch", triage)
-    triage = title_step.Triage(BRIEF)
-    triage.select("ABCDEF")
-    assert triage.excluded == {"A", "E"}
+    triage = title_step.select_titles("ABCDEF", BRIEF)
+    assert triage.skipped == {"A", "E"}
     assert triage.cache["titles"] == {"A": True, "B": False, "E": True, "F": False}
     assert triage.usage == {
         "model_calls": 3, "input_tokens": 20, "output_tokens": 4, "failed_batches": 1,
     }
-    assert triage.select("ACEG").excluded == {"A", "E"}
-    assert triage.usage["model_calls"] == 3
 
 
 def test_invalid_reply_passes_titles_through_and_reports_tokens(monkeypatch):
     usage = {"model_calls": 1, "input_tokens": 20, "output_tokens": 2}
     raw = SimpleNamespace(usage_metadata={"input_tokens": 20, "output_tokens": 2})
     monkeypatch.setattr(graph, "invoke_screening", lambda *_args, **_kw: {"parsed": {"excluded": [7]}, "raw": raw})
-    result = title_step.Triage(BRIEF).select(["Data Engineer"])
+    result = title_step.select_titles(["Data Engineer"], BRIEF)
     assert result.skipped == set()
     assert result.cache is None
     assert result.usage == {**usage, "failed_batches": 1}
@@ -78,7 +75,7 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
         return {batch[0]}, {"model_calls": 1, "input_tokens": 10, "output_tokens": 2}
 
     monkeypatch.setattr(title_step, "read_batch", triage)
-    result = title_step.Triage(BRIEF).select("ABCDEF")
+    result = title_step.select_titles("ABCDEF", BRIEF)
     assert result.skipped == {"A"}
     assert calls == [("A", "B"), ("C", "D")]
     assert result.issue == "openai_billing"
@@ -88,16 +85,20 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
     assert result.cache["titles"] == {"A": True, "B": False}
 
 
-def test_title_triage_does_not_count_a_local_allowance_refusal_as_a_provider_call(monkeypatch):
-    def triage(_batch, _brief):
+def test_local_allowance_defers_only_unread_titles_and_counts_no_call(monkeypatch):
+    monkeypatch.setattr(title_step, "TITLE_TRIAGE_BATCH", 1)
+
+    def triage(batch, _brief):
+        if batch == ("A",):
+            raise TimeoutError
+        assert batch == ("B",)
         raise paid_usage.PaidUsageLimit("Local allowance reached", None, reason="account_screening")
 
     monkeypatch.setattr(title_step, "read_batch", triage)
-    result = title_step.Triage(BRIEF).select(["Data Engineer"])
-    assert result.excluded == set()
-    assert result.deferred == {"Data Engineer"}
+    result = title_step.select_titles("ABC", BRIEF)
+    assert result.skipped == {"B", "C"}
     assert result.issue == "account_screening"
-    assert result.usage["model_calls"] == 0
+    assert result.usage["model_calls"] == 1
 
 
 def test_title_triage_replays_saved_batches_with_a_legacy_override(monkeypatch, tmp_path):
@@ -227,7 +228,7 @@ def test_scorecard_formats_whole_and_unknown_usage_counts():
 def test_title_triage_rejects_invalid_batch_cap(monkeypatch, value):
     monkeypatch.setattr(title_step, "TITLE_TRIAGE_BATCH", value)
     with pytest.raises(ValueError, match="TITLE_TRIAGE_BATCH"):
-        title_step.Triage(BRIEF)
+        title_step.select_titles([], BRIEF)
 
 
 def test_a_private_title_triage_panel_keeps_its_report_under_data_evals(monkeypatch, tmp_path, capsys):
