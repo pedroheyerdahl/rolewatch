@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
@@ -352,21 +353,74 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
 
 
-def test_the_worker_searches_a_companys_headquarters_once_for_every_workspace(workspace_database, monkeypatch, exa_transport):
+def test_worker_shares_employer_pages_across_workspaces(workspace_database, monkeypatch, exa_transport):
+    from tests.db.test_workspace_isolation import new_workspace
     from rolewatch import employer
+
+    def search(posting, workspace):
+        with store.bind_workspace(workspace):
+            return employer.research(posting, need_employer=True, need_hiring_area=True)
 
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = (b'{"results":[{"url":"https://fixture.com/contact","text":"Headquarters in Brazil"}],'
-                          b'"costDollars":{"total":0.007}}')
+                          b'"costDollars":{"total":0.004}}')
     posting = {"key": "lever:fixture:1", "company": "Fixture", "title": "Engineer", "url": "https://jobs.lever.co/fixture/1"}
-    for number in ("1", "2"):
-        found, issue = employer.research({**posting, "url": posting["url"][:-1] + number}, need_employer=True,
-                                         need_hiring_area=False, pages=worker.EMPLOYER_PAGES)
-        assert issue is None
-        assert [source["url"] for source in found] == ["https://fixture.com/contact"]
-    assert len(exa_transport.requests) == 1
+    first, second = (new_workspace(f"user_research_{name}") for name in ("first", "second"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        left = pool.submit(search, posting, first)
+        right = pool.submit(search, posting | {"url": posting["url"][:-1] + "2"}, second)
+        found, issue = left.result(timeout=60)
+        assert right.result(timeout=60) == (found, None)
+    assert not issue
+    assert [source["url"] for source in found] == ["https://fixture.com/contact"]
+    assert len(exa_transport.requests) == 2
+
     with store.db(control=True) as conn:
-        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.employer_pages").fetchone()["n"] == 1
+        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '1 day'")
+    assert search(posting, second) == (found, None)
+    assert len(exa_transport.requests) == 3  # Hiring-area only. Headquarters stays fresh.
+    assert search(posting | {"title": "Designer"}, second) == (found, None)
+    assert len(exa_transport.requests) == 4
+    assert search(posting | {"url": "https://jobs.lever.co/other-board/1"}, second) == (found, None)
+    assert len(exa_transport.requests) == 6
+
+    with monkeypatch.context() as patch:
+        post = Mock(side_effect=exa_client.ExaError("Temporary failure"))
+        patch.setattr(exa_client, "post", post)
+        assert search(posting | {"title": "Analyst"}, second) == (found, "employer_research_unavailable")
+        post.assert_called_once()
+    assert search(posting | {"title": "Analyst"}, second) == (found, None)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "saved_employer_pages", Mock(side_effect=QueryCanceled()))
+        assert search(posting, second) == ((), "employer_research_unavailable")
+    assert len(exa_transport.requests) == 7
+    writer = posting | {"title": "Writer"}
+    claim = store.claim_posting_facts
+
+    @contextmanager
+    def remember_claim(*args):
+        nonlocal claimed
+        with claim(*args) as conn:
+            claimed = conn
+            yield conn
+
+    claimed = None
+    newer = {"results": [{"url": "https://fixture.com/next", "text": "Hires remotely in Brazil"}]}
+
+    def lost_claim(*args, **kwargs):
+        claimed.close()
+        post.side_effect = None
+        post.return_value = newer
+        assert search(writer, first)[0][-1]["url"] == "https://fixture.com/next"
+        return {"results": [{"url": "https://fixture.com/old", "text": "Hires remotely in Chile"}]}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "claim_posting_facts", remember_claim)
+        post = Mock(side_effect=lost_claim)
+        patch.setattr(exa_client, "post", post)
+        assert search(writer, second)[0][-1]["url"] == "https://fixture.com/old"
+        assert search(writer, first)[0][-1]["url"] == "https://fixture.com/next"
+        assert post.call_count == 2
 
 
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):

@@ -281,7 +281,7 @@ def claim_posting_facts(step_digest: str, read_digest: str):
     with db(control=True) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"{step_digest}:{read_digest}",
                                                                                  FACT_READ_LOCK))
-        yield
+        yield conn
 
 
 ON_CONFLICT = {
@@ -319,20 +319,21 @@ def save_reply(step_digest: str, input_digest: str, reply: dict) -> None:
                         DO UPDATE SET reply=EXCLUDED.reply, used_at=now()""", (step_digest, input_digest, Jsonb(reply)))
 
 
-def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:
-    """The pages an employer search saved in the last `days` days, or None when there are none."""
-    with db(control=True) as conn:
+def saved_employer_pages(page_key: str, since: datetime, *, conn=None) -> tuple[dict, ...] | None:
+    """The pages an employer search saved since the freshness cutoff."""
+    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         row = conn.execute("""SELECT pages FROM rolewatch_index.employer_pages
-                               WHERE page_key=%s AND saved_at > now() - make_interval(days => %s)""",
-                           (page_key, days)).fetchone()
+                               WHERE page_key=%s AND saved_at >= %s""",
+                           (page_key, since)).fetchone()
     return None if row is None else tuple(row["pages"])
 
 
-def save_employer_pages(page_key: str, pages: tuple[dict, ...]) -> None:
+def save_employer_pages(page_key: str, pages: tuple[dict, ...], *, conn=None) -> None:
     """Save the pages for every workspace. A later save replaces the earlier one."""
-    with db(control=True) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key, pages) VALUES (%s,%s)
-                        ON CONFLICT (page_key) DO UPDATE SET pages=EXCLUDED.pages, saved_at=now()""",
+    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key, pages, saved_at)
+                        VALUES (%s,%s,clock_timestamp())
+                        ON CONFLICT (page_key) DO UPDATE SET pages=EXCLUDED.pages, saved_at=EXCLUDED.saved_at""",
                      (page_key, Jsonb(list(pages))))
 
 

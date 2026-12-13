@@ -247,8 +247,8 @@ a fact the description also reads (location, pay, employment type, payroll,
 headquarters) first waits for the description, which can offer another option or
 the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
-description is read once and a settings change re-screens with no new read. The pages of the
-headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
+description read can serve another screening. Workers share successful employer searches for 30 days
+for headquarters and through the UTC day for identical hiring-area searches. Fit runs last.
 
 Each workspace saves the replies of the steps that read its profile (the fit step
 and its conflict confirmations) by step digest and exact input. A re-screen after
@@ -904,11 +904,10 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
-The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
-with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
-the counts add up. Stops: `index_retention_failed` (urgent), retried
-the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
-prints a dry run from a shell with the worker's environment; `--apply` removes.
+The daily retention check expires cached employer pages after 30 days and records an index retention scorecard. In the worker,
+`ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
+hour and reports `index_retention_overdue` when an existing scorecard is two days old.
+`python -m rolewatch.index_retention` previews the changes. The CLI's `--apply` removes data regardless of the worker setting.
 
 ```sh
 ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
