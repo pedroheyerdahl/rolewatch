@@ -374,9 +374,8 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    # Older tabs may still send the retired assessment filter until they reload.
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
-                         "Closed", "Assessment unavailable") for value in status):
+                         "Closed") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -422,13 +421,10 @@ def job_choices(params, *, ordered: bool = False):
 
 @app.get("/api/jobs/browse")
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
-                sort: Literal["recommended", "newest"] = "recommended", separate_counts: bool = False,
+                sort: Literal["recommended", "newest"] = "recommended",
                 params: dict = Depends(job_filters)):
     recommended = params["queue"] == "review" and sort == "recommended"
-    params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
-    # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
-    metadata_column = ("(SELECT revision::text FROM inbox_revision) AS inbox_revision," if separate_counts
-                       else "(SELECT count(*) FROM matching) AS total,")
+    params.update(limit=limit + 1, offset=offset, sort=sort, recommended=recommended)
     skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
     group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
     group_order = f"ORDER BY group_key, {JOB_SORT_ORDER}, can_apply DESC, {JOB_TIE_BREAKERS}" if group_selection else ""
@@ -444,16 +440,14 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date{skip_reason_column}
             {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
-        SELECT {metadata_column}
+        SELECT (SELECT revision::text FROM inbox_revision) AS inbox_revision,
                COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','fit_rank','queue_date','job_date']
                    ORDER BY {JOB_ORDER}), '[]'::jsonb) AS jobs
         FROM cards
         """, params).fetchone()
 
-    if separate_counts:
-        jobs = rows["jobs"]
-        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"]}
-    return rows
+    jobs = rows["jobs"]
+    return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"]}
 
 
 JOB_QUEUE_COUNTS = f"""
@@ -1530,15 +1524,6 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
-    # Older tabs may still send preferred employers with their search settings.
-    preferred_employers: list[str] | None = Field(default=None, exclude=True)
-
-    @model_validator(mode="before")
-    @classmethod
-    def discard_retired_pay_target(cls, data):
-        if isinstance(data, dict) and "salary_target" in data:
-            data = {key: value for key, value in data.items() if key != "salary_target"}
-        return data
 
 
 @app.put("/api/criteria")
