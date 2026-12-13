@@ -275,18 +275,14 @@ def mark_inbox_changed(conn):
     conn.execute("UPDATE inbox_revision SET revision=revision+1")
 
 
-def save_run_step(conn, run_id, step_id, name, *, state="ok", stage=None, seen=0, error=None,
-                  category=None, triage_issue=None, stop=False, payload=None):
-    """Write a step while holding the run lock. Updates keep the original position."""
-    conn.execute("""INSERT INTO run_steps (run_id,step_id,name,state,stage,seen,error,category,triage_issue,stop,
-                                            payload,position)
-        SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(max(position),0)+1
-        FROM run_steps WHERE run_id=%s
-        ON CONFLICT (workspace_id,run_id,step_id) DO UPDATE
-        SET name=EXCLUDED.name, state=EXCLUDED.state, stage=EXCLUDED.stage, seen=EXCLUDED.seen,
-            error=EXCLUDED.error, category=EXCLUDED.category, triage_issue=EXCLUDED.triage_issue,
-            stop=EXCLUDED.stop, payload=EXCLUDED.payload""",
-        (run_id, step_id, name, state, stage, seen, error, category, triage_issue, stop, Jsonb(payload or {}), run_id))
+def save_run_step(conn, run_id, step_id, name, *, state="ok", stage=None, seen=0, error=None, category=None):
+    """Write under the run lock, preserving the original position and historical metadata."""
+    conn.execute("""INSERT INTO run_steps (run_id,step_id,name,state,stage,seen,error,category,position)
+        SELECT %s,%s,%s,%s,%s,%s,%s,%s,COALESCE(max(position),0)+1 FROM run_steps WHERE run_id=%s
+        ON CONFLICT (workspace_id,run_id,step_id) DO UPDATE SET
+            (name,state,stage,seen,error,category) =
+            (EXCLUDED.name,EXCLUDED.state,EXCLUDED.stage,EXCLUDED.seen,EXCLUDED.error,EXCLUDED.category)""",
+        (run_id, step_id, name, state, stage, seen, error, category, run_id))
 
 
 def record_run_progress(conn, run_id, *, seen=0, new_versions=0, inbox_changed=False):
