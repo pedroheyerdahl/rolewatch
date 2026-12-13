@@ -2,16 +2,16 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { chooseOption } from './choose-option';
 import {
   browseResponse,
-  emptyMetadata,
   mockBrowse,
   mockMatching,
   pollingJob,
   matchingStatus,
+  mockMetadata,
+  filteredMetadata,
+  queueMetadata,
 } from './responses.mjs';
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-});
+test.beforeEach(({ page }) => mockMetadata(page));
 
 async function mockJobWithVerdicts(page: Page) {
   const job = {
@@ -27,7 +27,7 @@ async function mockJobWithVerdicts(page: Page) {
       pay: 'unknown',
     },
   };
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({
@@ -54,7 +54,7 @@ test('dismissing application confirmation keeps the job in the inbox @mobile', a
     posting_clicked_at: '2026-11-24T12:00:00Z',
     application_prompt_dismissed: false,
   };
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   await page.route(`**/api/jobs/${job.id}/posting-click`, (route) => {
@@ -154,7 +154,7 @@ for (const [view, path, eligibility] of [
       location,
       fit: { role: 'target', requirements: 'met', location: eligibility, pay: 'unknown' },
     };
-    await mockMatching(page, () => matchingStatus(false));
+    await mockMatching(page);
     await mockBrowse(page, () => [job]);
     await page.route(`**/api/jobs/${job.id}`, (route) =>
       route.fulfill({ json: { ...job, posting_url: postingUrl, location_source: postingUrl } }),
@@ -186,7 +186,7 @@ test('mark applied saves the alternate and advances past its group', async ({ pa
   };
   const next = { ...pollingJob, id: 'next', title: 'Analytics Engineer' };
   const newer = { ...pollingJob, id: 'newer', title: 'Platform Engineer' };
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => [first, next]);
   await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
   await page.route(`**/api/jobs/${first.id}`, (route) =>
@@ -295,7 +295,7 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
     company: 'Other employer',
   };
   let avoided = false;
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   const refresh = Promise.withResolvers<void>();
   await page.route('**/api/jobs/browse?*', async (route) => {
     if (avoided) await refresh.promise;
@@ -385,7 +385,7 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
 });
 
 test('a saved inbox link drops retired status filters and keeps current ones', async ({ page }) => {
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   const statuses: string[][] = [];
   await page.route('**/api/jobs/browse?*', (route) => {
     statuses.push(new URL(route.request().url()).searchParams.getAll('status'));
@@ -398,7 +398,7 @@ test('a saved inbox link drops retired status filters and keeps current ones', a
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   const requested: URL[] = [];
   page.on('request', (request) => requested.push(new URL(request.url())));
   const load = (path: string) =>
@@ -444,7 +444,7 @@ test('workspace navigation only loads data shown in the destination', async ({ p
 
 test('returning to the inbox refreshes auto-opened job details', async ({ page }) => {
   let job = pollingJob;
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
 
@@ -480,7 +480,7 @@ test('things to confirm explain each unknown setting once per cause', async ({ p
     ],
   };
   await page.context().addCookies([{ name: 'rolewatch-locale', value: 'pt-BR', url: baseURL! }]);
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
 
@@ -542,7 +542,7 @@ test('asks about reusable experience only in the job details', async ({ page }) 
     quote: 'Production APIs are required.',
   };
   let answered = false;
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({ json: { ...job, profile_question: answered ? null : question } }),
@@ -686,14 +686,12 @@ test('inbox pages load independently of counts and details during polling', asyn
       json: browseResponse(jobs.slice(offset, offset + 10), offset + 10 < jobs.length),
     });
   });
-  await page.route('**/api/jobs/metadata?*', async (route) => {
-    const scope = new URL(route.request().url()).searchParams.get('scope') ?? '';
+  await mockMetadata(page, async (params) => {
+    const scope = params.get('scope') ?? '';
     scopes.add(scope);
     metadataRequests++;
     await extras.promise;
-    await route.fulfill({
-      json: scope === 'queues' ? { totals: { review: 11 } } : { ...emptyMetadata, total: 11 },
-    });
+    return scope === 'queues' ? queueMetadata({ review: 11 }) : filteredMetadata(11);
   });
   await page.route(`**/api/jobs/${pollingJob.id}`, async (route) => {
     await extras.promise;
@@ -744,7 +742,7 @@ test('an inbox that never matched names the setting that screened out most jobs'
   page,
 }) => {
   let everMatched = false;
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => []);
   await page.route('**/api/matching/screen-outs', (route) =>
     route.fulfill({
@@ -805,11 +803,11 @@ test('Screened out receives new results during an active search', async ({ page 
 test('focusing the inbox refreshes an application changed elsewhere', async ({ page }) => {
   let submitted = false;
   const job = { ...pollingJob, outcome: 'plausible' };
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await mockBrowse(page, () => (submitted ? [] : [job]));
-  await page.route('**/api/jobs/metadata?*', (route) => {
-    const total = submitted ? 0 : 1;
-    return route.fulfill({ json: { ...emptyMetadata, total, totals: { review: total } } });
+  await mockMetadata(page, (params) => {
+    const review = submitted ? 0 : 1;
+    return params.get('scope') === 'queues' ? queueMetadata({ review }) : filteredMetadata(review);
   });
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({
@@ -847,7 +845,7 @@ for (const stale of [false, true]) {
         review_question: null,
       };
       let current: typeof waiting | typeof updated = waiting;
-      await mockMatching(page, () => matchingStatus(false));
+      await mockMatching(page);
       await mockBrowse(page, () => [current]);
       await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: current }));
       await page.route(`**/api/jobs/${pollingJob.id}/review`, (route) => {
@@ -919,10 +917,7 @@ test('the title facet recovers after metadata fails and keeps cached options', a
       return route.fulfill({ status: 503, json: { detail: metadataError } });
     }
     return route.fulfill({
-      json: {
-        ...emptyMetadata,
-        facets: { ...emptyMetadata.facets, title: [{ value: 'Declined', count: 1 }] },
-      },
+      json: filteredMetadata(1, { title: [{ value: 'Declined', count: 1 }] }),
     });
   });
 
@@ -994,21 +989,16 @@ test('status choices stay visible while counts refresh and can be cleared by key
 }) => {
   await mockJobWithVerdicts(page);
   const refresh = Promise.withResolvers<void>();
-  await page.route('**/api/jobs/metadata?*', async (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    if (params.has('status')) await refresh.promise;
-    return route.fulfill({
-      json: {
-        ...emptyMetadata,
-        facets: {
-          ...emptyMetadata.facets,
-          status: [
-            { value: 'Not applied yet', count: 1 },
-            { value: 'Submitted', count: 1 },
-            { value: 'Closed', count: 0 },
-          ],
-        },
-      },
+  await page.route('**/api/jobs/metadata?scope=filtered&*', async (route) => {
+    if (new URL(route.request().url()).searchParams.has('status')) await refresh.promise;
+    await route.fulfill({
+      json: filteredMetadata(1, {
+        status: [
+          { value: 'Not applied yet', count: 1 },
+          { value: 'Submitted', count: 1 },
+          { value: 'Closed', count: 0 },
+        ],
+      }),
     });
   });
   await page.goto('/inbox');
@@ -1051,7 +1041,7 @@ for (const [status, destination] of [
   test(`a ${status} answer sends the inbox to sign-in instead of offering a retry`, async ({
     page,
   }) => {
-    await mockMatching(page, () => matchingStatus(false));
+    await mockMatching(page);
     await page.route('**/api/jobs/browse?*', (route) =>
       route.fulfill({ status, json: { detail: 'Retry cannot fix this.' } }),
     );

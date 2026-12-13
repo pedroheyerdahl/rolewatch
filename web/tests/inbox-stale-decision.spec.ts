@@ -1,11 +1,5 @@
 import { expect, test } from '@playwright/test';
-import {
-  mockMatching,
-  mockBrowse,
-  emptyMetadata,
-  pollingJob,
-  matchingStatus,
-} from './responses.mjs';
+import { mockMatching, mockBrowse, pollingJob, mockMetadata } from './responses.mjs';
 
 test('an older tab explains a stale decision and shows the updated application', async ({
   page,
@@ -13,8 +7,8 @@ test('an older tab explains a stale decision and shows the updated application',
 }) => {
   let submitted = false;
   const job = { ...pollingJob, outcome: 'plausible' };
-  await mockMatching(context, () => matchingStatus(false));
-  await context.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  await mockMatching(context);
+  await mockMetadata(context);
   await mockBrowse(context, () => (submitted ? [] : [job]));
   await context.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({
