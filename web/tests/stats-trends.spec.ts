@@ -1,10 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { chooseOption } from './choose-option';
-import { emptyMetadata } from './responses.mjs';
+import { mockMetadata } from './responses.mjs';
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-});
+test.beforeEach(({ page }) => mockMetadata(page));
 
 test('explores application flows and volume after changing the date range', async ({ page }) => {
   await page.route('**/api/stats/applications?*', (route) => {

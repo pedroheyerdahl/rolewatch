@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test';
 import { chooseOption } from './choose-option';
-import { emptyMetadata } from './responses.mjs';
+import { mockMetadata, filteredMetadata, queueMetadata } from './responses.mjs';
 
 test('saves and reloads pay, work arrangements, seniority levels, and required duties', async ({
   page,
@@ -10,12 +10,12 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   const releaseSave = Promise.withResolvers<void>();
   const refreshStarted = Promise.withResolvers<void>();
   const releaseRefresh = Promise.withResolvers<void>();
-  await page.route('**/api/jobs/metadata?*', async (route) => {
+  await mockMetadata(page, async (params) => {
     if (saved) {
       refreshStarted.resolve();
       await releaseRefresh.promise;
     }
-    await route.fulfill({ json: emptyMetadata });
+    return params.get('scope') === 'queues' ? queueMetadata() : filteredMetadata();
   });
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
