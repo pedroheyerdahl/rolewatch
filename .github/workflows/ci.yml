@@ -67,15 +67,16 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.10.9'
-      - name: Check worker crawl settings in Compose
+      - name: Check API and worker settings in Compose
         shell: bash
         env:
+          GUEST_PREVIEW_DAILY_USD: '0'
           ROLEWATCH_CRAWL_SCOPES: slow,workday
           ROLEWATCH_WORKDAY_FEED: 'on'
         run: |
           docker compose config --format json | jq -e '
-            .services.worker.environment |
-            .ROLEWATCH_CRAWL_SCOPES == "slow,workday" and .ROLEWATCH_WORKDAY_FEED == "on"
+            .services | .api.environment.GUEST_PREVIEW_DAILY_USD == "0" and
+            (.worker.environment | .ROLEWATCH_CRAWL_SCOPES == "slow,workday" and .ROLEWATCH_WORKDAY_FEED == "on")
           '
       - name: Start PostgreSQL while running lint and unit tests
         run: |
