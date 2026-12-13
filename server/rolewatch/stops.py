@@ -1,7 +1,4 @@
-"""Automatic stops: record every one in the stops table and email the admin about it.
-
-A stop is a listed operational event, a provider billing failure, or an expectation the watchdog finds unmet. Stops of
-Rolewatch-wide work are emailed right away. The daily summary at 08:00 São Paulo counts the other stops since the last one."""
+"""Record operational stops and notify the admin."""
 import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
@@ -24,7 +21,6 @@ WATCHDOG_SECONDS = 600
 RETRY_SECONDS = 300  # After a failed send, as for the other emails.
 MATCH_GRACE = timedelta(hours=1)
 
-# What each stop event means. The ones in URGENT stop Rolewatch-wide work and are emailed right away.
 STOPS = {
     "provider_billing": "A provider refused paid calls for billing",
     "paid_limit_reached": "A spending or call limit was reached",
@@ -54,7 +50,8 @@ STOPS = {
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
           "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
-          "index_coverage_failed", "closure_audit_failed", "index_retention_failed", "workday_feed_failed", "worker_pass_failed", "location_unread", "watchdog"}
+          "index_coverage_failed", "closure_audit_failed", "index_retention_failed",
+          "workday_feed_failed", "worker_pass_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
@@ -219,7 +216,7 @@ def _unmatched_refresh(conn, now):
 
 
 def deliver_alerts(admin_subject, *, now=None):
-    """Email the admin new urgent stops, and once a day after 08:00 São Paulo, every stop since the last summary."""
+    """Send urgent alerts and summarize other stops at 08:00 São Paulo."""
     global _next_watch, _next_send
     if monotonic() < _next_send:
         return
@@ -240,7 +237,6 @@ def deliver_alerts(admin_subject, *, now=None):
                 WHERE {condition} ORDER BY s.first_at,s.id""", params).fetchall()
 
         urgent = due("s.alerted_at IS NULL AND s.urgent")
-        # Urgent stops go only by the urgent email, which retries them, so the summary never repeats one.
         daily = due("s.digested_at IS NULL AND NOT s.urgent AND s.first_at<%s",
                     digest_after) if now >= digest_after else []
     for column, stops in (("alerted_at", urgent), ("digested_at", daily)):

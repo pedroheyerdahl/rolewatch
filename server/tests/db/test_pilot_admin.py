@@ -389,11 +389,13 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
             event("stage_completed", level="error", reason="exa_billing")
             with store.bind_workspace(alice):
                 PaidUsageLimit("This workspace reached its daily exa call limit.", None, reason="account_exa")
-            # A label no reader places is the reader's gap, whichever account's screening met it.
             event("location_unread", level="warn", reason="JTC Summit")
+        event("location_unread", level="warn", reason="JTC Summit")
+        event("location_unread", level="warn", reason="Harbour Campus")
         event("stage_completed", level="error", reason="exa_billing")
         event("provider_failed", level="warn", provider="workday", reason="rate_limited")
         event("stage_completed", level="error", reason="parsing_failed")
+    stops.record("location_unread", "JTC Summit", day=datetime.now(UTC).date() - timedelta(days=1))
     with store.db(control=True) as conn:
         # Bob's email has waited two hours, though its last failed attempt set a retry.
         conn.execute("""INSERT INTO rolewatch_control.workspaces
@@ -447,7 +449,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
-    assert "(inference_backlog_ended)" in urgent["text"] and "(JTC Summit)" in urgent["text"]
+    assert "(inference_backlog_ended)" in urgent["text"]
+    assert "JTC Summit" not in urgent["text"] and "Harbour Campus" not in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
@@ -455,7 +458,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
     [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 2 since the last one"
+    assert summary["subject"] == "Rolewatch stops summary: 5 since the last one"
+    assert "(JTC Summit): 2x" in summary["text"] and "(Harbour Campus): 1x" in summary["text"]
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
     # Urgent stops are emailed right away and never listed in the summary.
