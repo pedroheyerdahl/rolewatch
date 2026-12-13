@@ -148,6 +148,8 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key,pages,saved_at)
+                        VALUES ('recent','[]',now()),('expired','[]',now()-interval '31 days')""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         # An application pins Engineer 3.
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
@@ -164,10 +166,11 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     dry = index_retention.trim(lambda: None, apply=False)
     assert versions() == before
     assert {step: total["rows"] for step, total in dry["steps"].items()} == {
-        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
+        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1, "employer_pages": 1}
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
+    assert index_rows("SELECT page_key FROM rolewatch_index.employer_pages") == [{"page_key": "recent"}]
     assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
         ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.

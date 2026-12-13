@@ -23,7 +23,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import index_dedup, index_match, index_store, index_version, store
+from . import employer, index_dedup, index_match, index_store, index_version, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -267,6 +267,15 @@ def trim(check_stopping, *, apply):
                 for _ in step(conn, apply, totals, bench):
                     conn.commit()
                     check_stopping()
+            # Both kinds of employer search pages are disposable after the longest reuse window.
+            expired = "FROM rolewatch_index.employer_pages WHERE saved_at < %s"
+            query = (f"DELETE {expired} RETURNING pg_column_size(pages) AS bytes" if apply
+                     else f"SELECT pg_column_size(pages) AS bytes {expired}")
+            pages = conn.execute(f"WITH expired AS ({query}) SELECT count(*) AS rows, sum(bytes) AS bytes FROM expired",
+                                 (datetime.now(UTC) - timedelta(days=employer.EMPLOYER_PAGES_DAYS),)).fetchone()
+            if pages["rows"]:
+                _add(totals, "employer_pages", pages)
+            conn.commit()
         finally:
             conn.rollback()
             conn.execute("DROP TABLE IF EXISTS pg_temp.retention_pinned")

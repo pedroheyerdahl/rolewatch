@@ -250,8 +250,8 @@ a fact the description also reads (location, pay, employment type, payroll,
 headquarters) first waits for the description, which can offer another option or
 the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
-description is read once and a settings change re-screens with no new read. The pages of the
-headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
+description read can serve another screening. Workers share successful employer searches for 30 days
+for headquarters and through the UTC day for identical hiring-area searches. Fit runs last.
 
 Each workspace saves the replies of the steps that read its profile (the fit step
 and its conflict confirmations) by step digest and exact input. A re-screen after

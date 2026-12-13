@@ -4,15 +4,11 @@ The stage reads the posting alone. It searches the employer's own pages for what
 one model step reports quoted facts that code checks against those pages. It never sees the user.
 """
 import re
-from contextlib import AbstractContextManager
-from functools import lru_cache
-from time import time
-from typing import NamedTuple
-from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, Field
 
-from . import exa_client
+from . import exa_client, store
 from .boards import ats_lead
 from .boards.common import employer_brand, public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
@@ -36,14 +32,6 @@ EMPLOYER_PAGES_DAYS = 30
 HEADQUARTERS_QUERY = "{company} about us company headquarters"
 
 
-class PageStore(NamedTuple):
-    """The pages a company-level search found, shared by every workspace for EMPLOYER_PAGES_DAYS. `claim` holds one
-    search while it runs, so concurrent postings of the same company wait for it instead of paying again."""
-    load: Callable[[str], tuple[dict, ...] | None]
-    save: Callable[[str, tuple[dict, ...]], None]
-    claim: Callable[[str], AbstractContextManager]
-
-
 def linked_employer(text, board_url):
     for value in re.findall(r'https://[^\s()<>"\]]+', text):
         match = ats_lead(value.rstrip(".,;"))
@@ -52,8 +40,7 @@ def linked_employer(text, board_url):
     return False
 
 
-@lru_cache(maxsize=256)
-def _research(query, official_domain, board_url, company, _day):
+def _research(query, official_domain, board_url, company):
     found = exa_client.post("search", {
         "query": query, "type": RESEARCH_SEARCH_TYPE, "numResults": RESEARCH_RESULT_LIMIT,
         "contents": {"text": {"maxCharacters": RESEARCH_TEXT_CHARS}, "highlights": True},
@@ -80,24 +67,26 @@ def _research(query, official_domain, board_url, company, _day):
     return tuple(sources)
 
 
-def _company_pages(pages, query, official_domain, board_url, company):
-    """The pages for a question about the company alone, searched once per company and then read from `pages`."""
-    page_key = digest([query, official_domain, board_url])
-    if (found := pages.load(page_key)) is not None:
+def _saved_research(query, official, board_url, company, company_level):
+    now = datetime.now(UTC)
+    key = [query, official, board_url]
+    if company_level:
+        since = now - timedelta(days=EMPLOYER_PAGES_DAYS)
+    else:
+        since = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        key.append(company)
+    page_key = digest(key)
+    if (found := store.saved_employer_pages(page_key, since)) is not None:
         return found
-    with pages.claim(page_key):
-        # Another assessment may have saved this search while this one waited.
-        if (found := pages.load(page_key)) is not None:
-            return found
-        found = _research.__wrapped__(query, official_domain, board_url, company, None)
-        pages.save(page_key, found)
-    return found
+    with store.claim_posting_facts("employer_pages", page_key):
+        if (found := store.saved_employer_pages(page_key, since)) is None:
+            found = _research(query, official, board_url, company)
+            store.save_employer_pages(page_key, found)
+        return found
 
 
-def research(posting, *, need_employer, need_hiring_area, pages: PageStore | None = None):
-    """The employer's first-party pages that may state the needed facts, and the issue that stopped a search.
-    The pages are None when no search provider is configured. With `pages`, the headquarters search runs once per
-    company instead of once per posting."""
+def research(posting, *, need_employer, need_hiring_area):
+    """Find first-party employer pages. A failed search returns its issue without saving an empty result."""
     if not exa_configured():
         return None, None
     url = public_url(posting["url"])
@@ -116,16 +105,13 @@ def research(posting, *, need_employer, need_hiring_area, pages: PageStore | Non
         questions.append((f"{company} careers {posting['title']} remote hiring locations countries", False))
     issue = None
     sources = {}
-    day = int(time()) // 86400
     board_url = board[0]["url"] if board else None
-    # The observer handles caching for benchmark arms, including requests with different limits.
-    research_query = _research if provider_observer.get() is None else _research.__wrapped__
     for query, company_level in questions:
         try:
-            if company_level and pages is not None and provider_observer.get() is None:
-                found = _company_pages(pages, query, official, board_url, company)
+            if provider_observer.get() is None:
+                found = _saved_research(query, official, board_url, company, company_level)
             else:
-                found = research_query(query, official, board_url, company, day)
+                found = _research(query, official, board_url, company)
         except exa_client.ExaError as error:
             limit = error.__cause__
             if isinstance(limit, PaidUsageLimit) and limit.reason == MONTHLY_BUDGET_ERROR and limit.work_deferred:

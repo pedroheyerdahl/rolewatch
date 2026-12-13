@@ -318,12 +318,12 @@ def save_reply(step_digest: str, input_digest: str, reply: dict) -> None:
                         DO UPDATE SET reply=EXCLUDED.reply, used_at=now()""", (step_digest, input_digest, Jsonb(reply)))
 
 
-def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:
-    """The pages an employer search saved in the last `days` days, or None when there are none."""
+def saved_employer_pages(page_key: str, since: datetime) -> tuple[dict, ...] | None:
+    """The pages an employer search saved since the freshness cutoff."""
     with db(control=True) as conn:
         row = conn.execute("""SELECT pages FROM rolewatch_index.employer_pages
-                               WHERE page_key=%s AND saved_at > now() - make_interval(days => %s)""",
-                           (page_key, days)).fetchone()
+                               WHERE page_key=%s AND saved_at >= %s""",
+                           (page_key, since)).fetchone()
     return None if row is None else tuple(row["pages"])
 
 
