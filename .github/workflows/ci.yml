@@ -128,8 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The suite is CPU-bound on one runner.
-        shard: [1, 2, 3]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,7 +209,7 @@ jobs:
             --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
             --env CI=true --env ROLEWATCH_BROWSER_URL \
             --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_OPEN_SIGNUP_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
-            "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4 --shard=${{ matrix.shard }}/3
+            "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4 --shard=${{ matrix.shard }}/2
 
       - name: Upload browser failure traces
         if: failure()
