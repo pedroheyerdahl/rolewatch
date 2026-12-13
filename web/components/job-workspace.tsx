@@ -115,7 +115,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
   const browseQuery = useQuery(
     apiQuery<JobBrowse>(
-      `jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
+      `jobs/browse?${jobsQuery}&separate_counts=true&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
       browseQueryKey,
     ),
   );

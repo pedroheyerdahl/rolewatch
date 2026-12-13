@@ -384,14 +384,14 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   }
 });
 
-test('a saved inbox link applies a valid status filter', async ({ page }) => {
+test('a saved inbox link drops retired status filters and keeps current ones', async ({ page }) => {
   await mockMatching(page, () => matchingStatus(false));
   const statuses: string[][] = [];
   await page.route('**/api/jobs/browse?*', (route) => {
     statuses.push(new URL(route.request().url()).searchParams.getAll('status'));
     return route.fulfill({ json: browseResponse([pollingJob]) });
   });
-  await page.goto('/inbox?status=Needs+review');
+  await page.goto('/inbox?status=Assessment+unavailable&status=Needs+review&status=');
   await expect(page.getByRole('button', { name: /Data Engineer.*Example/ })).toBeVisible();
   expect(statuses.length).toBeGreaterThan(0);
   expect(statuses.every((status) => status.join() === 'Needs review')).toBe(true);
@@ -678,6 +678,7 @@ test('inbox pages load independently of counts and details during polling', asyn
   await mockMatching(page, () => matchingStatus(true));
   await page.route('**/api/jobs/browse?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
+    expect(params.get('separate_counts')).toBe('true');
     const offset = Number(params.get('offset'));
     browseRequests++;
     await cards.promise;
