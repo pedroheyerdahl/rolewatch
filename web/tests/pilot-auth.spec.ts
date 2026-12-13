@@ -810,7 +810,7 @@ test.describe('open signup', () => {
     const claimed = await page.request.get('/api/guest-preview/claim');
     expect(await claimed.json()).toMatchObject({
       titles: ['Data Engineer', 'Analytics Engineer', 'Data Lead', 'Data Platform Engineer'],
-      skills: ['Python', 'Build data pipelines'],
+      skills: ['Python', 'Build data pipelines', 'dbt'],
       residence: 'BR',
       work_arrangements: ['remote', 'hybrid'],
       pay_currency: 'BRL',
