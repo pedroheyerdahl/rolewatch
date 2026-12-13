@@ -217,19 +217,16 @@ def read_lanes(sources, outcomes, check_cancelled, *, stop_when=None, rolling=Fa
 
 def save_read(run, source, duration_ms, postings, failure, pages):
     """Save one board read and its step."""
-    error = None
-    if failure is not None:
-        error = _error_detail(failure)
-        if not isinstance(failure, PartialBoardRead):
-            postings = ()
-    generation = pages.get("generation_attempt", False)
-    drift = isinstance(failure, extracted.Drift) and not generation
-    terminal = isinstance(failure, extracted.Unsupported)
+    partial = isinstance(failure, PartialBoardRead)
+    error = _error_detail(failure) if failure is not None else None
+    if failure is not None and not partial:
+        postings = ()
+    drift = isinstance(failure, extracted.Drift) and not pages.get("generation_attempt")
     # A read the run's stop cut short keeps what it fetched, and is no failure of its source.
-    stopped = isinstance(failure, PartialBoardRead) and isinstance(failure.__cause__, source_http.ReadStopped)
+    stopped = partial and isinstance(failure.__cause__, source_http.ReadStopped)
     revision = pages.get("extractor_revision")
     gone = pages.get("gone", ()) if failure is None else ()
-    if isinstance(failure, PartialBoardRead) and source["kind"] == "workday":
+    if partial and source["kind"] == "workday":
         gone = failure.closed_keys
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
@@ -242,7 +239,8 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               extractor_revision=revision,
                                               generation_deferred=isinstance(
                                                   failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
-                                              extractor_terminal=terminal, stopped=stopped)
+                                              extractor_terminal=isinstance(failure, extracted.Unsupported),
+                                              stopped=stopped)
     except CancelledError:
         raise
     except Exception as exc:
