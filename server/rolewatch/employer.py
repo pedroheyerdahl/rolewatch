@@ -25,6 +25,9 @@ from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, event, failure_rea
 RESEARCH_RESULT_LIMIT = 8
 RESEARCH_TEXT_CHARS = 4500
 RESEARCH_MODEL = OPENAI_MODEL
+# Exa's instant search costs $0.004 against auto's $0.007. On 120 production postings it found first-party pages for as
+# many postings, and its pages read to the same work options within the spread of two auto runs (2026-12-13).
+RESEARCH_SEARCH_TYPE = "instant"
 # The posting's opening, which usually describes the employer, so the step can tell it from a namesake.
 POSTING_CONTEXT_CHARS = 1200
 STEP = "research_facts"
@@ -52,7 +55,7 @@ def linked_employer(text, board_url):
 @lru_cache(maxsize=256)
 def _research(query, official_domain, board_url, company, _day):
     found = exa_client.post("search", {
-        "query": query, "type": "auto", "numResults": RESEARCH_RESULT_LIMIT,
+        "query": query, "type": RESEARCH_SEARCH_TYPE, "numResults": RESEARCH_RESULT_LIMIT,
         "contents": {"text": {"maxCharacters": RESEARCH_TEXT_CHARS}, "highlights": True},
         **({"includeDomains": [official_domain]} if official_domain else {}),
     }, step="eligibility_research")
