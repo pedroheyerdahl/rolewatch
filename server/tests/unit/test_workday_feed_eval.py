@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,8 @@ from rolewatch.evals.targets import workday_feed
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workday_feed_eval.json"
 
 
-def test_a_workday_file_panel_reports_membership_in_window_descriptions_boards_churn_and_checked_drops(tmp_path):
+@pytest.mark.parametrize("reference_shift", [0, 30], ids=["comparable", "unavailable"])
+def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tmp_path, capsys, reference_shift):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -23,10 +25,22 @@ def test_a_workday_file_panel_reports_membership_in_window_descriptions_boards_c
     checked.write_text(json.dumps(data["checked_drops"]))
     with pytest.raises(ValueError, match="coverage is unavailable"):
         workday_feed.pin(tmp_path, files, [])
-    workday_feed.main(["--pin", str(tmp_path), "--references-from", str(FIXTURE),
+    references = tmp_path / "references.json"
+    for ref in data["references"]:
+        ref["found_at"] = (datetime.fromisoformat(ref["found_at"]) + timedelta(days=reference_shift)).isoformat()
+    references.write_text(json.dumps({"references": data["references"]}))
+    workday_feed.main(["--pin", str(tmp_path), "--references-from", str(references),
                        "--checked", str(checked), *(f"{day}={path}" for day, path in files.items())])
 
-    assert evals.main(["workday_feed", "--dataset", str(tmp_path), "--out", str(tmp_path / "r.json")]) == 0
+    args = ["workday_feed", "--dataset", str(tmp_path), "--out", str(tmp_path / "r.json")]
+    if reference_shift:
+        with pytest.raises(SystemExit) as error:
+            evals.main(args)
+        assert error.value.code == 2
+        assert "no file observation overlaps a reference window" in capsys.readouterr().err
+        assert not (tmp_path / "r.json").exists()
+        return
+    assert evals.main(args) == 0
 
     quality = json.loads((tmp_path / "r.json").read_text())["quality"]
     # R1 and the suffixed URL of R6 are in the Dec 9 file, R3 in Dec 8's. R2 left before its find; Gamma is absent.

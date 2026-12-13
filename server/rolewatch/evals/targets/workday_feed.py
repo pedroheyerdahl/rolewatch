@@ -8,6 +8,7 @@ when a file saw the posting within its found-time window. The target makes no pr
 import argparse
 import json
 import shutil
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from functools import cache
@@ -72,6 +73,16 @@ def cases(args):
     panel, files = load(directory)
     if not panel["references"]:
         raise ValueError("Workday coverage is unavailable without pinned references.")
+    found_times = sorted(datetime.fromisoformat(ref["found_at"]) for ref in panel["references"])
+
+    def in_a_reference_window(sighting):
+        seen = sighting["seen"]
+        first = bisect_left(found_times, seen - FOUND_WINDOW)
+        return first < len(found_times) and found_times[first] <= seen + FOUND_WINDOW
+
+    if not any(in_a_reference_window(sighting) for file in files for sightings in file["by_key"].values()
+               for sighting in sightings):
+        raise ValueError("Workday coverage is unavailable because no file observation overlaps a reference window.")
     pins = {"files": [{key: file[key] for key in ("published", "sha256")} for file in files],
             "references": panel["references"], "checked_drops": panel.get("checked_drops", [])}
     pins = {"version": files[-1]["published"] if files else None, "digest": digest(pins)}
