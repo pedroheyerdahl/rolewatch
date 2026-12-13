@@ -223,7 +223,7 @@ def recheck_merges(apply):
                     evidence = {"method": "recheck_candidate"}
                 # Titles and text are worded many ways for one job, so a pair only they tell apart is reversed only
                 # when the model also calls it different. Places and work modes are facts and need no model.
-                if evidence["method"] == "recheck" or index_dedup.candidate(merged, {**survivor, "role": merged["role"]}):
+                if index_dedup.facts_agree(merged, survivor):
                     if index_dedup.model_verdict(merged, survivor) != "different":
                         kept.add(pair)
                         continue

@@ -190,13 +190,17 @@ def places_agree(first, second):
     return bool(set(first["countries"]) & set(second["countries"]))
 
 
-def candidate(first, second):
-    """Whether a pair can be one opening: one role, no board that lists both at once, places that agree, and no
-    conflict between the work modes both state."""
-    return (first["role"] == second["role"] and bool(first["role"])
-            and not set(first.get("sources") or ()) & set(second.get("sources") or ())
+def facts_agree(first, second):
+    """Whether what a pair states as fact allows one opening: no board that lists both at once, places that agree,
+    and no conflict between the work modes both state."""
+    return (not set(first.get("sources") or ()) & set(second.get("sources") or ())
             and not (first["modes"] and second["modes"] and not first["modes"] & second["modes"])
             and places_agree(first, second))
+
+
+def candidate(first, second):
+    """Whether a pair can be one opening: one role, and facts that agree."""
+    return first["role"] == second["role"] and bool(first["role"]) and facts_agree(first, second)
 
 
 def _words(text):
