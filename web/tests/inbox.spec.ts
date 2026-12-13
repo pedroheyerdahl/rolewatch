@@ -442,24 +442,56 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(collapse).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('returning to the inbox refreshes auto-opened job details', async ({ page }) => {
+test('inbox visits refresh status without delaying selected jobs', async ({ page }) => {
+  await page.clock.install();
   let job = pollingJob;
-  await mockMatching(page, () => matchingStatus(false));
+  let count = 0;
+  let reads = 0;
+  const firstVisit = Promise.withResolvers<void>();
+  const returnVisit = Promise.withResolvers<void>();
+  await page.route('**/api/matching/visit', async (route) => {
+    if (count) {
+      await returnVisit.promise;
+      return;
+    }
+    await firstVisit.promise;
+    count = 1;
+    await route.fulfill({ json: { visited: true } });
+  });
+  await mockMatching(page, () => {
+    reads++;
+    return { ...matchingStatus(false), new_since_visit: count };
+  });
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
 
-  await page.goto('/inbox');
-  const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
-  await page
-    .getByRole('navigation', { name: 'Workspace' })
-    .getByRole('link', { name: 'Stats & Trends', exact: true })
-    .click();
-  await expect(page).toHaveURL('/stats');
+  const details = page.getByRole('complementary', { name: 'Job details' });
+  const status = page.locator('.matching-status');
+  try {
+    await page.goto('/inbox');
+    await expect(details.getByRole('heading', { name: job.title })).toBeVisible();
+    expect(reads).toBe(0);
+    firstVisit.resolve();
+    await expect(status).toContainText('1 new');
+    expect(reads).toBe(1);
 
-  job = { ...job, title: 'Updated job title' };
-  await page.goBack();
-  await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
+    await page.getByRole('link', { name: 'Stats & Trends', exact: true }).click();
+    await expect(page).toHaveURL('/stats');
+    job = { ...job, title: 'Updated job title' };
+    const stalled = page.waitForEvent('requestfailed', (request) =>
+      request.url().endsWith('/api/matching/visit'),
+    );
+    await page.goBack();
+    await expect(details.getByRole('heading', { name: job.title })).toBeVisible();
+    await stalled;
+    await expect(status).toContainText('1 new');
+    count = 2;
+    await page.clock.fastForward(31_000);
+    await expect(status).toContainText('2 new');
+  } finally {
+    firstVisit.resolve();
+    returnVisit.resolve();
+  }
 });
 
 test('things to confirm explain each unknown setting once per cause', async ({ page, baseURL }) => {
