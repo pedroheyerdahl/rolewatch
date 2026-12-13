@@ -2177,13 +2177,44 @@ def opening_descriptions(conn, opening_ids):
 
 
 def sign_openings(conn, signatures):
-    conn.execute("""UPDATE rolewatch_index.openings o
-                    SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries,
-                        signed_version=r.version
-                    FROM jsonb_to_recordset(%s) AS r(id bigint,version text,employer_key text,role_key text,
+    """Save each opening's keys for its current version. When an opening's employer or role key changes, it is compared
+    again, and so are the newer openings under its new keys: dedup looks only from newer to older, and those were
+    compared while this one stood under other keys."""
+    changed = conn.execute("""
+        WITH r AS (SELECT r.*,x.employer_key AS old_employer,x.role_key AS old_role
+                   FROM jsonb_to_recordset(%s) AS r(id bigint,version text,employer_key text,role_key text,
                                                     cities text[],countries text[])
-                    -- A version published while signing waits for the next pass rather than taking another's keys.
-                    WHERE o.id=r.id AND o.current_version=r.version""", (Jsonb(signatures),))
+                   JOIN rolewatch_index.openings x ON x.id=r.id)
+        UPDATE rolewatch_index.openings o
+        SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries,
+            signed_version=r.version,
+            dedup_checked_at=CASE WHEN (r.old_employer,r.old_role) IS NOT DISTINCT FROM (r.employer_key,r.role_key)
+                                  THEN o.dedup_checked_at END
+        FROM r
+        -- A version published while signing waits for the next pass rather than taking another's keys.
+        WHERE o.id=r.id AND o.current_version=r.version
+        RETURNING o.id,o.employer_key,o.role_key,
+                  (r.old_employer,r.old_role) IS DISTINCT FROM (r.employer_key,r.role_key) AS changed""",
+                           (Jsonb(signatures),)).fetchall()
+    if moved := [{"id": row["id"], "employer_key": row["employer_key"], "role_key": row["role_key"]}
+                 for row in changed if row["changed"] and row["employer_key"] is not None]:
+        conn.execute("""
+            UPDATE rolewatch_index.openings n SET dedup_checked_at=NULL
+            FROM jsonb_to_recordset(%s) AS m(id bigint,employer_key text,role_key text)
+            WHERE (n.employer_key,n.role_key)=(m.employer_key,m.role_key) AND n.id>m.id
+              AND n.state<>'merged' AND n.dedup_checked_at IS NOT NULL""", (Jsonb(moved),))
+
+
+# A merge the recheck of past merges reversed keeps the pair apart for good. Other verdicts judged the postings as they
+# were, so a pair compared again after its keys change is decided afresh.
+_KEPT_APART = "d.verdict='different' AND d.method LIKE 'recheck%%'"
+
+
+def kept_apart(conn, opening_ids):
+    """The pairs, newer opening first, that a reversed merge keeps apart, among those of the given newer openings."""
+    return {(row["opening_id"], row["other_id"]) for row in conn.execute(
+        f"SELECT opening_id,other_id FROM rolewatch_index.dedup_decisions d WHERE opening_id=ANY(%s) AND {_KEPT_APART}",
+        (list(opening_ids),))}
 
 
 def dedup_pending(conn, after, limit):
@@ -2206,10 +2237,13 @@ def dedup_pairs(conn, opening_ids, closed_within):
     closed or not compared yet, and that no board lists beside it, at most DEDUP_PAIRS_PER_OPENING: same places first, then openings with no place,
     then the role's DEDUP_RECENT_OPENINGS newest openings. Only index lookups, so a role with thousands of
     openings in other cities costs no more than a small one."""
-    # A board that lists both at once keeps them apart, so such openings take no place in the budget.
+    # A board that lists both at once keeps them apart, and so does a merge the recheck reversed, so such openings
+    # take no place in the budget.
     live = """o.state<>'merged' AND o.id<n.id AND (o.state='open' OR o.closed_at>now()-%(closed)s OR o.dedup_checked_at IS NULL)
         AND NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p
-                        WHERE p.opening_id=o.id AND p.present AND p.source_id=ANY(ns.sources))"""
+                        WHERE p.opening_id=o.id AND p.present AND p.source_id=ANY(ns.sources))
+        AND NOT EXISTS (SELECT FROM rolewatch_index.dedup_decisions d WHERE (d.opening_id,d.other_id)=(n.id,o.id)
+                        AND """ + _KEPT_APART + ")"
     return [(row["new"], row["old"]) for row in conn.execute(f"""
         SELECT n.id AS new,o.id AS old FROM rolewatch_index.openings n
         CROSS JOIN LATERAL (SELECT ARRAY(SELECT source_id FROM rolewatch_index.posting_presence

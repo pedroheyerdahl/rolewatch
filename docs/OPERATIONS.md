@@ -574,6 +574,24 @@ how many would be reversed, with examples. It changes nothing. With the owner's 
 outside crawl windows. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 
+When a release changes how role or employer keys are read (`index_dedup.title_role`,
+`employers.employer_key`), openings signed under the old rule keep their old keys until
+they are signed again, so new openings miss them as duplicates. With the owner's
+approval, clear `signed_version` on the openings the change can affect, in ID
+ranges, outside crawl windows, and sign them right after with a one-off process
+running `index_dedup.sign_openings` (the worker alone signs about 1k a minute; until
+re-signed, a posting shows its own company and key). An opening whose key changes is
+compared again, with the newer openings under its new keys. For the
+accent and `(K/M)` / `(m/v)` change (role keys with a non-ASCII letter or a lone `k`
+or `v` word, which only an unstripped gender tag leaves):
+
+```sql
+UPDATE rolewatch_index.openings SET signed_version=NULL
+WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
+  AND (role_key ~ '[^[:ascii:]]' OR role_key ~ '(^| )[kv]( |$)');
+-- run once per range, :start = 0, 50000, ... up to max(id)
+```
+
 ### Versioned index board facts
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
