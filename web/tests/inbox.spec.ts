@@ -452,6 +452,8 @@ test('inbox visits refresh status without delaying selected jobs', async ({ page
   await page.route('**/api/matching/visit', async (route) => {
     if (count) {
       await returnVisit.promise;
+      count = 2;
+      await route.fulfill({ json: { visited: true } });
       return;
     }
     await firstVisit.promise;
@@ -475,17 +477,22 @@ test('inbox visits refresh status without delaying selected jobs', async ({ page
     await expect(status).toContainText('1 new');
     expect(reads).toBe(1);
 
-    await page.getByRole('link', { name: 'Stats & Trends', exact: true }).click();
-    await expect(page).toHaveURL('/stats');
+    const screenedStatus = page.waitForResponse('**/api/matching');
+    await page.getByRole('link', { name: 'Screened out', exact: true }).click();
+    await expect(page).toHaveURL('/screened-out');
+    await screenedStatus;
+    const readsBeforeReturn = reads;
     job = { ...job, title: 'Updated job title' };
-    const stalled = page.waitForEvent('requestfailed', (request) =>
-      request.url().endsWith('/api/matching/visit'),
-    );
+    const pendingVisit = page.waitForRequest('**/api/matching/visit');
     await page.goBack();
     await expect(details.getByRole('heading', { name: job.title })).toBeVisible();
-    await stalled;
+    await pendingVisit;
+    expect(reads).toBe(readsBeforeReturn);
+    await page.clock.fastForward(5_001);
     await expect(status).toContainText('1 new');
-    count = 2;
+    const savedVisit = page.waitForResponse('**/api/matching/visit');
+    returnVisit.resolve();
+    expect((await savedVisit).ok()).toBe(true);
     await page.clock.fastForward(31_000);
     await expect(status).toContainText('2 new');
   } finally {

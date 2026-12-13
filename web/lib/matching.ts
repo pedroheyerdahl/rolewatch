@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useEffect, useState } from 'react';
-import { api, apiQuery } from './api-client';
+import { apiQuery, send } from './api-client';
 import type { MatchingStatus } from './types';
 
 const ACTIVE_POLL_MS = 3500;
@@ -21,24 +21,29 @@ export function useMatchingStatus(inInbox: boolean, idlePoll: boolean, waitingFo
   const client = useQueryClient();
   const [visitSettled, setVisitSettled] = useState(false);
   if (!inInbox && visitSettled) setVisitSettled(false);
-  useEffect(() => {
-    if (!inInbox) return;
-    let current = true;
-    // Drop a status fetched on another screen before the visit can advance the count.
-    void client.resetQueries({ queryKey: matchingQuery.queryKey, exact: true });
-    void api('matching/visit', { method: 'POST', signal: AbortSignal.timeout(VISIT_TIMEOUT_MS) })
-      .catch(() => undefined)
-      .then(() => {
-        if (current) setVisitSettled(true);
-      });
-    return () => {
-      current = false;
-    };
-  }, [client, inInbox]);
-  return useQuery({
+  const status = useQuery({
     ...matchingQuery,
     enabled: inInbox ? visitSettled : idlePoll || waitingForBanner,
     refetchInterval: ({ state: { data } }) =>
       data && matchingBusy(data) ? ACTIVE_POLL_MS : idlePoll && IDLE_POLL_MS,
   });
+  useEffect(() => {
+    if (!inInbox) return;
+    let current = true;
+    // The query observer is disabled before resetting its previous status.
+    void client.resetQueries({ queryKey: matchingQuery.queryKey, exact: true });
+    // Bound the wait for status without interrupting the visit write.
+    const deadline = setTimeout(() => setVisitSettled(true), VISIT_TIMEOUT_MS);
+    void send('matching/visit', 'POST', {})
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(deadline);
+        if (current) setVisitSettled(true);
+      });
+    return () => {
+      clearTimeout(deadline);
+      current = false;
+    };
+  }, [client, inInbox]);
+  return status;
 }
