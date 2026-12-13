@@ -2107,8 +2107,8 @@ def unmerge_opening(conn, opening_id):
 
 def dedup_merges(conn):
     """Each merge an earlier dedup made that still stands, newest first, with the merged posting's latest version and
-    the survivor's own latest posting, none another merge brought, in the fields dedup compares. A survivor merged on
-    since has no posting here. Today's dedup records a "same" decision for every merge it makes, so only survivors
+    the survivor's own latest posting, none another merge brought, in the fields dedup compares, each with the sources
+    that list it now. A survivor merged on since has no posting here. Today's dedup records a "same" decision for every merge it makes, so only survivors
     holding a merge without one are rechecked, with all their merges: today's merges into them were compared
     against postings an earlier merge may have brought."""
     fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',work_options),
@@ -2127,7 +2127,14 @@ def dedup_merges(conn):
                         SELECT 1 FROM rolewatch_index.opening_merges other
                         WHERE other.into_id=m.into_id AND other.reversed_at IS NULL
                           AND v.posting->>'key'=ANY(other.posting_keys))
-                    ORDER BY v.seen_at DESC LIMIT 1) v) AS survivor
+                    ORDER BY v.seen_at DESC LIMIT 1) v) AS survivor,
+               ARRAY(SELECT DISTINCT p.source_id FROM rolewatch_index.posting_presence p
+                     WHERE p.opening_id=m.into_id AND p.present AND p.posting_key=ANY(m.posting_keys)) AS merged_sources,
+               ARRAY(SELECT DISTINCT p.source_id FROM rolewatch_index.posting_presence p
+                     WHERE p.opening_id=m.into_id AND p.present AND NOT EXISTS (
+                         SELECT 1 FROM rolewatch_index.opening_merges other
+                         WHERE other.into_id=m.into_id AND other.reversed_at IS NULL
+                           AND p.posting_key=ANY(other.posting_keys))) AS survivor_sources
         FROM rolewatch_index.opening_merges m JOIN rolewatch_index.openings i ON i.id=m.into_id AND i.state<>'merged'
         WHERE m.reversed_at IS NULL AND m.method<>'identity_key' AND EXISTS (
             SELECT FROM rolewatch_index.opening_merges past
