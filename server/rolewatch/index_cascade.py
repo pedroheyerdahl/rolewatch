@@ -74,20 +74,20 @@ def _reusable_assessments(candidates, snapshot):
         """, (ids, versions))}
 
 
-def _rank_candidates(workspace_id, criteria, settings):
+def _rank_candidates(run, criteria, settings):
     try:
-        return index_match.match(workspace_id, criteria, settings, limit=candidate_limit()), None
+        return index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit()), None
     except (APIError, PaidUsageLimit, TimeoutError) as error:
         reason = failure_reason(error)
         if not isinstance(error, PaidUsageLimit):
-            stops.queue_ranking_failure(workspace_id, reason)
+            stops.record_ranking_failure(run, reason)
         return [], reason
 
 
 def live_run(run, *, collection_failed=False):
     profile, settings = workspace_settings()
     criteria = store.criteria_from(profile)
-    candidates, rank_error = _rank_candidates(run["workspace_id"], criteria, settings)
+    candidates, rank_error = _rank_candidates(run, criteria, settings)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
         subscribed, watched, reposts = index_store.watched_ads(conn)

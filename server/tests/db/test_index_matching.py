@@ -500,11 +500,11 @@ def test_live_index_failure_settles_partial_and_records_the_stop(match_search, m
                     assert index_rows("SELECT state,error FROM run_steps WHERE run_id=%s", interrupted) == [
                         {"state": "error", "error": "operation_failed"},
                     ]
-                    assert index_rows("SELECT reason FROM rolewatch_control.pending_ranking_stops") == [{"reason": rank_error}]
+                    assert index_rows("SELECT count(*) AS n FROM runs WHERE pending_ranking_stops<>'{}'") == [{"n": 1}]
                     run_id = pool.submit(run).result(timeout=4)
                     with pytest.raises(psycopg.errors.QueryCanceled):
                         stops.publish_ranking_failures()
-                assert index_rows("SELECT reason FROM rolewatch_control.pending_ranking_stops") == [{"reason": rank_error}]
+                assert index_rows("SELECT count(*) AS n FROM runs WHERE pending_ranking_stops<>'{}'") == [{"n": 2}]
                 assert not sender.called
         else:
             run_id = run()
@@ -517,7 +517,7 @@ def test_live_index_failure_settles_partial_and_records_the_stop(match_search, m
     worker.maintenance_tick()
     stops.deliver_alerts(LOCAL_SUBJECT)
     assert index_rows("SELECT kind,reason,workspace_id,urgent FROM rolewatch_control.stops") == [expected_stop]
-    assert not index_rows("SELECT 1 FROM rolewatch_control.pending_ranking_stops")
+    assert not index_rows("SELECT 1 FROM runs WHERE pending_ranking_stops<>'{}'")
     if billing:
         stops.deliver_alerts(LOCAL_SUBJECT)
         sender.assert_called_once()
@@ -684,7 +684,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_read_complete")
         conn.execute("ALTER TABLE rolewatch_control.guest_previews DROP COLUMN match_lease_expires_at")
-        conn.execute("DROP TABLE rolewatch_control.pending_ranking_stops")
+        conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
     assert store.migrate(provision_local=True) == 3
     assert store.migrate(provision_local=True) == 0
