@@ -251,10 +251,6 @@ def queue_refresh_match(refreshed_at) -> bool:
 
 
 def maintenance_tick():
-    try:
-        stops.publish_ranking_failures()
-    except DatabaseError:
-        event("stop_alert_publish_failed", level="warn", reason="database_error")
     with db(control=True) as conn:
         recovered = screening_runs.requeue_expired_runs(conn)
         interrupted = conn.execute("""
@@ -302,6 +298,11 @@ def maintenance_tick():
     for row in heartbeats:
         with bind_workspace(row["id"]), context(workspace_id=str(row["id"])):
             maintain_workspace()
+
+    try:
+        stops.publish_ranking_failures()
+    except DatabaseError:
+        event("stop_alert_publish_failed", level="warn", reason="database_error")
 
 
 def run_claimed(run, submit_watch=None):

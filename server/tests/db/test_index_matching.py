@@ -489,21 +489,22 @@ def test_live_index_failure_settles_partial_and_records_the_stop(match_search, m
             with ThreadPoolExecutor(max_workers=1) as pool:
                 with store.db(control=True) as conn:
                     conn.execute("LOCK TABLE rolewatch_control.stops IN ACCESS EXCLUSIVE MODE")
-                    run_id = pool.submit(run).result(timeout=4)
-
                     def change_profile(*_):
                         with store.db() as workspace:
                             workspace.execute("""UPDATE profile SET data=jsonb_set(
                                 data, '{criteria,skills}', '["A different brief"]')""")
 
-                    monkeypatch.setattr(index_cascade, "_triage", change_profile)
-                    interrupted = pool.submit(run).result(timeout=4)
+                    with monkeypatch.context() as on_fallback:
+                        on_fallback.setattr(index_cascade, "_triage", change_profile)
+                        interrupted = pool.submit(run).result(timeout=4)
                     assert index_rows("SELECT state,error FROM run_steps WHERE run_id=%s", interrupted) == [
                         {"state": "error", "error": "operation_failed"},
                     ]
+                    assert index_rows("SELECT reason FROM rolewatch_control.pending_ranking_stops") == [{"reason": rank_error}]
+                    run_id = pool.submit(run).result(timeout=4)
                     with pytest.raises(psycopg.errors.QueryCanceled):
                         stops.publish_ranking_failures()
-                assert index_rows("SELECT reason FROM rolewatch_control.pending_ranking_stops") == [{"reason": rank_error}] * 2
+                assert index_rows("SELECT reason FROM rolewatch_control.pending_ranking_stops") == [{"reason": rank_error}]
                 assert not sender.called
         else:
             run_id = run()

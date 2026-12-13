@@ -220,8 +220,9 @@ def queue_ranking_failure(workspace_id, reason):
     try:
         with db(control=True) as conn:
             conn.execute("SET LOCAL statement_timeout = '1s'")
-            conn.execute("INSERT INTO rolewatch_control.pending_ranking_stops(workspace_id,reason) VALUES (%s,%s)",
-                         (workspace_id, reason))
+            conn.execute("""INSERT INTO rolewatch_control.pending_ranking_stops(workspace_id,reason)
+                VALUES (%s,%s) ON CONFLICT DO NOTHING""",
+                         (None if reason == OPENAI_QUOTA_ERROR else workspace_id, reason))
     except psycopg.Error:
         _log.warning("Could not queue ranking stop %s", reason)
 
@@ -229,17 +230,17 @@ def queue_ranking_failure(workspace_id, reason):
 def publish_ranking_failures():
     # Hold no pending-row locks while waiting for the stops table. Roll back the transfer on any failure.
     with db(control=True) as conn:
+        conn.execute("SET LOCAL statement_timeout = '1s'")
         ids = [row["id"] for row in conn.execute(
             """SELECT id FROM rolewatch_control.pending_ranking_stops
                 ORDER BY (reason=%s) DESC, id LIMIT 250""", (OPENAI_QUOTA_ERROR,))]
         if not ids:
             return
-        conn.execute("SET LOCAL statement_timeout = '1s'")
         conn.execute("""INSERT INTO rolewatch_control.stops(day,kind,reason,workspace_id,urgent,first_at)
-            SELECT (observed_at AT TIME ZONE 'UTC')::date,
+            SELECT day,
                    CASE WHEN reason=%(billing)s THEN 'provider_billing' ELSE 'provider_failed' END,
                    CASE WHEN reason=%(billing)s THEN reason ELSE 'openai ' || reason END,
-                   CASE WHEN reason<>%(billing)s THEN workspace_id END,
+                   workspace_id,
                    reason=%(billing)s, observed_at
             FROM rolewatch_control.pending_ranking_stops WHERE id=ANY(%(ids)s)
             ORDER BY id ON CONFLICT DO NOTHING""", {"ids": ids, "billing": OPENAI_QUOTA_ERROR})

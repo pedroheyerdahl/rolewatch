@@ -22,8 +22,10 @@ def pending_ranking_stops(conn, _version):
     conn.execute("""
         CREATE TABLE rolewatch_control.pending_ranking_stops (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            workspace_id uuid NOT NULL REFERENCES rolewatch_control.workspaces(id) ON DELETE CASCADE,
+            workspace_id uuid REFERENCES rolewatch_control.workspaces(id) ON DELETE CASCADE,
+            day date NOT NULL DEFAULT ((now() AT TIME ZONE 'UTC')::date),
             observed_at timestamptz NOT NULL DEFAULT now(),
-            reason text NOT NULL
+            reason text NOT NULL,
+            UNIQUE NULLS NOT DISTINCT (day, workspace_id, reason)
         );
     """)
