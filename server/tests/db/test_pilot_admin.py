@@ -711,7 +711,7 @@ def test_openai_honors_completion_limit_under_a_named_index_budget(disposable_da
         assert invoke_openai(SimpleNamespace(invoke=invoke), "Read facts.", "A posting", step="description_facts") == "facts"
 
 
-def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database, monkeypatch, exa_transport, capsys):
+def test_local_provider_usage_is_metered_without_monthly_cap(conn, monkeypatch, exa_transport, capsys):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     model = FakeMessagesListChatModel(responses=[
         AIMessage(content="Example", response_metadata={"model_name": "gpt-6-luna"},
@@ -721,17 +721,16 @@ def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database,
     assert exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")["results"] == []
     assert exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")["results"] == []
     invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    with store.db() as conn:
-        usage = conn.execute("""
-            SELECT provider, calls, estimated_dollars, input_tokens, output_tokens, reserved_dollars
-            FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider
-        """, (LOCAL_WORKSPACE_ID,)).fetchall()
-        assert usage == [
-            {"provider": "exa", "calls": 2, "estimated_dollars": Decimal("6"), "input_tokens": 0,
-             "output_tokens": 0, "reserved_dollars": 0},
-            {"provider": "openai", "calls": 1, "estimated_dollars": Decimal("0.0002"), "input_tokens": 1000,
-             "output_tokens": 200, "reserved_dollars": 0},
-        ]
+    usage = conn.execute("""
+        SELECT provider, calls, estimated_dollars, input_tokens, output_tokens, reserved_dollars
+        FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider
+    """, (LOCAL_WORKSPACE_ID,)).fetchall()
+    assert usage == [
+        {"provider": "exa", "calls": 2, "estimated_dollars": Decimal("6"), "input_tokens": 0,
+         "output_tokens": 0, "reserved_dollars": 0},
+        {"provider": "openai", "calls": 1, "estimated_dollars": Decimal("0.0002"), "input_tokens": 1000,
+         "output_tokens": 200, "reserved_dollars": 0},
+    ]
     assert "private job search" not in capsys.readouterr().out
 
     monkeypatch.setenv("INFERENCE_DAILY_USD", "6.001")  # Today's $6.0002 leaves no room for a $0.007 search.
@@ -741,27 +740,25 @@ def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database,
     assert len(exa_transport.requests) == 2
 
 
-def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monkeypatch, exa_transport):
+def test_an_exa_refusal_releases_its_budget_reservation(conn, monkeypatch, exa_transport):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Payment Required", {}, None)
     with daily_budget("source_discovery", Decimal("1")), pytest.raises(exa_client.ExaError):
         exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")
-    with store.db() as conn:
-        budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
-            WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
-        assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
+    budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
+        WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
+    assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
 
 
-def test_an_openai_error_response_settles_at_nothing(workspace_database):
+def test_an_openai_error_response_settles_at_nothing(conn):
     # OpenAI bills no error response, so an outage's retries leave the shared ceiling as it was.
     response = httpx.Response(500, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
     model = SimpleNamespace(invoke=Mock(side_effect=APIStatusError("Server error", response=response, body=None)))
     with pytest.raises(APIStatusError):
         invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    with store.db() as conn:
-        assert conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
-            FROM rolewatch_control.provider_usage""").fetchone() == {
-            "reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": 0}
+    assert conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
+        FROM rolewatch_control.provider_usage""").fetchone() == {
+        "reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": 0}
 
 
 def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(
