@@ -77,8 +77,9 @@ def classify_failure(exc):
     from openai import APIConnectionError, APIStatusError
     from psycopg import Error as DatabaseError
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
-    if getattr(exc, 'reason', None) == MONTHLY_BUDGET_ERROR:
-        return MONTHLY_BUDGET_ERROR
+    # A limit that names its reason, such as the monthly allowance or the pause after OpenAI refused billing.
+    if getattr(exc, 'reason', None) in (MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR):
+        return exc.reason
     if isinstance(exc, APIStatusError) and (
         exc.code in ('insufficient_quota', 'billing_hard_limit_reached')
         or (status == 429 and 'You have no credits remaining.' in exc.message)
