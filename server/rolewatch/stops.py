@@ -56,9 +56,9 @@ BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()
 _seen_lock = Lock()
-_next_watch = _next_send = 0.0
-# The stops of an email that failed to send, retried as they were so the retry keeps its idempotency key.
-_unsent = {}
+_next_watch = 0.0
+# Retry each email type separately, keeping its original batch for idempotency.
+_retries = {}
 _log = logging.getLogger(__name__)
 
 
@@ -217,9 +217,7 @@ def _unmatched_refresh(conn, now):
 
 def deliver_alerts(admin_subject, *, now=None):
     """Send urgent alerts and summarize other stops at 08:00 São Paulo."""
-    global _next_watch, _next_send
-    if monotonic() < _next_send:
-        return
+    global _next_watch
     if monotonic() >= _next_watch:
         _next_watch = monotonic() + WATCHDOG_SECONDS
         watch()
@@ -240,20 +238,22 @@ def deliver_alerts(admin_subject, *, now=None):
         daily = due("s.digested_at IS NULL AND NOT s.urgent AND s.first_at<%s",
                     digest_after) if now >= digest_after else []
     for column, stops in (("alerted_at", urgent), ("digested_at", daily)):
-        if column in _unsent:
-            stops = [stop for stop in stops if stop["id"] in _unsent[column]]
+        if retry := _retries.get(column):
+            deadline, batch = retry
+            if monotonic() < deadline:
+                continue
+            stops = [stop for stop in stops if stop["id"] in batch]
         if not stops:
-            _unsent.pop(column, None)
+            _retries.pop(column, None)
             continue
         ids = [stop["id"] for stop in stops]
         subject = (f"Rolewatch stopped: {_title(stops[0])}" if column == "alerted_at"
                    else f"Rolewatch stops summary: {len(stops)} since the last one")
         text = "\n".join(_line(stop) for stop in stops) if column == "alerted_at" else _summary(stops)
         if not send_stop_alert_email(admin["email"], f"{column}:{','.join(map(str, ids))}", subject, text):
-            _unsent[column] = set(ids)
-            _next_send = monotonic() + RETRY_SECONDS
+            _retries[column] = monotonic() + RETRY_SECONDS, set(ids)
             return
-        _unsent.pop(column, None)
+        _retries.pop(column, None)
         with db(control=True) as conn:
             conn.execute(f"UPDATE rolewatch_control.stops SET {column}=now() WHERE id=ANY(%s)", (ids,))
 
