@@ -135,7 +135,7 @@ def test_matching_resumes_billing_paused_work(client, monkeypatch, profile, fail
         assert store.version_posting(conn, POSTING, profile, run)
         screening_runs.settle_run(conn, run, collected=True)
         original, = claim_test_assessments(conn)
-        screening_runs.record_assessment_failure(conn, original, refusal)
+        screening_runs.finish_assessment(conn, original, refusal)
         assert not claim_test_assessments(conn)
         refreshed = conn.execute("SELECT clock_timestamp() AS at").fetchone()["at"]
 

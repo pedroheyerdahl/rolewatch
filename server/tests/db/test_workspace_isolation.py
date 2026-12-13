@@ -727,7 +727,7 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
     assert {task["workspace_id"] for task in first} == set(workspaces[:-1])
     for task in first:
         with store.bind_workspace(task["workspace_id"]), store.db() as conn:
-            screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
+            screening_runs.finish_assessment(conn, task, {"outcome": "strong"})
     with store.db(control=True) as conn:
         second = screening_runs.claim_assessments(conn, uuid4())
     assert second[0]["workspace_id"] == workspaces[-1]

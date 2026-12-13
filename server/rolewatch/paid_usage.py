@@ -152,15 +152,16 @@ def shared_read():
     if current_workspace_id() is None:
         yield
         return
-    if check := _provider_claim_check.get():
-        with db() as conn:
-            check(conn)
+    # Guest previews already run as the index and have no worker claim.
+    if _provider_claim_check.get() is not None:
+        check_provider_access()
     with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None),
           daily_budget(SHARED_READS_BUDGET)):
         yield
 
 
-def check_unpaid_provider_access():
+def check_provider_access():
+    """Check access before an unbilled read or a switch to the shared index budget."""
     check_worker_stopping()
     if current_workspace_id() is not None:
         with db() as conn:
@@ -170,7 +171,7 @@ def check_unpaid_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=1, conn=None):
+def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -192,8 +193,6 @@ def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None, count=
         # Every call holds its worst case in the provider ledger until it settles, so a failed call without usage is
         # still counted, and the ceilings see calls in flight.
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
-        if before_reserve is not None:
-            before_reserve(conn=conn)
         if check_claim := _provider_claim_check.get():
             check_claim(conn)
         # The monthly budget is per user.

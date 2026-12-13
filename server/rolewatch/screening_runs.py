@@ -1,6 +1,5 @@
 """Persist search-run and screening transitions for the request and worker paths."""
 from concurrent.futures import CancelledError
-from contextlib import nullcontext
 from datetime import datetime, timedelta, UTC
 
 from langchain_core.exceptions import ModelRefusalError
@@ -10,13 +9,13 @@ from psycopg.types.json import Jsonb
 from . import store
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
-from .queues import (CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN,
-                     QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
+from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_ASSESSMENT, INBOX_CANDIDATE,
+                     INBOX_OUTCOMES, JOBS, LOCATION_SCOPE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
-from .criteria import search_setup_error
+from .criteria import criteria_from, search_setup_error
 from .store import (WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
-                    db, enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
+                    enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
                     version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
@@ -236,19 +235,6 @@ def requeue_expired_assessments(conn):
     return len(expired) - len(failed)
 
 
-def check_screening_call(task=None, *, run_id=None, conn=None):
-    """Refuse a screening call for a cancelled run, a blocked account or an assessment this worker no longer holds.
-    Dollars are checked when the provider call reserves them."""
-    check_worker_stopping()
-    with (db() if conn is None else nullcontext(conn)) as conn:
-        if run_id is not None:
-            check_run_cancelled(conn, run_id, lock=True)
-        if task:
-            if workspace_blocked(conn, lock=True):
-                raise WorkspaceBlocked
-            check_assessment_claim(conn, task)
-
-
 def _assessment_claim_valid(conn, task):
     check_worker_stopping()
     return conn.execute("""
@@ -300,7 +286,18 @@ def mark_run_failed(conn, run_id):
         conn.execute("UPDATE run_steps SET state='error' WHERE run_id=%s AND state='running'", (run_id,))
 
 
-RESCREEN_JOBS = f"FROM jobs j WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}"
+RECHECKABLE = f"{CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}"
+# Look up one current assessment by its key. A flat join can scan the workspace once per job.
+CURRENT_OPEN_ASSESSMENTS = f"""
+    FROM jobs j JOIN LATERAL (
+        SELECT * FROM assessments a
+        WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version) AND a.job_id=j.id
+        LIMIT 1
+    ) a ON true
+    WHERE {RECHECKABLE}
+"""
+OLD_POLICY_MATCH = f"""({INBOX_ASSESSMENT} AND {AUTOMATED}
+    AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded' AND a.input->>'policy' IS DISTINCT FROM %s)"""
 
 
 def queue_match(conn, *, refreshed_at=None):
@@ -324,22 +321,56 @@ def queue_match(conn, *, refreshed_at=None):
     return queued and queued["id"]
 
 
-def queue_criteria_rescreen(conn, old, updated):
-    if screening_profile(old) == screening_profile(updated):
-        return
-    # Saves hold the profile row lock, so concurrent edits share a pending run.
-    needed = conn.execute(f"""
-        SELECT NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
-           AND EXISTS (SELECT {RESCREEN_JOBS}) AS needed
-    """).fetchone()["needed"]
-    if needed:
+def save_criteria(conn, settings):
+    """Save preferences and coalesce each kind of work under the same profile lock."""
+    old = profile_data(conn, lock=True)
+    updated = {**old, "criteria": settings}
+    conn.execute("UPDATE profile SET data=jsonb_set(data, '{criteria}', %s)", (Jsonb(settings),))
+    if screening_profile(old) != screening_profile(updated) and conn.execute(f"""
+        SELECT 1 WHERE NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
+          AND EXISTS (SELECT FROM jobs j WHERE {RECHECKABLE})
+    """).fetchone():
         run_id = enqueue_run(conn, "rescreen")
         event("run_queued", run_id=str(run_id), kind="rescreen", outcome="criteria_changed")
+    # An unchanged save matches only an account never matched. Ranking also uses non-screening preferences.
+    if criteria_from(old) != settings or not conn.execute(
+            "SELECT 1 FROM runs WHERE kind='search' LIMIT 1").fetchone():
+        if run_id := queue_match(conn):
+            event("run_queued", run_id=str(run_id), kind="search", outcome="criteria_changed")
+
+
+def search_rechecks(conn, run):
+    """Retry cancelled checks and, on full searches, revisit up to 100 automatic matches under older rules."""
+    check_run_cancelled(conn, run["id"], lock=True)
+    jobs = conn.execute(f"SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND a.state='cancelled'").fetchall()
+    if run["kind"] == "search":
+        jobs.extend(conn.execute(f"""
+            SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND {OLD_POLICY_MATCH}
+            ORDER BY CASE WHEN {SCREENING_INPUT}#>'{{profile,criteria,work_arrangements}}' = '["remote"]'::jsonb
+                               AND (j.posting->>'workplace' IN ('hybrid','onsite')
+                                    OR a.result#>>'{{work_location,arrangement}}' IN ('hybrid','onsite'))
+                          THEN 0 ELSE 1 END, j.id
+            LIMIT 100
+        """, (store.POLICY,)).fetchall())
+    return [job["id"] for job in jobs]
+
+
+def prepare_search_rechecks(conn, run, ids):
+    # Decisions and settings can change between selection and each batch.
+    check_run_cancelled(conn, run["id"], lock=True)
+    profile = profile_data(conn, lock=True)
+    jobs = conn.execute(f"""
+        SELECT j.posting {CURRENT_OPEN_ASSESSMENTS} AND j.id=ANY(%s)
+          AND (a.state='cancelled' OR (%s AND {OLD_POLICY_MATCH}))
+    """, (ids, run["kind"] == "search", store.POLICY)).fetchall()
+    queued = queue_postings(conn, [job["posting"] for job in jobs], profile, run["id"])
+    if queued:
+        record_run_progress(conn, run["id"], new_versions=queued)
 
 
 def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     check_run_cancelled(conn, run_id, lock=True)
-    jobs = conn.execute(f"""SELECT j.id,j.posting {RESCREEN_JOBS} AND j.id>%s
+    jobs = conn.execute(f"""SELECT j.id,j.posting FROM jobs j WHERE {RECHECKABLE} AND j.id>%s
                             ORDER BY j.id LIMIT %s""", (after, limit)).fetchall()
     queue_postings(conn, [job["posting"] for job in jobs], profile, run_id)
     if jobs:
@@ -410,11 +441,6 @@ def _rescreen_question_jobs(conn, profile, fact_id):
         rescreen_postings(conn, profile, [job["posting"] for job in jobs])
 
 
-def _rescreen_answered_question(conn, profile, question):
-    if question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
-        _rescreen_question_jobs(conn, profile, question["fact_id"])
-
-
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
@@ -465,45 +491,6 @@ def _record_screening_issue(conn, run_id, category):
                       stage="screening", category=category)
 
 
-def _defer_assessment(conn, task, reason, *, retry_at=None, data=None):
-    return conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
-                           attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s,result=COALESCE(%s,result)
-                           WHERE version=%s AND state='running'""",
-                        (reason, retry_at, retry_at is not None, Jsonb(data) if data is not None else None,
-                         task["version"])).rowcount
-
-
-def _mark_surfaced(conn, version, outcome):
-    """Remember when a job first reaches the inbox."""
-    if outcome in INBOX_OUTCOMES:
-        conn.execute("""UPDATE jobs SET surfaced_at=now() WHERE surfaced_at IS NULL
-                        AND id=(SELECT job_id FROM assessments WHERE version=%s)""", (version,))
-
-
-def record_assessment_result(conn, task, data, *, issues=()):
-    blocked = workspace_blocked(conn, lock=True)
-    _lock_assessment_run(conn, task)
-    question = data.get("profile_question") if data["outcome"] == "needs_review" else None
-    # Take the same lock as the answer request so either side can queue the recheck.
-    profile = profile_data(conn, lock=True) if question else None
-    if not _assessment_claim_valid(conn, task):
-        return
-    if blocked:
-        raise WorkspaceBlocked
-    changed = conn.execute("""UPDATE assessments SET state='complete',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
-                              result=%s,error=NULL,retry_at=NULL,budget_deferred=false
-                              WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
-    if changed:
-        _rescreen_answered_question(conn, profile, question)
-        _mark_surfaced(conn, task["version"], data["outcome"])
-    if changed and task["run_id"]:
-        for category in sorted(set(issues)):
-            _record_screening_issue(conn, task["run_id"], category)
-        settle_run(conn, task["run_id"])
-    if changed:
-        mark_inbox_changed(conn)
-
-
 def prepare_assessment(conn, task):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
@@ -541,77 +528,92 @@ def prepare_assessment(conn, task):
     return False
 
 
-def _pause_for_billing(conn, run_id, reason):
-    return conn.execute("""UPDATE runs SET state='paused',error=%s
-        WHERE id=%s AND state IN ('screening','paused')
-          AND EXISTS (SELECT FROM assessments WHERE run_id=%s AND state IN ('queued','running'))
-        """, (reason, run_id, run_id)).rowcount
+def _defer_if_needed(conn, task, exc):
+    """A pause returns the attempt to the queue without using up a retry."""
+    retry_at = None
+    if isinstance(exc, WorkspaceBlocked):
+        reason = str(exc)
+    elif isinstance(exc, PaidUsageLimit) and exc.work_deferred:
+        reason, retry_at = exc.reason, exc.retry_at
+    elif (task["run_id"] and failure_reason(exc) == OPENAI_QUOTA_ERROR
+          and conn.execute("""UPDATE runs SET state='paused',error=%s
+                              WHERE id=%s AND state IN ('screening','paused')""",
+                           (OPENAI_QUOTA_ERROR, task["run_id"])).rowcount):
+        # This assessment is still running under its claim, so the run has pending work.
+        reason = None
+    else:
+        return False
+    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                    attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s WHERE version=%s""",
+                 (reason, retry_at, retry_at is not None, task["version"]))
+    return True
 
 
-def record_assessment_failure(conn, task, exc, *, issues=(), draft_result=None):  # noqa: C901
-    blocked = workspace_blocked(conn, lock=True)
-    _lock_assessment_run(conn, task)
-    if blocked:
-        exc = WorkspaceBlocked()
-    reason = failure_reason(exc)
+def _failed_attempt(task, exc, draft, categories):
+    """Return the card, error and retry delay for a failed check. Only a final attempt can publish a draft."""
+    if getattr(exc, "work_deferred", False):
+        return None, None, None
     refusal = isinstance(exc, ModelRefusalError)
-    categories = set(issues)
     if refusal:
         categories.add("model_refusal")
-    budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
-    deferred = budget_deferred or isinstance(exc, WorkspaceBlocked)
-    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == MONTHLY_RESERVATION_PENDING
-    retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
-    previous = None
-    # After the last attempt, an opening that passed every check is shown with what the fit step finished.
-    if not deferred and not retry and (draft_result or refusal):
-        previous = draft_result or task.get("result") or {}
-    question = previous.get("profile_question") if previous else None
-    # Match the successful completion lock order before publishing the question.
+    limited = isinstance(exc, PaidUsageLimit)
+    pending = limited and exc.reason == MONTHLY_RESERVATION_PENDING
+    detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
+    error = f"{type(exc).__name__}: {detail}"
+    if task["attempt"] < MAX_ATTEMPTS and (not limited or pending):
+        return None, error, _assessment_retry_delay(exc, task["attempt"])
+
+    # Preserve what fit established before the last check failed.
+    card = None
+    if draft or refusal:
+        previous = draft or task.get("result") or {}
+        notice = detail if refusal else "A mandatory screening check could not finish."
+        card = {"evidence": [], **previous, "outcome": "needs_review", "requirements_fit": "unknown", "reason": notice,
+                "screening_stage": "fit",
+                "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),
+                "screening_issues": sorted(categories | set(previous.get("screening_issues", ())))}
+    if pending:
+        # Holds that never cleared mean the account's monthly allowance is all but spent.
+        categories.add(MONTHLY_BUDGET_ERROR)
+    return card, None if card else error, None
+
+
+def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft_result=None):
+    """Commit one claimed attempt. A final fallback goes through the same publication as a finished card."""
+    if workspace_blocked(conn, lock=True):
+        outcome = WorkspaceBlocked()
+    _lock_assessment_run(conn, task)
+    run_id = task["run_id"]
+    categories = set(issues)
+    if isinstance(outcome, Exception):
+        result, error, delay = _failed_attempt(task, outcome, draft_result, categories)
+    else:
+        result, error, delay = outcome, None, None
+
+    # The answer request locks the profile too. Take it before the assessment so either side can queue a recheck.
+    question = result.get("profile_question") if result and result["outcome"] == "needs_review" else None
     profile = profile_data(conn, lock=True) if question else None
     if not _assessment_claim_valid(conn, task):
         return
-    if task["run_id"]:
+    if run_id:
         for category in sorted(categories):
-            _record_screening_issue(conn, task["run_id"], category)
-    if (task["run_id"] and reason == OPENAI_QUOTA_ERROR
-            and _pause_for_billing(conn, task["run_id"], reason)):
-        _defer_assessment(conn, task, None)
+            _record_screening_issue(conn, run_id, category)
+    if isinstance(outcome, Exception) and _defer_if_needed(conn, task, outcome):
         return
-    if deferred:
-        _defer_assessment(conn, task, exc.reason if budget_deferred else str(exc),
-                          retry_at=exc.retry_at if budget_deferred else None)
-        return
-    delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
-    detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
-    fallback = None
-    if previous is not None:
-        notice = detail if refusal else "A mandatory screening check could not finish."
-        fallback = {**previous, "outcome": "needs_review", "requirements_fit": "unknown", "reason": notice,
-                    "screening_stage": "fit",
-                    "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),
-                    "screening_issues": sorted(categories | set(previous.get("screening_issues", ())))}
-        fallback.setdefault("evidence", [])
-    changed = conn.execute(
-        """UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,
-                                  retry_at=now()+%s*interval '1 second',result=COALESCE(%s,result)
-           WHERE version=%s AND state='running'""",
-        ("complete" if fallback else "queued" if retry else "error",
-         None if fallback else f"{type(exc).__name__}: {detail}", delay,
-         Jsonb(fallback) if fallback else None, task["version"]),
-    )
-    if changed.rowcount:
-        _rescreen_answered_question(conn, profile, question)
-        if fallback:
-            _mark_surfaced(conn, task["version"], fallback["outcome"])
-        if not retry and not fallback:
-            event("assessment_failed", level="warn", reason=reason)
-    if task["run_id"]:
-        if changed.rowcount and not retry and pending_reservation:
-            # Holds that never cleared mean the account's monthly allowance is all but spent.
-            _record_screening_issue(conn, task["run_id"], MONTHLY_BUDGET_ERROR)
-        settle_run(conn, task["run_id"])
-    if not retry and changed.rowcount:
+
+    state = "complete" if result is not None else "queued" if delay is not None else "error"
+    conn.execute("""UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,
+                    retry_at=now()+%s*interval '1 second',budget_deferred=false,result=COALESCE(%s,result)
+                    WHERE version=%s""", (state, error, delay, Jsonb(result) if result is not None else None, task["version"]))
+    if question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
+        _rescreen_question_jobs(conn, profile, question["fact_id"])
+    if result and result["outcome"] in INBOX_OUTCOMES:
+        conn.execute("UPDATE jobs SET surfaced_at=now() WHERE surfaced_at IS NULL AND id=%s", (task["job_id"],))
+    if state == "error":
+        event("assessment_failed", level="warn", reason=failure_reason(outcome))
+    if run_id:
+        settle_run(conn, run_id)
+    if state != "queued":
         mark_inbox_changed(conn)
 
 

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
+from itertools import batched
 from threading import Event, Thread
 from time import monotonic, sleep
 from uuid import uuid4
@@ -21,11 +22,10 @@ from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_fac
 from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
-from .graph import ScreeningAttempt, build_graph, screening_call_guard
+from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
-from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
-from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, connection_pool, current_conninfo, db, drain_worker,
                     profile_data,
                     require_database_schema,
@@ -124,52 +124,14 @@ def process_run(run, submit_watch=None):
                                          error=failure_reason(error))
     with stage("settle_run"):
         run_id = run["id"]
-        # Look up the one current assessment by its key. A flat join can scan the workspace once per job.
-        open_assessments = f"""
-            FROM jobs j JOIN LATERAL (
-                SELECT * FROM assessments a
-                WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version) AND a.job_id=j.id
-                LIMIT 1
-            ) a ON true
-            WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
-        """
-        old_policy_match = f"""
-            {INBOX_ASSESSMENT} AND {AUTOMATED}
-            AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded' AND a.input->>'policy' IS DISTINCT FROM %s
-        """
         with db() as conn:
-            check_run_cancelled(conn, run_id, lock=True)
-            jobs = conn.execute(f"SELECT j.id {open_assessments} AND a.state='cancelled'").fetchall()
-            if run["kind"] == "search":
-                jobs.extend(conn.execute(f"""
-                    SELECT j.id {open_assessments} AND {old_policy_match}
-                    ORDER BY CASE WHEN {SCREENING_INPUT}#>'{{profile,criteria,work_arrangements}}' = '["remote"]'::jsonb
-                                       AND (j.posting->>'workplace' IN ('hybrid','onsite')
-                                            OR a.result#>>'{{work_location,arrangement}}' IN ('hybrid','onsite'))
-                                  THEN 0 ELSE 1 END, j.id
-                    LIMIT 100
-                """, (POLICY,)).fetchall())
-        job_ids = [job["id"] for job in jobs]
-        for offset in range(0, len(job_ids), RESCREEN_BATCH_SIZE):
+            job_ids = screening_runs.search_rechecks(conn, run)
+        for batch in batched(job_ids, RESCREEN_BATCH_SIZE):
             with db() as conn:
-                check_run_cancelled(conn, run_id, lock=True)
-                profile = profile_data(conn, lock=True)
-                batch = conn.execute(f"""
-                    SELECT j.posting {open_assessments} AND j.id=ANY(%s)
-                      AND (a.state='cancelled' OR (%s AND {old_policy_match}))
-                """, (job_ids[offset:offset + RESCREEN_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
-                queued = screening_runs.queue_postings(conn, [job["posting"] for job in batch], profile, run_id)
-                if queued:
-                    screening_runs.record_run_progress(conn, run_id, new_versions=queued)
+                screening_runs.prepare_search_rechecks(conn, run, list(batch))
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
-
-
-def process_assessment(task, graph, *, attempt):
-    output = graph.invoke({"input": task["input"]}, context=attempt)
-    with db() as conn:
-        screening_runs.record_assessment_result(conn, task, output["result"], issues=output.get("screening_issues", ()))
 
 
 def assess(task, graph):
@@ -177,9 +139,6 @@ def assess(task, graph):
         with db() as conn:
             if not screening_runs.start_final_attempt(conn, task):
                 return
-    token = screening_call_guard.set(
-        partial(screening_runs.check_screening_call, task),
-    )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
                                saved_facts=read_reuse.SAVED_FACTS)
     try:
@@ -189,16 +148,16 @@ def assess(task, graph):
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
-            process_assessment(task, graph, attempt=attempt)
+            output = graph.invoke({"input": task["input"]}, context=attempt)
+            with db() as conn:
+                screening_runs.finish_assessment(conn, task, output["result"], issues=output.get("screening_issues", ()))
     except CancelledError:
         return
     except Exception as exc:
         with db() as conn:
-            screening_runs.record_assessment_failure(
+            screening_runs.finish_assessment(
                 conn, task, exc, issues=attempt.issues, draft_result=attempt.draft_result,
             )
-    finally:
-        screening_call_guard.reset(token)
 
 
 def retire_assessment_inputs(conn):
@@ -311,7 +270,6 @@ def run_claimed(run, submit_watch=None):
             if waited >= timedelta(minutes=1):
                 event("scheduled_run_delayed", level="warn", kind=run["kind"],
                       queue_age_ms=round(waited.total_seconds() * 1000))
-        token = screening_call_guard.set(partial(screening_runs.check_screening_call, run_id=run["id"]))
         try:
             with db() as conn:
                 check_run_cancelled(conn, run["id"])
@@ -332,8 +290,6 @@ def run_claimed(run, submit_watch=None):
             except WorkspaceBlocked:
                 with db() as conn:
                     screening_runs.requeue_claimed_run(conn, run)
-        finally:
-            screening_call_guard.reset(token)
 
 
 def deliver_invite_request_email(admin: str):

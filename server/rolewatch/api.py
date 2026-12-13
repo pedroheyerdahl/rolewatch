@@ -26,7 +26,7 @@ from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, mo
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .content_hash import digest
 from .employers import employer_key
-from .criteria import SearchCriteria, Term, criteria_from, search_setup_error
+from .criteria import SearchCriteria, Term, search_setup_error
 from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit, spend_today
@@ -1532,14 +1532,7 @@ def update_criteria(criteria: SearchCriteriaRequest):
     if error := search_setup_error(settings):
         raise HTTPException(422, error)
     with db() as conn:
-        old = profile_data(conn, lock=True)
-        conn.execute("UPDATE profile SET data=jsonb_set(data, '{criteria}', %s)", (Jsonb(settings),))
-        screening_runs.queue_criteria_rescreen(conn, old, {**old, "criteria": settings})
-        # New preferences match the index again at once. An unchanged save matches only an account never matched.
-        if (criteria_from(old) != criteria_from({"criteria": settings})
-                or not conn.execute("SELECT 1 FROM runs WHERE kind='search' LIMIT 1").fetchone()):
-            if run_id := screening_runs.queue_match(conn):
-                event("run_queued", run_id=str(run_id), kind="search", outcome="criteria_changed")
+        screening_runs.save_criteria(conn, settings)
     return settings
 
 

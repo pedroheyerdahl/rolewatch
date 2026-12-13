@@ -2,6 +2,7 @@ from tests.search_fixtures import record_presence, record_absences
 
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
-from rolewatch import api, screening_runs, store, worker
+from rolewatch import api, paid_usage, screening_runs, store, worker
 from rolewatch.paid_usage import INFERENCE_CEILING
 from rolewatch.store import add_source, enqueue_run, profile_data, record_status, version_posting
 
@@ -60,7 +61,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     conn.execute("UPDATE assessments SET retry_at=now()")
     assert api_client.get("/api/matching").json()["checking"] == {"count": 1, "delay": None, "resumes_at": None}
     task, = claim_test_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
+    screening_runs.finish_assessment(conn, task, {"outcome": "strong"})
     assert api_client.get("/api/matching").json()["inbox_revision"] != waiting["inbox_revision"]
     # The first visit has nothing to compare with. A visit after half an hour away counts what reached the inbox since.
     assert api_client.get("/api/matching").json()["new_since_visit"] == 0
@@ -89,7 +90,7 @@ def test_screen_outs_name_the_setting_behind_most_of_the_checked_jobs(api_client
     screening_runs.settle_run(conn, run_id, collected=True)
     for task in claim_test_assessments(conn):
         criterion = outcomes[next(name for name, posting in postings.items() if store.posting_id(posting) == task["job_id"])]
-        screening_runs.record_assessment_result(conn, task, {"outcome": "excluded", "screening_criterion": criterion}
+        screening_runs.finish_assessment(conn, task, {"outcome": "excluded", "screening_criterion": criterion}
                                                 if criterion else {"outcome": "strong"})
     assert api_client.get("/api/matching/screen-outs").json() == {
         "ever_matched": True, "checked": 4, "criterion": "authorized", "screened_out": 2}
@@ -385,7 +386,9 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(conn, pro
     def invoke(*_args, **_kwargs):
         screening_runs.cancel_run(conn, run_id)
         with pytest.raises(CancelledError):
-            worker.screening_call_guard.get()()
+            paid_usage.reserve_call("openai", Decimal("0.01"))
+        with pytest.raises(CancelledError), paid_usage.shared_read():
+            pytest.fail("Cancelled work reached the shared budget")
         if provider_error:
             raise TimeoutError("The in-flight provider request failed")
         return {"result": {"outcome": "strong"}}

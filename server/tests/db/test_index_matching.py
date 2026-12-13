@@ -974,7 +974,7 @@ def test_live_index_triage_retries_after_the_limit_and_reuses_saved_decisions(ma
 
     limit = paid_usage.PaidUsageLimit("Daily model limit", SLOT.date(), reason=paid_usage.INFERENCE_CEILING)
     with monkeypatch.context() as capped:
-        capped.setattr(screening_runs, "check_screening_call", Mock(side_effect=limit))
+        capped.setattr(graph, "invoke_openai", Mock(side_effect=limit))
         run_id = run()
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [

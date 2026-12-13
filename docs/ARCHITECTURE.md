@@ -116,16 +116,21 @@ posting date.
 
 Matching batches unseen titles against the workspace's Search Brief and caches those decisions. Only clearly off-target titles are filtered for new openings. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
-Saving search preferences updates the brief for subsequent collection. The
-worker uses the latest saved profile when it checks an opening. For an
-opening awaiting a decision, changes to the posting, profile, search
-preferences, or policy can queue a new assessment. Switching models alone
-preserves assessments and title decisions whose inputs still match. A full search can
-also recheck open inbox jobs assessed automatically under an older policy,
-even if matching does not return those jobs again. The inbox labels and
-keeps the previous result visible while a recheck is pending, failed, or
-cancelled. Experience answers also inform future assessments. Application
-decisions have their own history.
+The [screening module](../server/rolewatch/screening_runs.py) decides which work a
+preferences save queues in the same transaction as the save. Ranking uses the
+whole brief. Only changes to screening inputs also queue a pass over open,
+undecided jobs. A search retries cancelled checks and can revisit up to 100
+automatic inbox matches under an older policy, even outside the ranked set.
+Switching models alone preserves assessments and title decisions whose inputs
+still match. The inbox keeps the previous result visible during a recheck and
+after a failure or cancellation. Application decisions have their own history.
+
+The [worker](../server/rolewatch/worker.py) owns batch transactions and runs
+the graph. It binds the claim once. [Provider usage](../server/rolewatch/paid_usage.py)
+checks that claim when reserving spend or before switching to the index budget
+for a shared read. `finish_assessment` verifies the lease again before writing
+the result, settling the run and notifying the inbox in one transaction.
+A card shown after the last fit attempt fails follows the same path.
 
 Screening uses the [inference budgets](OPERATIONS.md#daily-inference-ceiling).
 First assessments take priority over rechecks. The inbox shows when deferred

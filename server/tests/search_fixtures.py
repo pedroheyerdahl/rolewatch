@@ -14,8 +14,7 @@ from rolewatch.posting_facts import PostingFacts
 
 @pytest.fixture
 def search_connections(monkeypatch, conn):
-    for module in (screening_runs, worker):
-        monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     # Index matching commits in its own transactions, which cannot see the rollback connection's rows.
     # tests/db/test_index_matching.py covers it on a disposable database.
     monkeypatch.setattr(index_cascade, "live_run", lambda *_args, **_kwargs: None)
