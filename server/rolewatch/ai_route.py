@@ -25,11 +25,13 @@ def via_gateway() -> bool:
     return monotonic() < _gateway_until
 
 
+def gateway_options() -> dict:
+    return {"base_url": GATEWAY_URL, "api_key": os.environ["AI_GATEWAY_API_KEY"].strip()}
+
+
 def client_options() -> dict:
     """OpenAI client arguments for the current route. Empty means OpenAI direct."""
-    if via_gateway():
-        return {"base_url": GATEWAY_URL, "api_key": os.environ["AI_GATEWAY_API_KEY"].strip()}
-    return {}
+    return gateway_options() if via_gateway() else {}
 
 
 def run(call):

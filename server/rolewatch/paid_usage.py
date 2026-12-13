@@ -1,7 +1,6 @@
 """Reserve provider capacity and record reported usage per workspace."""
 import base64
 import json
-import os
 import re
 from array import array
 from contextlib import contextmanager, nullcontext
@@ -331,7 +330,7 @@ class _StructuredOpenAI:
 
     @cached_property
     def gateway_runnable(self):
-        return self._build({"base_url": ai_route.GATEWAY_URL, "api_key": os.environ["AI_GATEWAY_API_KEY"].strip()})
+        return self._build(ai_route.gateway_options())
 
     def _build(self, route):
         options = {} if self.reasoning_effort is None else {"reasoning_effort": self.reasoning_effort}
