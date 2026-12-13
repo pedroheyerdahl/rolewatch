@@ -385,12 +385,14 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-To drain reserved batches, start only the worker with `INFERENCE_DAILY_USD=0`
-and unset `INFERENCE_BACKLOG_USD` and `INFERENCE_BACKLOG_UNTIL`. It can resume
-reserved batches without funding more. After settlement, stop it and recheck.
-Move only confirmed abandoned holds to unreported provider cost and, for named
-holds, to spend in the matching budget in one transaction. These ledgers track
-the same charge. Keep call counts and restore the worker's settings afterward.
+With the worker still stopped, poll reserved batches using its environment.
+Repeat as needed and recheck the pending rows.
+
+    INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= \
+      python -c 'from rolewatch.index_facts import run_index_facts; run_index_facts()'
+
+Move only confirmed abandoned holds to unreported provider cost and any matching
+budget spend in one transaction. Count each charge once and keep call counts.
 
 ## Backfills
 
