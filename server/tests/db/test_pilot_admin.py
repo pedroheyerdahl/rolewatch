@@ -21,9 +21,9 @@ from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import screening_runs, api, exa_client, resume, source_http, stops, store, worker
-from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
-from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
+from rolewatch import screening_runs, api, exa_client, paid_usage, resume, source_http, stops, store, worker
+from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID, OPENAI_MODEL
+from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, background_work, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
 from tests.search_fixtures import POSTING, ingest_fixture, record_presence, refresh_index
@@ -716,13 +716,42 @@ def test_provider_usage_shares_the_rollback_transaction(conn):
         assert observer.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone() is None
 
 
-def test_openai_honors_completion_limit_under_a_named_index_budget(disposable_database):
+@pytest.mark.parametrize(("budget", "scheduled", "requests"), [
+    ("index_facts", False, ["budgeted_flex"]),  # Index work nobody waits on.
+    ("shared_reads", False, ["budgeted"]),  # A read for someone's screening.
+    ("shared_reads", True, ["budgeted_flex"]),  # The same read during a scheduled refresh.
+    ("index_facts", "no capacity", ["budgeted_flex", "budgeted"]),
+])
+def test_openai_honors_completion_limit_on_the_tier_its_wait_allows(disposable_database, budget, scheduled, requests):
+    asked = []
+
     def invoke(_messages, *, config):
-        assert config.get("configurable") == {"rolewatch_openai_request": "budgeted"}
+        asked.append(config["configurable"]["rolewatch_openai_request"])
+        if scheduled == "no capacity" and len(asked) == 1:
+            response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
+            raise APIStatusError("Resource unavailable", response=response, body={"code": "resource_unavailable"})
         return "facts"
 
-    with store.bind_workspace(INDEX_WORKSPACE_ID), daily_budget("index_facts", Decimal(1)):
+    with (store.bind_workspace(INDEX_WORKSPACE_ID), daily_budget(budget, Decimal(1)),
+          background_work(scheduled is True)):
         assert invoke_openai(SimpleNamespace(invoke=invoke), "Read facts.", "A posting", step="description_facts") == "facts"
+    assert asked == requests
+
+
+def test_openai_usage_is_priced_at_the_requested_model_whatever_the_route_names_it(conn, capsys):
+    # The AI Gateway reports Luna as openai/gpt-6-luna; a reply named any other way still costs Luna's rates.
+    tokens = {"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200,
+              "input_token_details": {"flex_cache_read": 500, "flex": 500}, "output_token_details": {"flex": 200}}
+    model = paid_usage._StructuredOpenAI(OPENAI_MODEL, paid_usage.BaseModel, "Reply.", 35, False, None,
+                                         paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT)
+    model.__dict__["runnable"] = FakeMessagesListChatModel(responses=[
+        AIMessage(content="", response_metadata={"model_name": "gateway/luna-latest"}, usage_metadata=tokens)])
+    invoke_openai(model, "Reply.", "test", step="screening_assessment")
+    settled = conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
+        FROM rolewatch_control.provider_usage""").fetchone()
+    # Flex halves Luna's rates: (500 * $0.10 + 500 * $0.01 + 200 * $0.50) / 1M / 2.
+    assert settled == {"reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": Decimal("0.0000775")}
+    assert "provider_usage_unpriced" not in capsys.readouterr().out
 
 
 def test_local_provider_usage_is_metered_without_monthly_cap(conn, monkeypatch, exa_transport, capsys):
@@ -764,12 +793,17 @@ def test_an_exa_refusal_releases_its_budget_reservation(conn, monkeypatch, exa_t
     assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
 
 
-def test_an_openai_error_response_settles_at_nothing(conn):
+@pytest.mark.parametrize("provider", ["openai", "embedding"])
+def test_an_openai_error_response_settles_at_nothing(conn, monkeypatch, provider):
     # OpenAI bills no error response, so an outage's retries leave the shared ceiling as it was.
     response = httpx.Response(500, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
-    model = SimpleNamespace(invoke=Mock(side_effect=APIStatusError("Server error", response=response, body=None)))
+    refusal = Mock(side_effect=APIStatusError("Server error", response=response, body=None))
     with pytest.raises(APIStatusError):
-        invoke_openai(model, "Test prompt", "test", step="screening_assessment")
+        if provider == "openai":
+            invoke_openai(SimpleNamespace(invoke=refusal), "Test prompt", "test", step="screening_assessment")
+        else:
+            monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: SimpleNamespace(embeddings=SimpleNamespace(create=refusal)))
+            paid_usage.invoke_embedding("text-embedding-3-small", ["A posting"], dimensions=8, step="index_embedding")
     assert conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
         FROM rolewatch_control.provider_usage""").fetchone() == {
         "reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": 0}

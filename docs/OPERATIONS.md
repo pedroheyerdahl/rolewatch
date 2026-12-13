@@ -9,7 +9,7 @@ Run hosted application commands inside the Railway environment.
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
-| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses and embedding calls run through the Vercel AI Gateway for 10 minutes, then direct is tried again (a `ai_route_gateway_fallback` stop is emailed). Batch stays on OpenAI direct. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: that moves Batch to the gateway too. |
+| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses and embedding calls run through the Vercel AI Gateway for 10 minutes, then direct is tried again (a `ai_route_gateway_fallback` stop is emailed). Batch stays on OpenAI direct. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: that moves Batch to the gateway too. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: screening waits in the queue and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
@@ -103,7 +103,9 @@ Set `INFERENCE_DAILY_USD` on the API and worker (default $20 per UTC day).
 The ceiling covers paid workspace and index calls. Live evaluations outside a
 workspace can incur provider charges under their own evaluation limits.
 Admin's AI spend combines estimated charges, unreported attempts at their
-reserved cost, and in-flight holds from `rolewatch_control.provider_usage`.
+reserved cost, and in-flight holds from `rolewatch_control.provider_usage`. Calls are priced at the rates of the
+model requested, whatever name the route reports. An attempt that ends without usage, such as a timeout, counts at
+its reservation and logs `provider_usage_unpriced`, which is emailed; a refused request counts nothing.
 Admin shows background spend against its reservation ceiling, 75% of the
 base limit plus any backlog allowance. Batch settlements can push spend above
 that ceiling. Shared reads and guest previews count as foreground.
@@ -224,6 +226,12 @@ focus-area limits and the country list from `GET /internal/guest-preview`.
 
 Call limits count UTC-day attempts. The coverage audit uses the SerpApi and Adzuna limits. Jev is evaluation-only. OpenAI and Exa use the [dollar ceilings](#daily-inference-ceiling).
 
+Work nobody waits on sends its OpenAI calls on the Flex tier, at Batch prices: scheduled refresh runs and their
+screening, and index work other than shared reads for a non-scheduled screening and guest previews. Searches a person
+starts by saving preferences, re-screens and previews stay on the standard tier. A Flex request Flex has no capacity
+for, or a model without Flex, falls back to the standard tier at once. Calls through the AI Gateway use the standard
+tier, and replays and evaluations never use Flex.
+
 Admin shows workspace activity and matching pass outcomes. Last active updates
 on sign-in or a successful write. Workspace totals start when metering began.
 Evaluation reports track their own spend.
@@ -237,8 +245,8 @@ a fact the description also reads (location, pay, employment type, payroll,
 headquarters) first waits for the description, which can offer another option or
 the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
-description read can serve another screening. Workers share successful employer searches for 30 days
-for headquarters and through the UTC day for identical hiring-area searches. Fit runs last.
+description read can serve another screening. Employer research searches the company, never the posting, for
+its headquarters and its hiring areas, and workers share each successful search for 15 days. Fit runs last.
 
 Each workspace saves the replies of the steps that read its profile (the fit step
 and its conflict confirmations) by step digest and exact input. A re-screen after
@@ -897,7 +905,7 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
-The daily retention check expires cached employer pages after 30 days and records an index retention scorecard. In the worker,
+The daily retention check expires cached employer pages after 15 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
 hour and reports `index_retention_overdue` when an existing scorecard is two days old.
 `python -m rolewatch.index_retention` previews the changes. The CLI's `--apply` removes data regardless of the worker setting.

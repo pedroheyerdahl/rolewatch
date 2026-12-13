@@ -24,7 +24,7 @@ from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_u
                      workday_feed_enabled)
 from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check
+from .paid_usage import PaidUsageLimit, background_work, bind_provider_claim_check
 from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, connection_pool, current_conninfo, db, drain_worker,
                     profile_data,
@@ -267,6 +267,7 @@ def maintenance_tick():
 def run_claimed(run, submit_watch=None):
     with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
+          background_work(run["scheduled_for"] is not None),
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
         event("run_claimed", kind=run["kind"],
               queue_age_ms=max(0, round((datetime.now(UTC) - run["created_at"]).total_seconds() * 1000)))
@@ -487,7 +488,9 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
             with db(control=True) as conn:
                 tasks = screening_runs.claim_assessments(conn, worker_id, slots)
             for task in tasks:
-                with bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])):
+                # Nobody waits on a scheduled refresh, so its screening runs on the Flex tier.
+                with (bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])),
+                      background_work(task["scheduled"])):
                     future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
                 active_assessments.add(future)
                 if task["attempt"] == screening_runs.MAX_ATTEMPTS:

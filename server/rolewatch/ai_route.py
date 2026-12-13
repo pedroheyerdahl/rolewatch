@@ -2,7 +2,10 @@
 
 The gateway serves the same models at the same prices. After a billing refusal from OpenAI, calls use the gateway for
 PROBE_SECONDS, then direct is tried again. Batch stays on OpenAI direct, since the gateway's Batch API differs. Set
-ROLEWATCH_AI_FALLBACK=off, or leave AI_GATEWAY_API_KEY unset, to keep every call direct."""
+ROLEWATCH_AI_FALLBACK=off, or leave AI_GATEWAY_API_KEY unset, to keep every call direct.
+
+When every route refuses for billing, OpenAI-model calls pause for PROBE_SECONDS: paid_usage defers them before they
+reserve, so a backlog waits instead of sending each item to a refusal."""
 
 import os
 from time import monotonic
@@ -15,6 +18,7 @@ GATEWAY_URL = "https://ai-gateway.vercel.sh/v1"
 PROBE_SECONDS = 600
 
 _gateway_until = 0.0
+_paused_until = 0.0
 
 
 def fallback_enabled() -> bool:
@@ -29,6 +33,11 @@ def gateway_options() -> dict:
     return {"base_url": GATEWAY_URL, "api_key": os.environ["AI_GATEWAY_API_KEY"].strip()}
 
 
+def paused_seconds() -> float:
+    """How long OpenAI-model calls stay paused after every route refused for billing."""
+    return max(0.0, _paused_until - monotonic())
+
+
 def client_options() -> dict:
     """OpenAI client arguments for the current route. Empty means OpenAI direct."""
     return gateway_options() if via_gateway() else {}
@@ -36,13 +45,18 @@ def client_options() -> dict:
 
 def run(call):
     """Run `call`, which reads client_options() each time. If OpenAI refuses it for billing, run it again through the
-    gateway and keep later calls there until the next probe."""
+    gateway and keep later calls there until the next probe. A billing refusal on the last route pauses later calls."""
+    global _gateway_until, _paused_until
     try:
+        try:
+            return call()
+        except APIStatusError as error:
+            if via_gateway() or not fallback_enabled() or classify_failure(error) != OPENAI_QUOTA_ERROR:
+                raise
+        _gateway_until = monotonic() + PROBE_SECONDS
+        event("ai_route_gateway_fallback", level="warn", provider="openai", reason=OPENAI_QUOTA_ERROR)
         return call()
     except APIStatusError as error:
-        if via_gateway() or not fallback_enabled() or classify_failure(error) != OPENAI_QUOTA_ERROR:
-            raise
-    global _gateway_until
-    _gateway_until = monotonic() + PROBE_SECONDS
-    event("ai_route_gateway_fallback", level="warn", provider="openai", reason=OPENAI_QUOTA_ERROR)
-    return call()
+        if classify_failure(error) == OPENAI_QUOTA_ERROR:
+            _paused_until = monotonic() + PROBE_SECONDS
+        raise

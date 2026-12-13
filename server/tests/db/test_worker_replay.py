@@ -376,26 +376,34 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
     assert [source["url"] for source in found] == ["https://fixture.com/contact"]
     assert len(exa_transport.requests) == 2
 
+    # Both searches name the company, not the posting, so another title reuses them until they are 15 days old.
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '1 day'")
-    assert search(posting, second) == (found, None)
-    assert len(exa_transport.requests) == 3  # Hiring-area only. Headquarters stays fresh.
+        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '14 days'")
     assert search(posting | {"title": "Designer"}, second) == (found, None)
+    assert len(exa_transport.requests) == 2
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '16 days'")
+    assert search(posting, second) == (found, None)
     assert len(exa_transport.requests) == 4
-    assert search(posting | {"url": "https://jobs.lever.co/other-board/1"}, second) == (found, None)
+    other = posting | {"url": "https://jobs.lever.co/other-board/1"}
+    assert search(other, second) == (found, None)
     assert len(exa_transport.requests) == 6
 
+    third = posting | {"url": "https://jobs.lever.co/third-board/1"}
     with monkeypatch.context() as patch:
         post = Mock(side_effect=exa_client.ExaError("Temporary failure"))
         patch.setattr(exa_client, "post", post)
-        assert search(posting | {"title": "Analyst"}, second) == (found, "employer_research_unavailable")
-        post.assert_called_once()
-    assert search(posting | {"title": "Analyst"}, second) == (found, None)
+        assert search(third, second) == ((), "employer_research_unavailable")
+        assert post.call_count == 2
+    assert search(third, second) == (found, None)
     with monkeypatch.context() as patch:
         patch.setattr(store, "saved_employer_pages", Mock(side_effect=QueryCanceled()))
         assert search(posting, second) == ((), "employer_research_unavailable")
-    assert len(exa_transport.requests) == 7
-    writer = posting | {"title": "Writer"}
+    assert len(exa_transport.requests) == 8
+    # The writer's headquarters is saved, so only its hiring-area search runs below.
+    writer = posting | {"url": "https://jobs.lever.co/writer-board/1"}
+    with store.bind_workspace(second):
+        employer.research(writer, need_employer=True, need_hiring_area=False)
     claim = store.claim_posting_facts
 
     @contextmanager

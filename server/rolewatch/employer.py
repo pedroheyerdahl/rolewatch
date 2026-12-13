@@ -28,9 +28,13 @@ RESEARCH_SEARCH_TYPE = "instant"
 # The posting's opening, which usually describes the employer, so the step can tell it from a namesake.
 POSTING_CONTEXT_CHARS = 1200
 STEP = "research_facts"
-EMPLOYER_PAGES_DAYS = 30
+# An employer's pages change slowly, so one search serves every posting of the company for this long.
+EMPLOYER_PAGES_DAYS = 15
 # Asks for the page that says where the company is run from, not its legal or contact pages.
 HEADQUARTERS_QUERY = "{company} about us company headquarters"
+# Asks for the careers pages that say where the company hires. A company states this once for its openings, so the
+# search names the company only and its pages serve every posting.
+HIRING_AREA_QUERY = "{company} careers remote hiring locations countries"
 
 
 def expire_pages():
@@ -78,15 +82,9 @@ def _research(query, official_domain, board_url, company):
     return tuple(sources)
 
 
-def _saved_research(query, official, board_url, company, company_level):
-    now = datetime.now(UTC)
-    key = [query, official, board_url]
-    if company_level:
-        since = now - timedelta(days=EMPLOYER_PAGES_DAYS)
-    else:
-        since = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        key.append(company)
-    page_key = digest(key)
+def _saved_research(query, official, board_url, company):
+    since = datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS)
+    page_key = digest([query, official, board_url])
     if (found := store.saved_employer_pages(page_key, since)) is not None:
         return found
     try:
@@ -116,16 +114,16 @@ def research(posting, *, need_employer, need_hiring_area):
         return (), None
     questions = []
     if need_employer:
-        questions.append((HEADQUARTERS_QUERY.format(company=company), True))
+        questions.append(HEADQUARTERS_QUERY.format(company=company))
     if need_hiring_area:
-        questions.append((f"{company} careers {posting['title']} remote hiring locations countries", False))
+        questions.append(HIRING_AREA_QUERY.format(company=company))
     issue = None
     sources = {}
     board_url = board[0]["url"] if board else None
-    for query, company_level in questions:
+    for query in questions:
         try:
             if provider_observer.get() is None:
-                found = _saved_research(query, official, board_url, company, company_level)
+                found = _saved_research(query, official, board_url, company)
             else:
                 found = _research(query, official, board_url, company)
         except (exa_client.ExaError, DatabaseError) as error:

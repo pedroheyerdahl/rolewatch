@@ -27,7 +27,7 @@ from . import ai_route
 from .config import (INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, daily_ceilings, provider_call_limit,
                      replay_providers)
 from .store import WorkspaceBlocked, bind_workspace, check_worker_stopping, current_workspace_id, db, workspace_blocked
-from .telemetry import MONTHLY_BUDGET_ERROR, event
+from .telemetry import MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, classify_failure, event
 
 # Index work names its paid calls for the daily spend report, and some cap them too: (name, dollars or None), set by
 # daily_budget.
@@ -35,6 +35,8 @@ _daily_budget = ContextVar("daily_budget", default=None)
 # The observer receives (provider, step, request, maximum_cost, live_call).
 # live_call returns a JSON-ready reply; replay can return that reply without calling it.
 provider_observer = ContextVar("provider_observer", default=None)
+# Work nobody waits on, such as a scheduled refresh, runs its model calls on the Flex tier.
+_background_work = ContextVar("background_work", default=False)
 
 # Each account's provider spend per calendar month (UTC). Reads saved for every account are billed to the index.
 MONTHLY_PROVIDER_BUDGET = Decimal("2.00")
@@ -51,7 +53,10 @@ INFERENCE_CEILING = "shared_inference"
 BACKGROUND_CEILING = "shared_background"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
+# Batch and Flex bill half the standard rates.
 OPENAI_BATCH_RATE = Decimal("0.5")
+# Flex queues a request until capacity frees, so it waits longer than a standard call.
+FLEX_TIMEOUT = 300
 
 # Standard USD per million tokens (input, cache read, 30-minute cache write, output).
 # https://developers.openai.com/api/docs/pricing
@@ -88,22 +93,25 @@ def observe_provider_call(provider, step, request, maximum_cost, invoke):
     return provider_observer.get()(provider, step, request, maximum_cost, live_call)
 
 
-def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
+def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> Decimal | None:
+    """Price usage at the model's rates, halved for Batch and Flex. LangChain names Flex usage details with a flex_
+    prefix and a flex count, so Flex usage it reports is discounted without being told."""
     alias = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model_name.removeprefix("openai/"))
     rates = OPENAI_TOKEN_RATES.get(alias)
     if rates is None:
         return None
     input_rate, read_rate, write_rate, output_rate = rates
     details = usage.get("input_token_details", {})
-    cached = details.get("cache_read", 0)
-    written = details.get("cache_creation", 0)
+    cached = sum(count or 0 for kind, count in details.items() if kind.endswith("cache_read"))
+    written = sum(count or 0 for kind, count in details.items() if kind.endswith("cache_creation"))
     input_tokens = usage["input_tokens"]
     input_cost = (input_tokens - cached - written) * input_rate + cached * read_rate + written * write_rate
     output_cost = usage["output_tokens"] * output_rate
     if input_tokens > 272_000:
         input_cost *= 2
         output_cost *= Decimal("1.5")
-    return (input_cost + output_cost) / 1_000_000
+    cost = (input_cost + output_cost) / 1_000_000
+    return cost * OPENAI_BATCH_RATE if discounted or "flex" in details else cost
 
 
 class PaidUsageLimit(Exception):
@@ -135,6 +143,33 @@ def daily_budget(name, dollars: Decimal | None = None):
         yield
     finally:
         _daily_budget.reset(token)
+
+
+@contextmanager
+def background_work(enabled=True):
+    """Run the model calls inside on the Flex tier, unless a person waits on them."""
+    token = _background_work.set(enabled)
+    try:
+        yield
+    finally:
+        _background_work.reset(token)
+
+
+def _index_background(workspace, budget):
+    """Index work that no person waits on: everything but the reads paid for screening and guest previews."""
+    return workspace == INDEX_WORKSPACE_ID and (budget is None or budget[0] not in FOREGROUND_BUDGETS)
+
+
+def flex_tier() -> bool:
+    """Whether the next OpenAI call goes to the Flex tier: background work on OpenAI direct, outside replay."""
+    if provider_observer.get() is not None or ai_route.via_gateway():
+        return False
+    return _background_work.get() or _index_background(current_workspace_id(), _daily_budget.get())
+
+
+def flex_unavailable(error) -> bool:
+    """Flex refuses a request it has no capacity for with an unbilled 429, and a model without Flex with a 400."""
+    return error.status_code in (400, 429) and classify_failure(error) != OPENAI_QUOTA_ERROR
 
 
 @contextmanager
@@ -181,9 +216,12 @@ def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):
     if count < 1 or not maximum_cost.is_finite() or maximum_cost <= 0:
         raise ValueError("A positive provider reservation is required")
     day = datetime.now(UTC).date()
+    if provider in ("openai", "embedding") and (paused := ai_route.paused_seconds()):
+        raise PaidUsageLimit("OpenAI has no credit, so model calls wait for it to return.", day,
+                             reason=OPENAI_QUOTA_ERROR, resumes=datetime.now(UTC) + timedelta(seconds=paused))
     limit = provider_call_limit(provider)
     budget = _daily_budget.get()
-    background = workspace == INDEX_WORKSPACE_ID and (budget is None or budget[0] not in FOREGROUND_BUDGETS)
+    background = _index_background(workspace, budget)
     total_ceiling, background_ceiling = daily_ceilings(day)
     with (db() if conn is None else nullcontext(conn)) as conn:
         # Order paid reservations and block changes on the same workspace row.
@@ -282,8 +320,11 @@ def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
     workspace, day, provider, reserved, budget_hold = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
-    # A completed attempt without usage can still be billed at up to its reservation.
+    # A completed attempt without usage can still be billed at up to its reservation, so it counts at its worst case.
     unreported = reserved if cost is None else Decimal(0)
+    if unreported:
+        event("provider_usage_unpriced", level="warn", provider=provider, workspace_id=str(workspace),
+              held_usd=float(unreported))
     with (db() if conn is None else nullcontext(conn)) as conn:
         if budget_hold:
             name, held = budget_hold
@@ -321,7 +362,10 @@ class _StructuredOpenAI:
 
     @property
     def budgeted_options(self):
-        return {"max_completion_tokens": self.output_token_limit, "service_tier": "default"}
+        return self._tier_options("default")
+
+    def _tier_options(self, tier):
+        return {"max_completion_tokens": self.output_token_limit, "service_tier": tier}
 
     @cached_property
     def runnable(self):
@@ -340,11 +384,13 @@ class _StructuredOpenAI:
         model = init_chat_model(self.name, timeout=self.timeout, max_retries=0, **options, **route)
         response_options = {"include_raw": self.include_raw, "prompt_cache_key": key}
         # Bind request options at the chat model, before the raw response wrapper.
-        budgeted = model.with_structured_output(
-            self.schema, **self.budgeted_options, **response_options,
-        )
+        budgeted = model.with_structured_output(self.schema, **self.budgeted_options, **response_options)
+        # The gateway runs every request on the standard tier.
+        flex = budgeted if route else init_chat_model(
+            self.name, timeout=FLEX_TIMEOUT, max_retries=0, **options,
+        ).with_structured_output(self.schema, **self._tier_options("flex"), **response_options)
         return model.with_structured_output(self.schema, **response_options).configurable_alternatives(
-            ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
+            ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted, budgeted_flex=flex,
         )
 
     def invoke(self, *args, **kwargs):
@@ -428,9 +474,11 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
     input_bound = len(prompt.encode()) + len(content.encode()) + 2 * OPENAI_SCHEMA_BYTE_LIMIT
     if isinstance(model, _StructuredOpenAI):
-        priced_models = (model.name.partition(":")[2],)
+        requested = model.name.partition(":")[2]
+        priced_models = (requested,)
         output_limit = model.output_token_limit
     else:
+        requested = None
         priced_models = OPENAI_TOKEN_RATES
         output_limit = OPENAI_OUTPUT_TOKEN_LIMIT
     upper_usage = {"input_tokens": input_bound, "output_tokens": output_limit,
@@ -448,6 +496,13 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
             if usage is None:
                 return model.invoke(messages)
             # Every call holds its worst case, so it caps the output that the hold was priced at.
+            if call is not None and flex_tier():
+                try:
+                    return model.invoke(messages, config={"callbacks": [usage],
+                                                          "configurable": {"rolewatch_openai_request": "budgeted_flex"}})
+                except APIStatusError as error:
+                    if not flex_unavailable(error):
+                        raise
             return model.invoke(messages, config={"callbacks": [usage],
                                                   "configurable": {"rolewatch_openai_request": "budgeted"}})
         except ContentFilterFinishReasonError as error:
@@ -469,8 +524,9 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                 input_tokens = sum(item["input_tokens"] for item in reported)
                 output_tokens = sum(item["output_tokens"] for item in reported)
                 details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
+                # Price what was asked for: a route such as the gateway can name the same model its own way.
                 estimates = [cost for name, tokens in usage.usage_metadata.items()
-                             if (cost := _openai_cost(name, tokens)) is not None]
+                             if (cost := _openai_cost(requested or name, tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
                 if refused and not reported:
                     estimated_dollars = Decimal(0)
@@ -579,10 +635,18 @@ def invoke_openai_responses(body, *, step):
         with OpenAI(timeout=60, max_retries=0, **ai_route.client_options()) as client:
             call = reserve_call("openai", response_maximum_cost(body, _sync_input_tokens(client, body)))
             try:
-                answer = client.responses.create(**body, service_tier="default").model_dump(mode="json")
+                answer = None
+                if call is not None and flex_tier():
+                    try:
+                        answer = client.with_options(timeout=FLEX_TIMEOUT).responses.create(**body, service_tier="flex")
+                    except APIStatusError as error:
+                        if not flex_unavailable(error):
+                            raise
+                answer = (answer or client.responses.create(**body, service_tier="default")).model_dump(mode="json")
                 if answer.get("usage"):
                     tokens = response_usage(answer["usage"])
-                    dollars = _openai_cost(answer["model"], tokens)
+                    # Price what was asked for: a route such as the gateway can name the same model its own way.
+                    dollars = _openai_cost(body["model"], tokens, discounted=answer.get("service_tier") == "flex")
             except APIStatusError:
                 dollars = Decimal(0)  # OpenAI bills no error response.
                 raise
@@ -621,14 +685,18 @@ def invoke_embedding(model, texts, *, dimensions, step):
         call = reserve_call("embedding", maximum_cost)
         started = monotonic()
         tokens = None
+        refused = False
         try:
             # The client retries rate limits and server errors itself, so one reserved call covers the attempts.
             response = ai_route.run(lambda: OpenAI(max_retries=3, timeout=EMBEDDING_TIMEOUT,
                                                    **ai_route.client_options()).embeddings.create(
                 model=model, input=texts, dimensions=dimensions, encoding_format="base64"))
             tokens = response.usage.prompt_tokens
+        except APIStatusError:
+            refused = True  # OpenAI bills no error response.
+            raise
         finally:
-            dollars = None if tokens is None else tokens * rate / 1_000_000
+            dollars = Decimal(0) if refused else None if tokens is None else tokens * rate / 1_000_000
             if call is not None:
                 record_usage(call, input_tokens=tokens or 0, estimated_dollars=dollars)
         # Base64 float32 keeps a recorded reply exact and compact.
