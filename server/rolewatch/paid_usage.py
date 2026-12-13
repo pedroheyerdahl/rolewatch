@@ -528,10 +528,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
 
 
 def count_response_input(client, body):
-    """Count the same prompt, structured schema and framing that inference will receive. The gateway cannot count, so
-    its reservation uses the byte bound."""
-    if str(client.base_url).startswith(ai_route.GATEWAY_URL):
-        return len(json.dumps(body, ensure_ascii=False).encode()) + 1024
+    """Count the same prompt, structured schema and framing that inference will receive."""
     counted = {key: body[key] for key in ("model", "input", "text", "reasoning", "truncation")}
     # This endpoint is free and idempotent. Keep retries off the paid inference request.
     return client.with_options(max_retries=3).responses.input_tokens.count(**counted).input_tokens
@@ -568,13 +565,20 @@ def response_maximum_cost(body, input_tokens):
     return response_cost(body, input_tokens, body["max_output_tokens"])
 
 
+def _sync_input_tokens(client, body):
+    # The gateway cannot count, so its reservation uses the byte bound.
+    if ai_route.via_gateway():
+        return len(json.dumps(body, ensure_ascii=False).encode()) + 1024
+    return count_response_input(client, body)
+
+
 def invoke_openai_responses(body, *, step):
     """Run and observe the same Responses request the index sends through Batch."""
     def attempt():
         started = monotonic()
         tokens, dollars = None, None
         with OpenAI(timeout=60, max_retries=0, **ai_route.client_options()) as client:
-            call = reserve_call("openai", response_maximum_cost(body, count_response_input(client, body)))
+            call = reserve_call("openai", response_maximum_cost(body, _sync_input_tokens(client, body)))
             try:
                 answer = client.responses.create(**body, service_tier="default").model_dump(mode="json")
                 if answer.get("usage"):
