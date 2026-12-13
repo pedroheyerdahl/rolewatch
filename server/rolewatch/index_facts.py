@@ -4,7 +4,7 @@ import sys
 import traceback
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from openai import OpenAI
 
-from . import (ai_steps, description_facts, index_facts_batch, index_match, index_store, index_version, paid_usage,
+from . import (ai_route, ai_steps, description_facts, index_facts_batch, index_match, index_store, index_version, paid_usage,
                read_reuse, store)
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
@@ -248,6 +248,19 @@ def description_facts_claim():
                 index_store.release_description_facts(conn, claim_id)
 
 
+class ProviderClients(ExitStack):
+    """One client per provider for a poll: a batch is collected where it was submitted."""
+
+    def __init__(self):
+        super().__init__()
+        self.opened = {}
+
+    def __call__(self, provider):
+        if provider not in self.opened:
+            self.opened[provider] = self.enter_context(OpenAI(timeout=60, max_retries=0, **ai_route.provider_options(provider)))
+        return self.opened[provider]
+
+
 def run_index_facts(*, announce=None, select=False):
     """Resolve a page of demand, then collect in-flight batches. On a selection or completion, submit new batches
     if funded and update crawl coverage. Only batch collection and submission hold the facts lease."""
@@ -260,10 +273,9 @@ def run_index_facts(*, announce=None, select=False):
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     if not announce:
         process_free_demand(step, step_digest, detail_digest)
-    with (OpenAI(timeout=60, max_retries=0) if configured else nullcontext()) as client, \
-            paid_usage.daily_budget(index_facts_batch.BUDGET):
+    with ProviderClients() as client_for, paid_usage.daily_budget(index_facts_batch.BUDGET):
         jobs, settled = [], []
-        if client:
+        if configured:
             with description_facts_claim() as claim_id:
                 if claim_id is None:
                     if announce:
@@ -274,13 +286,13 @@ def run_index_facts(*, announce=None, select=False):
                     # Read the batches under the lease, so a collector never settles a batch another process replaced.
                     with db(control=True) as conn:
                         jobs = index_facts_batch.pending(conn)
-                    settled = [index_facts_batch.collect(client, job, claim_id) for job in jobs]
+                    settled = [index_facts_batch.collect(client_for(job["provider"]), job, claim_id) for job in jobs]
         in_flight = len(jobs) - sum(map(bool, settled))
         if not (select or any(settled) or announce):
             return
         with db(control=True) as conn:
             capacity = in_flight < index_facts_batch.MAX_BATCHES
-            funded = budget > 0 and client is not None and \
+            funded = budget > 0 and configured and \
                 paid_usage.remaining_background(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
             # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
@@ -288,7 +300,7 @@ def run_index_facts(*, announce=None, select=False):
         room = capacity and funded
         report_due = crawl is not None and not crawl["reported"]
         if not (room or any(settled) or announce or report_due):
-            if capacity and budget > 0 and client is not None:
+            if capacity and budget > 0 and configured:
                 event("index_facts_idle", reason="budget_spent")
             return
         # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
@@ -311,7 +323,7 @@ def run_index_facts(*, announce=None, select=False):
             carried = carry_reads(step, backlogs, save=not preview)
             # A description with no mode word needs no model, so it settles before any read is bought.
             silent = settle_silent(backlogs, save=not preview, funded=submit)
-        if submit and any(backlogs) and submit_reads(client, step_digest, backlogs, announce) is RETRY:
+        if submit and any(backlogs) and submit_reads(client_for, step_digest, backlogs, announce) is RETRY:
             return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
@@ -338,7 +350,7 @@ def run_index_facts(*, announce=None, select=False):
         return report
 
 
-def submit_reads(client, step_digest, backlogs, announce):
+def submit_reads(client_for, step_digest, backlogs, announce):
     """Submit batches under the facts lease until the budget or MAX_BATCHES is reached, or nothing unread is left
     that no batch holds. Another process holding the lease leaves the reads to it."""
     with description_facts_claim() as claim_id:
@@ -352,8 +364,13 @@ def submit_reads(client, step_digest, backlogs, announce):
             with db(control=True) as conn:
                 if len(index_facts_batch.pending(conn)) >= index_facts_batch.MAX_BATCHES:
                     return
+            def attempt():
+                provider = ai_route.current_provider()
+                return index_facts_batch.submit(client_for(provider), provider, step_digest, backlogs, claim_id)
+
             try:
-                submitted = index_facts_batch.submit(client, step_digest, backlogs, claim_id)
+                # OpenAI refusing for billing sends this and later batches to the gateway.
+                submitted = ai_route.run(attempt)
             except paid_usage.PaidUsageLimit:
                 # The reservation rechecks the dollar budget after sizing.
                 event("index_facts_idle", reason="budget_spent")

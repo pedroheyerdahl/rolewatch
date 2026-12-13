@@ -11,7 +11,7 @@ from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from . import ai_steps, description_facts, index_store, paid_usage, store
+from . import ai_route, ai_steps, description_facts, index_store, paid_usage, store
 from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
@@ -41,10 +41,13 @@ def pending(conn):
     return conn.execute("SELECT * FROM rolewatch_index.description_batches ORDER BY id").fetchall()
 
 
-def count(client, key, posting):
-    """The provider's count of the read's input tokens, or None when it rejects the request."""
+def count(client, provider, key, posting):
+    """The provider's count of the read's input tokens, or None when it rejects the request. The gateway cannot count."""
+    body = description_facts.location_request(posting)
+    if provider == ai_route.GATEWAY:
+        return paid_usage.response_input_bound(body)
     try:
-        return paid_usage.count_response_input(client, description_facts.location_request(posting))
+        return paid_usage.count_response_input(client, body)
     except APIStatusError as error:
         if error.status_code not in {400, 413, 422}:
             raise
@@ -67,8 +70,15 @@ def minimum_cost():
     return paid_usage.openai_batch_cost(model, 0, EXPECTED_OUTPUT_TOKENS)
 
 
-def submit(client, step_digest, backlogs, claim_id):
-    """Upload public posting text and persist the hold before asking OpenAI to start one more batch. Returns how many
+def provider_options(provider, key):
+    """Request options for creating a file or batch. The gateway keeps no expiry and needs an idempotency key."""
+    if provider == ai_route.GATEWAY:
+        return {"extra_headers": {"Idempotency-Key": key}}
+    return {}
+
+
+def submit(client, provider, step_digest, backlogs, claim_id):
+    """Upload public posting text and persist the hold before asking the provider to start one more batch. Returns how many
     reads the batch holds, which is none when the day's budget has no room for the first unread read that no batch in
     flight already holds.
 
@@ -82,7 +92,8 @@ def submit(client, step_digest, backlogs, claim_id):
         # A count belongs to one step's request.
         conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest<>%s", (step_digest,))
     # Check the shared request once before isolating 4xx rejections from individual postings.
-    paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
+    if provider == ai_route.OPENAI:
+        paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
     # One request reads a description for every posting in the batch that has it, as reposts under other titles do.
     # Keyed by the description's digest, so the batch never holds a second copy of every text.
@@ -108,7 +119,7 @@ def submit(client, step_digest, backlogs, claim_id):
             uncounted = [(key, posting) for key, posting in firsts.values() if key not in counted]
             if uncounted:
                 counts = dict(zip((key for key, _ in uncounted),
-                                  counters.map(lambda item: count(client, *item), uncounted), strict=True))
+                                  counters.map(lambda item: count(client, provider, *item), uncounted), strict=True))
                 with store.db(control=True) as conn:
                     index_store.renew_description_facts(conn, claim_id)
                     index_store.save_input_tokens(conn, step_digest, counts)
@@ -137,16 +148,18 @@ def submit(client, step_digest, backlogs, claim_id):
                 break
     if not items:
         return 0
-    file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch", expires_after=EXPIRY).id
+    file_options = {"expires_after": EXPIRY} if provider == ai_route.OPENAI else provider_options(
+        provider, "rolewatch-file-" + sha256(content).hexdigest())
+    file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch", **file_options).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
         job = conn.execute("""INSERT INTO rolewatch_index.description_batches
-                     (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                     (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint,provider)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                            (file_id, hold[1], maximum, step_digest,
                             ai_steps.reading_digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP],
-                            Jsonb(items), description_facts.LOCATION_ENDPOINT)).fetchone()
+                            Jsonb(items), description_facts.LOCATION_ENDPOINT, provider)).fetchone()
     dispatch(client, job, claim_id)
     event("index_location_batch_submitted", reads=len(items), requests=requests, hold_usd=float(maximum))
     return len(items)
@@ -172,9 +185,11 @@ def dispatch(client, job, claim_id):
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         conn.execute("UPDATE rolewatch_index.description_batches SET attempted_at=now() WHERE id=%s", (job["id"],))
+    options = ({"output_expires_after": EXPIRY} if job["provider"] == ai_route.OPENAI
+               else provider_options(job["provider"], "rolewatch-batch-" + job["input_file_id"]))
     try:
         batch = client.batches.create(input_file_id=job["input_file_id"], endpoint=job["endpoint"], completion_window="24h",
-                                      output_expires_after=EXPIRY)
+                                      **options)
     except APIStatusError as error:
         if error.status_code in {400, 401, 403, 404, 422, 429}:
             # The provider rejected the request before it could start paid inference.
