@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from openai import RateLimitError
+from psycopg.errors import LockNotAvailable
 
 from tests.search_fixtures import POSTING, claim_test_assessments, process_next, refresh_index
 
@@ -138,6 +139,17 @@ def test_matching_resumes_billing_paused_work(client, monkeypatch, profile, fail
         assert not claim_test_assessments(conn)
         refreshed = conn.execute("SELECT clock_timestamp() AS at").fetchone()["at"]
 
+    if failure is None:
+        def retire(conn):
+            # Cancellation locks the run before it writes the inbox revision.
+            with pytest.raises(LockNotAvailable), store.db() as competing:
+                competing.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE NOWAIT", (run,))
+            return True
+
+        monkeypatch.setattr(worker.index_store, "watched_ads", lambda _: (True, {}, {}))
+        retirement = Mock(side_effect=retire)
+        monkeypatch.setattr(worker.index_store, "retire_watched_sightings", retirement)
+
     assert client.get("/api/matching").json()["checking"] == {"count": 1, "delay": "billing", "resumes_at": None}
     refresh_index(refreshed)
     # Preferences queue their own match after the refresh, so maintenance inserts no search.
@@ -157,6 +169,8 @@ def test_matching_resumes_billing_paused_work(client, monkeypatch, profile, fail
             assert not tasks
         assert not claim_test_assessments(conn)
     assert len(searches()) == 2
+    if failure is None:
+        retirement.assert_called_once()
 
 
 def test_a_refresh_requeues_a_failed_preference_update(conn, monkeypatch, profile):

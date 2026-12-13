@@ -158,9 +158,10 @@ def live_run(run, *, collection_failed=False):
     state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
+        # Cancellation locks the run before changing the inbox revision.
+        if OPENAI_QUOTA_ERROR not in (rank_error, issue):
+            screening_runs.resume_billing_screening(conn)
         if subscribed and index_store.retire_watched_sightings(conn):
             screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
                                      seen=saved, category=issue, error=rank_error)
-        if OPENAI_QUOTA_ERROR not in (rank_error, issue):
-            screening_runs.resume_billing_screening(conn)
