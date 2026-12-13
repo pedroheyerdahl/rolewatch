@@ -1147,17 +1147,26 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
     assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("acmehealth", None)
 
 
-def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys):
+def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys, monkeypatch):
+    others = [f"https://boards-api.greenhouse.io/v1/boards/acme{name}/jobs" for name in ("de", "jobs")]
+    with store.db(control=True) as conn:
+        for board in others:
+            index_store.register_source(conn, "greenhouse", board, "Acme", "workspace")
     boards.rows[BOARD] = [listing(1, title="Data Engineer"), listing(2, title="Product Manager"),
-                          listing(3, title="Nurse"), listing(4, title="Nurse"),
                           listing(5, title="Analyst", location={"name": "Berlin, Germany"}),
                           listing(6, title="Analyst", location={"name": "Munich, Germany"})]
+    boards.rows[others[0]] = [listing(3, title="Nurse"), listing(7, title="Data Analyst")]
+    boards.rows[others[1]] = [listing(4, title="Nurse"), listing(8, title="Data Scientist")]
     crawl()
     ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
     nurses, analysts = (sorted(row["id"] for row in index_rows(
         "SELECT id FROM rolewatch_index.openings WHERE title=%s", title)) for title in ("Nurse", "Analyst"))
+    # Merges run newer into older.
+    titles = {opening: title for title, opening in ids.items()}
+    data = sorted((ids["Data Analyst"], ids["Data Scientist"]))
     with store.db(control=True) as conn:
         assert index_store.merge_openings(conn, ids["Product Manager"], ids["Data Engineer"], "model", {})
+        assert index_store.merge_openings(conn, data[1], data[0], "model", {})
         assert index_store.merge_openings(conn, nurses[1], nurses[0], "model", {})
         assert index_store.merge_openings(conn, analysts[1], analysts[0], "similarity", {})
         # Versions saved before board facts existed are placed by the board reader from their payload.
@@ -1174,17 +1183,24 @@ def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys
                         VALUES ('munich','Analyst','Acme','https://example.test/job','v1',%s)""",
                      (Jsonb({"key": munich_key, "raw": {}}),))
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('munich',%s)", (analysts[0],))
+    # Two roles' titles are reversed only when the model agrees. Munich and Berlin disagree as places alone, and two
+    # roles one board lists at once are two openings without asking.
+    verdicts, asked = iter(["same", "different", "different"]), []
+    monkeypatch.setattr(index_dedup, "model_verdict", lambda first, second: asked.append(first["title"]) or next(verdicts))
     pilot.recheck_merges(apply=False)
-    assert "{'kept': 1, 'reversed': 2}" in capsys.readouterr().out
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 3}]
+    assert "{'kept': 2, 'reversed': 2}" in capsys.readouterr().out
+    pilot.recheck_merges(apply=False)
+    assert "{'kept': 1, 'reversed': 3}" in capsys.readouterr().out
+    assert asked == [titles[data[1]]] * 2
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 4}]
     pilot.recheck_merges(apply=True)
     assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
         {"id": nurses[1], "merged_into": nurses[0]}]
     assert index_rows("""SELECT opening_id,other_id,verdict,method FROM rolewatch_index.dedup_decisions
-                         ORDER BY opening_id""") == [
-        {"opening_id": ids["Product Manager"], "other_id": ids["Data Engineer"], "verdict": "different",
-         "method": "recheck_candidate"},
-        {"opening_id": analysts[1], "other_id": analysts[0], "verdict": "different", "method": "recheck_candidate"}]
+                         ORDER BY opening_id""") == sorted((
+        {"opening_id": opening, "other_id": other, "verdict": "different", "method": "recheck_candidate"}
+        for opening, other in ((ids["Product Manager"], ids["Data Engineer"]), (analysts[1], analysts[0]),
+                               (data[1], data[0]))), key=lambda row: row["opening_id"])
     assert index_rows("SELECT opening_id FROM index_job_openings WHERE job_id='munich'") == [{"opening_id": analysts[1]}]
 
 

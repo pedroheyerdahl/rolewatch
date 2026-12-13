@@ -192,10 +192,11 @@ def fill_board_facts(apply):
 
 
 def recheck_merges(apply):
-    """Reverse the past dedup merges today's rules would not make: openings of two roles, places that disagree,
-    stated work modes that conflict, or descriptions that share too little text. Each reversal is saved as a dedup
-    decision, so the next crawl leaves the pair apart. Without --apply, the change is rolled back after the report."""
-    reversed_count, examples, kept = 0, [], set()
+    """Reverse the past dedup merges today's rules would not make: a board that lists both now, places that disagree
+    or stated work modes that conflict, and, when the model also calls the pair different, openings of two roles or descriptions that share
+    too little text. Each reversal is saved as a dedup decision, so the next crawl leaves the pair apart. Without
+    --apply, the change is rolled back after the report; the model is asked either way."""
+    reversed_count, examples, kept, verdicts = 0, [], set(), {}
     with (bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn,
           conn.transaction(force_rollback=not apply)):
         # A reversal moves a posting off its survivor, so the survivor's other merges are compared again against the
@@ -210,8 +211,8 @@ def recheck_merges(apply):
                 if not merge["merged"] or not merge["survivor"]:
                     kept.add(pair)
                     continue
-                merged, survivor = (index_dedup.comparable(side["posting"], index_dedup.board_facts(side))
-                                    for side in (merge["merged"], merge["survivor"]))
+                merged, survivor = (index_dedup.comparable(merge[side]["posting"], index_dedup.board_facts(merge[side]),
+                                                           merge[f"{side}_sources"]) for side in ("merged", "survivor"))
                 if index_dedup.candidate(merged, survivor):
                     scores = index_dedup.similarity(merged, survivor)
                     if index_dedup.similarity_verdict(scores) != "different":
@@ -220,6 +221,18 @@ def recheck_merges(apply):
                     evidence = {"method": "recheck", **scores}
                 else:
                     evidence = {"method": "recheck_candidate"}
+                # Titles and text are worded many ways for one job, so a pair only they tell apart is reversed only
+                # when the model also calls it different. A board listing both now, places and work modes are facts and need
+                # no model.
+                # A reversal elsewhere on the survivor brings this pair back unchanged, so its verdict is reused.
+                if index_dedup.facts_agree(merged, survivor):
+                    asked = (pair, *(side[field] for side in (merged, survivor) for field in ("title", "description")))
+                    if asked not in verdicts:
+                        verdicts[asked] = index_dedup.model_verdict(merged, survivor)
+                    if verdicts[asked] != "different":
+                        kept.add(pair)
+                        continue
+                    evidence["model"] = "different"
                 index_store.unmerge_opening(conn, merge["opening_id"])
                 index_store.record_dedup_decisions(conn, merge["opening_id"], [(merge["into_id"], "different", evidence)])
                 reversed_count += 1
