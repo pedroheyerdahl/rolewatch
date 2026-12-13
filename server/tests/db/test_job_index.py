@@ -11,10 +11,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from psycopg.errors import InsufficientPrivilege
+from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, closure_audit, description_facts, employers, graph, guest_preview, index_crawl,
+from rolewatch import (api, closure_audit, description_facts, employer, employers, graph, guest_preview, index_crawl,
                        index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
                        screening_runs, source_http, store)
 from rolewatch.ai_steps import digests
@@ -167,7 +167,12 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
         "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
 
     monkeypatch.setenv("ROLEWATCH_INDEX_RETENTION", "off")
-    index_retention.retention_tick()
+    with monkeypatch.context() as cache:
+        def unavailable(**_):
+            raise QueryCanceled("employer pages checkout failed")
+
+        cache.setattr(employer, "store", SimpleNamespace(db=unavailable))
+        index_retention.retention_tick()
     assert versions() == before
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
     assert card["scorecard"]["applied"] is False

@@ -908,7 +908,7 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
-The worker expires employer pages daily after 30 days. It records an index retention scorecard separately. In the worker,
+The daily retention check expires cached employer pages after 30 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
 hour and reports `index_retention_overdue` when an existing scorecard is two days old.
 `python -m rolewatch.index_retention` previews the changes. The CLI's `--apply` removes data regardless of the worker setting.

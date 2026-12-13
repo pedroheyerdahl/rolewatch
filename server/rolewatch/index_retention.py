@@ -23,7 +23,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import index_dedup, index_match, index_store, index_version, store
+from . import employer, index_dedup, index_match, index_store, index_version, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -281,6 +281,7 @@ def retention_tick():
             last = index_store.last_coverage_scorecard(conn, SAMPLE)
         if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
             return
+        employer.expire_pages()
         card = trim(store.check_worker_stopping, apply=enabled())
         with db(control=True) as conn:
             index_store.save_coverage_scorecard(conn, SAMPLE, card)

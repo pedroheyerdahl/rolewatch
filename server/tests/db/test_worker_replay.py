@@ -76,7 +76,7 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     assert scheduled.count(dedup) == scheduled.count(harvest) == 2
     for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
                 worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
-                worker.source_discovery.discovery_tick, worker.employer.expire_pages):
+                worker.source_discovery.discovery_tick):
         assert scheduled.count(job) == 1
 
 
