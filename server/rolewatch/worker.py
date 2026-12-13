@@ -251,6 +251,10 @@ def queue_refresh_match(refreshed_at) -> bool:
 
 
 def maintenance_tick():
+    try:
+        stops.publish_ranking_failures()
+    except DatabaseError:
+        event("stop_alert_publish_failed", level="warn", reason="database_error")
     with db(control=True) as conn:
         recovered = screening_runs.requeue_expired_runs(conn)
         interrupted = conn.execute("""

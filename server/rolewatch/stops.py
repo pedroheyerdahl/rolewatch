@@ -215,16 +215,23 @@ def _unmatched_refresh(conn, now):
     return refresh_due_workspaces(conn, refresh["finished_at"])
 
 
-def queue_ranking_failure(conn, reason):
-    if reason is not None:
-        conn.execute("INSERT INTO rolewatch_control.pending_ranking_stops(reason) VALUES (%s)", (reason,))
+def queue_ranking_failure(workspace_id, reason):
+    # Persist the provider outcome independently of watched-board fallback and run settlement.
+    try:
+        with db(control=True) as conn:
+            conn.execute("SET LOCAL statement_timeout = '1s'")
+            conn.execute("INSERT INTO rolewatch_control.pending_ranking_stops(workspace_id,reason) VALUES (%s,%s)",
+                         (workspace_id, reason))
+    except psycopg.Error:
+        _log.warning("Could not queue ranking stop %s", reason)
 
 
-def _publish_ranking_failures():
+def publish_ranking_failures():
     # Hold no pending-row locks while waiting for the stops table. Roll back the transfer on any failure.
     with db(control=True) as conn:
         ids = [row["id"] for row in conn.execute(
-            "SELECT id FROM rolewatch_control.pending_ranking_stops ORDER BY id LIMIT 250")]
+            """SELECT id FROM rolewatch_control.pending_ranking_stops
+                ORDER BY (reason=%s) DESC, id LIMIT 250""", (OPENAI_QUOTA_ERROR,))]
         if not ids:
             return
         conn.execute("SET LOCAL statement_timeout = '1s'")
@@ -245,10 +252,6 @@ def deliver_alerts(admin_subject, *, now=None):
     if monotonic() >= _next_watch:
         _next_watch = monotonic() + WATCHDOG_SECONDS
         watch()
-    try:
-        _publish_ranking_failures()
-    except psycopg.Error:
-        _log.warning("Could not publish pending ranking stops")
     now = now or datetime.now(UTC)
     digest_after = datetime.combine(now.astimezone(ZONE).date(), DIGEST_HOUR, ZONE)
     with db(control=True) as conn:

@@ -490,9 +490,19 @@ def test_live_index_failure_settles_partial_and_records_the_stop(match_search, m
                 with store.db(control=True) as conn:
                     conn.execute("LOCK TABLE rolewatch_control.stops IN ACCESS EXCLUSIVE MODE")
                     run_id = pool.submit(run).result(timeout=4)
-                    pool.submit(run).result(timeout=4)
+
+                    def change_profile(*_):
+                        with store.db() as workspace:
+                            workspace.execute("""UPDATE profile SET data=jsonb_set(
+                                data, '{criteria,skills}', '["A different brief"]')""")
+
+                    monkeypatch.setattr(index_cascade, "_triage", change_profile)
+                    interrupted = pool.submit(run).result(timeout=4)
+                    assert index_rows("SELECT state,error FROM run_steps WHERE run_id=%s", interrupted) == [
+                        {"state": "error", "error": "operation_failed"},
+                    ]
                     with pytest.raises(psycopg.errors.QueryCanceled):
-                        stops._publish_ranking_failures()
+                        stops.publish_ranking_failures()
                 assert index_rows("SELECT reason FROM rolewatch_control.pending_ranking_stops") == [{"reason": rank_error}] * 2
                 assert not sender.called
         else:
@@ -503,6 +513,7 @@ def test_live_index_failure_settles_partial_and_records_the_stop(match_search, m
     assert index_rows("SELECT state,seen,error FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
         {"state": "partial" if watched else "error", "seen": 3 if watched else 0, "error": rank_error},
     ]
+    worker.maintenance_tick()
     stops.deliver_alerts(LOCAL_SUBJECT)
     assert index_rows("SELECT kind,reason,workspace_id,urgent FROM rolewatch_control.stops") == [expected_stop]
     assert not index_rows("SELECT 1 FROM rolewatch_control.pending_ranking_stops")

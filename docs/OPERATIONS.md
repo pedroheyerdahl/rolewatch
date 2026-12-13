@@ -640,7 +640,7 @@ apply to the documented target schema and release.
 | 58 → 59 | Board facts table. The migration copies saved board facts out of `posting_versions` into `version_board_facts` and blocks crawl writes to posting versions while it copies (minutes on production). Have about 2 GB of free disk for the new table. `posting_versions` keeps its old `board_facts` columns and `posting_versions_read_board` index, unread, until no running release reads them; their space comes back when the table is rewritten. Facts the old worker writes after the copy are read from payloads until the refresh or the next sighting saves them. |
 | 59 → 60 | [Watched boards](#cut-over-watched-boards-to-the-shared-index). Drain the old worker before linking historical sightings and moving board reads into the index. |
 | 60 → 61 | Guest preview match lease. The API coordinates duplicate matches and worker cleanup respects active leases. |
-| 61 → 62 | Create the pending ranking-alert table. Matching saves the alert with its run step, and email delivery publishes it to the existing stops table. No backfill. |
+| 61 → 62 | Create the pending ranking-alert table. The worker saves provider failures before watched-board fallback. Maintenance publishes them to the existing stops table, even when email is disabled. No backfill. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
