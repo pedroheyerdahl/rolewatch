@@ -9,7 +9,6 @@ from urllib.parse import unquote
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from langchain_core.exceptions import ModelRefusalError
 from openai import OpenAIError
@@ -124,9 +123,13 @@ async def profile_too_large(request: Request, exc: ProfileTooLarge):
 @app.exception_handler(RequestValidationError)
 async def observe_validation(request: Request, exc: RequestValidationError):
     request.state.reason = "validation_error"
-    # Validators raise ValueError, which Pydantic prefixes. The text itself is the user-facing message.
-    detail = [{**error, "msg": error["msg"].removeprefix("Value error, ")} for error in exc.errors()]
-    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
+    detail = [
+        {"type": error["type"],
+         "loc": error["loc"][:-1] if error["type"] == "extra_forbidden" else error["loc"],
+         "msg": error["msg"].removeprefix("Value error, ")}
+        for error in exc.errors()
+    ]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 INBOX_VISIT_GAP = "interval '30 minutes'"
