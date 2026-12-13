@@ -296,13 +296,6 @@ def record_run_progress(conn, run_id, *, seen=0, new_versions=0, inbox_changed=F
         mark_inbox_changed(conn)
 
 
-def reserve_greenhouse_pay_read(conn, run_id, limit):
-    check_run_cancelled(conn, run_id, lock=True)
-    # Count attempted reads even if the board step was not saved.
-    return conn.execute("""UPDATE runs SET greenhouse_pay_reads=greenhouse_pay_reads+1
-        WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""", (run_id, limit)).fetchone() is not None
-
-
 def mark_run_failed(conn, run_id):
     check_run_cancelled(conn, run_id, lock=True)
     failed = conn.execute("""UPDATE runs SET state='error',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error='Run could not finish',finished_at=now()

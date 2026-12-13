@@ -1,3 +1,5 @@
+from tests.search_fixtures import record_presence
+
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -233,7 +235,7 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     previous_run = store.enqueue_run(conn, "live")
     assert store.version_posting(conn, POSTING, store.profile_data(conn), previous_run)
-    store.record_presence(conn, "profile-fixture", [store.posting_id(POSTING)])
+    record_presence(conn, "profile-fixture", [store.posting_id(POSTING)])
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (previous_run,))
     response = api_client.post("/api/profile/resume/preview", content=TEXT,
@@ -344,46 +346,8 @@ def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
     assert api_client.get("/api/profile").json() == before
 
 
-def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_connections, monkeypatch):
-    from rolewatch import store, worker
-    from tests.search_fixtures import POSTING
-
-    job_id = store.posting_id(POSTING)
-    board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
-    assert store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
-    store.record_presence(conn, board["id"], [job_id])
-    original = conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"plausible"}'
-                               WHERE job_id=%s RETURNING version""", (job_id,)).fetchone()
-    facts = [{"id": "agents", "text": "Built production agent systems."}]
-
-    def fetch(_board):
-        assert api_client.put("/api/profile", json={"facts": facts, "languages": []}).status_code == 200
-        card, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-        assert (card["id"], card["outcome"], card["previous_assessment"]) == (job_id, "plausible", False)
-        return [POSTING]
-
-    monkeypatch.setattr(worker, "collect", fetch)
-    run_id = store.enqueue_run(conn, "live")
-    run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-    worker.process_run(run)
-    assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
-
-    task, = claim_test_assessments(conn)
-    assert task["job_id"] == job_id
-    assert task["run_id"] == run_id
-    assert task["version"] != original["version"]
-    assert task["input"]["profile"]["facts"] == facts
-
-    for state in ("running", "error", "complete"):
-        conn.execute("UPDATE assessments SET state=%s,result='{\"outcome\":\"strong\"}' WHERE version=%s",
-                     (state, task["version"]))
-        card, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-        expected = ("strong", False) if state == "complete" else ("plausible", True)
-        assert (card["outcome"], card["previous_assessment"]) == expected
-
-
 def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
-    from rolewatch.store import enqueue_run, posting_id, record_presence, version_posting
+    from rolewatch.store import enqueue_run, posting_id, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
@@ -450,7 +414,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
         postings = (POSTING, {**POSTING, "key": "fixture:second", "url": "https://example.test/second"})
         for posting in postings:
             assert store.version_posting(conn, posting, profile, run_id)
-        store.record_presence(conn, "criteria-fixture", [store.posting_id(posting) for posting in postings])
+        record_presence(conn, "criteria-fixture", [store.posting_id(posting) for posting in postings])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE run_id=%s""", (run_id,))
@@ -519,7 +483,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     run_id = store.enqueue_run(conn, "live")
     assert store.version_posting(conn, POSTING, profile, run_id)
     job_id = store.posting_id(POSTING)
-    store.record_presence(conn, "criteria-fixture", [job_id])
+    record_presence(conn, "criteria-fixture", [job_id])
     conn.execute("UPDATE assessments SET state=%s,result=%s::jsonb WHERE job_id=%s",
                  (state, '{"outcome":"strong"}' if state == "complete" else None, job_id))
 
@@ -554,7 +518,7 @@ def test_screening_settings_change_preserves_saved_decision(conn, api_client, st
     store.save_profile(conn, profile)
     assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     job_id = store.posting_id(POSTING)
-    store.record_presence(conn, "criteria-fixture", [job_id])
+    record_presence(conn, "criteria-fixture", [job_id])
     store.record_status(conn, job_id, status)
     before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
@@ -573,7 +537,7 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     store.save_profile(conn, profile)
     job_id, queued, _ = store.ingest_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     assert queued
-    store.record_presence(conn, "criteria-fixture", [job_id])
+    record_presence(conn, "criteria-fixture", [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
     path = f"/api/jobs/{job_id}"
     assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200

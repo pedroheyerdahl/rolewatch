@@ -1,3 +1,5 @@
+from tests.search_fixtures import record_presence
+
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -97,7 +99,7 @@ def test_recommended_uses_current_target_level_for_saved_assessments(saves_queue
 
 def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(api_client, conn, profile):
     from rolewatch.graph import BoilerplateBlock, review_content
-    from rolewatch.store import enqueue_run, ingest_posting, record_presence
+    from rolewatch.store import enqueue_run, ingest_posting
     from tests.search_fixtures import POSTING
 
     duties = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "
@@ -116,7 +118,7 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
     ]
     urls = {post["url"] for post in posts}
     run = enqueue_run(conn, "search")
-    ids = [ingest_posting(conn, post, profile, run, listed_urls=urls)[0] for post in posts]
+    ids = [ingest_posting(conn, post, profile, run, reposts=[(post, urls)])[0] for post in posts]
     record_presence(conn, "review-board", ids)
     outcomes = ("strong", "needs_review", "plausible")
     for i, job_id in enumerate(ids):
