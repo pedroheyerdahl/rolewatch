@@ -7,7 +7,6 @@ from time import monotonic
 from zoneinfo import ZoneInfo
 
 import psycopg
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from . import closure_audit, index_facts_batch, index_retention, index_store, source_discovery
 from .config import (INDEX_WORKSPACE_ID, backlog_allowance, daily_ceilings, source_discovery_daily_usd,
@@ -99,12 +98,7 @@ def record(kind, reason="", workspace_id=None, *, day=None):
         _seen.add(key)
     try:
         # A connection of its own: the caller's transaction may roll back, and a full pool must not block the event.
-        conninfo = database_url()
-        if kind == "provider_failed":
-            # A recurring provider failure can retry. Keep the existing wait for one-time urgent stops.
-            options = conninfo_to_dict(conninfo)["options"]
-            conninfo = make_conninfo(conninfo, options=f"{options} -c statement_timeout=1000")
-        with psycopg.connect(conninfo, autocommit=True, connect_timeout=5) as conn:
+        with psycopg.connect(database_url(), autocommit=True, connect_timeout=5) as conn:
             conn.execute("""INSERT INTO rolewatch_control.stops (day,kind,reason,workspace_id,urgent)
                             VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                          (*key, _urgent(kind, reason, key[3])))
@@ -221,12 +215,40 @@ def _unmatched_refresh(conn, now):
     return refresh_due_workspaces(conn, refresh["finished_at"])
 
 
+def queue_ranking_failure(conn, reason):
+    if reason is not None:
+        conn.execute("INSERT INTO rolewatch_control.pending_ranking_stops(reason) VALUES (%s)", (reason,))
+
+
+def _publish_ranking_failures():
+    # Hold no pending-row locks while waiting for the stops table. Roll back the transfer on any failure.
+    with db(control=True) as conn:
+        ids = [row["id"] for row in conn.execute(
+            "SELECT id FROM rolewatch_control.pending_ranking_stops ORDER BY id LIMIT 250")]
+        if not ids:
+            return
+        conn.execute("SET LOCAL statement_timeout = '1s'")
+        conn.execute("""INSERT INTO rolewatch_control.stops(day,kind,reason,workspace_id,urgent,first_at)
+            SELECT (observed_at AT TIME ZONE 'UTC')::date,
+                   CASE WHEN reason=%(billing)s THEN 'provider_billing' ELSE 'provider_failed' END,
+                   CASE WHEN reason=%(billing)s THEN reason ELSE 'openai ' || reason END,
+                   CASE WHEN reason<>%(billing)s THEN workspace_id END,
+                   reason=%(billing)s, observed_at
+            FROM rolewatch_control.pending_ranking_stops WHERE id=ANY(%(ids)s)
+            ORDER BY id ON CONFLICT DO NOTHING""", {"ids": ids, "billing": OPENAI_QUOTA_ERROR})
+        conn.execute("DELETE FROM rolewatch_control.pending_ranking_stops WHERE id=ANY(%s)", (ids,))
+
+
 def deliver_alerts(admin_subject, *, now=None):
     """Send urgent alerts and summarize other stops at 08:00 São Paulo."""
     global _next_watch
     if monotonic() >= _next_watch:
         _next_watch = monotonic() + WATCHDOG_SECONDS
         watch()
+    try:
+        _publish_ranking_failures()
+    except psycopg.Error:
+        _log.warning("Could not publish pending ranking stops")
     now = now or datetime.now(UTC)
     digest_after = datetime.combine(now.astimezone(ZONE).date(), DIGEST_HOUR, ZONE)
     with db(control=True) as conn:

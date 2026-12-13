@@ -5,10 +5,10 @@ from itertools import batched
 from openai import APIError
 from psycopg.types.json import Jsonb
 
-from . import graph, index_match, index_store, screening_runs, store, title_triage
+from . import graph, index_match, index_store, screening_runs, stops, store, title_triage
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit
-from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import OPENAI_QUOTA_ERROR, failure_reason
 
 SAVE_BATCH_SIZE = 25
 
@@ -76,18 +76,16 @@ def _reusable_assessments(candidates, snapshot):
 
 def _rank_candidates(workspace_id, criteria, settings):
     try:
-        return index_match.match(workspace_id, criteria, settings, limit=candidate_limit()), None
+        return index_match.match(workspace_id, criteria, settings, limit=candidate_limit()), None, None
     except (APIError, PaidUsageLimit, TimeoutError) as error:
         reason = failure_reason(error)
-        if not isinstance(error, PaidUsageLimit):
-            event("provider_failed", level="warn", provider="openai", reason=reason)
-        return [], reason
+        return [], reason, None if isinstance(error, PaidUsageLimit) else reason
 
 
 def live_run(run, *, collection_failed=False):
     profile, settings = workspace_settings()
     criteria = store.criteria_from(profile)
-    candidates, rank_error = _rank_candidates(run["workspace_id"], criteria, settings)
+    candidates, rank_error, provider_error = _rank_candidates(run["workspace_id"], criteria, settings)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
         subscribed, watched, reposts = index_store.watched_ads(conn)
@@ -169,3 +167,4 @@ def live_run(run, *, collection_failed=False):
             screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
                                      seen=saved, category=issue, error=rank_error)
+        stops.queue_ranking_failure(conn, provider_error)
