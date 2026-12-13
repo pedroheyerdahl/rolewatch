@@ -706,7 +706,6 @@ def card(state, work) -> dict:
     stages = state.get("stages", {})
     held = unplaced(result_of_check) if result_of_check.outcome == "continue" else []
     if work is None and held:
-        # A label no place reads is a reader gap: every one alerts, once a day, so the gap is fixed, not left holding jobs.
         for claim in {claim.quote[:120] for unknown in held for claim in unknown.claims}:
             event("location_unread", level="warn", reason=claim)
         decision = exclusion_card(UNPLACED_REASON, "residence",

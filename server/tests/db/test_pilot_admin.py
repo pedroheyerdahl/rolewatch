@@ -367,17 +367,18 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
 
 
 def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, token, hosted_worker_email, monkeypatch):
-    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_next_send", 0.0), ("_unsent", {})):
+    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_retries", {})):
         monkeypatch.setattr(stops, state, value)
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     alice = store.workspace_id_for_subject("user_alice")
-    sent, keys = [], []
+    sent, keys, tick = [], [], 0.0
+    monkeypatch.setattr(stops, "monotonic", lambda: tick)
 
     def send(request, **kwargs):
         keys.append(request.get_header("Idempotency-key"))
-        if len(keys) == 1:  # Resend may accept a send whose response is lost.
+        if len(keys) in {1, 4}:  # Resend may accept a send whose response is lost.
             raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
         sent.append(json.loads(request.data))
         return BytesIO(b'{"id":"stop_alert_test"}')
@@ -389,11 +390,13 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
             event("stage_completed", level="error", reason="exa_billing")
             with store.bind_workspace(alice):
                 PaidUsageLimit("This workspace reached its daily exa call limit.", None, reason="account_exa")
-            # A label no reader places is the reader's gap, whichever account's screening met it.
             event("location_unread", level="warn", reason="JTC Summit")
+        event("location_unread", level="warn", reason="JTC Summit")
+        event("location_unread", level="warn", reason="Harbour Campus")
         event("stage_completed", level="error", reason="exa_billing")
         event("provider_failed", level="warn", provider="workday", reason="rate_limited")
         event("stage_completed", level="error", reason="parsing_failed")
+    stops.record("location_unread", "JTC Summit", day=datetime.now(UTC).date() - timedelta(days=1))
     with store.db(control=True) as conn:
         # Bob's email has waited two hours, though its last failed attempt set a retry.
         conn.execute("""INSERT INTO rolewatch_control.workspaces
@@ -433,7 +436,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
     stops.deliver_alerts("user_alice", now=before_digest)
     # A stop arriving while the send waits to retry leaves the retried email, and its key, as they were.
-    monkeypatch.setattr(stops, "_next_send", 0.0)
+    tick += stops.RETRY_SECONDS
     with stops.recording():
         event("index_crawl_failed", level="warn", reason="database_error")
     stops.deliver_alerts("user_alice", now=before_digest)
@@ -447,15 +450,26 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
-    assert "(inference_backlog_ended)" in urgent["text"] and "(JTC Summit)" in urgent["text"]
+    assert "(inference_backlog_ended)" in urgent["text"]
+    assert "JTC Summit" not in urgent["text"] and "Harbour Campus" not in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_control.stops SET first_at=first_at-interval '1 day'")
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
-    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
-    [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 2 since the last one"
+    stops.record("worker_pass_failed", "synthetic_failure")
+    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=1))
+    assert "(synthetic_failure)" in sent[-1]["text"] and len(keys) == 5
+    tick += stops.RETRY_SECONDS
+    next_day = before_digest + timedelta(days=1)
+    stops.record("location_unread", "New campus")
+    stops.deliver_alerts("user_alice", now=next_day)
+    assert len(keys) == 5
+    stops.deliver_alerts("user_alice", now=next_day.replace(hour=8, minute=0))
+    [_, _, _, summary] = sent
+    assert keys[3] == keys[5] != keys[4]
+    assert summary["subject"] == "Rolewatch stops summary: 5 since the last one"
+    assert "(JTC Summit): 2x" in summary["text"] and "(Harbour Campus): 1x" in summary["text"]
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
     # Urgent stops are emailed right away and never listed in the summary.
