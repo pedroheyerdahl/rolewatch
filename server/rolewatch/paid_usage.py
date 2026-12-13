@@ -23,6 +23,7 @@ from openai import APIStatusError, ContentFilterFinishReasonError, LengthFinishR
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
+from . import ai_route
 from .config import (INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, daily_ceilings, provider_call_limit,
                      replay_providers)
 from .store import WorkspaceBlocked, bind_workspace, check_worker_stopping, current_workspace_id, db, workspace_blocked
@@ -88,7 +89,7 @@ def observe_provider_call(provider, step, request, maximum_cost, invoke):
 
 
 def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
-    alias = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model_name)
+    alias = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model_name.removeprefix("openai/"))
     rates = OPENAI_TOKEN_RATES.get(alias)
     if rates is None:
         return None
@@ -324,12 +325,19 @@ class _StructuredOpenAI:
 
     @cached_property
     def runnable(self):
+        return self._build({})
+
+    @cached_property
+    def gateway_runnable(self):
+        return self._build(ai_route.gateway_options())
+
+    def _build(self, route):
         options = {} if self.reasoning_effort is None else {"reasoning_effort": self.reasoning_effort}
         if self.output_token_limit != OPENAI_OUTPUT_TOKEN_LIMIT:
             options["max_completion_tokens"] = self.output_token_limit
         key = "rolewatch-" + sha256(self.prompt.encode()).hexdigest()[:24]
         # The worker owns retries so each provider attempt goes through the call ledger.
-        model = init_chat_model(self.name, timeout=self.timeout, max_retries=0, **options)
+        model = init_chat_model(self.name, timeout=self.timeout, max_retries=0, **options, **route)
         response_options = {"include_raw": self.include_raw, "prompt_cache_key": key}
         # Bind request options at the chat model, before the raw response wrapper.
         budgeted = model.with_structured_output(
@@ -340,7 +348,7 @@ class _StructuredOpenAI:
         )
 
     def invoke(self, *args, **kwargs):
-        return self.runnable.invoke(*args, **kwargs)
+        return ai_route.run(lambda: (self.gateway_runnable if ai_route.via_gateway() else self.runnable).invoke(*args, **kwargs))
 
 
 @lru_cache
@@ -556,13 +564,20 @@ def response_maximum_cost(body, input_tokens):
     return response_cost(body, input_tokens, body["max_output_tokens"])
 
 
+def _sync_input_tokens(client, body):
+    # The gateway cannot count, so its reservation uses the byte bound.
+    if ai_route.via_gateway():
+        return len(json.dumps(body, ensure_ascii=False).encode()) + 1024
+    return count_response_input(client, body)
+
+
 def invoke_openai_responses(body, *, step):
     """Run and observe the same Responses request the index sends through Batch."""
-    def live():
+    def attempt():
         started = monotonic()
         tokens, dollars = None, None
-        with OpenAI(timeout=60, max_retries=0) as client:
-            call = reserve_call("openai", response_maximum_cost(body, count_response_input(client, body)))
+        with OpenAI(timeout=60, max_retries=0, **ai_route.client_options()) as client:
+            call = reserve_call("openai", response_maximum_cost(body, _sync_input_tokens(client, body)))
             try:
                 answer = client.responses.create(**body, service_tier="default").model_dump(mode="json")
                 if answer.get("usage"):
@@ -579,6 +594,9 @@ def invoke_openai_responses(body, *, step):
         return provider_reply(json.loads(text) if text else None, started,
                               input_tokens=tokens["input_tokens"] if tokens else None,
                               output_tokens=tokens["output_tokens"] if tokens else None, dollars=dollars)
+
+    def live():
+        return ai_route.run(attempt)
 
     observer = provider_observer.get()
     if observer is None:
@@ -605,8 +623,9 @@ def invoke_embedding(model, texts, *, dimensions, step):
         tokens = None
         try:
             # The client retries rate limits and server errors itself, so one reserved call covers the attempts.
-            response = OpenAI(max_retries=3, timeout=EMBEDDING_TIMEOUT).embeddings.create(
-                model=model, input=texts, dimensions=dimensions, encoding_format="base64")
+            response = ai_route.run(lambda: OpenAI(max_retries=3, timeout=EMBEDDING_TIMEOUT,
+                                                   **ai_route.client_options()).embeddings.create(
+                model=model, input=texts, dimensions=dimensions, encoding_format="base64"))
             tokens = response.usage.prompt_tokens
         finally:
             dollars = None if tokens is None else tokens * rate / 1_000_000
