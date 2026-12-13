@@ -374,8 +374,7 @@ so actual cost can exceed the estimate. Saved application decisions stay.
 ### Recover provider reservations after a forced stop
 
 Stop all API replicas, workers, and provider-calling commands. Inspect holds and
-pending batches before changing balances. Even a batch without a provider ID
-may have been accepted and can settle after restart.
+pending batches, including those without a provider ID.
 
 ```sql
 SELECT workspace_id, day, provider, reserved_dollars
@@ -386,12 +385,12 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-If batches remain, let the worker settle them, then stop writers and rerun the checks.
-Leave any hold you cannot match to a confirmed abandoned call in place. For
-each confirmed amount, move the hold to unreported provider cost and, if named,
-to spent dollars in the matching budget in the same transaction. The budget
-tracks the same charge. Preserve call counts and assume interrupted calls may
-still be billed.
+To drain reserved batches, start only the worker with `INFERENCE_DAILY_USD=0`
+and unset `INFERENCE_BACKLOG_USD` and `INFERENCE_BACKLOG_UNTIL`. It can resume
+reserved batches without funding more. After settlement, stop it and recheck.
+Move only confirmed abandoned holds to unreported provider cost and, for named
+holds, to spend in the matching budget in one transaction. These ledgers track
+the same charge. Keep call counts and restore the worker's settings afterward.
 
 ## Backfills
 
