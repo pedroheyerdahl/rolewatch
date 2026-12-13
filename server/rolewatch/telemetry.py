@@ -82,6 +82,7 @@ def classify_failure(exc):
     if isinstance(exc, APIStatusError) and (
         exc.code in ('insufficient_quota', 'billing_hard_limit_reached')
         or (status == 429 and 'You have no credits remaining.' in exc.message)
+        or status == 402  # The AI Gateway's answer when its credit runs out.
     ):
         return OPENAI_QUOTA_ERROR
     if status == 402 and isinstance(exc, HTTPError):
