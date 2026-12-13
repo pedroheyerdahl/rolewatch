@@ -263,8 +263,8 @@ A daily limit holds the assessment until the next UTC day, and the monthly limit
 until the 1st of the next month. A
 stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
-confirm. When billing pauses a run, restore credit; the next index refresh
-resumes it.
+confirm. When billing pauses a run, restore credit. The next matching pass
+that finishes without a billing refusal resumes it.
 
 ### Long-tail index sources
 

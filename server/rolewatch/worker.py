@@ -244,14 +244,14 @@ def maintenance_tick_period() -> int:
 
 
 def queue_refresh_match(refreshed_at) -> bool:
-    """Queue this account's search for the index refresh at `refreshed_at`, and pick its screening up again."""
+    """Queue this account's search for the index refresh at `refreshed_at`."""
     with db() as conn:
         # One locked workspace must not delay the other accounts' searches.
         conn.execute("SET LOCAL lock_timeout = '100ms'")
         run_id = screening_runs.queue_match(conn, refreshed_at=refreshed_at)
         if run_id is None:
             return False
-        screening_runs.resume_waiting_screening(conn)
+        screening_runs.retry_failed_rescreen(conn)
     event("run_queued", run_id=str(run_id), kind="search", outcome="index_refresh",
           queue_age_ms=round((datetime.now(UTC) - refreshed_at).total_seconds() * 1000))
     return True
