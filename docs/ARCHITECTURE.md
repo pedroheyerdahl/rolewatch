@@ -56,10 +56,8 @@ version by running the location rules over its facts. Unknown facts never
 exclude at this step. Ranked openings still unread go to the front of the
 location reads. Each run evaluates the
 same free stages over the whole index. Only candidates without a current
-assessment go through title triage and screening, so a repeat run pays only for
-openings that newly entered the set, candidates whose posting or profile
-changed, and assessments due a retry. A matched opening becomes a workspace job
-linked to its index opening, and the index decides when it closes.
+assessment go through title triage and screening. Ranking may still embed the
+Search Brief. A matched job links to its index opening, which owns closure.
 
 ### Watched boards
 
@@ -130,20 +128,10 @@ keeps the previous result visible while a recheck is pending, failed, or
 cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
 
-Screening, title triage, follow-ups and retries spend from the daily inference
-ceiling every account and the index share, and from each account's monthly
-budget. First assessments take priority over rechecks, including after an edit
-to search preferences. When a limit is reached, pending assessments wait until
-it resets and new searches can still start.
-Title triage keeps each completed batch's decisions if a later model reply
-fails. The board's run step records title-triage calls, reported tokens, and
-failed batches.
-At a limit, known openings still refresh and untriaged titles wait for the next
-board refresh. An assessment that still needs to confirm a mandatory requirement
-waits for the limit to reset. The inbox's matching
-status says when deferred assessments resume, and the admin panel shows each
-pass's wait reasons. If the main assessment uses the last call, optional pay or
-eligibility evidence can remain unconfirmed. Users don't start, pause or cancel
+Screening uses the [inference budgets](OPERATIONS.md#daily-inference-ceiling).
+First assessments take priority over rechecks. The inbox shows when deferred
+assessments resume, and Admin shows why a pass is waiting. See [title triage](AI_WORKFLOWS.md#51-title-triage) for its cache and failure behavior.
+Optional pay and eligibility evidence can remain unconfirmed at a limit. Users don't start, pause or cancel
 matching; the admin can cancel a stuck pass, and the next index refresh matches
 the account again. A run paused for provider billing, and a failed preferences
 update, resume at the next refresh.
@@ -182,9 +170,9 @@ claim records the worker, a unique claim ID, and a 30-second lease. The worker
 renews its leases every five seconds from a heartbeat thread of its own, so a busy loop
 never lets them lapse. Any worker can recover an expired claim.
 Collection resumes from committed run steps. An assessment restarts from its
-saved input and may repeat provider calls. The last assessment attempt starts
-alone in its process. An expired lease on that attempt marks the assessment
-failed and settles the run. Writes verify the claim under a key share lock on
+saved input and may repeat provider calls. A final attempt runs alone in the
+assessment pool while collection and maintenance continue. If its lease
+expires, the worker marks the assessment failed and settles the run. Writes verify the claim under a key share lock on
 the run, so cancellation and recovery wait for them while the heartbeat can still
 renew the lease of a batch slower than the lease, and a replacement worker can
 resume while an expired worker unwinds.

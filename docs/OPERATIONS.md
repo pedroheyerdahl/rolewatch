@@ -170,12 +170,10 @@ reserved may finish. Unblocking restores access and allows queued work to resume
 
 To cap total workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
-worker. The cap includes existing workspaces. Every account's paid calls share
-the [daily inference ceiling](#daily-inference-ceiling), and each account also
-has the monthly budget below; there are no per-account daily call shares.
+worker. The cap includes existing workspaces. Paid calls share the
+[daily inference ceiling](#daily-inference-ceiling).
 
-Each workspace has a **$2.00 monthly provider budget** across OpenAI, Exa, and Jev,
-counted per calendar month in UTC.
+Each user workspace has a **$2.00 monthly provider budget** per UTC month.
 The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
 workspace are exempt. Rolewatch reserves budget before each request using the
 selected model's rates and settles against reported usage. Finished requests
@@ -222,24 +220,13 @@ A duplicate attempt returns 409. The lease clears when the match finishes and
 expires after ten minutes if the API stops first. The web reads the title and
 focus-area limits and the country list from `GET /internal/guest-preview`.
 
-Each provider limit counts request attempts across all workspaces on that UTC
-day. The per-workspace share divides the limit by the greater of registered
-workspaces or the open signup cap, rounds down, and allows at least one call
-while global capacity remains. Size each limit for a usable share per workspace.
-An Exa Contents request may include multiple pages. These limits cap calls,
-not the provider bill. At the OpenAI or Jev limit, queued screening waits until the
-next UTC day. Provider limits can leave discovery results partial.
+### Provider limits and usage
 
-Admin shows workspace activity, including current applications. The Matching
-passes tab shows run status and timing. Last active updates on sign-in or
-successful user writes.
-Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
-[estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
-since metering began. Worker usage events include input tokens, output tokens,
-and estimated OpenAI cost by run when rate and usage metadata are available.
-Only the evaluation judge for search suggestions calls Jev. Evaluation panels use
-separate evaluation keys and their own spending caps, and the evaluation report lists
-their spend. A call made outside a workspace is not in the provider ledger.
+Call limits count UTC-day attempts. The coverage audit uses the SerpApi and Adzuna limits. Jev is evaluation-only. OpenAI and Exa use the [dollar ceilings](#daily-inference-ceiling).
+
+Admin shows workspace activity and matching pass outcomes. Last active updates
+on sign-in or a successful write. Workspace totals start when metering began.
+Evaluation reports track their own spend.
 
 ### How screening spends calls
 
@@ -653,6 +640,8 @@ apply to the documented target schema and release.
 | 56 → 57 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
 | 57 → 58 | Incremental location keys. Stop the outgoing worker and let its facts task and any older `facts-backlog` commands finish before enabling matching on the new API. Earlier builds can prune outstanding detail demand after a location read, including a backlog command invoked with a zero ceiling. Start only the upgraded worker and use the upgraded build for post-deploy backlog reports. |
 | 58 → 59 | Board facts table. The migration copies saved board facts out of `posting_versions` into `version_board_facts` and blocks crawl writes to posting versions while it copies (minutes on production). Have about 2 GB of free disk for the new table. `posting_versions` keeps its old `board_facts` columns and `posting_versions_read_board` index, unread, until no running release reads them; their space comes back when the table is rewritten. Facts the old worker writes after the copy are read from payloads until the refresh or the next sighting saves them. |
+| 59 → 60 | [Watched boards](#cut-over-watched-boards-to-the-shared-index). Drain the old worker before linking historical sightings and moving board reads into the index. |
+| 60 → 61 | Guest preview match lease. The API coordinates duplicate matches and worker cleanup respects active leases. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
