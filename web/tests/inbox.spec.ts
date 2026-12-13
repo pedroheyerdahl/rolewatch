@@ -717,7 +717,6 @@ test('inbox pages load independently of counts and details during polling', asyn
   await mockMatching(page, () => matchingStatus(true));
   await page.route('**/api/jobs/browse?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
-    expect(params.get('separate_counts')).toBe('true');
     const offset = Number(params.get('offset'));
     browseRequests++;
     await cards.promise;

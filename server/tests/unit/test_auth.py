@@ -5,10 +5,11 @@ from decimal import Decimal
 from unittest.mock import Mock
 from uuid import uuid4
 
+import psycopg
 import pytest
 from fastapi import HTTPException
 
-from rolewatch import auth, worker
+from rolewatch import auth, guest_preview, store, worker
 from rolewatch.config import daily_ceilings
 
 
@@ -44,6 +45,26 @@ def test_a_backlog_allowance_raises_both_ceilings_through_its_last_day(monkeypat
 
     assert daily_ceilings(date(2026, 12, 14)) == (Decimal(80), Decimal(75))
     assert daily_ceilings(date(2026, 12, 15)) == (Decimal(20), Decimal(15))
+
+
+def test_a_starting_process_waits_only_for_connection_capacity(monkeypatch):
+    connect = Mock(side_effect=[
+        psycopg.OperationalError("remaining connection slots are reserved for roles with SUPERUSER"),
+        psycopg.OperationalError("sorry, too many clients already"),
+        "connection",
+        psycopg.OperationalError("password authentication failed"),
+    ])
+    monkeypatch.setattr(psycopg, "connect", connect)
+    monkeypatch.setattr(store, "sleep", lambda _: None)
+    assert store.connect() == "connection"
+    with pytest.raises(psycopg.OperationalError, match="password"):
+        store.connect()
+
+
+def test_pools_fit_the_database_connection_limit():
+    # Two API instances, one worker pool and heartbeat, and both workers' slot sessions during rollout.
+    api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE
+    assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 + 2 < 97
 
 
 @pytest.fixture

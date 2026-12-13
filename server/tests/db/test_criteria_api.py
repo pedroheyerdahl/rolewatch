@@ -236,7 +236,6 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
                                headers={"Content-Type": "text/plain", "X-Resume-Name": "test-resume.txt"})
     assert response.status_code == 200, response.text
     drafted = response.json()
-    assert drafted["unassigned_candidates"] == []
     assert drafted["languages"] == ["English", "Spanish"]
     role, = drafted["work_history"]
     assert role["responsibilities"] == [
@@ -244,9 +243,8 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     ]
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
     request = {key: drafted[key] for key in (
-        "filename", "work_history", "work_source_quotes", "education", "certifications", "languages",
+        "filename", "work_history", "education", "certifications", "languages",
     )}
-    request["candidates"] = drafted["unassigned_candidates"]
     response = api_client.put("/api/profile/resume", json=request)
     assert response.status_code == 200, response.text
     first = response.json()

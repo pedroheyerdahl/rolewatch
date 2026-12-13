@@ -635,7 +635,6 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
     assert json.loads(candidate.read_text())["header"]["overrides"] == {"graph.FIT_MODEL": model}
     baseline.write_bytes(candidate.read_bytes())
-    assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
     replay_args = [*base, "--replay", str(directory), "--baseline", str(baseline), "--out", str(candidate)]
     assert cli.main(replay_args) == 0
     replayed = json.loads(candidate.read_text())

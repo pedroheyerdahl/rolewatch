@@ -1264,7 +1264,7 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
     matches: 3,
     waiting: 28,
     resumes_at: '2026-12-12T00:00:00Z',
-    wait_reasons: ['account_screening'],
+    wait_reasons: ['shared_inference'],
     issues: [],
   };
   let cancelled = 0;

@@ -9,6 +9,8 @@ from unicodedata import normalize
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree
 
+from langchain_core.exceptions import ModelError
+from openai import OpenAIError
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -16,7 +18,7 @@ from pypdf.errors import PdfReadError
 from .config import OPENAI_MODEL
 from .content_hash import digest
 from .criteria import Term, WorkStatement
-from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
+from .paid_usage import invoke_openai, structured_model
 from .telemetry import event
 from .text import text_key
 
@@ -120,16 +122,18 @@ def _resume_language_name(label: str) -> str:
     return "".join(parts).rstrip()
 
 
+class ExtractionFailed(Exception):
+    """The provider failed or returned an unusable résumé draft."""
+
+
 def read_suggestions(text):
     """The model's draft of the résumé, before grounding."""
     try:
         model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
                                  timeout=40, reasoning_effort=REASONING_EFFORT)
         return ResumeSuggestions.model_validate(invoke_openai(model, _RESUME_PROMPT, text, step="resume_extraction"))
-    except PaidUsageLimit:
-        raise
-    except Exception as exc:
-        raise RuntimeError("Could not prepare a résumé draft. Try again or add your experience manually in Profile.") from exc
+    except (OpenAIError, ModelError, TimeoutError, ValueError) as exc:
+        raise ExtractionFailed from exc
 
 
 RECORD_ANCHORS = {"work_history": "title", "education": "name", "certifications": "name"}
@@ -325,7 +329,8 @@ def docx_text(content: bytes) -> str:
                 if open_paragraphs:
                     open_paragraphs[-1] = True
             text = "".join(parts)
-    except (BadZipFile, KeyError, ElementTree.ParseError, OSError) as exc:
+    except (BadZipFile, KeyError, ElementTree.ParseError, OSError, RuntimeError) as exc:
+        # ZipFile raises RuntimeError for password-protected entries.
         raise ValueError("Could not read this DOCX file.") from exc
     if not text.strip():
         raise ValueError("This document has no readable text.")
