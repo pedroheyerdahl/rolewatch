@@ -386,7 +386,7 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-Let pending batches settle through the worker, then stop writers and recheck.
+If batches remain, let the worker settle them, then stop writers and rerun the checks.
 Leave any hold you cannot match to a confirmed abandoned call in place. For
 each confirmed amount, move the hold to unreported provider cost and, if named,
 to spent dollars in the matching budget in the same transaction. The budget
