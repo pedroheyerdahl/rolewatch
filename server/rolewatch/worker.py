@@ -35,13 +35,20 @@ from .telemetry import context, event, failure_reason, stage
 
 
 def periodic_jobs():
-    return (workday_feed.feed_tick, index_harvest.harvest_tick, closure_audit.audit_tick, index_retention.retention_tick,
-            source_discovery.discovery_tick)
+    # Seconds between checks. Workday chooses its own retry time when another worker holds the file.
+    return {
+        workday_feed.feed_tick: 0,
+        index_harvest.harvest_tick: 6 * 3600,
+        closure_audit.audit_tick: 3600,
+        index_retention.retention_tick: 3600,
+        source_discovery.discovery_tick: 10 * 60,
+    }
 
 
+HOURLY_JOBS = (index_crawl.embed_tick, index_dedup.dedup_tick)
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery, embeddings, the dedup pass and the two facts jobs each reserve one more slot.
-BACKGROUND_TASKS = len(periodic_jobs()) + len(index_store.CRAWL_SCOPES) + 6
+# Maintenance, email delivery and the two facts jobs each reserve one more slot.
+BACKGROUND_TASKS = len(periodic_jobs()) + len(HOURLY_JOBS) + len(index_store.CRAWL_SCOPES) + 4
 # Each background task holds a connection, plus one spare. A run saves its matches holding the index's openings and
 # its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
 # so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
@@ -54,7 +61,7 @@ WORKER_POOL_SIZE = (2 * CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl
 DRAIN_SECONDS = 90
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
-READS_SELECTION_SECONDS = 3600
+SECONDS_PER_HOUR = 3600
 # On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
 SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
@@ -440,11 +447,13 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
         return future
 
     maintenance = email_delivery = final_attempt = draining_since = None
-    periodic = dict.fromkeys(periodic_jobs())
+    intervals = periodic_jobs()
+    next_check = dict.fromkeys(intervals, 0)
+    periodic = {}
+    hourly = dict.fromkeys(HOURLY_JOBS, (None, None))
     crawls = dict.fromkeys(index_store.crawl_scopes())
-    facts = board_facts_refresh = embedding = dedup = None
-    retry_reads, embedded, deduped = False, 0, 0
-    last_tick = last_facts_poll = last_reads_selection = last_embedding_hour = last_dedup_hour = None
+    facts = board_facts_refresh = None
+    last_tick = last_facts_poll = last_reads_selection = None
     while True:
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
@@ -478,36 +487,33 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
                     if crawl is not None:
                         crawl.result()
                     crawls[scope] = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, scope)
+            hour = period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
             # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
             # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
             if facts_poll != last_facts_poll and (facts is None or facts.done()):
-                if facts is not None:
-                    retry_reads = facts.result()
-                reads_selection = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
+                retry_reads = facts is not None and facts.result()
                 facts = runs.submit(copy_context().run, index_facts.poll_index_facts,
-                                    select=retry_reads or reads_selection != last_reads_selection)
-                last_facts_poll, last_reads_selection = facts_poll, reads_selection
-            # Embeddings fill in on their own schedule too: every hour, and at once again while a pass embedded some.
-            embedding_hour = period * SCHEDULE_CHECK_SECONDS // READS_SELECTION_SECONDS
-            if embedding is None or embedding.done():
-                if embedding is not None:
-                    embedded = embedding.result()
-                if embedded or embedding_hour != last_embedding_hour:
-                    embedding = runs.submit(copy_context().run, index_crawl.embed_tick)
-                    last_embedding_hour = embedding_hour
-            # Dedup compares new openings on its own schedule too, chaining passes while a backlog remains.
-            if dedup is None or dedup.done():
-                if dedup is not None:
-                    deduped = dedup.result()
-                if deduped or embedding_hour != last_dedup_hour:
-                    dedup = runs.submit(copy_context().run, index_dedup.dedup_tick)
-                    last_dedup_hour = embedding_hour
-            for job, future in periodic.items():
-                if future is None or future.done():
-                    if future is not None:
-                        future.result()
+                                    select=retry_reads or hour != last_reads_selection)
+                last_facts_poll, last_reads_selection = facts_poll, hour
+            # Embeddings and dedup each chain passes while they make progress, then wait for the next UTC hour.
+            for job, (future, last_hour) in hourly.items():
+                if future is not None and not future.done():
+                    continue
+                progressed = future is not None and future.result()
+                if progressed or hour != last_hour:
+                    hourly[job] = runs.submit(copy_context().run, job), hour
+                elif future is not None:
+                    hourly[job] = None, last_hour
+            now = monotonic()
+            for job, interval in intervals.items():
+                if job in periodic:
+                    if not periodic[job].done():
+                        continue
+                    periodic.pop(job).result()
+                if now >= next_check[job]:
                     periodic[job] = runs.submit(copy_context().run, job)
+                    next_check[job] = now + interval
             last_tick = period
         if send_emails and (email_delivery is None or email_delivery.done()):
             if email_delivery is not None:

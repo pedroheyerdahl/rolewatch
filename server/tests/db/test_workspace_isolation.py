@@ -1,5 +1,3 @@
-from tests.search_fixtures import record_presence, record_absences
-
 import gc
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
@@ -13,7 +11,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation, LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, process_next, refresh_index, run_issues
+from tests.search_fixtures import expire_claims, ingest_fixture, process_next, record_absences, record_presence, refresh_index, run_issues
 
 from rolewatch import screening_runs
 from rolewatch import api, guest_preview, index_crawl, pilot, store, worker
@@ -108,12 +106,12 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
     other = {**posting, 'key': 'web:second', 'url': 'https://example.test/jobs/second'}
 
     with store.bind_workspace(alice), store.db() as first:
-        assert store.ingest_posting(first, posting, profile, store.enqueue_run(first, 'live'))[1]
+        assert ingest_fixture(first, posting, profile, store.enqueue_run(first, 'live'))[1]
         with store.bind_workspace(bob), store.db() as second:
-            assert store.ingest_posting(second, posting, profile, store.enqueue_run(second, 'live'))[1]
+            assert ingest_fixture(second, posting, profile, store.enqueue_run(second, 'live'))[1]
         assert reserve_call('openai', Decimal('0.01'))[0] == alice
         with pytest.raises(LockNotAvailable), store.db() as competing:
-            store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
+            ingest_fixture(competing, other, profile, store.enqueue_run(competing, 'live'))
 
 
 def test_every_account_and_the_index_share_the_daily_inference_ceiling(disposable_database, monkeypatch):
@@ -690,7 +688,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
             run_id = store.enqueue_run(conn, "live")
             for index in range(count):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
-                job_id, _, _ = store.ingest_posting(conn, posting, {"facts": [], "languages": []}, run_id)
+                job_id, _ = ingest_fixture(conn, posting, {"facts": [], "languages": []}, run_id)
                 conn.execute("UPDATE assessments SET run_id=NULL WHERE job_id=%s", (job_id,))
                 record_presence(conn, "fixture", [store.posting_id(posting)])
     first_worker, second_worker = uuid4(), uuid4()

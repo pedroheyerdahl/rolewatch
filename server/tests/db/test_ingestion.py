@@ -1,5 +1,3 @@
-from tests.search_fixtures import record_presence
-
 from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
@@ -10,17 +8,15 @@ import pytest
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
+from tests.search_fixtures import POSTING, claim_test_assessments, expire_claims, ingest_fixture, process_next, record_presence
 
 from rolewatch import screening_runs
 from rolewatch import worker
 from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
-    enqueue_run, identity_keys, ingest_posting, posting_id, record_status, review_fingerprint, version_posting,
+    enqueue_run, identity_keys, posting_id, record_status, review_fingerprint, version_posting,
 )
-
-from tests.search_fixtures import POSTING
 
 
 @pytest.mark.parametrize(("headers", "attempt", "delay"), [
@@ -145,7 +141,6 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile):
 
 def test_cross_source_opening_preserves_existing_application(conn, api_client, profile):
     from rolewatch.collector import _normalize
-    from rolewatch.store import ingest_posting
 
     direct = {"key": "tracker:turing-application-fixture", "company": "Turing", "title": "Data Engineer",
               "url": "https://careers.turing.com/job/apply/6123400004"}
@@ -156,12 +151,11 @@ def test_cross_source_opening_preserves_existing_application(conn, api_client, p
     distinct = _normalize(board, {"id": 6123401004, "title": "Data Engineer",
                                   "absolute_url": "https://job-boards.greenhouse.io/turing/jobs/6123401004"})
     run = enqueue_run(conn, "live")
-    assert ingest_posting(conn, direct, profile, run)[:2] == (posting_id(direct), True)
+    assert ingest_fixture(conn, direct, profile, run) == (posting_id(direct), True)
     record_status(conn, posting_id(direct), "Submitted")
     conn.execute("UPDATE jobs SET next_action='Await reply' WHERE id=%s", (posting_id(direct),))
-    job_id, queued, disposition = ingest_posting(conn, ats, profile, run)
-    assert (job_id, queued, disposition) == (posting_id(direct), False, "tracked")
-    assert ingest_posting(conn, distinct, profile, run)[:2] == (posting_id(distinct), True)
+    assert ingest_fixture(conn, ats, profile, run) == (posting_id(direct), False)
+    assert ingest_fixture(conn, distinct, profile, run) == (posting_id(distinct), True)
     jobs = api_client.get("/api/jobs/browse?title=Data+Engineer").json()["jobs"]
     turing = [job for job in jobs if job["company"] == "Turing"]
     assert [(job["id"], job["status"], job["next_action"]) for job in turing] == [
@@ -190,7 +184,7 @@ def test_shortlink_refresh_preserves_the_saved_application(conn, profile, saved_
     conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", ([old_key, *identity_keys(saved)], job_id))
     event_id = record_status(conn, job_id, "Submitted")
 
-    assert ingest_posting(conn, incoming, profile, run) == (job_id, False, "tracked")
+    assert ingest_fixture(conn, incoming, profile, run) == (job_id, False)
     assert old_key in conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
     assert conn.execute("SELECT job_id,status FROM application_events WHERE id=%s", (event_id,)).fetchone() == {
         "job_id": job_id, "status": "Submitted",
@@ -199,22 +193,19 @@ def test_shortlink_refresh_preserves_the_saved_application(conn, profile, saved_
 
 def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, profile):
     from psycopg.types.json import Jsonb
-    from rolewatch.store import ingest_posting, posting_id
 
     job_id = posting_id(POSTING)
     snapshot = {**POSTING, "title": "Original role title", "salary": "$120k", "tracker_import": True}
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
                     VALUES (%s,%s,%s,%s,'saved',%s,'Submitted')""",
                  (job_id, snapshot["title"], snapshot["company"], snapshot["url"], Jsonb(snapshot)))
-    assert ingest_posting(conn, POSTING, profile, enqueue_run(conn, "live")) == (job_id, False, "tracked")
+    assert ingest_fixture(conn, POSTING, profile, enqueue_run(conn, "live")) == (job_id, False)
     assert conn.execute("SELECT title,posting FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
         "title": "Original role title", "posting": snapshot,
     }
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
-    from rolewatch.store import ingest_posting, posting_id
-
     first = {"key": "ashby:api.ashbyhq.com:survivor:req1", "company": "Employer", "title": "Data Engineer",
              "url": "https://jobs.ashbyhq.com/survivor/req1", "location": "Brazil remote",
              "description": "Own the ingestion platform.", "application_url": "https://apply.test/req1"}
@@ -223,11 +214,10 @@ def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(con
               "url": "https://job-boards.greenhouse.io/survivor/jobs/900001",
               "description": "Own the ingestion platform and on-call rotation."}
     run = enqueue_run(conn, "live")
-    canonical, queued, _ = ingest_posting(conn, first, profile, run)
+    canonical, queued = ingest_fixture(conn, first, profile, run)
     assert queued and canonical == posting_id(first)
-    job_id, requeued, disposition = ingest_posting(conn, second, profile, run)
     # Same record, but the changed content from the surviving source re-screens it.
-    assert (job_id, requeued, disposition) == (canonical, True, "verified")
+    assert ingest_fixture(conn, second, profile, run) == (canonical, True)
     stored = conn.execute("SELECT url,posting->>'description' AS description FROM jobs WHERE id=%s",
                           (canonical,)).fetchone()
     assert stored["url"] == second["url"] and stored["description"] == second["description"]
@@ -805,20 +795,20 @@ def test_reposts_share_application_history_only_when_terms_match(conn, profile, 
     duplicate = {**posting, "key": "repost-copy", "url": "https://jobs.ashbyhq.com/repostfixture/copy",
                  "raw": {**posting["raw"], "employmentType": "Full-time"}}
     run = enqueue_run(conn, "search")
-    job_id, queued, _ = ingest_posting(conn, main, profile, run)
+    job_id, queued = ingest_fixture(conn, main, profile, run)
     assert queued
     record_status(conn, job_id, status)
-    assert ingest_posting(conn, duplicate, profile, run, reposts=[(duplicate, {duplicate["url"]})]) == (job_id, False, "tracked")
+    assert ingest_fixture(conn, duplicate, profile, run, reposts=[(duplicate, {duplicate["url"]})]) == (job_id, False)
     changed = {**duplicate, "key": "repost-different", "url": "https://jobs.ashbyhq.com/repostfixture/different",
                field: {**duplicate[field], **change}}
     other = posting_id(changed)
-    assert ingest_posting(conn, changed, profile, run, reposts=[(changed, {changed["url"]})]) == (other, True, "verified")
+    assert ingest_fixture(conn, changed, profile, run, reposts=[(changed, {changed["url"]})]) == (other, True)
     rows = conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)", ([job_id, other],))
     assert {row["id"]: row["status"] for row in rows} == {job_id: status, other: "Not applied yet"}
 
 
 def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack, conn):
-    from rolewatch.store import ingest_posting, profile_data
+    from rolewatch.store import profile_data
 
     run = enqueue_run(conn, "live")
     jobs = []
@@ -826,38 +816,37 @@ def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack,
         posting = {**repost_fixture(), "key": f"teamtailor:regionalfixture:{req}", "location": location,
                    "url": f"https://regionalfixture.teamtailor.com/jobs/{req}-data-engineer",
                    "raw": {"screening_locations": [], "place_labels": [location], "workplaceType": "Remote"}}
-        jobs.append(ingest_posting(conn, posting, profile_data(conn), run, reposts=[(posting, {posting["url"]})])[0])
+        jobs.append(ingest_fixture(conn, posting, profile_data(conn), run, reposts=[(posting, {posting["url"]})])[0])
     assert len(set(jobs)) == 2
 
 
 def test_shared_application_link_preserves_copies_with_saved_decisions(conn, profile):
     copy = {**POSTING, "key": "ashby:api.ashbyhq.com:alternate:copy", "url": "https://jobs.ashbyhq.com/alternate/copy"}
     run = enqueue_run(conn, "live")
-    applied_id, _, _ = ingest_posting(conn, POSTING, profile, run)
-    copy_id, _, _ = ingest_posting(conn, copy, profile, run)
+    applied_id, _ = ingest_fixture(conn, POSTING, profile, run)
+    copy_id, _ = ingest_fixture(conn, copy, profile, run)
     record_status(conn, applied_id, "Submitted")
     record_status(conn, copy_id, "Submitted")
     event_id = record_status(conn, copy_id, "Not applied yet")
 
-    ingest_posting(conn, {**copy, "application_url": POSTING["url"]}, profile, run)
+    ingest_fixture(conn, {**copy, "application_url": POSTING["url"]}, profile, run)
     assert conn.execute("SELECT duplicate_of FROM jobs WHERE id=%s", (copy_id,)).fetchone()["duplicate_of"] is None
     assert conn.execute("SELECT job_id FROM application_events WHERE id=%s", (event_id,)).fetchone()["job_id"] == copy_id
 
 
 def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
-    from rolewatch.store import ingest_posting
     uid = '990a102e-3596-49ac-b527-9addc25771c4'
     ats = {'company': 'TRM Labs', 'title': 'Data Engineer', 'key': 'ashby:test:' + uid,
            'url': 'https://jobs.ashbyhq.com/trm-labs/' + uid, 'description': 'Native content'}
     web = {**ats, 'key': 'web:example', 'url': 'https://trmlabs.com/careers/' + uid, 'description': 'Web content'}
     run = enqueue_run(conn, 'live')
-    assert ingest_posting(conn, ats, {'facts': [], 'languages': []}, run)[1]
+    assert ingest_fixture(conn, ats, {'facts': [], 'languages': []}, run)[1]
     record_presence(conn, 'native-board', [posting_id(ats)])
-    resolved, queued, _ = ingest_posting(conn, web, {'facts': [], 'languages': []}, run)
+    resolved, queued = ingest_fixture(conn, web, {'facts': [], 'languages': []}, run)
     assert resolved == posting_id(ats) and not queued
     assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (resolved,)).fetchone()['posting']['description'] == 'Native content'
     conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (resolved,))
-    assert ingest_posting(conn, web, {'facts': [], 'languages': []}, run) == (resolved, False, 'tracked')
+    assert ingest_fixture(conn, web, {'facts': [], 'languages': []}, run) == (resolved, False)
 
 
 def test_web_first_then_active_board_does_not_thrash(conn, profile):
@@ -871,10 +860,10 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
     ats = _normalize(board, {'id': uid, 'title': 'Engineer', 'jobUrl': 'https://jobs.ashbyhq.com/example/' + uid,
                              'descriptionPlain': 'Native content', 'workplaceType': 'Remote', 'location': 'Canada'})
     run = enqueue_run(conn, 'live')
-    canonical, _, _ = ingest_posting(conn, web, profile, run)
-    assert ingest_posting(conn, ats, profile, run)[0] == canonical
+    canonical, _ = ingest_fixture(conn, web, profile, run)
+    assert ingest_fixture(conn, ats, profile, run)[0] == canonical
     record_presence(conn, 'native-board', [canonical])
-    assert ingest_posting(conn, web, profile, run)[:2] == (canonical, False)
+    assert ingest_fixture(conn, web, profile, run) == (canonical, False)
     saved = conn.execute('''SELECT a.input->'posting' AS posting FROM jobs j
                             JOIN assessments a ON a.version=j.current_version WHERE j.id=%s''',
                          (canonical,)).fetchone()['posting']
@@ -900,8 +889,8 @@ def test_web_requisition_matches_respect_publisher_domain(conn, profile, web_pos
     new_home = "https://www.fixture-employer.com/" if same_publisher else "https://other-fixture.com/"
     incoming = web_posting("https://fixture-careers.com/jobs/engineer", new_home)
     run = enqueue_run(conn, "search")
-    original_id, _, _ = ingest_posting(conn, original, profile, run)
-    incoming_id, _, _ = ingest_posting(conn, incoming, profile, run)
+    original_id, _ = ingest_fixture(conn, original, profile, run)
+    incoming_id, _ = ingest_fixture(conn, incoming, profile, run)
 
     if same_publisher:
         assert incoming_id == original_id
@@ -918,8 +907,8 @@ def test_web_refresh_keeps_publisher_evidence_for_the_same_posting_url(conn, pro
     incoming = web_posting(url, "https://other-fixture.com/")
     incoming["description"] = "Build data pipelines and monitor their reliability."
     run = enqueue_run(conn, "search")
-    job_id, _, _ = ingest_posting(conn, original, profile, run)
-    assert ingest_posting(conn, incoming, profile, run)[0] == job_id
+    job_id, _ = ingest_fixture(conn, original, profile, run)
+    assert ingest_fixture(conn, incoming, profile, run)[0] == job_id
     saved = conn.execute("SELECT posting FROM jobs WHERE id=%s", (job_id,)).fetchone()["posting"]
     assert saved["description"] == incoming["description"]
     assert saved["raw"]["publisher"] == original["raw"]["publisher"]
@@ -964,12 +953,12 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
 def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn, profile):
     posting = {**POSTING, "company": "Acme Inc."}
     run = enqueue_run(conn, "live")
-    job_id, _, _ = ingest_posting(conn, posting, profile, run)
+    job_id, _ = ingest_fixture(conn, posting, profile, run)
     conn.execute("INSERT INTO employer_exclusions(key,label) VALUES ('acme','Acme')")
-    assert ingest_posting(conn, posting, profile, run) == (None, False, "excluded")
+    assert ingest_fixture(conn, posting, profile, run) == (None, False)
     record_status(conn, job_id, "Submitted")
     description = "The recruiter updated the requirements."
-    assert ingest_posting(conn, posting | {"description": description}, profile, run) == (job_id, False, "tracked")
+    assert ingest_fixture(conn, posting | {"description": description}, profile, run) == (job_id, False)
     assert conn.execute("SELECT posting->>'description' AS description FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
         "description": description,
     }

@@ -30,14 +30,12 @@ from .telemetry import event, failure_reason
 SAMPLE = "retention"
 # The location benchmark's committed labels. Its panel is rebuilt from the postings they name, so those stay.
 LABELS = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "location_bench_labels.json"
-CHECK_SECONDS = 3600
 RUN_INTERVAL = timedelta(days=1)
 EXCERPT_DAYS = 14
 RECORD_DAYS = index_dedup.DEDUP_CLOSED_DAYS
 DELETE_DAYS = 90
 BATCH = 500
 EMBEDDING_BATCH = 5000
-_next_check = 0.0
 
 # Families: a surviving opening and the openings merged into it, which hold only versions no source shows.
 FAMILY = """WITH RECURSIVE family(root,id) AS (
@@ -277,12 +275,7 @@ def trim(check_stopping, *, apply):
 
 
 def retention_tick():
-    """Run retention when the last run is a day old. The worker calls this every few seconds, so it checks hourly, and
-    a run a stopping worker cut short runs again on the next worker."""
-    global _next_check
-    if monotonic() < _next_check:
-        return
-    _next_check = monotonic() + CHECK_SECONDS
+    """Run retention when the last completed run is a day old."""
     try:
         with db(control=True) as conn:
             last = index_store.last_coverage_scorecard(conn, SAMPLE)

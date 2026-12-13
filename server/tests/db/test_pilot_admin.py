@@ -1,5 +1,3 @@
-from tests.search_fixtures import record_presence
-
 from uuid import uuid4
 
 import base64
@@ -28,7 +26,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
-from tests.search_fixtures import POSTING, refresh_index
+from tests.search_fixtures import POSTING, ingest_fixture, record_presence, refresh_index
 
 
 def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client, token, monkeypatch):
@@ -919,7 +917,7 @@ def test_job_identity_matching_does_not_block_paid_reservations(disposable_datab
 
     with store.bind_workspace(workspace), store.db() as conn:
         run = store.enqueue_run(conn, "live")
-        assert store.ingest_posting(conn, POSTING, profile, run)[1]
+        assert ingest_fixture(conn, POSTING, profile, run)[1]
         assert reserve_call("openai", Decimal("0.01"))
 
 

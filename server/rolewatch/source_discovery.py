@@ -7,7 +7,6 @@ registered with origin discovery only after one read through its adapter, exactl
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
-from time import monotonic
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -30,7 +29,6 @@ from .text import text_key
 BUDGET = "source_discovery"
 # A day of discovery is recorded like a harvest, under this label and the UTC date.
 DAY_PREFIX = "discovery-"
-CHECK_SECONDS = 10 * 60
 PLANNER_MODEL = OPENAI_MODEL
 QUERIES_PER_PLAN = 12
 RESULTS_PER_QUERY = 100
@@ -45,7 +43,6 @@ EMPLOYER_RESULTS = 10
 EMPLOYER_BACKOFF_DAYS = (2, 64)
 # Job sites the index never reads. They fill employer searches with ads that are not the employer's own.
 EXCLUDED_DOMAINS = ("linkedin.com", "indeed.com", "glassdoor.com")
-_next_check = 0.0
 
 PROMPT = f"""You plan web searches that find places publishing job openings which a global job index does not read yet.
 The index reads boards on applicant tracking systems (ATS) and employers' own careers sites. Every source a search
@@ -264,12 +261,7 @@ def run_day(label, dollars):
 
 
 def discovery_tick():
-    """Run today's discovery once. The worker calls this every few seconds, so it checks every few minutes, and a day
-    that failed or stopped early resumes within the day's remaining budget."""
-    global _next_check
-    if monotonic() < _next_check:
-        return
-    _next_check = monotonic() + CHECK_SECONDS
+    """Resume today's discovery within the day's remaining budget."""
     dollars = source_discovery_daily_usd()
     if not dollars or not (model_configured() and exa_configured()):
         return

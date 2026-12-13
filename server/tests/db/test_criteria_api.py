@@ -1,5 +1,3 @@
-from tests.search_fixtures import record_presence
-
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -10,7 +8,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
+from tests.search_fixtures import claim_test_assessments, expire_claims, ingest_fixture, process_next, record_presence
 
 from rolewatch import api, description_facts, graph, screening_runs, worker
 from rolewatch.posting_facts import PostingFacts
@@ -535,7 +533,7 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    job_id, queued, _ = store.ingest_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
+    job_id, queued = ingest_fixture(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     assert queued
     record_presence(conn, "criteria-fixture", [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
@@ -543,12 +541,12 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
     for description in ("Build a new data platform.", "Lead the analytics team."):
         changed = {**POSTING, "description": description}
-        assert store.ingest_posting(conn, changed, profile, store.enqueue_run(conn, "live")) == (job_id, True, "verified")
+        assert ingest_fixture(conn, changed, profile, store.enqueue_run(conn, "live")) == (job_id, True)
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE state='queued'""")
 
     refresh = store.enqueue_run(conn, "live")
-    assert store.ingest_posting(conn, POSTING, profile, refresh) == (job_id, False, "verified")
+    assert ingest_fixture(conn, POSTING, profile, refresh) == (job_id, False)
     detail = api_client.get(path).json()
     assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)
     assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 3

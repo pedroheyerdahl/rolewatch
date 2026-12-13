@@ -581,7 +581,7 @@ def matching_repost(conn, posting, listed_urls, opening_id, display_company, cla
     location = location_terms(posting)
     rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting,
         (NOT (j.id=ANY(%(claimed)s)) AND
-         (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))) AS reusable
+         NOT ({INDEX_IDENTITY_CONFLICT})) AS reusable
         FROM jobs j
         WHERE duplicate_of IS NULL AND lower(company)=ANY(%(companies)s) AND lower(title)=lower(%(title)s)
           AND md5(posting->>'description')=md5(%(description)s)
@@ -618,11 +618,11 @@ INDEX_IDENTITY_CONFLICT = """
 """
 
 
-def resolve_job_identity(conn, keys, *, posting, web_id, opening_id=None):
+def resolve_job_identity(conn, keys, *, posting, web_id, opening_id):
     rows = conn.execute(
         f"""SELECT id, status, url, posting->>'key' AS key, posting #> '{{raw,publisher}}' AS publisher
             FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %(keys)s OR j.id=%(native)s)
-              AND (%(opening)s::bigint IS NULL OR NOT ({INDEX_IDENTITY_CONFLICT}))""",
+              AND NOT ({INDEX_IDENTITY_CONFLICT})""",
         {"keys": keys, "native": web_id, "opening": opening_id},
     ).fetchall() if keys or web_id else []
     blocked_web_id = False
@@ -1159,13 +1159,14 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True, aliases=(), opening_id=None, claimed=()):
-    """Resolve a job once for both discovery and watched boards before queuing screening."""
+def ingest_posting(conn, opening, profile, run_id, *, reposts=(), allow_new=True, claimed=()):
+    """Resolve a shared opening to a workspace job and report whether it queued screening."""
+    posting, opening_id, keys = opening["posting"], opening["id"], opening["identity_keys"]
     native = posting_id(posting)
-    tracked = conn.execute("SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone()
-    if not tracked and employer_blocked(conn, [posting_employer_key(posting)]):
-        return None, False, "excluded"
-    keys = sorted(set(aliases) if opening_id is not None else set(identity_keys(posting)).union(aliases))
+    if employer_blocked(conn, [posting_employer_key(posting)]):
+        # A tracked application still gets posting updates after the employer is blocked.
+        if not conn.execute("SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone():
+            return None, False
     web_id = native if posting["key"].startswith("web:") else None
     if keys or web_id:
         # Serialize identity resolution within the bound workspace.
@@ -1174,7 +1175,7 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
     match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id, opening_id=opening_id)
     if blocked_web_id and not match:
         # The original URL still owns the row's key after a move.
-        return None, False, "unverified"
+        return None, False
     if web_id and match and match["publisher"] and match["url"] == posting["url"]:
         raw = posting.get("raw") or {}
         if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
@@ -1197,22 +1198,22 @@ def ingest_posting(conn, posting, profile, run_id, *, reposts=(), allow_new=True
         if not repost or match["status"] in APPLICATION_STAGES:
             remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet":
-            return job_id, False, "tracked"
+            return job_id, False
         if active_board:
             record_run_posting(conn, run_id, job_id, "reused")
-            return job_id, False, "verified"
+            return job_id, False
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
-        return job_id, queued, "verified"
-    if opening_id is not None and not match and conn.execute(
+        return job_id, queued
+    if not match and conn.execute(
             f"SELECT 1 FROM jobs j WHERE j.id=%(native)s AND ({INDEX_IDENTITY_CONFLICT})",
             {"native": native, "opening": opening_id}).fetchone():
-        return None, False, "unverified"
+        return None, False
     if not allow_new and not match and not conn.execute("SELECT 1 FROM jobs WHERE id=%s", (native,)).fetchone():
-        return None, False, "title_filtered"
+        return None, False
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
     queued = version_posting(conn, posting, profile, run_id)
     remember_identities(conn, native, keys)
-    return native, queued, "tracked" if tracked else "verified"
+    return native, queued
 
 
 _USE_CURRENT_STAGE = object()

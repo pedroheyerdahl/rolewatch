@@ -9,7 +9,6 @@ from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
-from time import monotonic
 
 from . import index_store, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
@@ -20,8 +19,6 @@ from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
 SAMPLE = "closures"
-CHECK_SECONDS = 3600
-_next_check = 0.0
 # Due weekly, checked hourly.
 AUDIT_INTERVAL = timedelta(days=7)
 INBOX_SAMPLE = 300
@@ -222,12 +219,7 @@ def audit(check_cancelled):
 
 
 def audit_tick():
-    """Audit closures when the last audit is a week old. The worker calls this every few seconds, so it checks
-    hourly, and an audit a stopping worker cut short runs again on the next worker."""
-    global _next_check
-    if monotonic() < _next_check:
-        return
-    _next_check = monotonic() + CHECK_SECONDS
+    """Audit closures when the last completed audit is a week old."""
     try:
         with db(control=True) as conn:
             last = index_store.last_coverage_scorecard(conn, SAMPLE)

@@ -29,6 +29,7 @@ from tests.index_fixtures import (
     ranked_scores, workday_posting,
 )
 from tests.saved_feeds import ATS_FEEDS, saved_feed
+from tests.search_fixtures import ingest_fixture
 
 
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
@@ -81,7 +82,7 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert source == {"consecutive_failures": 0, "last_yield": 1}
 
 
-def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards, monkeypatch):
+def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     boards.rows[BOARD] = [listing(1), listing(2)]
@@ -100,7 +101,6 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
     boards.rows[BOARD] = [listing(1), listing(3)]
 
     closure_audit.audit_tick()
-    monkeypatch.setattr(closure_audit, "_next_check", 0.0)
     closure_audit.audit_tick()  # A week has not passed, so this audits nothing.
 
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='closures'")
@@ -455,7 +455,7 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             with conn.transaction(force_rollback=True):
                 run_id = store.enqueue_run(conn, "live")
-                job_id, _, _ = store.ingest_posting(conn, posting, profile, run_id)
+                job_id, _ = ingest_fixture(conn, posting, profile, run_id)
                 return conn.execute("""SELECT id,current_version,review_fingerprint,posting-'raw' AS posting
                                        FROM jobs WHERE id=%s""", (job_id,)).fetchone()
 

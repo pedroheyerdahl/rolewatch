@@ -1,4 +1,4 @@
-from tests.search_fixtures import record_presence, record_absences
+from tests.search_fixtures import ingest_fixture, record_presence, record_absences
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -256,7 +256,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
         found = store.enqueue_run(conn, "live")
-        applied, restored, weak = [store.ingest_posting(conn, row["posting"], profile, found)[0] for row in postings]
+        applied, restored, weak = [ingest_fixture(conn, row["posting"], profile, found)[0] for row in postings]
         store.record_status(conn, applied, "Submitted")
         conn.execute("""UPDATE jobs SET restore_override='{"restored_from":"screened"}' WHERE id=%s""", (restored,))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
@@ -356,7 +356,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
                               WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         board_run = store.enqueue_run(conn, "live")
-        job_id, queued, _ = store.ingest_posting(conn, posting["posting"], profile, board_run)
+        job_id, queued = ingest_fixture(conn, posting["posting"], profile, board_run)
         assert queued
         board = store.add_source(conn, "Acme", "greenhouse", BOARD)
         record_presence(conn, board["id"], [job_id])
@@ -372,7 +372,14 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert index_rows("SELECT DISTINCT state,result->>'outcome' AS outcome FROM assessments") == [
         {"state": "complete", "outcome": "strong"},
     ]
-    run()
+    # A previously watch-only link becomes ranked even when the assessment is reused.
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.execute("UPDATE index_job_openings SET ranked=false WHERE job_id=%s", (job_id,))
+    with monkeypatch.context() as reuse:
+        reuse.setattr(store, "ingest_posting", ingest := Mock(wraps=store.ingest_posting))
+        run()
+        ingest.assert_not_called()
+    assert index_rows("SELECT ranked FROM index_job_openings WHERE job_id=%s", job_id) == [{"ranked": True}]
     with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
         conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}','"gone"')
                         WHERE input->'posting' ? 'index_board_version'""")
@@ -407,12 +414,12 @@ def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, mo
     monkeypatch.setattr(index_cascade, "SAVE_BATCH_SIZE", 1)
     original, locked = store.ingest_posting, []
 
-    def ingest(conn, posting, *args, opening_id, **kwargs):
+    def ingest(conn, opening, *args, **kwargs):
         # A crawl write to every other matched opening goes through while this batch saves.
         with psycopg.connect(store.database_url(), autocommit=True) as other:
             locked.append(len(other.execute("""SELECT id FROM rolewatch_index.openings WHERE id<>%s
-                                               FOR UPDATE NOWAIT""", (opening_id,)).fetchall()))
-        return original(conn, posting, *args, opening_id=opening_id, **kwargs)
+                                               FOR UPDATE NOWAIT""", (opening["id"],)).fetchall()))
+        return original(conn, opening, *args, **kwargs)
 
     monkeypatch.setattr(store, "ingest_posting", ingest)
     run()
@@ -421,7 +428,7 @@ def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, mo
 
 def read_in_run(conn, posting, profile, run_id, watched=True):
     """Save a posting in a run as a watched board's read would, or as an earlier index batch of the run would."""
-    job_id = store.ingest_posting(conn, posting, profile, run_id)[0]
+    job_id = ingest_fixture(conn, posting, profile, run_id)[0]
     if watched:
         record_presence(conn, store.add_source(conn, "Acme", "greenhouse", BOARD)["id"], [job_id])
     return job_id
@@ -523,7 +530,7 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         found = store.enqueue_run(conn, "live")
         # An application no source sights any more still gets the index's verdict on its opening.
-        applied = store.ingest_posting(conn, first["posting"], profile, found)[0]
+        applied = ingest_fixture(conn, first["posting"], profile, found)[0]
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (applied,))
         # Discovery history alone knew the application's replacement requisition on the same board.
         board, _ = ats_lead(first["posting"]["url"])
@@ -535,7 +542,7 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
                         VALUES (%s,%s,'Engineer 1','','',%s,'jr26','verified',%s)""",
                      (found, WORKDAY_REPOST, Jsonb(ats_lead(WORKDAY_REPOST)[0]), applied))
         # A copy merged into the application after its discovery round keeps that round's leads.
-        merged = store.ingest_posting(conn, third["posting"], profile, found)[0]
+        merged = ingest_fixture(conn, third["posting"], profile, found)[0]
         conn.execute("UPDATE jobs SET duplicate_of=%s WHERE id=%s", (applied, merged))
         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
                         VALUES (%s,'https://example.test/merged','Engineer 1','','',%s,'98','known',%s)""",
@@ -543,8 +550,8 @@ def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_d
         # A web page that links Engineer 2's application shares that opening's identity keys, not its posting key.
         web = {**second["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
                "application_url": second["posting"]["url"]}
-        copied = store.ingest_posting(conn, web, profile, found)[0]
-        gone = store.ingest_posting(conn, POSTING, profile, found)[0]
+        copied = ingest_fixture(conn, web, profile, found)[0]
+        gone = ingest_fixture(conn, POSTING, profile, found)[0]
         record_presence(conn, "web", [copied, gone])
         record_presence(conn, "old-page", [gone])
         record_absences(conn, "old-page")
@@ -576,7 +583,7 @@ def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_
     version, = index_rows("SELECT opening_id, posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 3'")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         found = store.enqueue_run(conn, "live")
-        job = store.ingest_posting(conn, version["posting"], profile, found)[0]
+        job = ingest_fixture(conn, version["posting"], profile, found)[0]
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)", (job, version["opening_id"]))
         record_presence(conn, "web", [job])
     with store.db(control=True) as conn:
@@ -779,12 +786,12 @@ def test_watched_repost_uses_current_board_evidence_and_respects_distinct_openin
     previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1", "company": saved_company}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
-        job, _, _ = store.ingest_posting(conn, previous, {}, run_id)
+        job, _ = ingest_fixture(conn, previous, {}, run_id)
         store.record_status(conn, job, "Submitted")
         store.add_source(conn, "Acme", "greenhouse", BOARD)
         if case == "listed":
             listed = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "4"), "url": ACME_JOB + "4"}
-            store.ingest_posting(conn, listed, {}, run_id)
+            ingest_fixture(conn, listed, {}, run_id)
     with store.db(control=True) as conn:
         group = indexed["opening_id"]
         alternate = list_posting(conn, OTHER_BOARD, index_posting(3, title=title, company="Globex"))
@@ -891,7 +898,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         index_store.watch_board(conn, "Private label", kind, board_url, board_url)
         board = conn.execute("SELECT id FROM sources WHERE url=%s", (board_url,)).fetchone()
         run_id = store.enqueue_run(conn, "live")
-        job, _, _ = store.ingest_posting(conn, posting, {}, run_id)
+        job, _ = ingest_fixture(conn, posting, {}, run_id)
         record_presence(conn, board["id"], [job])
         if not legacy_open:
             record_absences(conn, board["id"])
