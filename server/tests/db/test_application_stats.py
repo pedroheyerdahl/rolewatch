@@ -144,18 +144,21 @@ def test_undoing_a_skip_preserves_the_original_application_cohort(conn, api_clie
     assert api_client.get("/api/stats/applications?days=90").json()["interview_or_later"] == 1
 
 
-@pytest.mark.parametrize(("closing_stages", "furthest", "offers"), [
-    (("Offer",), "Offer", 1),
-    (("Offer", "Recruiter screen"), "Interview", 0),
+@pytest.mark.parametrize(("outcome", "closing_stages", "reopened_stage", "furthest"), [
+    ("Rejected", ("Offer",), "Interviewing", "Offer"),
+    ("Rejected", ("Offer", "Recruiter screen"), "Technical interview", "Interview"),
+    ("Declined", ("Submitted",), "Final interview", "Interview"),
 ])
-def test_reopened_application_keeps_the_recorded_closing_stage(conn, api_client, closing_stages, furthest, offers):
+def test_reopened_application_keeps_the_recorded_closing_stage(
+    conn, api_client, outcome, closing_stages, reopened_stage, furthest,
+):
     add_job(conn, "reopened")
     path = "/api/jobs/reopened/application"
     for stage in closing_stages:
-        assert api_client.patch(path, json={"status": "Rejected", "closed_at_stage": stage}).status_code == 200
-    assert api_client.patch(path, json={"status": "Interviewing", "expected_status": "Rejected"}).status_code == 200
+        assert api_client.patch(path, json={"status": outcome, "closed_at_stage": stage}).status_code == 200
+    assert api_client.patch(path, json={"status": reopened_stage, "expected_status": outcome}).status_code == 200
     report = api_client.get("/api/stats/applications").json()
-    assert report["offers"] == offers
+    assert report["offers"] == int(furthest == "Offer")
     assert report["flow"] == [{"stage": furthest, "counts": [1, 0, 0, 0]}]
 
 

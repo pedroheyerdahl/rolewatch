@@ -16,12 +16,14 @@ from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS, CANONICAL_JOB
 from .resume import contains_text, profile_facts
 from .posting_facts import matching_posting_quote
-from .store import APPLICATION_STAGES, UNKNOWN_APPLICATION_STAGE, current_workspace_id, database_url, profile_data
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, INTERVIEW_STAGES, UNKNOWN_APPLICATION_STAGE,
+                    current_workspace_id, database_url, profile_data)
 
 Days = Literal["30", "90", "all"]
-STAGE_GROUPS = ("Submitted", "Recruiter screen", "Interview", "Offer", UNKNOWN_APPLICATION_STAGE)
-OUTCOMES = ("Active", "Rejected", "Declined", "Unknown")
-STAGE_INDEX = dict(zip(APPLICATION_STAGES, (0, 1, 2, 2, 2, 3), strict=True))
+STAGE_GROUP = {stage: "Interview" if stage in INTERVIEW_STAGES else stage for stage in APPLICATION_STAGES}
+STAGE_GROUPS = (*dict.fromkeys(STAGE_GROUP.values()), UNKNOWN_APPLICATION_STAGE)
+STAGE_INDEX = {stage: STAGE_GROUPS.index(group) for stage, group in STAGE_GROUP.items()}
+OUTCOMES = ("Active", *CLOSED_APPLICATION_STATUSES, "Unknown")
 FIT_RANK = {"missing": 0, "partial": 1, "documented": 2}
 BATCH_SIZE = 4
 REASONING_EFFORT = "none"
@@ -91,7 +93,7 @@ def application_report(conn, days: Days):
             SELECT min(e.recorded_at) AS applied_at, array_agg(DISTINCT e.status) AS stages,
                 array_agg(DISTINCT e.closed_at_stage) FILTER (
                     WHERE e.closed_at_stage IS NOT NULL
-                    AND (e.next_status IS NULL OR e.next_status NOT IN ('Rejected', 'Declined'))
+                    AND (e.next_status IS NULL OR e.next_status <> ALL(%(closed_statuses)s))
                 ) AS closing_stages,
                 (array_agg(e.closed_at_stage ORDER BY e.id DESC) FILTER (WHERE e.status=c.status))[1] AS closed_at_stage
             FROM (
@@ -99,35 +101,38 @@ def application_report(conn, days: Days):
                 {APPLICATION_EVENTS}
             ) e
         ) h
-        WHERE h.applied_at IS NULL OR {APPLICATION_PERIOD}""", {"cutoff": cutoff}).fetchall()
+        WHERE h.applied_at IS NULL OR {APPLICATION_PERIOD}""",
+        {"cutoff": cutoff, "closed_statuses": list(CLOSED_APPLICATION_STATUSES)}).fetchall()
     undated = sum(row["applied_at"] is None for row in rows)
     if cutoff is not None:
         rows = [row for row in rows if row["applied_at"] is not None]
     counts = [[0] * len(OUTCOMES) for _ in STAGE_GROUPS]
-    outcomes = [0] * len(OUTCOMES)
+    interview_stage = STAGE_GROUPS.index("Interview")
+    offer_stage = STAGE_GROUPS.index("Offer")
+    unknown_stage = STAGE_GROUPS.index(UNKNOWN_APPLICATION_STAGE)
     interviews = offers = 0
     dates = Counter(row["applied_at"].astimezone(UTC).date() for row in rows if row["applied_at"] is not None)
     for row in rows:
         status = row["status"]
         history = (status, *(row["stages"] or ()), *(row["closing_stages"] or ()))
         furthest = max(STAGE_INDEX.get(stage, -1) for stage in history)
-        interviews += furthest >= 2
-        offers += furthest == 3
-        if status in ("Rejected", "Declined"):
-            stage = STAGE_INDEX.get(row["closed_at_stage"], 4)
+        interviews += furthest >= interview_stage
+        offers += furthest == offer_stage
+        if status in CLOSED_APPLICATION_STATUSES:
+            stage = STAGE_INDEX.get(row["closed_at_stage"], unknown_stage)
             outcome = OUTCOMES.index(status)
         elif status in STAGE_INDEX:
             stage, outcome = furthest, 0
         else:
-            stage, outcome = (furthest if furthest >= 0 else 4), 3
+            stage, outcome = (furthest if furthest >= 0 else unknown_stage), 3
         counts[stage][outcome] += 1
-        outcomes[outcome] += 1
     volume = []
     if dates:
         day = cutoff or min(dates)
         while day <= today:
             volume.append({"date": day, "count": dates[day]})
             day += timedelta(days=1)
+    outcomes = [sum(column) for column in zip(*counts, strict=True)]
     return {
         "applications": len(rows), "undated": undated, "interview_or_later": interviews, "offers": offers,
         "outcomes": [{"label": label, "count": count} for label, count in zip(OUTCOMES, outcomes, strict=True)],
