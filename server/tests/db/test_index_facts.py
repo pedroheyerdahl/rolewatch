@@ -186,6 +186,8 @@ def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
     crawl_with_facts()
     assert [options.get("base_url") for options in opened] == [None, ai_route.GATEWAY_URL]
     assert "expires_after" not in location_batch.upload_options and location_batch.upload_options["extra_headers"]
+    assert not any(name.startswith("prompt_cache_") for line in location_batch.requests for name in line["body"])
+    assert "prompt_cache_breakpoint" not in json.dumps(location_batch.requests)
     assert "output_expires_after" not in attempts[1] and attempts[1]["extra_headers"]
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == [{"provider": "gateway"}]
     location_batch.terminal = True

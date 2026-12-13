@@ -21,6 +21,7 @@ CHAT_ENDPOINT = "/v1/chat/completions"
 TERMINAL = {"completed", "failed", "expired", "cancelled"}
 EXPIRY = {"anchor": "created_at", "seconds": 7 * 86400}
 MAX_REQUESTS = 50_000
+GATEWAY_MAX_REQUESTS = 1000  # The gateway's limit for one batch file.
 MAX_BYTES = 180_000_000
 # A batch is about 34M input tokens. OpenAI queues up to a billion a day for the reader's model, and the budget's holds
 # bound how many fit at once, so this only caps the files in flight.
@@ -43,7 +44,7 @@ def pending(conn):
 
 def count(client, provider, key, posting):
     """The provider's count of the read's input tokens, or None when it rejects the request. The gateway cannot count."""
-    body = description_facts.location_request(posting)
+    body = read_body(posting, provider)
     if provider == ai_route.GATEWAY:
         return paid_usage.response_input_bound(body)
     try:
@@ -55,9 +56,22 @@ def count(client, provider, key, posting):
         return None
 
 
-def request(key, posting, input_tokens):
-    """One batch line and its hold at the highest input rate and the expected output."""
+def gateway_body(body):
+    """The gateway rejects OpenAI's explicit prompt-cache controls, so a gateway read goes without them."""
+    messages = [message if isinstance(message["content"], str) else {
+        **message, "content": [{name: part[name] for name in part if name != "prompt_cache_breakpoint"}
+                               for part in message["content"]]} for message in body["input"]]
+    return {**{name: body[name] for name in body if not name.startswith("prompt_cache_")}, "input": messages}
+
+
+def read_body(posting, provider):
     body = description_facts.location_request(posting)
+    return gateway_body(body) if provider == ai_route.GATEWAY else body
+
+
+def request(key, posting, input_tokens, provider):
+    """One batch line and its hold at the highest input rate and the expected output."""
+    body = read_body(posting, provider)
     cost = paid_usage.response_cost(body, input_tokens, EXPECTED_OUTPUT_TOKENS) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
@@ -95,12 +109,13 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     if provider == ai_route.OPENAI:
         paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
+    max_requests = GATEWAY_MAX_REQUESTS if provider == ai_route.GATEWAY else MAX_REQUESTS
     # One request reads a description for every posting in the batch that has it, as reposts under other titles do.
     # Keyed by the description's digest, so the batch never holds a second copy of every text.
     readers = {}
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
-        while requests < MAX_REQUESTS and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
+        while requests < max_requests and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
             store.check_worker_stopping()
             keys = [key for key, _ in page]
             with store.db(control=True) as conn:
@@ -133,7 +148,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                     continue
                 if counted.get(key) is None:
                     continue
-                line, cost = request(key, posting, counted[key])
+                line, cost = request(key, posting, counted[key], provider)
                 if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
                     # A smaller read later in the page may still fit. The rest wait for the next selection.
                     full = True
@@ -143,7 +158,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 items[key] = [*ref, str(cost)]
                 readers[texts[key]] = key
                 requests += 1
-                if requests == MAX_REQUESTS:
+                if requests == max_requests:
                     full = True
                     break
             if full:
