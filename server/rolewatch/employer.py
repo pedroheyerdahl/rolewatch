@@ -89,14 +89,16 @@ def _saved_research(query, official, board_url, company, company_level):
     page_key = digest(key)
     if (found := store.saved_employer_pages(page_key, since)) is not None:
         return found
-    with store.claim_posting_facts("employer_pages", page_key):
-        if (found := store.saved_employer_pages(page_key, since)) is None:
-            found = _research(query, official, board_url, company)
-            try:
-                store.save_employer_pages(page_key, found)
-            except DatabaseError as error:
-                event("employer_pages_save_failed", level="warn", reason=failure_reason(error))
-        return found
+    try:
+        with store.claim_posting_facts("employer_pages", page_key) as conn:
+            if (found := store.saved_employer_pages(page_key, since, conn=conn)) is None:
+                found = _research(query, official, board_url, company)
+                store.save_employer_pages(page_key, found, conn=conn)
+    except DatabaseError as error:
+        if found is None:
+            raise
+        event("employer_pages_save_failed", level="warn", reason=failure_reason(error))
+    return found
 
 
 def research(posting, *, need_employer, need_hiring_area):

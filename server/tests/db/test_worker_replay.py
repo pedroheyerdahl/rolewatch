@@ -394,9 +394,33 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
         patch.setattr(store, "saved_employer_pages", Mock(side_effect=QueryCanceled()))
         assert search(posting, second) == ((), "employer_research_unavailable")
     assert len(exa_transport.requests) == 7
+    writer = posting | {"title": "Writer"}
+    claim = store.claim_posting_facts
+
+    @contextmanager
+    def remember_claim(*args):
+        nonlocal claimed
+        with claim(*args) as conn:
+            claimed = conn
+            yield conn
+
+    claimed = None
+    newer = {"results": [{"url": "https://fixture.com/next", "text": "Hires remotely in Brazil"}]}
+
+    def lost_claim(*args, **kwargs):
+        claimed.close()
+        post.side_effect = None
+        post.return_value = newer
+        assert search(writer, first)[0][-1]["url"] == "https://fixture.com/next"
+        return {"results": [{"url": "https://fixture.com/old", "text": "Hires remotely in Chile"}]}
+
     with monkeypatch.context() as patch:
-        patch.setattr(store, "save_employer_pages", Mock(side_effect=QueryCanceled()))
-        assert search(posting | {"title": "Writer"}, second) == (found, None)
+        patch.setattr(store, "claim_posting_facts", remember_claim)
+        post = Mock(side_effect=lost_claim)
+        patch.setattr(exa_client, "post", post)
+        assert search(writer, second)[0][-1]["url"] == "https://fixture.com/old"
+        assert search(writer, first)[0][-1]["url"] == "https://fixture.com/next"
+        assert post.call_count == 2
 
 
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
