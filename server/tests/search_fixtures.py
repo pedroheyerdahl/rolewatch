@@ -120,6 +120,12 @@ def refresh_index(finished_at=None):
             RETURNING finished_at""", {"at": finished_at or datetime.now(UTC)}).fetchone()["finished_at"]
 
 
+def ingest_fixture(conn, posting, profile, run_id, *, reposts=()):
+    """Exercise workspace ingestion without a crawl. Zero stands for an opening outside the shared index."""
+    opening = {"id": 0, "posting": posting, "identity_keys": store.identity_keys(posting)}
+    return store.ingest_posting(conn, opening, profile, run_id, reposts=reposts)
+
+
 def record_presence(conn, source_id: str, job_ids: list[str]):
     with conn.cursor() as cursor:
         cursor.executemany(

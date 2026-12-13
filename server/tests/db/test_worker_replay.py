@@ -1,5 +1,3 @@
-from tests.search_fixtures import record_presence
-
 import gc
 import json
 import sys
@@ -20,7 +18,7 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
-from tests.search_fixtures import POSTING, cancel_search, match_runs, process_next, start_search
+from tests.search_fixtures import POSTING, cancel_search, ingest_fixture, match_runs, process_next, record_presence, start_search
 
 from rolewatch import screening_runs
 from rolewatch import api, description_facts, exa_client, graph, index_crawl, index_match, index_store, store, title_triage, worker
@@ -653,7 +651,7 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
                                 (queued["version"],)).fetchone()["state"] == "complete"
             assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
             refresh = store.enqueue_run(conn, "live")
-            assert store.ingest_posting(conn, POSTING, DEMO_PROFILE, refresh) == (job_id, False, "verified")
+            assert ingest_fixture(conn, POSTING, DEMO_PROFILE, refresh) == (job_id, False)
             assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
                 "current_version": queued["version"]}
             assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 2
