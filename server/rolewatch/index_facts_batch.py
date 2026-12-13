@@ -70,11 +70,11 @@ def minimum_cost():
     return paid_usage.openai_batch_cost(model, 0, EXPECTED_OUTPUT_TOKENS)
 
 
-def provider_options(provider, key):
-    """Request options for creating a file or batch. The gateway keeps no expiry and needs an idempotency key."""
+def create_options(provider, expiry_name, key):
+    """Options for creating a file or batch. OpenAI sets an expiry. The gateway keeps none and needs an idempotency key."""
     if provider == ai_route.GATEWAY:
         return {"extra_headers": {"Idempotency-Key": key}}
-    return {}
+    return {expiry_name: EXPIRY}
 
 
 def submit(client, provider, step_digest, backlogs, claim_id):
@@ -150,9 +150,8 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 break
     if not items:
         return 0
-    file_options = {"expires_after": EXPIRY} if provider == ai_route.OPENAI else provider_options(
-        provider, "rolewatch-file-" + sha256(content).hexdigest())
-    file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch", **file_options).id
+    file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch",
+                                  **create_options(provider, "expires_after", "rolewatch-file-" + sha256(content).hexdigest())).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
@@ -187,8 +186,7 @@ def dispatch(client, job, claim_id):
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         conn.execute("UPDATE rolewatch_index.description_batches SET attempted_at=now() WHERE id=%s", (job["id"],))
-    options = ({"output_expires_after": EXPIRY} if job["provider"] == ai_route.OPENAI
-               else provider_options(job["provider"], "rolewatch-batch-" + job["input_file_id"]))
+    options = create_options(job["provider"], "output_expires_after", "rolewatch-batch-" + job["input_file_id"])
     try:
         batch = client.batches.create(input_file_id=job["input_file_id"], endpoint=job["endpoint"], completion_window="24h",
                                       **options)
