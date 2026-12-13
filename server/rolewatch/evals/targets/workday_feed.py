@@ -44,6 +44,8 @@ def load(directory):
     """Each pinned file's rows by key, its sites, and its posting keys, checked against the panel's hashes."""
     directory = Path(directory)
     panel = json.loads((directory / "panel.json").read_text(encoding="utf-8"))
+    found_times = sorted(datetime.fromisoformat(ref["found_at"]) for ref in panel["references"])
+    overlaps = False
     files = []
     for pinned in sorted(panel["files"], key=lambda file: file["published"]):
         path = directory / pinned["path"]
@@ -55,6 +57,9 @@ def load(directory):
                 if (site := row_site(row)) is None:
                     continue
                 board, requisition, seen = site
+                if not overlaps and found_times:
+                    first = bisect_left(found_times, seen - FOUND_WINDOW)
+                    overlaps = first < len(found_times) and found_times[first] <= seen + FOUND_WINDOW
                 key = posting_key("workday", board["url"], requisition.lower())
                 sites[board["url"]].add(key)
                 postings.add(key)
@@ -63,6 +68,10 @@ def load(directory):
                     by_key[found_by].append(sighting)
         files.append({"published": pinned["published"], "sha256": pinned["sha256"], "by_key": by_key,
                       "sites": sites, "postings": postings})
+    if not found_times:
+        raise ValueError("Workday coverage is unavailable without pinned references.")
+    if not overlaps:
+        raise ValueError("Workday coverage is unavailable because no file observation overlaps a reference window.")
     return panel, files
 
 
@@ -71,24 +80,12 @@ def cases(args):
         raise ValueError("workday_feed requires --dataset: a panel directory with panel.json.")
     directory = str(args.dataset.resolve())
     panel, files = load(directory)
-    if not panel["references"]:
-        raise ValueError("Workday coverage is unavailable without pinned references.")
-    found_times = sorted(datetime.fromisoformat(ref["found_at"]) for ref in panel["references"])
-
-    def in_a_reference_window(sighting):
-        seen = sighting["seen"]
-        first = bisect_left(found_times, seen - FOUND_WINDOW)
-        return first < len(found_times) and found_times[first] <= seen + FOUND_WINDOW
-
-    if not any(in_a_reference_window(sighting) for file in files for sightings in file["by_key"].values()
-               for sighting in sightings):
-        raise ValueError("Workday coverage is unavailable because no file observation overlaps a reference window.")
     pins = {"files": [{key: file[key] for key in ("published", "sha256")} for file in files],
             "references": panel["references"], "checked_drops": panel.get("checked_drops", [])}
-    pins = {"version": files[-1]["published"] if files else None, "digest": digest(pins)}
+    pins = {"version": files[-1]["published"], "digest": digest(pins)}
     for ref in panel["references"]:
         yield {"id": digest(ref["url"])[:16], "group": ref["employer"].casefold(), "split": "test",
-               "panel": pins, "input": {"directory": directory, **ref}, "expected": {}, "steps": (), "providers": ()}
+               "panel": pins, "input": {**ref, "directory": directory}, "expected": {}, "steps": (), "providers": ()}
 
 
 def run(case):

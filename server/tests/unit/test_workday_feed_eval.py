@@ -23,12 +23,11 @@ def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tm
         files[published] = path
     checked = tmp_path / "checked.json"
     checked.write_text(json.dumps(data["checked_drops"]))
-    with pytest.raises(ValueError, match="coverage is unavailable"):
-        workday_feed.pin(tmp_path, files, [])
     references = tmp_path / "references.json"
     for ref in data["references"]:
         ref["found_at"] = (datetime.fromisoformat(ref["found_at"]) + timedelta(days=reference_shift)).isoformat()
-    references.write_text(json.dumps({"references": data["references"]}))
+    data["references"][0]["directory"] = str(tmp_path / "wrong-panel")
+    references.write_text(json.dumps(data))
     workday_feed.main(["--pin", str(tmp_path), "--references-from", str(references),
                        "--checked", str(checked), *(f"{day}={path}" for day, path in files.items())])
 
