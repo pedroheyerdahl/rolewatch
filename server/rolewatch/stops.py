@@ -10,6 +10,7 @@ from time import monotonic
 from zoneinfo import ZoneInfo
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from . import closure_audit, index_facts_batch, index_retention, index_store, source_discovery
 from .config import (INDEX_WORKSPACE_ID, backlog_allowance, daily_ceilings, source_discovery_daily_usd,
@@ -101,8 +102,12 @@ def record(kind, reason="", workspace_id=None, *, day=None):
         _seen.add(key)
     try:
         # A connection of its own: the caller's transaction may roll back, and a full pool must not block the event.
-        with psycopg.connect(database_url(), autocommit=True, connect_timeout=5,
-                             options="-c statement_timeout=1000") as conn:
+        conninfo = database_url()
+        if kind == "provider_failed":
+            # A recurring provider failure can retry. Keep the existing wait for one-time urgent stops.
+            options = conninfo_to_dict(conninfo)["options"]
+            conninfo = make_conninfo(conninfo, options=f"{options} -c statement_timeout=1000")
+        with psycopg.connect(conninfo, autocommit=True, connect_timeout=5) as conn:
             conn.execute("""INSERT INTO rolewatch_control.stops (day,kind,reason,workspace_id,urgent)
                             VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                          (*key, _urgent(kind, reason, key[3])))
