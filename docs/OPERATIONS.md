@@ -951,7 +951,8 @@ uv run --directory server python -m rolewatch.workday_feed path/to/workday.parqu
 ```
 
 Pin dated Workday files with references from the same period into a new directory. The eval compares membership, descriptions,
-boards, churn and checked drops. Use the weekly audit or licensed samples for current index coverage.
+boards, churn and checked drops. If the dates do not overlap, membership is unavailable and the report still shows
+file churn and checked drops. Use the weekly audit or licensed samples for current index coverage.
 Pinned `user_finds` samples remain readable. Per-user discovery no longer supplies new references.
 
 ```sh
