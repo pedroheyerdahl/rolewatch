@@ -168,12 +168,11 @@ def markdown_details(report, _amount, _whole):
 def pin(directory, files, references, checked=None):
     if not references:
         raise ValueError("Workday coverage is unavailable without pinned references.")
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True)
     pinned = []
     for published, path in sorted(files.items()):
         target = directory / f"{published}.parquet"
-        if path.resolve() != target.resolve():
-            shutil.copyfile(path, target)
+        shutil.copyfile(path, target)
         pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
     panel = {"files": pinned, "references": references,
              "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
@@ -183,7 +182,7 @@ def pin(directory, files, references, checked=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Pin dated Workday files against a fixed reference panel.")
-    parser.add_argument("--pin", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--pin", type=Path, required=True, metavar="NEW_DIR", help="Create a new panel directory.")
     parser.add_argument("files", nargs="+", metavar="DATE=PATH", help="A file and the date it was published.")
     parser.add_argument("--references-from", type=Path, required=True, help="Panel JSON with pinned Workday references.")
     parser.add_argument("--checked", type=Path, help='JSON list of {"url", "outcome"} drop checks.')

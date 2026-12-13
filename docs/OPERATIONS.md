@@ -953,7 +953,7 @@ To count what a file would add, or import one by hand:
 uv run --directory server python -m rolewatch.workday_feed path/to/workday.parquet --dry-run
 ```
 
-Pin dated Workday files with references from the same period. The eval compares file membership, descriptions,
+Pin dated Workday files with references from the same period into a new directory. The eval compares membership, descriptions,
 boards, churn and checked drops. Use the weekly audit or licensed samples for current index coverage.
 Pinned `user_finds` samples remain readable. Per-user discovery no longer supplies new references.
 

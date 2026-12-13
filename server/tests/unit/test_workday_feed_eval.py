@@ -28,10 +28,14 @@ def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tm
         ref["found_at"] = (datetime.fromisoformat(ref["found_at"]) + timedelta(days=reference_shift)).isoformat()
     data["references"][0]["directory"] = str(tmp_path / "wrong-panel")
     references.write_text(json.dumps(data))
-    workday_feed.main(["--pin", str(tmp_path), "--references-from", str(references),
+    panel = tmp_path / "panel"
+    workday_feed.main(["--pin", str(panel), "--references-from", str(references),
                        "--checked", str(checked), *(f"{day}={path}" for day, path in files.items())])
 
-    args = ["workday_feed", "--dataset", str(tmp_path), "--out", str(tmp_path / "r.json")]
+    with pytest.raises(FileExistsError):
+        workday_feed.pin(panel, files, data["references"])
+
+    args = ["workday_feed", "--dataset", str(panel), "--out", str(tmp_path / "r.json")]
     if reference_shift:
         with pytest.raises(SystemExit) as error:
             evals.main(args)
