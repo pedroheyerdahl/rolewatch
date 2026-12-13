@@ -10,18 +10,21 @@
 }
 .guest-choices {
   display: grid;
-  gap: 12px;
-  margin-top: 22px;
+  max-width: 30rem;
+  gap: 8px;
+  margin-top: 16px;
 }
 .guest-choice {
   display: grid;
-  gap: 4px;
-  padding: 18px 20px;
+  justify-content: stretch;
+  gap: 2px;
+  padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-tile);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
 }
@@ -32,11 +35,13 @@
   background: var(--hover-surface);
 }
 .guest-choice strong {
-  font-size: 17px;
+  font-size: 16px;
+}
+.guest-choice span {
+  font-size: var(--text-control);
 }
 .guest-choice span,
 .guest-file,
-.guest-progress span,
 .guest-match-company {
   color: var(--muted);
 }
@@ -46,12 +51,34 @@
   margin: 18px 0 0;
   padding: 0;
   border: 0;
+  min-inline-size: 0;
+}
+.guest-field .add-input {
+  flex-wrap: nowrap;
+}
+.guest-field .add-input input {
+  flex: 1;
+  min-width: 0;
 }
 .guest-field input:not([type='checkbox']) {
   font: inherit;
 }
+.guest-country,
 .guest-modes {
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  max-width: 24rem;
+}
+.guest-modes .check-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+  cursor: pointer;
+}
+.guest-modes input[type='checkbox'] {
+  accent-color: var(--accent);
 }
 .guest-actions {
   display: flex;
@@ -60,29 +87,16 @@
   gap: 10px;
   margin-top: 8px;
 }
-.guest-progress {
-  display: grid;
+.guest-loading {
+  display: flex;
+  align-items: center;
   gap: 12px;
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
 }
-.guest-progress li {
-  display: grid;
-  grid-template-columns: 22px 1fr;
-  column-gap: 10px;
-}
-.guest-progress li::before {
-  content: '○';
-  color: var(--muted);
-}
-.guest-progress li[data-done]::before {
-  content: '✓';
+.guest-loading::before {
   color: var(--accent);
 }
-.guest-progress span {
-  grid-column: 2;
-  font-size: var(--text-meta);
+.public-info .guest-loading h1 {
+  margin-bottom: 0;
 }
 .guest-matches {
   display: grid;

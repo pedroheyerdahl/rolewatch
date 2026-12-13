@@ -624,8 +624,9 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN pending_closure")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_read_complete")
-        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version=60")
-    assert store.migrate(provision_local=True) == 1
+        conn.execute("ALTER TABLE rolewatch_control.guest_previews DROP COLUMN match_lease_expires_at")
+        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
+    assert store.migrate(provision_local=True) == 2
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
         conn.execute(LINK_EXISTING_POSTINGS)

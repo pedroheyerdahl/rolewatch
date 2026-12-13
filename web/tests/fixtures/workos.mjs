@@ -308,14 +308,29 @@ createServer(async (request, response) => {
   if (request.method === 'GET' && url.pathname === '/api/countries') {
     return sendJson(response, { countries: { BR: 'Brazil', US: 'United States' } });
   }
+  if (request.method === 'GET' && url.pathname === '/internal/guest-preview') {
+    return sendJson(response, {
+      countries: { BR: 'Brazil', US: 'United States' },
+      title_limit: 5,
+      focus_limit: 8,
+    });
+  }
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview/resume') {
     await text(request);
     const preview_id = request.headers['x-preview-id'] || randomUUID();
-    return sendJson(response, { preview_id, titles: ['Data Engineer', 'Analytics Engineer'] });
+    return sendJson(response, {
+      preview_id,
+      titles: ['Data Engineer', 'Analytics Engineer', 'Data Analyst', 'Data Lead'],
+      skills: ['Python', 'SQL'],
+    });
   }
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
     const { preview_id = randomUUID(), answers } = await json(request);
+    if (guestPreviews.get(preview_id)?.titles.includes('Expired preview fixture')) {
+      return response.writeHead(410).end();
+    }
     guestPreviews.set(preview_id, answers);
+    if (answers.titles.includes('Expired preview fixture')) return response.writeHead(410).end();
     if (answers.titles.includes('Preview response lost')) return response.destroy();
     return sendJson(response, { preview_id, matches: guestMatches });
   }

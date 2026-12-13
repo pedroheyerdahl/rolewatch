@@ -283,7 +283,9 @@ def maintenance_tick():
         # A reply no re-screen used for a month belongs to a profile or posting that has moved on. Blocked workspaces
         # get no maintenance, so expiry runs for every workspace here.
         conn.execute("DELETE FROM screening_replies WHERE used_at < now() - interval '30 days'")
-        conn.execute("DELETE FROM rolewatch_control.guest_previews WHERE created_at < now() - interval '1 day'")
+        conn.execute("""DELETE FROM rolewatch_control.guest_previews
+                        WHERE created_at < now() - interval '1 day'
+                          AND (match_lease_expires_at IS NULL OR match_lease_expires_at <= now())""")
         heartbeats = conn.execute("""
             WITH due AS (
                 SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s

@@ -102,11 +102,15 @@ CONFIRMED = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.S
 # One query vector's nearest embedded texts among the eligible openings, read in distance order from the HNSW index
 # (ann_index()) and kept only while an eligible opening carries the text. The index reads the cast to the
 # embedding's dimensions; without it, the same query sorts every embedding exactly.
+# Keep the eligibility predicate correlated on the HNSW path. Pulling it up into a join let PostgreSQL pick a
+# full openings and versions scan and sort for each title, even at a depth of ten.
 NEAREST = """
     WITH nearest AS MATERIALIZED (
         SELECT e.text_digest, e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims}) AS distance
         FROM rolewatch_index.embeddings e
-        WHERE e.model = {model} AND EXISTS (SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest)
+        WHERE e.model = {model} AND EXISTS (
+            SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest {eligibility_offset}
+        )
         ORDER BY (e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims})) {exact}
         LIMIT %(depth)s
     )
@@ -271,12 +275,17 @@ def _settle_pages(done, total, error):
     return total, error
 
 
+def nearest_query(dimensions, *, exact=False):
+    return sql.SQL(NEAREST).format(dims=sql.Literal(dimensions), model=sql.Literal(embedding_model()),
+                                   eligible=ELIGIBLE, exact=sql.SQL("+ 0" if exact else ""),
+                                   eligibility_offset=sql.SQL("" if exact else "OFFSET 0"))
+
+
 def nearest(conn, vector, params, depth, *, exact=False):
     """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
     nearest the query vector, nearest first. `exact` sorts every eligible text instead of scanning the graph."""
-    query = sql.SQL(NEAREST).format(dims=sql.Literal(len(vector)), model=sql.Literal(embedding_model()),
-                                    eligible=ELIGIBLE, exact=sql.SQL("+ 0" if exact else ""))
-    rows = conn.execute(query, params | {"vector": vector_text(vector), "depth": depth})
+    rows = conn.execute(nearest_query(len(vector), exact=exact),
+                        params | {"vector": vector_text(vector), "depth": depth})
     return sorted(((row["id"], row["text_digest"], row["distance"]) for row in rows), key=lambda row: (row[2], row[0]))
 
 

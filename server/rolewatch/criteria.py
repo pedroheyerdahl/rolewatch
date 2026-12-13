@@ -5,7 +5,7 @@ Location and compensation preferences are applied to each posting.
 """
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, field_validator
 
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, Country
 from .posting_facts import EmploymentType, PostingLanguage, RoleLevel, WorkArrangement
@@ -13,6 +13,16 @@ from .posting_facts import EmploymentType, PostingLanguage, RoleLevel, WorkArran
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
+
+
+def zero_minimum_is_unset(value):
+    return None if type(value) is int and value == 0 else value
+
+
+MinimumPay = Annotated[int | None, Field(gt=0, le=MAX_PAY_AMOUNT), BeforeValidator(zero_minimum_is_unset)]
+PayCurrency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+PayPeriod = Literal["annual", "monthly"]
+
 # The order of fields determines their order in the serialized model payload.
 STAGE_FIELDS = {
     "index_match": ("titles", "skills"),
@@ -78,14 +88,9 @@ class SearchCriteria(BaseModel):
     work_arrangements: list[WorkArrangement] = Field(default_factory=list, max_length=3)
     excluded_posting_languages: list[PostingLanguage] = Field(default_factory=list)
     exclude_local_payroll: bool = False
-    salary_minimum: int | None = Field(default=None, gt=0, le=MAX_PAY_AMOUNT)
-    pay_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
-    pay_period: Literal["annual", "monthly"] = "annual"
-
-    @field_validator("salary_minimum", mode="before")
-    @classmethod
-    def zero_minimum_is_unset(cls, value):
-        return None if type(value) is int and value == 0 else value
+    salary_minimum: MinimumPay = None
+    pay_currency: PayCurrency | None = None
+    pay_period: PayPeriod = "annual"
 
     @field_validator("employer_locations")
     @classmethod

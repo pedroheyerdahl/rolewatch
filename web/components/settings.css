@@ -36,6 +36,26 @@
 .preferences-pay {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
 }
+.preferences-pay-slider {
+  margin-block: 12px 16px;
+}
+.preferences-pay-slider input[type='range'] {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.preferences-pay-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
 .preferences-countries {
   position: relative;
 }

@@ -6,8 +6,8 @@ any account."""
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
-from datetime import UTC, datetime
-from typing import Annotated, Literal
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -16,12 +16,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import graph, index_match, read_reuse, resume, screening_runs
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
-from .criteria import SearchCriteria, Term, WorkStatement, criteria_from
+from .criteria import MinimumPay, PayCurrency, PayPeriod, SearchCriteria, Term, WorkStatement, criteria_from
 from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import WorkArrangement
 from .telemetry import event, failure_reason
-from .store import (bind_workspace, db, normalize_screening_posting, profile_data, save_profile, screening_envelope)
+from .store import (bind_workspace, db, normalize_screening_posting, profile_data,
+                    save_profile, screening_envelope)
 
 # The index ranks this many openings that pass the location keys, and screening reads each of them.
 SCREENED = 5
@@ -31,23 +32,34 @@ SHOWN = 3
 PARALLEL = 2
 POOL_SIZE = 2 * PARALLEL + 1
 _screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
-SUGGESTED_TITLES = 5
+MAX_JOB_TITLES = 5
+MAX_FOCUS_AREAS = 8
+# Recover abandoned work after an API restart. The lease outlasts the browser's two-minute request.
+MATCH_LEASE = timedelta(minutes=10)
 EMPTY_PROFILE = {"facts": [], "languages": []}
 SCREENING_GRAPH = graph.build_graph()
 
 
 class Answers(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    titles: Annotated[list[Term], Field(min_length=1, max_length=SUGGESTED_TITLES)]
-    skills: Annotated[list[WorkStatement], Field(max_length=1)] = []
+    titles: Annotated[list[Term], Field(min_length=1, max_length=MAX_JOB_TITLES)]
+    skills: Annotated[list[WorkStatement], Field(max_length=MAX_FOCUS_AREAS)] = []
     residence: Country
     work_arrangements: Annotated[list[WorkArrangement], Field(max_length=3)] = []
-    salary_minimum: int | None = None
-    pay_currency: str | None = None
-    pay_period: Literal["annual", "monthly"] = "annual"
+    salary_minimum: MinimumPay = None
+    pay_currency: PayCurrency | None = None
+    pay_period: PayPeriod = "annual"
 
     def criteria(self):
         return SearchCriteria(**self.model_dump()).model_dump()
+
+
+class PreviewInProgress(Exception):
+    """The same guest preview already has a match in flight."""
+
+
+class PreviewExpired(Exception):
+    """The browser needs a fresh preview ID before it can run another match."""
 
 
 @contextmanager
@@ -56,31 +68,42 @@ def guest_spend():
         yield
 
 
-def _save(conn, preview_id, *, profile=None, criteria=None):
-    """Save to the preview, or to a new one when it has none or it expired."""
+def _reserve_preview(conn, preview_id):
+    """Start an upload or match. The activity timestamp also fences older uploads."""
     return conn.execute("""
-        INSERT INTO rolewatch_control.guest_previews AS saved (id, profile, criteria)
-        VALUES (COALESCE(%(id)s, gen_random_uuid()), COALESCE(%(profile)s, '{}'::jsonb), %(criteria)s)
-        ON CONFLICT (id) DO UPDATE SET profile=COALESCE(%(profile)s, saved.profile),
-                                       criteria=COALESCE(%(criteria)s, saved.criteria)
+        INSERT INTO rolewatch_control.guest_previews AS saved (id, profile)
+        VALUES (COALESCE(%s, gen_random_uuid()), '{}')
+        ON CONFLICT (id) DO UPDATE
+        SET created_at=GREATEST(clock_timestamp(), saved.created_at + interval '1 microsecond')
         WHERE saved.created_at >= now() - interval '1 day'
-        RETURNING id, profile
-    """, {"id": preview_id, "profile": profile and Jsonb(profile), "criteria": criteria and Jsonb(criteria)}).fetchone() or (
-        preview_id and _save(conn, None, profile=profile, criteria=criteria))
+        RETURNING id, profile, created_at
+    """, (preview_id,)).fetchone()
 
 
-def read_resume(text: str, filename: str, preview_id: UUID | None):
-    """Build a profile from the résumé, keep it with the preview, and suggest the titles it held."""
+def reserve_resume(preview_id: UUID | None):
+    with db(control=True) as conn:
+        return _reserve_preview(conn, preview_id) or _reserve_preview(conn, None)
+
+
+def read_resume(text: str, filename: str, reservation):
+    """Save the résumé profile and return starting job titles and skills for the search."""
+    reservation = reservation or reserve_resume(None)
     with guest_spend():
         draft = resume.preview(EMPTY_PROFILE, text, filename)
     profile = resume.merge(EMPTY_PROFILE, resume.ResumeImport.model_validate(draft), datetime.now(UTC).isoformat())
     with db(control=True) as conn:
-        saved = _save(conn, preview_id, profile=profile)
+        saved = conn.execute("""
+            UPDATE rolewatch_control.guest_previews SET profile=%s
+            WHERE id=%s AND created_at=%s
+        """, (Jsonb(profile), reservation["id"], reservation["created_at"]))
+        if not saved.rowcount:
+            raise ValueError("The preview changed while reading this résumé.")
     titles = {}
     for role in profile.get("work_history", []):
         if (title := role["title"].strip()) and len(title) <= 100:
             titles.setdefault(title.casefold(), title)
-    return saved["id"], list(titles.values())[:SUGGESTED_TITLES]
+    skills = [resume.skill_name(fact) for fact in profile["facts"] if fact["id"].startswith("skill-")]
+    return reservation["id"], list(titles.values())[:MAX_JOB_TITLES - 1], skills[:5]
 
 
 def _card(posting, result):
@@ -133,12 +156,29 @@ def preview(answers: Answers, preview_id: UUID | None):
     The answers are kept either way, so signing up can carry them over."""
     criteria = answers.criteria()
     with db(control=True) as conn:
-        saved = _save(conn, preview_id, criteria=criteria)
+        saved = _reserve_preview(conn, preview_id)
+        if saved is None:
+            raise PreviewExpired
+        lease = conn.execute("""
+            UPDATE rolewatch_control.guest_previews
+            SET match_lease_expires_at=clock_timestamp()+%s, criteria=%s
+            WHERE id=%s AND (match_lease_expires_at IS NULL OR match_lease_expires_at<=clock_timestamp())
+            RETURNING match_lease_expires_at
+        """, (MATCH_LEASE, Jsonb(criteria), saved["id"])).fetchone()
+        if lease is None:
+            # Another attempt owns this preview. Roll back the reservation too.
+            raise PreviewInProgress
     profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
     try:
         envelopes, results = _screen_best(criteria, profile)
     except PaidUsageLimit:
         return saved["id"], None
+    finally:
+        with db(control=True) as conn:
+            conn.execute("""
+                UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=NULL
+                WHERE id=%s AND match_lease_expires_at=%s
+            """, (saved["id"], lease["match_lease_expires_at"]))
     shown = [(envelope["posting"], result) for envelope, result in zip(envelopes, results)
              if result and result["outcome"] != "excluded"]
     # Strong fits first, keeping the index's order otherwise.
@@ -150,9 +190,18 @@ def claim(preview_id: UUID):
     """Carry a preview's answers and résumé profile into the bound account, if it has none of its own yet. Its first search
     starts now when the guest described the work they want. Otherwise the account confirms it first. Returns whether the account took them."""
     with db(control=True) as conn:
-        saved = conn.execute("""DELETE FROM rolewatch_control.guest_previews
-                                WHERE id=%s AND created_at >= now() - interval '1 day' RETURNING profile, criteria""",
+        saved = conn.execute("""SELECT profile, criteria, match_lease_expires_at>now() AS matching
+                                FROM rolewatch_control.guest_previews
+                                WHERE id=%s AND created_at >= now() - interval '1 day' FOR UPDATE""",
                              (preview_id,)).fetchone()
+        if saved is not None:
+            if saved["matching"]:
+                conn.execute("""UPDATE rolewatch_control.guest_previews
+                                SET profile='{}', criteria=NULL, created_at=created_at + interval '1 microsecond'
+                                WHERE id=%s""",
+                             (preview_id,))
+            else:
+                conn.execute("DELETE FROM rolewatch_control.guest_previews WHERE id=%s", (preview_id,))
     if saved is None or saved["criteria"] is None:
         return False
     with db() as conn:

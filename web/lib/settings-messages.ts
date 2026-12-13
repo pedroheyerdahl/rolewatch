@@ -343,6 +343,7 @@ export const settingsMessages = {
   'Per year': ['Por ano', 'Por año'],
   'Per month': ['Por mês', 'Por mes'],
   'Minimum pay': ['Remuneração mínima', 'Remuneración mínima'],
+  'Adjust minimum pay': ['Ajustar remuneração mínima', 'Ajustar remuneración mínima'],
   'No minimum': ['Sem mínimo', 'Sin mínimo'],
   'Enter a whole amount such as 185000 or 185,000.': [
     'Digite um valor inteiro, como 185000 ou 185,000.',

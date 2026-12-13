@@ -34,6 +34,17 @@ async function guestPreviewSession() {
   });
 }
 
+/** Give the browser its retry cookie before it starts a request that can time out. */
+export async function prepareGuestPreview() {
+  if (!guestPreviewEnabled()) return new Response(null, { status: 404 });
+  const session = await guestPreviewSession();
+  if (!session.previewId) {
+    session.previewId = crypto.randomUUID();
+    await session.save();
+  }
+  return new Response(null, { status: 204 });
+}
+
 async function turnstilePassed(token: string | null, ipAddress?: string) {
   const secret = process.env.TURNSTILE_SECRET_KEY;
   if (!secret) return true;
@@ -71,20 +82,24 @@ export async function guestPreviewStep(
     }
     session.verifiedUntil = Date.now() + verifiedFor;
   }
-  // Choose the ID before matching so signup can claim the saved answers if the API response is lost.
+  // Tabs loaded before the preparation step still send POST directly.
   if (path === 'guest-preview') session.previewId ??= crypto.randomUUID();
+  const timeout = AbortSignal.timeout(120_000);
   const response = await fetch(`${apiOrigin()}/internal/${path}`, {
     method: 'POST',
     cache: 'no-store',
-    signal: AbortSignal.timeout(120_000),
+    signal: path === 'guest-preview/resume' ? AbortSignal.any([timeout, request.signal]) : timeout,
     ...init(session.previewId),
   }).catch(() => null);
   const result = await response?.json().catch(() => null);
   // A spent daily budget still keeps the answers, so signup can carry them over.
-  if (result?.preview_id) session.previewId = result.preview_id;
+  if (path === 'guest-preview' && response?.status === 410) session.previewId = crypto.randomUUID();
+  else if (result?.preview_id) session.previewId = result.preview_id;
   await session.save();
   if (response?.status === 429) return Response.json({ full: true }, { status: 503 });
-  if (!response?.ok) return Response.json({}, { status: response?.status ?? 502 });
+  if (!response?.ok)
+    return Response.json({}, { status: response?.status ?? (timeout.aborted ? 504 : 502) });
+  if (!result) return Response.json({}, { status: timeout.aborted ? 504 : 502 });
   // The id stays in the signed cookie, out of the page.
   delete result.preview_id;
   return Response.json(result);

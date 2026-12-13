@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: `${t('Preview your matches')} | Rolewatch`,
     description: t(
-      'Answer three quick questions. We check every open job in our index against them and show you the best fits in under a minute.',
+      'We check every open job in our index against your answers and show you the best fits.',
     ),
   };
 }
@@ -23,7 +23,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Preview({ searchParams }: PageProps<'/preview'>) {
   if (!guestPreviewEnabled()) notFound();
   const campaign = campaignQuery(await searchParams);
-  const catalog = await fetch(`${apiOrigin()}/api/countries`, {
+  const catalog = await fetch(`${apiOrigin()}/internal/guest-preview`, {
+    cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
   })
     .then((response) => (response.ok ? response.json() : null))
@@ -34,6 +35,8 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
       <GuestPreview
         siteKey={process.env.TURNSTILE_SITE_KEY}
         countries={catalog?.countries ?? {}}
+        titleLimit={catalog?.title_limit ?? 5}
+        focusLimit={catalog?.focus_limit ?? 8}
         signupHref={signupHref}
       />
     </PublicInfo>

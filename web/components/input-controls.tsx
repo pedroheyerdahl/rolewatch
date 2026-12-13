@@ -50,6 +50,7 @@ export function TagList({
   removeLabel,
   disabled,
   maxLength = 100,
+  maxItems = Infinity,
 }: {
   values: string[];
   onChange: (values: string[]) => void;
@@ -57,12 +58,15 @@ export function TagList({
   removeLabel: (value: string) => string;
   disabled?: boolean;
   maxLength?: number;
+  maxItems?: number;
 }) {
   const t = useT(settingsMessages);
   const [draft, setDraft] = useState('');
+  const value = draft.trim();
+  const addDisabled = disabled || values.length >= maxItems || !value;
   const add = () => {
-    const value = draft.trim();
-    if (value && !values.some((item) => item.toLowerCase() === value.toLowerCase())) {
+    if (addDisabled) return;
+    if (!values.some((item) => item.toLowerCase() === value.toLowerCase())) {
       onChange([...values, value]);
     }
     setDraft('');
@@ -94,7 +98,7 @@ export function TagList({
             }
           }}
         />
-        <button type="button" disabled={disabled} onClick={add}>
+        <button type="button" disabled={addDisabled} onClick={add}>
           {t('Add')}
         </button>
       </div>

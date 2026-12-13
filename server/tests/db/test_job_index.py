@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, BrokenBarrierError, Event
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1455,6 +1455,44 @@ def test_workday_postings_join_only_by_requisition(index_conn):
 
 
 
+@pytest.mark.parametrize("newer_operation", ["match", "resume"])
+def test_guest_resume_prefills_skills_and_rejects_a_superseded_upload(disposable_database, monkeypatch, newer_operation):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    titles = ["Data Engineer", "Analytics Engineer", "Data Analyst", "Data Lead", "ETL Developer"]
+    skills = ["SQL", "Python", "dbt", "Airflow", "PostgreSQL", "Snowflake"]
+    monkeypatch.setattr(guest_preview.resume, "model_suggestions", lambda _: (
+        {"work_history": [{"id": str(i), "title": title} for i, title in enumerate(titles)]}, {}, skills, []))
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        client = TestClient(api.app)
+        response = client.post("/internal/guest-preview/resume", content="\n".join([*titles, *skills]),
+                               headers={"content-type": "text/plain"})
+        assert response.status_code == 200
+        preview_id = response.json()["preview_id"]
+        parse = api._resume_text
+
+        async def parse_after_newer_operation(request):
+            if newer_operation == "resume":
+                guest_preview.reserve_resume(UUID(preview_id))
+            else:
+                with store.db(control=True) as conn:
+                    guest_preview._reserve_preview(conn, UUID(preview_id))
+            return await parse(request)
+
+        monkeypatch.setattr(api, "_resume_text", parse_after_newer_operation)
+        stale = client.post("/internal/guest-preview/resume", content="Late résumé",
+                            headers={"content-type": "text/plain", "x-preview-id": preview_id})
+        assert stale.status_code == 422
+    result = response.json()
+    assert result["titles"] == titles[:4]
+    assert result["skills"] == skills[:5]
+    with store.db(control=True) as conn:
+        profile = conn.execute("SELECT profile FROM rolewatch_control.guest_previews WHERE id=%s",
+                               (result["preview_id"],)).fetchone()["profile"]
+    assert [guest_preview.resume.skill_name(fact) for fact in profile["facts"] if fact["id"].startswith("skill-")] == skills
+    assert [role["title"] for role in profile["work_history"]] == titles
+
+
 def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answers_into_a_new_account(
         boards, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
@@ -1488,8 +1526,11 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", unexpected_dispatch)
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
-        response = TestClient(api.app).post("/internal/guest-preview", json={"answers": {
-            "titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}})
+        client = TestClient(api.app)
+        answers = {"titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}
+        for invalid_pay in ({"salary_minimum": -1}, {"pay_currency": "usd"}):
+            assert client.post("/internal/guest-preview", json={"answers": answers | invalid_pay}).status_code == 422
+        response = client.post("/internal/guest-preview", json={"answers": answers})
     assert response.status_code == 200
     preview_id = response.json()["preview_id"]
     matches = response.json()["matches"]
@@ -1552,7 +1593,9 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
 
     monkeypatch.setattr(index_match, "query_vectors", query_vectors)
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", dispatch)
-    answers = {"titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"]}
+    answers = {"titles": ["Data Engineer", "Analytics Engineer", "Data Analyst", "Data Lead", "ETL Developer"],
+               "skills": ["Build data pipelines", "Python"],
+               "residence": "BR", "work_arrangements": ["remote"]}
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         client = TestClient(api.app)
@@ -1572,8 +1615,9 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
     model_cost = paid_usage._openai_cost(graph.FIT_MODEL.partition(":")[2], tokens)
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM screening_replies").fetchone()["n"] == 0
-        assert conn.execute("SELECT criteria FROM rolewatch_control.guest_previews WHERE id=%s",
-                            (previews[-1],)).fetchone()["criteria"]["titles"] == answers["titles"]
+        criteria = conn.execute("SELECT criteria FROM rolewatch_control.guest_previews WHERE id=%s",
+                                (previews[-1],)).fetchone()["criteria"]
+        assert (criteria["titles"], criteria["skills"]) == (answers["titles"], answers["skills"])
         assert [tuple(row.values()) for row in conn.execute("""SELECT budget, spent_dollars, reserved_dollars
             FROM rolewatch_control.daily_budgets WHERE workspace_id=%s ORDER BY budget""", (INDEX_WORKSPACE_ID,))] == [
             ("guest_preview", 3 * matching_cost + 4 * model_cost, 0), ("shared_reads", model_cost, 0)]
@@ -1581,6 +1625,59 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
             reserved_dollars, unreported_dollars FROM rolewatch_control.provider_usage
             WHERE workspace_id=%s ORDER BY provider""", (INDEX_WORKSPACE_ID,))] == [
             ("embedding", 3, 3 * matching_cost, 0, 0), ("openai", 5, 5 * model_cost, 0, 0)]
+
+
+def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    preview_id = uuid4()
+    matching, finish = Event(), Event()
+    calls = []
+
+    def screen(criteria, _profile):
+        calls.append(criteria["titles"])
+        matching.set()
+        assert finish.wait(timeout=10)
+        return [], []
+
+    monkeypatch.setattr(guest_preview, "_screen_best", screen)
+    request = {"preview_id": str(preview_id), "answers": {"titles": ["Data Engineer"], "residence": "BR"}}
+
+    def post(payload=request):
+        return TestClient(api.app).post("/internal/guest-preview", json=payload)
+
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=1) as requests:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        workspace, _ = store.provision_workspace("user_retry", "retry@example.test")
+        original = requests.submit(post)
+        try:
+            assert matching.wait(timeout=10)
+            assert post({"preview_id": str(preview_id), "answers": {
+                **request["answers"], "titles": ["Analytics Engineer"]}}).status_code == 409
+            with store.db(control=True) as conn:
+                assert conn.execute("""SELECT criteria->'titles' AS titles FROM rolewatch_control.guest_previews
+                                       WHERE id=%s AND match_lease_expires_at>now()""",
+                                    (preview_id,)).fetchone() == {"titles": ["Data Engineer"]}
+            with store.bind_workspace(workspace):
+                assert guest_preview.claim(preview_id)
+            assert post().status_code == 409
+            assert calls == [["Data Engineer"]]
+        finally:
+            finish.set()
+        assert original.result(timeout=10).status_code == 200
+        # An abandoned match can be retried after its lease expires.
+        with store.db(control=True) as conn:
+            conn.execute("""UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=now()-interval '1 second'
+                            WHERE id=%s""", (preview_id,))
+        retried = post()
+        assert (retried.status_code, retried.json()["preview_id"]) == (200, str(preview_id))
+        with store.db(control=True) as conn:
+            conn.execute("""UPDATE rolewatch_control.guest_previews SET created_at=now()-interval '2 days'
+                            WHERE id=%s""", (preview_id,))
+        # A stale cookie needs a new ID. An earlier signup claim cannot take the new preview.
+        assert post().status_code == 410
+        with store.bind_workspace(workspace):
+            assert not guest_preview.claim(preview_id)
+        assert calls == [["Data Engineer"], ["Data Engineer"]]
 
 
 def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(boards, monkeypatch):

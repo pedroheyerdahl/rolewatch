@@ -6,6 +6,7 @@ import { WorkspaceSelect } from './workspace-select';
 
 const currencies = Intl.supportedValuesOf('currency');
 const wholePay = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/;
+const defaultAnnualSliderLimit = 400_000;
 
 type PayFields = Pick<SearchPreferencesData, 'salary_minimum' | 'pay_currency' | 'pay_period'>;
 
@@ -24,10 +25,22 @@ export function PayPreferences<Criteria extends PayFields>({
   const divisor = criteria.pay_period === 'monthly' ? 12 : 1;
   const minimum = criteria.salary_minimum;
   const inputLimit = Math.floor(Number.MAX_SAFE_INTEGER / divisor);
+  const displayedMinimum = Math.min(inputLimit, Math.round((minimum ?? 0) / divisor));
+  const [annualSliderLimit, setAnnualSliderLimit] = useState(defaultAnnualSliderLimit);
+  const annualLimit = Math.max(annualSliderLimit, minimum ?? 0);
+  const sliderStep = divisor === 12 ? 500 : 5_000;
+  const sliderLimit = Math.min(
+    inputLimit,
+    Math.ceil(annualLimit / divisor / sliderStep) * sliderStep,
+  );
   const minimumHelp = useId();
   const [minimumDraft, setMinimumDraft] = useState<{ text: string; invalid: boolean } | null>(null);
   const invalidMinimum = minimumDraft?.invalid ?? false;
   const currency = criteria.pay_currency;
+  const money = new Intl.NumberFormat(locale, {
+    ...(currency ? { style: 'currency' as const, currency } : {}),
+    maximumFractionDigits: 0,
+  });
   const noCurrencyPreference = t('No currency preference');
   const currencyOptions = useMemo(() => {
     const currencyNames = new Intl.DisplayNames([locale], { type: 'currency' });
@@ -45,11 +58,14 @@ export function PayPreferences<Criteria extends PayFields>({
     const annual = Number(amount.replaceAll(',', '')) * divisor;
     const valid = (!text || wholePay.test(amount)) && Number.isSafeInteger(annual);
     setMinimumDraft({ text: input, invalid: !valid });
-    if (valid) onChange({ ...next, salary_minimum: annual || null });
-    else if (next !== criteria) onChange(next);
+    if (valid) {
+      if (!annual) setAnnualSliderLimit(defaultAnnualSliderLimit);
+      onChange({ ...next, salary_minimum: annual || null });
+    } else if (next !== criteria) onChange(next);
   }
 
   function changePayUnit(next: Criteria) {
+    if (next.pay_currency !== currency) setAnnualSliderLimit(defaultAnnualSliderLimit);
     if (minimumDraft?.invalid && next.pay_currency !== currency) {
       changeMinimum(minimumDraft.text, next);
       return;
@@ -88,10 +104,7 @@ export function PayPreferences<Criteria extends PayFields>({
             placeholder={t('No minimum')}
             aria-invalid={invalidMinimum || undefined}
             aria-describedby={invalidMinimum ? `${minimumHelp}-error` : minimumHelp}
-            value={
-              minimumDraft?.text ??
-              (minimum === null ? '' : Math.min(inputLimit, Math.round(minimum / divisor)))
-            }
+            value={minimumDraft?.text ?? (minimum === null ? '' : displayedMinimum)}
             disabled={saving}
             onBlur={() => {
               if (!invalidMinimum) setMinimumDraft(null);
@@ -99,6 +112,29 @@ export function PayPreferences<Criteria extends PayFields>({
             onChange={(event) => changeMinimum(event.currentTarget.value)}
           />
         </label>
+      </div>
+      <div className="preferences-pay-slider">
+        <input
+          type="range"
+          min={0}
+          max={sliderLimit}
+          step={sliderStep}
+          value={minimum ? Math.max(sliderStep, displayedMinimum) : 0}
+          disabled={saving}
+          aria-label={t('Adjust minimum pay')}
+          aria-valuetext={minimum ? money.format(displayedMinimum) : t('No minimum')}
+          onChange={(event) => {
+            const annual = event.currentTarget.valueAsNumber * divisor;
+            // Keep the scale steady while moving down from a larger exact amount.
+            setAnnualSliderLimit(annual ? annualLimit : defaultAnnualSliderLimit);
+            setMinimumDraft(null);
+            onChange({ ...criteria, salary_minimum: annual || null });
+          }}
+        />
+        <div className="preferences-pay-scale" aria-hidden="true">
+          <span>{t('No minimum')}</span>
+          <span>{money.format(sliderLimit)}</span>
+        </div>
       </div>
       {invalidMinimum && (
         <div className="error" id={`${minimumHelp}-error`}>

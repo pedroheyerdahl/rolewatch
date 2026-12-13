@@ -1622,8 +1622,9 @@ async def create_resume_preview(request: Request):
 @app.post("/internal/guest-preview/resume")
 async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
     with bind_connection_pool(request.app.state.guest_pool):
-        preview_id, titles = await _read_resume(request, guest_preview.read_resume, x_preview_id)
-    return {"preview_id": preview_id, "titles": titles}
+        reservation = await run_in_threadpool(guest_preview.reserve_resume, x_preview_id) if x_preview_id else None
+        preview_id, titles, skills = await _read_resume(request, guest_preview.read_resume, reservation)
+    return {"preview_id": preview_id, "titles": titles, "skills": skills}
 
 
 class GuestPreviewRequest(BaseModel):
@@ -1632,10 +1633,23 @@ class GuestPreviewRequest(BaseModel):
     answers: guest_preview.Answers
 
 
+@app.get("/internal/guest-preview")
+def guest_preview_options():
+    return {"countries": COUNTRIES["names"], "title_limit": guest_preview.MAX_JOB_TITLES,
+            "focus_limit": guest_preview.MAX_FOCUS_AREAS}
+
+
 @app.post("/internal/guest-preview")
 def guest_matches(request: GuestPreviewRequest, http: Request):
     with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
-        preview_id, matches = guest_preview.preview(request.answers, request.preview_id)
+        try:
+            preview_id, matches = guest_preview.preview(request.answers, request.preview_id)
+        except guest_preview.PreviewInProgress:
+            http.state.reason = "guest_preview_in_progress"
+            return Response(status_code=409)
+        except guest_preview.PreviewExpired:
+            http.state.reason = "guest_preview_expired"
+            return Response(status_code=410)
     if matches is None:
         return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)
     return {"preview_id": preview_id, "matches": matches}
