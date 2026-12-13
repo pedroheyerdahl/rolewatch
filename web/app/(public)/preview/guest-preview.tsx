@@ -232,8 +232,8 @@ export function GuestPreview({
     step === 'titles' && !answers.titles.length
       ? 'Add at least one job title to continue.'
       : step === 'where' && !answers.residence
-          ? 'Choose the country where you live to continue.'
-          : undefined;
+        ? 'Choose the country where you live to continue.'
+        : undefined;
   // One alert slot: a failed request, or the answer Continue still needs.
   const problem = error ?? (showMissing ? missing : undefined);
   function next() {
