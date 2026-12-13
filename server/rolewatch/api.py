@@ -1201,10 +1201,9 @@ MATCHING_STATUS = f"""
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*
     FROM pending CROSS JOIN (
-        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER} AND j.surfaced_at>visit.previous)
-                   AS new_since_visit
-        {JOBS} {REVIEW_AD_JOIN} LEFT JOIN visit ON true
-        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
+        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) AS new_since_visit
+        {JOBS} {REVIEW_AD_JOIN} CROSS JOIN visit
+        WHERE j.surfaced_at>visit.previous AND {CANONICAL_JOB} AND {INBOX_FILTER}
     ) inbox
 """
 
