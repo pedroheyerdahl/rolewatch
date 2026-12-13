@@ -1147,7 +1147,7 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
     assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("acmehealth", None)
 
 
-def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys):
+def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys, monkeypatch):
     boards.rows[BOARD] = [listing(1, title="Data Engineer"), listing(2, title="Product Manager"),
                           listing(3, title="Nurse"), listing(4, title="Nurse"),
                           listing(5, title="Analyst", location={"name": "Berlin, Germany"}),
@@ -1174,8 +1174,14 @@ def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys
                         VALUES ('munich','Analyst','Acme','https://example.test/job','v1',%s)""",
                      (Jsonb({"key": munich_key, "raw": {}}),))
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('munich',%s)", (analysts[0],))
+    # Two roles' titles are reversed only when the model agrees; Munich and Berlin disagree as places alone.
+    verdicts, asked = iter(["same", "different", "different"]), []
+    monkeypatch.setattr(index_dedup, "model_verdict", lambda first, second: asked.append(first["title"]) or next(verdicts))
+    pilot.recheck_merges(apply=False)
+    assert "{'kept': 2, 'reversed': 1}" in capsys.readouterr().out
     pilot.recheck_merges(apply=False)
     assert "{'kept': 1, 'reversed': 2}" in capsys.readouterr().out
+    assert asked == ["Product Manager", "Product Manager"]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 3}]
     pilot.recheck_merges(apply=True)
     assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [

@@ -192,9 +192,10 @@ def fill_board_facts(apply):
 
 
 def recheck_merges(apply):
-    """Reverse the past dedup merges today's rules would not make: openings of two roles, places that disagree,
-    stated work modes that conflict, or descriptions that share too little text. Each reversal is saved as a dedup
-    decision, so the next crawl leaves the pair apart. Without --apply, the change is rolled back after the report."""
+    """Reverse the past dedup merges today's rules would not make: places that disagree or stated work modes that
+    conflict, and, when the model also calls the pair different, openings of two roles or descriptions that share
+    too little text. Each reversal is saved as a dedup decision, so the next crawl leaves the pair apart. Without
+    --apply, the change is rolled back after the report; the model is asked either way."""
     reversed_count, examples, kept = 0, [], set()
     with (bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn,
           conn.transaction(force_rollback=not apply)):
@@ -220,6 +221,13 @@ def recheck_merges(apply):
                     evidence = {"method": "recheck", **scores}
                 else:
                     evidence = {"method": "recheck_candidate"}
+                # Titles and text are worded many ways for one job, so a pair only they tell apart is reversed only
+                # when the model also calls it different. Places and work modes are facts and need no model.
+                if evidence["method"] == "recheck" or index_dedup.candidate(merged, {**survivor, "role": merged["role"]}):
+                    if index_dedup.model_verdict(merged, survivor) != "different":
+                        kept.add(pair)
+                        continue
+                    evidence["model"] = "different"
                 index_store.unmerge_opening(conn, merge["opening_id"])
                 index_store.record_dedup_decisions(conn, merge["opening_id"], [(merge["into_id"], "different", evidence)])
                 reversed_count += 1
