@@ -150,7 +150,8 @@ def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
         existing_retries = conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall()
 
     checking = TestClient(api.app).get("/api/matching").json()["checking"]
-    assert checking["delay"] == "limit" and checking["count"] == 3
+    # Indefinite manual holds stay out of the matching count.
+    assert checking["delay"] == "limit" and checking["count"] == 2
     worker.maintenance_tick()
     with store.db() as conn:
         conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
