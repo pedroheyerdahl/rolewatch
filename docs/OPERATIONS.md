@@ -98,25 +98,22 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 
 #### Daily inference ceiling
 
-Every paid provider call, from any account or from the index, counts against one
-ceiling per UTC day: `INFERENCE_DAILY_USD` on the API and worker (default $20).
-Each call holds its worst-case cost before it starts and settles to the reported
-cost after, so calls in flight count too. Background index work (location reads,
-embeddings, dedup and source discovery) stops at 75% of the ceiling, so the rest
-stays for the screening people wait on, the shared posting reads and the
-signed-out preview. `0`, with no backlog allowance set, stops every paid call. When the ceiling or the background
-share is reached, the call raises `paid_limit_reached` with reason
-`shared_inference` or `shared_background`, the stop is emailed at once, and the
-work resumes after midnight UTC.
+Set `INFERENCE_DAILY_USD` on the API and worker (default $20 per UTC day).
+Admin's AI spend combines estimated charges, unreported attempts at their
+reserved cost, and in-flight holds from `rolewatch_control.provider_usage`.
+The Index work figure shows the background portion, capped at 75% of the
+base ceiling. Shared reads and guest previews count as foreground. Use
+`rolewatch_control.daily_budgets` to break down the named portion by activity.
+Discovery, extractor generation and guest previews also have their own caps.
+Batch estimates can settle above their holds.
 
-To clear a one-off backlog faster, set `INFERENCE_BACKLOG_USD` (extra dollars a
-day) and `INFERENCE_BACKLOG_UNTIL` (its last UTC day, like `2026-12-20`) on both
-services. The extra raises both ceilings, so screening keeps its share. A
-watchdog stop (`inference_backlog_ended`) reminds you to remove them after the
-last day. No step has a cap of its own: each index step's spend is metered under
-its name in `rolewatch_control.daily_budgets`, and a step that spent at least $1
-and over twice its median day of the previous week raises `spend_spike <step>`.
-Admin shows today's spend against the ceiling and the background share.
+Set `INFERENCE_BACKLOG_USD` and `INFERENCE_BACKLOG_UNTIL` on both services to
+add the same amount to both ceilings through the specified UTC date. Remove
+them after `inference_backlog_ended`. A zero base with no allowance stops new
+paid calls. Ceiling stops (`shared_inference` or `shared_background`) alert
+immediately and retry after midnight UTC. Provider credit refusals are separate.
+`spend_spike <step>` flags named index spend of at least $1 and over twice
+its median day of the previous week.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
