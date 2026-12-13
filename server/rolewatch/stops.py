@@ -7,6 +7,7 @@ from time import monotonic
 from zoneinfo import ZoneInfo
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from . import closure_audit, index_facts_batch, index_retention, index_store, source_discovery
 from .config import (INDEX_WORKSPACE_ID, backlog_allowance, daily_ceilings, source_discovery_daily_usd,
@@ -213,6 +214,54 @@ def _unmatched_refresh(conn, now):
     if refresh is None or refresh["finished_at"] > now - MATCH_GRACE:
         return []
     return refresh_due_workspaces(conn, refresh["finished_at"])
+
+
+def record_ranking_failure(run, reason):
+    # Write the refusal on the run that observed it, before fallback can change the matching result.
+    with db(control=True) as conn:
+        conn.execute("""UPDATE runs
+            SET pending_ranking_stops=jsonb_build_object(
+                %s || ':' || (now() AT TIME ZONE 'UTC')::date,
+                jsonb_build_object('reason',%s::text,'at',now())) || pending_ranking_stops
+            WHERE (workspace_id,id)=(%s,%s)""", (reason, reason, run["workspace_id"], run["id"]))
+
+
+def publish_ranking_failures():
+    # Write stops before touching the run rows. A failed transfer leaves the observations on the runs.
+    with db(control=True) as conn:
+        conn.execute("SET LOCAL statement_timeout = '1s'")
+        rows = conn.execute("""WITH pending AS (
+            SELECT r.workspace_id, r.id, e.key, e.value->>'reason' AS reason,
+                   (e.value->>'at')::timestamptz AS observed_at
+            FROM runs r CROSS JOIN LATERAL jsonb_each(r.pending_ranking_stops) e
+            WHERE r.pending_ranking_stops<>'{}'
+        ), scoped AS (
+            SELECT *, (observed_at AT TIME ZONE 'UTC')::date AS day, reason=%s AS urgent,
+                   CASE WHEN reason<>%s THEN workspace_id END AS alert_workspace_id
+            FROM pending
+        )
+        SELECT day,reason,urgent,alert_workspace_id,min(observed_at) AS first_at,
+               jsonb_agg(jsonb_build_object('workspace_id',workspace_id,'run_id',id,'key',key)) AS sources
+        FROM scoped GROUP BY day,reason,urgent,alert_workspace_id
+        ORDER BY urgent DESC, first_at,reason,alert_workspace_id LIMIT 250""",
+                            (OPENAI_QUOTA_ERROR, OPENAI_QUOTA_ERROR)).fetchall()
+        if not rows:
+            return
+        with conn.cursor() as cursor:
+            cursor.executemany("""INSERT INTO rolewatch_control.stops(day,kind,reason,workspace_id,urgent,first_at)
+                VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""", [
+                (row["day"], "provider_billing" if row["urgent"] else "provider_failed",
+                 row["reason"] if row["urgent"] else f"openai {row['reason']}", row["alert_workspace_id"],
+                 row["urgent"], row["first_at"]) for row in rows
+            ])
+        sources = Jsonb([source for row in rows for source in row["sources"]])
+        conn.execute("""WITH published AS (
+            SELECT workspace_id,run_id,array_agg(key) AS keys
+            FROM jsonb_to_recordset(%s) AS s(workspace_id uuid,run_id uuid,key text)
+            GROUP BY workspace_id,run_id
+        )
+        UPDATE runs r SET pending_ranking_stops=r.pending_ranking_stops-p.keys
+        FROM published p WHERE (r.workspace_id,r.id)=(p.workspace_id,p.run_id)""", (sources,))
 
 
 def deliver_alerts(admin_subject, *, now=None):

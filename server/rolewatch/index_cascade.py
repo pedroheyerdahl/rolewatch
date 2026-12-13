@@ -5,7 +5,7 @@ from itertools import batched
 from openai import APIError
 from psycopg.types.json import Jsonb
 
-from . import graph, index_match, index_store, screening_runs, store, title_triage
+from . import graph, index_match, index_store, screening_runs, stops, store, title_triage
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit
 from .telemetry import OPENAI_QUOTA_ERROR, failure_reason
@@ -74,15 +74,20 @@ def _reusable_assessments(candidates, snapshot):
         """, (ids, versions))}
 
 
+def _rank_candidates(run, criteria, settings):
+    try:
+        return index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit()), None
+    except (APIError, PaidUsageLimit, TimeoutError) as error:
+        reason = failure_reason(error)
+        if not isinstance(error, PaidUsageLimit):
+            stops.record_ranking_failure(run, reason)
+        return [], reason
+
+
 def live_run(run, *, collection_failed=False):
     profile, settings = workspace_settings()
     criteria = store.criteria_from(profile)
-    rank_error = None
-    try:
-        candidates = index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit())
-    except (APIError, PaidUsageLimit, TimeoutError) as error:
-        candidates = []
-        rank_error = failure_reason(error)
+    candidates, rank_error = _rank_candidates(run, criteria, settings)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
         subscribed, watched, reposts = index_store.watched_ads(conn)

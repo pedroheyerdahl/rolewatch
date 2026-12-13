@@ -258,6 +258,11 @@ def maintenance_tick():
         with bind_workspace(row["id"]), context(workspace_id=str(row["id"])):
             maintain_workspace()
 
+    try:
+        stops.publish_ranking_failures()
+    except DatabaseError:
+        event("stop_alert_publish_failed", level="warn", reason="database_error")
+
 
 def run_claimed(run, submit_watch=None):
     with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),

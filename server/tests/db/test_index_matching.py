@@ -9,18 +9,20 @@ from unittest.mock import ANY, Mock
 from urllib.error import HTTPError
 from uuid import uuid4
 
+import httpx
 import psycopg
 import pytest
+from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
     api, description_facts, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
-    screening_runs, store, worker,
+    screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, with_greenhouse_pay, workday
-from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
+from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.evals.targets.index_match import backtest
@@ -451,25 +453,75 @@ def test_a_watched_refresh_keeps_no_opening_a_split_took_from_it(match_search, m
                          WHERE x.opening_id=%s""", split["id"]) == [{"title": "Engineer 2"}]
 
 
-@pytest.mark.parametrize("watched", [False, True])
-def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch, watched):
+@pytest.mark.parametrize(("watched", "rank_error"), [
+    (False, "timeout"), (True, "timeout"), (False, "rate_limited"), (True, "openai_billing"),
+])
+def test_live_index_failure_settles_partial_and_records_the_stop(match_search, monkeypatch, watched, rank_error):
     run, _, screen = match_search
+    billing = rank_error == "openai_billing"
+    if billing:
+        request = httpx.Request("POST", "https://api.openai.com/v1/embeddings")
+        refusal = RateLimitError("Quota exhausted", response=httpx.Response(429, request=request),
+                                 body={"code": "insufficient_quota"})
+        monkeypatch.setattr(index_match, "query_vectors", Mock(side_effect=refusal))
+        expected_stop = dict(kind="provider_billing", reason=rank_error, workspace_id=None, urgent=True)
+    elif rank_error == "timeout":
+        monkeypatch.setattr(index_match, "query_vectors", Mock(side_effect=TimeoutError))
+        expected_stop = dict(kind="provider_failed", reason="openai timeout", workspace_id=LOCAL_WORKSPACE_ID, urgent=False)
+    else:
+        monkeypatch.setattr(paid_usage, "daily_ceilings", lambda _: (Decimal(0), Decimal(0)))
+        expected_stop = dict(kind="paid_limit_reached", reason=paid_usage.INFERENCE_CEILING, workspace_id=None, urgent=True)
 
-    def timeout(*_):
-        raise TimeoutError
-
-    monkeypatch.setattr(index_match, "query_vectors", timeout)
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     if watched:
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             store.add_source(conn, "Acme", "greenhouse", BOARD)
-    run_id = run()
+    if billing:
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_control.workspaces SET email='admin@example.test' WHERE id=%s",
+                         (LOCAL_WORKSPACE_ID,))
+    monkeypatch.setattr(stops, "_seen", set())
+    monkeypatch.setattr(stops, "watch", Mock())
+    sender = Mock(return_value=True)
+    monkeypatch.setattr(stops, "send_stop_alert_email", sender)
+    with stops.recording():
+        if billing:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with store.db(control=True) as conn:
+                    conn.execute("LOCK TABLE rolewatch_control.stops IN ACCESS EXCLUSIVE MODE")
+                    def change_profile(*_):
+                        with store.db() as workspace:
+                            workspace.execute("""UPDATE profile SET data=jsonb_set(
+                                data, '{criteria,skills}', '["A different brief"]')""")
+
+                    with monkeypatch.context() as on_fallback:
+                        on_fallback.setattr(index_cascade, "_triage", change_profile)
+                        interrupted = pool.submit(run).result(timeout=4)
+                    assert index_rows("SELECT state,error FROM run_steps WHERE run_id=%s", interrupted) == [
+                        {"state": "error", "error": "operation_failed"},
+                    ]
+                    assert index_rows("SELECT count(*) AS n FROM runs WHERE pending_ranking_stops<>'{}'") == [{"n": 1}]
+                    run_id = pool.submit(run).result(timeout=4)
+                    with pytest.raises(psycopg.errors.QueryCanceled):
+                        stops.publish_ranking_failures()
+                assert index_rows("SELECT count(*) AS n FROM runs WHERE pending_ranking_stops<>'{}'") == [{"n": 2}]
+                assert not sender.called
+        else:
+            run_id = run()
     if watched:
         assert len(screen()) == 3
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,seen,error FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial" if watched else "error", "seen": 3 if watched else 0, "error": "timeout"},
+        {"state": "partial" if watched else "error", "seen": 3 if watched else 0, "error": rank_error},
     ]
+    worker.maintenance_tick()
+    stops.deliver_alerts(LOCAL_SUBJECT)
+    assert index_rows("SELECT kind,reason,workspace_id,urgent FROM rolewatch_control.stops") == [expected_stop]
+    assert not index_rows("SELECT 1 FROM runs WHERE pending_ranking_stops<>'{}'")
+    if billing:
+        stops.deliver_alerts(LOCAL_SUBJECT)
+        sender.assert_called_once()
+        assert index_rows("SELECT alerted_at IS NOT NULL AS sent FROM rolewatch_control.stops") == [{"sent": True}]
 
 
 @pytest.mark.parametrize("newer_representative", [False, True])
@@ -632,8 +684,9 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read")
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_read_complete")
         conn.execute("ALTER TABLE rolewatch_control.guest_previews DROP COLUMN match_lease_expires_at")
+        conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
-    assert store.migrate(provision_local=True) == 2
+    assert store.migrate(provision_local=True) == 3
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
         conn.execute(LINK_EXISTING_POSTINGS)
