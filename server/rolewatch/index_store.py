@@ -2182,7 +2182,7 @@ def sign_openings(conn, signatures):
     conn.execute("""UPDATE rolewatch_index.openings o
                     SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries,
                         signed_version=r.version,
-                        dedup_checked_at=CASE WHEN (o.employer_key,o.role_key)=(r.employer_key,r.role_key)
+                        dedup_checked_at=CASE WHEN (o.employer_key,o.role_key) IS NOT DISTINCT FROM (r.employer_key,r.role_key)
                                               THEN o.dedup_checked_at END
                     FROM jsonb_to_recordset(%s) AS r(id bigint,version text,employer_key text,role_key text,
                                                     cities text[],countries text[])

@@ -95,9 +95,9 @@ def title_modes(title):
 def _title_parts(title):
     """A title's role, the cities and countries its place parts name, and the modes they state.
 
-    The role is the title's words without case, accents or form, the place and mode parts a board appends, gender tags or
-    requisition numbers. Seniority words stay, spelled one way. Place and mode parts still tell openings apart, so
-    they are returned to be compared with the board's."""
+    The role is the title's words without case, accents or form, the place and mode parts a board appends, gender
+    tags or requisition numbers. Seniority words stay, spelled one way. Place and mode parts still tell openings
+    apart, so they are returned to be compared with the board's."""
     title = unicodedata.normalize("NFKC", title or "")
     title = _REQUISITION.sub(" ", _GENDER.sub(" ", title))
     pieces = [piece for index, piece in enumerate(_TITLE_PART.split(title)) if not index % 2 and piece.strip()]
