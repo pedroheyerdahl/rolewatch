@@ -791,7 +791,6 @@ def analyze_application_skills(days: application_stats.Days = "90"):
     return {"saved": saved, "more": False, "analysis_error": error}
 
 
-SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
@@ -1169,21 +1168,20 @@ MATCHING_STATUS = f"""
         SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live') AND state<>'cancelled'
         ORDER BY created_at DESC, id DESC LIMIT 1
     ), paused AS (
-        SELECT id FROM runs WHERE state='paused'
+        SELECT id,error FROM runs WHERE state='paused'
     ), pending AS (
         SELECT count(*) AS total,
-               count(*) FILTER (WHERE budget_deferred AND retry_at>now()) AS deferred,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()
                                            AND error='{MONTHLY_BUDGET_ERROR}') AS monthly_resumes_at,
                -- Checks that can run now; a paused run's checks wait for its billing to recover.
                count(*) FILTER (WHERE (state='running' OR retry_at IS NULL OR retry_at<=now())
                                   AND run_id NOT IN (SELECT id FROM paused)) AS ready
-        FROM assessments WHERE state IN ('queued','running')
+        FROM assessments WHERE state IN ('queued','running') AND retry_at IS DISTINCT FROM 'infinity'::timestamptz
     )
     SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
-           EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
-           pending.total AS checking, pending.deferred, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
+           EXISTS (SELECT FROM paused WHERE error='{OPENAI_QUOTA_ERROR}') AS billing_blocked,
+           pending.total AS checking, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
                        'total',count(a.version),
                        'checked',count(a.version) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')),
@@ -1211,7 +1209,7 @@ def matching_status():
         onboarding = inbox_onboarding(conn)
     # A billing pause or a limit delays matching only while no other check can run now; until then screening carries on.
     delay = None if row["ready"] else "billing" if row["billing_blocked"] else (
-        "monthly" if row["monthly_resumes_at"] else "limit") if row["deferred"] else None
+        "monthly" if row["monthly_resumes_at"] else "limit") if row["resumes_at"] else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
         "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
