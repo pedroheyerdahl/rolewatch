@@ -66,10 +66,6 @@ export const previewMessages = {
     'Remova uma habilidade ou área de interesse para adicionar outra.',
     'Quita una habilidad o área de interés para agregar otra.',
   ],
-  'Remove extra skills or focus areas to continue. The limit is {limit}.': [
-    'Remova as habilidades ou áreas de interesse excedentes para continuar. O limite é {limit}.',
-    'Quita las habilidades o áreas de interés que sobren para continuar. El límite es {limit}.',
-  ],
   'Optional. Helps rank close matches.': [
     'Opcional. Ajuda a ordenar as vagas mais próximas.',
     'Opcional. Ayuda a ordenar los empleos más cercanos.',

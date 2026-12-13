@@ -69,15 +69,13 @@ export function GuestPreview({
   siteKey,
   countries,
   titleLimit,
-  focusLimit: initialFocusLimit,
-  legacyFocusLimit,
+  focusLimit,
   signupHref,
 }: {
   siteKey?: string;
   countries: Record<string, string>;
   titleLimit: number;
   focusLimit: number;
-  legacyFocusLimit: number;
   signupHref: string;
 }) {
   const t = useT(messages);
@@ -94,7 +92,6 @@ export function GuestPreview({
   });
   const [resume, setResume] = useState<ResumeFile | null>(null);
   const [error, setError] = useState<Message>();
-  const [focusLimit, setFocusLimit] = useState(initialFocusLimit);
   const [pending, setPending] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
@@ -189,8 +186,7 @@ export function GuestPreview({
     setAnswers(next);
     go('checking');
     const prepared = await fetch('/preview/matches', { method: 'PUT' }).catch(() => null);
-    // An already-open form may reach the previous web release during rollback.
-    if (!prepared?.ok && prepared?.status !== 405) {
+    if (!prepared?.ok) {
       go('failed');
       return setError(failure(prepared?.status));
     }
@@ -204,17 +200,6 @@ export function GuestPreview({
       return go('results');
     }
     if (result?.full) return go('full');
-    const acceptedFocusLimit =
-      result?.focus_limit ?? (prepared.status === 405 ? legacyFocusLimit : undefined);
-    if (
-      response?.status === 422 &&
-      typeof acceptedFocusLimit === 'number' &&
-      acceptedFocusLimit < next.skills.length
-    ) {
-      setFocusLimit(acceptedFocusLimit);
-      go('titles');
-      return setShowMissing(true);
-    }
     go('failed');
     setError(failure(response?.status));
   }
@@ -246,9 +231,7 @@ export function GuestPreview({
   const missing: Message | undefined =
     step === 'titles' && !answers.titles.length
       ? 'Add at least one job title to continue.'
-      : step === 'titles' && answers.skills.length > focusLimit
-        ? 'Remove extra skills or focus areas to continue. The limit is {limit}.'
-        : step === 'where' && !answers.residence
+      : step === 'where' && !answers.residence
           ? 'Choose the country where you live to continue.'
           : undefined;
   // One alert slot: a failed request, or the answer Continue still needs.
@@ -563,7 +546,7 @@ export function GuestPreview({
 
       {problem && step !== 'failed' && (
         <p className="error" role="alert">
-          {t(problem, { limit: focusLimit })}
+          {t(problem)}
         </p>
       )}
       <div ref={widgetBox} className="guest-turnstile" />

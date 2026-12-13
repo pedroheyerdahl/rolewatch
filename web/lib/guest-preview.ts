@@ -15,7 +15,6 @@ export type GuestMatch = {
 };
 
 const verifiedFor = 30 * 60_000;
-export const legacyGuestFocusLimit = 1;
 
 /** A signed-out visitor can preview matches where anyone can sign up. Railway also needs Turnstile keys. */
 export function guestPreviewEnabled() {
@@ -98,20 +97,6 @@ export async function guestPreviewStep(
   else if (result?.preview_id) session.previewId = result.preview_id;
   await session.save();
   if (response?.status === 429) return Response.json({ full: true }, { status: 503 });
-  if (path === 'guest-preview' && response?.status === 422 && Array.isArray(result?.detail)) {
-    for (const entry of result.detail) {
-      const limit: unknown = entry?.ctx?.max_length;
-      if (
-        entry?.type === 'too_long' &&
-        JSON.stringify(entry.loc) === '["body","answers","skills"]' &&
-        typeof limit === 'number' &&
-        Number.isSafeInteger(limit) &&
-        limit > 0
-      ) {
-        return Response.json({ focus_limit: limit }, { status: 422 });
-      }
-    }
-  }
   if (!response?.ok)
     return Response.json({}, { status: response?.status ?? (timeout.aborted ? 504 : 502) });
   if (!result) return Response.json({}, { status: timeout.aborted ? 504 : 502 });

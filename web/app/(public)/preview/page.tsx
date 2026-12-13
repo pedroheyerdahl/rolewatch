@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { apiOrigin } from '../../../lib/api-upstream';
 import { signupEntryPath } from '../../../lib/auth-mode';
-import { guestPreviewEnabled, legacyGuestFocusLimit } from '../../../lib/guest-preview';
+import { guestPreviewEnabled } from '../../../lib/guest-preview';
 import { translator } from '../../../lib/locale';
 import { previewMessages } from '../../../lib/preview-messages';
 import { campaignQuery } from '../../../lib/public-site';
@@ -23,20 +23,11 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Preview({ searchParams }: PageProps<'/preview'>) {
   if (!guestPreviewEnabled()) notFound();
   const campaign = campaignQuery(await searchParams);
-  const options = {
+  const catalog = await fetch(`${apiOrigin()}/internal/guest-preview`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
-  } as const;
-  const catalog = await fetch(`${apiOrigin()}/internal/guest-preview`, options)
-    .then(async (response) => {
-      if (response.ok) return response.json();
-      // An older API serves the shared country list and accepts one focus area.
-      if (response.status === 405) {
-        const legacy = await fetch(`${apiOrigin()}/api/countries`, options);
-        if (legacy.ok) return legacy.json();
-      }
-      return null;
-    })
+  })
+    .then((response) => (response.ok ? response.json() : null))
     .catch(() => null);
   const signupHref = signupEntryPath(campaign, 'preview');
   return (
@@ -45,8 +36,7 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
         siteKey={process.env.TURNSTILE_SITE_KEY}
         countries={catalog?.countries ?? {}}
         titleLimit={catalog?.title_limit ?? 5}
-        focusLimit={catalog?.focus_limit ?? legacyGuestFocusLimit}
-        legacyFocusLimit={legacyGuestFocusLimit}
+        focusLimit={catalog?.focus_limit ?? 8}
         signupHref={signupHref}
       />
     </PublicInfo>

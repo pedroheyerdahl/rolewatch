@@ -219,12 +219,8 @@ The browser gets its preview cookie before starting a match. Starting a résumé
 upload or match refreshes the preview's one-day retention period. A match takes
 a database lease. An expired preview needs a fresh ID before matching again.
 A duplicate attempt returns 409. The lease clears when the match finishes and
-expires after ten minutes if the API stops first. Deploy the expanded focus-area
-API and let the outgoing API finish its in-flight preview requests before the web
-release. Requests handled by the outgoing API can still write or consume
-previews without checking the lease. The web reads both limits from
-`GET /internal/guest-preview` and asks the visitor to trim their focus areas if
-the API rolls back while they are filling in the form.
+expires after ten minutes if the API stops first. The web reads the title and
+focus-area limits and the country list from `GET /internal/guest-preview`.
 
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered
