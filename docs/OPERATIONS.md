@@ -370,27 +370,26 @@ so actual cost can exceed the estimate. Saved application decisions stay.
 
 ### Recover provider reservations after a forced stop
 
-With all API replicas, workers, and operator commands that use the database
-stopped, inspect the remaining reservations. The database commits a reservation
-before the provider call and settles it when the call returns. An interrupted
-call may still be billed.
+Stop all API replicas, workers, and provider-calling commands. Inspect holds and
+pending batches, including those without a provider ID.
 
 ```sql
 SELECT workspace_id, day, provider, reserved_dollars
-FROM rolewatch_control.provider_usage
-WHERE reserved_dollars > 0;
+FROM rolewatch_control.provider_usage WHERE reserved_dollars > 0;
+SELECT workspace_id, day, budget, reserved_dollars
+FROM rolewatch_control.daily_budgets WHERE reserved_dollars > 0;
+SELECT hold_day, hold_dollars, input_file_id, batch_id
+FROM rolewatch_index.description_batches;
 ```
 
-After confirming every returned reservation is abandoned, move those amounts
-to unreported cost in one transaction. This keeps the monthly budget
-conservative and releases the holds. Daily call counts stay recorded.
+Leave pending batches for normal worker recovery. Their holds use workspace
+`00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
+`openai`, and budget `index_facts`. Leave a balance intact if you cannot
+separate its abandoned holds from pending ones.
 
-```sql
-UPDATE rolewatch_control.provider_usage
-SET unreported_dollars = unreported_dollars + reserved_dollars,
-    reserved_dollars = 0
-WHERE reserved_dollars > 0;
-```
+With writers still stopped, move only confirmed abandoned holds to unreported
+provider cost and any matching budget spend in one transaction. Both ledgers
+track the same charge. Keep call counts.
 
 ## Backfills
 
