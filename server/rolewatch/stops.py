@@ -101,7 +101,8 @@ def record(kind, reason="", workspace_id=None, *, day=None):
         _seen.add(key)
     try:
         # A connection of its own: the caller's transaction may roll back, and a full pool must not block the event.
-        with psycopg.connect(database_url(), autocommit=True, connect_timeout=5) as conn:
+        with psycopg.connect(database_url(), autocommit=True, connect_timeout=5,
+                             options="-c statement_timeout=1000") as conn:
             conn.execute("""INSERT INTO rolewatch_control.stops (day,kind,reason,workspace_id,urgent)
                             VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                          (*key, _urgent(kind, reason, key[3])))
