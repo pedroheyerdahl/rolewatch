@@ -126,17 +126,14 @@ def research(posting, *, need_employer, need_hiring_area):
                 found = _saved_research(query, official, board_url, company, company_level)
             else:
                 found = _research(query, official, board_url, company)
-        except DatabaseError as error:
-            issue = "employer_research_unavailable"
-            event(issue, level="warn", reason=failure_reason(error))
-            continue
-        except exa_client.ExaError as error:
+        except (exa_client.ExaError, DatabaseError) as error:
             limit = error.__cause__
             if isinstance(limit, PaidUsageLimit) and limit.reason == MONTHLY_BUDGET_ERROR and limit.work_deferred:
                 # The account's monthly budget is spent, so the screening waits for next month like any other read.
                 raise limit from None
             reason = failure_reason(error)
-            event("employer_research_unavailable", level="warn", provider="exa", reason=reason)
+            provider = "exa" if isinstance(error, exa_client.ExaError) else None
+            event("employer_research_unavailable", level="warn", provider=provider, reason=reason)
             if reason in (EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR):
                 issue = reason
                 break
