@@ -378,7 +378,7 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
             "WHERE state<>'merged'"),
         # The merges into an opening, which the recheck of past merges looks up for each survivor.
         "opening_merges_into": sql.SQL("CREATE INDEX CONCURRENTLY opening_merges_into ON rolewatch_index.opening_merges "
-                                       "(into_id) WHERE reversed_at IS NULL"),
+                                       "(into_id)"),
         "openings_unsigned": sql.SQL("CREATE INDEX CONCURRENTLY openings_unsigned ON rolewatch_index.openings (id) "
                                      "WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged'"),
         # Retention keeps a saved read while any kept posting has its text (index_retention).

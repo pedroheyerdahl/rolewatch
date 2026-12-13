@@ -1113,6 +1113,9 @@ def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back
         "SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'"))
     munich, = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings WHERE id NOT IN (%s,%s)",
                                                 berlin, survivor))
+    # Today's dedup decided every merge into the survivor, so there is nothing to compare again.
+    pilot.recheck_merges(apply=False)
+    assert "{'kept': 0, 'reversed': 0}" in capsys.readouterr().out
     with store.db(control=True) as conn:
         assert index_store.merge_openings(conn, munich, survivor, "similarity", {})
         # Munich's posting is the survivor's newest, so Berlin's merge first meets it as the survivor's posting.
@@ -1120,11 +1123,7 @@ def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back
                         WHERE posting->>'key' LIKE '%%:' || %s""", (3, "3"))
         conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
                         WHERE posting->>'key' LIKE '%%:' || %s""", (2, "1"))
-    # Today's dedup decided the Berlin merge, so only the past rule's merge is compared again.
-    pilot.recheck_merges(apply=False)
-    assert "{'kept': 0, 'reversed': 1}" in capsys.readouterr().out
-    with store.db(control=True) as conn:
-        conn.execute("DELETE FROM rolewatch_index.dedup_decisions")
+    # The past rule's merge brings every merge into the survivor back, the decided Berlin one included.
     pilot.recheck_merges(apply=True)
     assert "{'kept': 1, 'reversed': 1}" in capsys.readouterr().out
     assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
