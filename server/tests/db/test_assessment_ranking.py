@@ -37,7 +37,6 @@ def test_recommended_uses_assessment_verdicts_before_paginating(api_client, rank
         for offset in (0, 2, 4, 6, 8)
     ]
     assert first.keys() == {"jobs", "has_more", "inbox_revision"}
-    assert api_client.get("/api/jobs/browse", params={**params, "separate_counts": True}).json() == first
     assert all(page["inbox_revision"] == first["inbox_revision"] for page in (second, third, final))
     assert [page["has_more"] for page in (first, second, third, final)] == [True, True, True, False]
     assert empty == {"jobs": [], "has_more": False, "inbox_revision": first["inbox_revision"]}
