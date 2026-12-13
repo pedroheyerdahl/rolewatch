@@ -59,7 +59,6 @@ def test_other_errors_are_not_rerouted():
     assert not ai_route.via_gateway()
 
 
-
 def test_a_billing_refusal_on_every_route_defers_later_calls_until_the_probe(monkeypatch):
     def call():
         raise refusal(402 if ai_route.via_gateway() else 429, "insufficient_quota")
