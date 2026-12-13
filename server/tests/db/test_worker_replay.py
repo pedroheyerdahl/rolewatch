@@ -36,6 +36,8 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     owner.set("worker")
     futures = {}
     harvest = worker.index_harvest.harvest_tick
+    embed, dedup = worker.index_crawl.embed_tick, worker.index_dedup.dedup_tick
+    clock = Mock(return_value=100)
 
     def submit(run_in_context, job, *args, **kwargs):
         assert run_in_context(owner.set, job).old_value == "worker"
@@ -46,12 +48,23 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
         yield 0
         yield 1  # All jobs are still running.
         futures[harvest].set_result(None)
-        yield 2  # Only the completed harvest is eligible to run again.
-        futures[harvest].set_exception(RuntimeError("harvest failed"))
+        futures[embed].set_result(1)
+        futures[dedup].set_result(0)
+        yield 2  # Only embedding still has a backlog.
+        futures[embed].set_result(0)
         yield 3
+        assert executor.submit.call_count == worker.BACKGROUND_TASKS + 1
+        clock.return_value += 3600
+        yield 3600 // worker.SCHEDULE_CHECK_SECONDS
+        assert futures[harvest].done()
+        clock.return_value += 5 * 3600
+        yield 6 * 3600 // worker.SCHEDULE_CHECK_SECONDS
+        futures[harvest].set_exception(RuntimeError("harvest failed"))
+        yield 6 * 3600 // worker.SCHEDULE_CHECK_SECONDS + 1
 
     executor = SimpleNamespace(submit=Mock(side_effect=submit))
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
+    monkeypatch.setattr(worker, "monotonic", clock)
     monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
     monkeypatch.setattr(worker, "sleep", Mock())
 
@@ -59,8 +72,9 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
         worker.worker_loop(uuid4(), executor, executor, None, True)
 
     scheduled = [call.args[1] for call in executor.submit.call_args_list]
-    assert len(scheduled) == worker.BACKGROUND_TASKS + 1
-    assert scheduled.count(harvest) == 2
+    assert len(scheduled) == worker.BACKGROUND_TASKS + 4
+    assert scheduled.count(embed) == 3
+    assert scheduled.count(dedup) == scheduled.count(harvest) == 2
     for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
                 worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
                 worker.source_discovery.discovery_tick):

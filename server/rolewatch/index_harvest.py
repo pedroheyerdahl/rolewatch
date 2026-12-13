@@ -37,8 +37,6 @@ INDEX_RETRY_SECONDS = (10, 30, 90, 270)
 INDEX_TIMEOUT_SECONDS = 300
 VALIDATION_CONCURRENCY = 4  # per ATS kind
 SITE_VALIDATION_CONCURRENCY = 16  # JobPosting sites, each on its own host
-HARVEST_CHECK_SECONDS = 6 * 60 * 60
-_next_check = 0.0
 # Host pacing for validation reads, kept across batches so a host's backoff holds until it ends.
 _validation_slots = source_http.HostSlots()
 
@@ -331,12 +329,7 @@ def newest_wdc_release():
 
 
 def harvest_tick():
-    """Harvest the newest crawl and Web Data Commons release once each. The worker calls this every few seconds,
-    so it checks a few times a day."""
-    global _next_check
-    if monotonic() < _next_check:
-        return
-    _next_check = monotonic() + HARVEST_CHECK_SECONDS
+    """Harvest the newest crawl and Web Data Commons release once each."""
     for newest in (newest_crawl, newest_wdc_release):
         try:
             run_harvest(newest())

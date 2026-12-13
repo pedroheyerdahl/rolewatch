@@ -81,7 +81,7 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert source == {"consecutive_failures": 0, "last_yield": 1}
 
 
-def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards, monkeypatch):
+def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     boards.rows[BOARD] = [listing(1), listing(2)]
@@ -100,7 +100,6 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
     boards.rows[BOARD] = [listing(1), listing(3)]
 
     closure_audit.audit_tick()
-    monkeypatch.setattr(closure_audit, "_next_check", 0.0)
     closure_audit.audit_tick()  # A week has not passed, so this audits nothing.
 
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='closures'")
