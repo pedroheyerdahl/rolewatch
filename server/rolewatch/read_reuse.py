@@ -87,6 +87,9 @@ KEPT = {
         # The slim detail read (PR 554) dropped the duty, skill, language and primary-work groups and kept the other
         # questions. Its paired benchmark read the kept fields the same, so every earlier reading carries, cut to them.
         Kept("a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"),
+        # Low reasoning effort (2026-12-13) read the same facts as the default within run-to-run spread, so every
+        # earlier reading carries.
+        Kept("49a88d5f4be630f9a39ac2556745b502877b59d9e540f96e7da0820eab2e3cf5"),
     ),
 }
 

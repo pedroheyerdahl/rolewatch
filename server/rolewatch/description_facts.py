@@ -31,6 +31,9 @@ from .telemetry import event
 
 MODEL = OPENAI_MODEL
 STEP = "description_facts"
+# Low effort read the same facts as the default on the 60 labelled cases and on 200 production postings, within the
+# spread of two default runs, at about a third less output (2026-12-13).
+DETAIL_EFFORT = "low"
 LOCATION_STEP = "description_location"
 LOCATION_MODEL = "openai:gpt-6-luna"
 LOCATION_EFFORT = "low"
@@ -461,7 +464,7 @@ def reply(posting, step) -> BaseModel:
         parsed = invoke_openai_responses(location_request(posting), step=step)
         reading = LocationReading.model_validate(parsed) if parsed is not None else None
     else:
-        model = structured_model(MODEL, DetailReading, DETAIL_PROMPT, timeout=60)
+        model = structured_model(MODEL, DetailReading, DETAIL_PROMPT, timeout=60, reasoning_effort=DETAIL_EFFORT)
         reading = invoke_openai(model, DETAIL_PROMPT, payload(posting), step=step)
     if reading is None:
         raise ValueError("The description facts reply has no parsed output")

@@ -48,6 +48,7 @@ STEPS = {
     ),
     "description_facts": (
         "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
+        "description_facts.DETAIL_EFFORT",
         "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
         "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
         "description_facts.HEADQUARTERS_WORDS",
@@ -55,6 +56,7 @@ STEPS = {
     ),
     "eligibility_research": (
         "employer.HEADQUARTERS_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
+        "employer.RESEARCH_SEARCH_TYPE",
     ),
     "research_facts": (
         "employer.PROMPT", "employer.ResearchReading", "employer.RESEARCH_MODEL", "employer.POSTING_CONTEXT_CHARS",
