@@ -908,11 +908,10 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
-The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
-with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
-the counts add up. Stops: `index_retention_failed` (urgent), retried
-the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
-prints a dry run from a shell with the worker's environment; `--apply` removes.
+The worker expires employer pages daily after 30 days. It also saves an index retention scorecard with counts and bytes
+per step (sample `retention`). Opening data is removed only with `ROLEWATCH_INDEX_RETENTION=on`. The worker retries
+`index_retention_failed` the next hour and reports `index_retention_overdue` after two days. Run
+`python -m rolewatch.index_retention` in the worker's environment for a dry run, or pass `--apply` to remove data.
 
 ```sh
 ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards

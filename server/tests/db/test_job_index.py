@@ -166,11 +166,19 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     dry = index_retention.trim(lambda: None, apply=False)
     assert versions() == before
     assert {step: total["rows"] for step, total in dry["steps"].items()} == {
-        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1, "employer_pages": 1}
+        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
+
+    pages = "SELECT page_key FROM rolewatch_index.employer_pages ORDER BY page_key"
+    assert index_rows(pages) == [{"page_key": "expired"}, {"page_key": "recent"}]
+    monkeypatch.setenv("ROLEWATCH_INDEX_RETENTION", "off")
+    index_retention.retention_tick()
+    assert index_rows(pages) == [{"page_key": "recent"}]
+    assert versions() == before
+    card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
+    assert card["scorecard"]["applied"] is False
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
-    assert index_rows("SELECT page_key FROM rolewatch_index.employer_pages") == [{"page_key": "recent"}]
     assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
         ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.
@@ -198,11 +206,6 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
     assert reopened["posting"]["description"].endswith("Now hiring.")
     assert "data_compliance" not in reopened["posting"]["raw"]
-
-    # The worker's daily run is a dry run until retention is turned on, and saves what it would remove.
-    index_retention.retention_tick()
-    card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
-    assert card["scorecard"]["applied"] is False
 
 
 def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source(boards):
