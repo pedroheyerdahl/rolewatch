@@ -231,9 +231,9 @@ def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
     return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes))
 
 
-def fetch_text(url: str, accept="text/html"):
+def fetch_text(url: str):
     """A page as text. A stray byte that is not UTF-8 becomes a replacement character and fails nothing."""
-    return fetch(url, accept).decode("utf-8", errors="replace")
+    return fetch(url, "text/html").decode("utf-8", errors="replace")
 
 
 def _signed(request):

@@ -1,5 +1,4 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
-import contextlib
 import os
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError
@@ -17,10 +16,10 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_na
                      validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import content_hash, description_facts, employers, index_version
-from .employers import employer_key
+from . import content_hash, description_facts, employer_names, index_version
+from .employer_names import employer_key
 from .posting_facts import PostingFacts
-from .queues import APPLICATIONS, CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY, SKIPPED
+from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
 from .screening_runs import LEASE_DURATION
 from .store import APPLICATION_STAGES, MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
 from .telemetry import event
@@ -97,11 +96,9 @@ def register_source(conn, kind, url, employer, origin, *, aggregator=False):
     An aggregator's postings are saved as leads, never as openings."""
     url = validate_source(kind, url)
     # Sources are unique by URL, and by lower-case URL where the provider ignores case (sources_board_key).
-    new = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin) VALUES (%s,%s,%s,%s)
-                          ON CONFLICT DO NOTHING""", (kind, url, employer, origin)).rowcount > 0
-    if new and aggregator:  # Earlier migrations register sources before the aggregator column exists.
-        conn.execute("UPDATE rolewatch_index.sources SET aggregator=true WHERE url=%s", (url,))
-    return new
+    return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,aggregator)
+                           VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        (kind, url, employer, origin, aggregator)).rowcount > 0
 
 
 def register_feeds(conn):
@@ -117,20 +114,6 @@ def watch_board(conn, name, kind, url, link):
     conn.execute("SET LOCAL ROLE NONE")
     register_source(conn, kind, url, board_name(kind, url, link), "workspace")
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
-
-
-def seed_from_workspaces(conn):
-    """Register every board any workspace watches or found, reading only board URLs."""
-    boards = conn.execute("""
-        SELECT kind, url FROM sources
-        UNION SELECT board->>'kind', board->>'url' FROM discovery_leads
-        WHERE board->>'kind' IS NOT NULL AND board->>'url' IS NOT NULL
-    """).fetchall()
-    for board in boards:
-        if is_jobgether_repost_board(board["url"]):
-            continue
-        with contextlib.suppress(ValueError):  # An invalid saved board stays out of the index.
-            register_source(conn, board["kind"], board["url"], board_name(board["kind"], board["url"]), "workspace")
 
 
 def claim_harvest(conn, crawl):
@@ -1401,37 +1384,6 @@ def decided_openings(conn):
     return [row["opening_id"] for row in conn.execute(DECIDED_OPENINGS)]
 
 
-def posting_openings(conn, postings):
-    """Map a frozen panel to open postings using the same ownership rule as workspace decisions."""
-    return conn.execute(f"""
-        WITH workspace_jobs AS (
-            SELECT NULL::uuid AS workspace_id,id,identity_keys,posting_key
-            FROM jsonb_to_recordset(%s) j(id text,identity_keys text[],posting_key text)
-        )
-        SELECT job_id,opening_id FROM ({WORKSPACE_OPENINGS}) matches
-        JOIN rolewatch_index.openings o ON o.id=matches.opening_id AND o.state='open'
-    """, (Jsonb(postings),)).fetchall()
-
-
-def matching_labels(conn):
-    """Use current application and restore decisions inside the bound workspace."""
-    rows = conn.execute(f"""
-        WITH workspace_jobs AS (
-            SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
-                   CASE WHEN {SKIPPED} THEN 'dismissed' ELSE 'positive' END AS label
-            FROM jobs j WHERE {CANONICAL_JOB} AND (({APPLICATIONS}) OR ({SKIPPED}) OR j.restore_override IS NOT NULL)
-        )
-        SELECT j.label,m.opening_id FROM ({WORKSPACE_OPENINGS}) m JOIN workspace_jobs j
-          ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)
-        JOIN rolewatch_index.openings o ON o.id=m.opening_id AND o.state='open'
-    """)
-    labels = {"positive": set(), "dismissed": set()}
-    for row in rows:
-        labels[row["label"]].add(row["opening_id"])
-    labels["dismissed"] -= labels["positive"]
-    return labels
-
-
 def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
     """Keep a workspace job with the exact posting that was returned to it by an index split."""
     # Migration 38 repairs those same links before migration 60 adds their ranking provenance.
@@ -2183,7 +2135,7 @@ def opening_descriptions(conn, opening_ids):
     return {row["id"]: row["description"] for row in conn.execute("""
         SELECT o.id,left(v.posting->>'description',%s) AS description FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-        WHERE o.id=ANY(%s)""", (employers.SPELLING_TEXT_CHARS, list(opening_ids)))}
+        WHERE o.id=ANY(%s)""", (employer_names.SPELLING_TEXT_CHARS, list(opening_ids)))}
 
 
 def sign_openings(conn, signatures):

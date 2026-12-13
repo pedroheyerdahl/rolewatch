@@ -3,7 +3,7 @@ a company named without one is kept here under its employer registry key, so the
 its careers page."""
 from psycopg.types.json import Jsonb
 
-from ..employers import employer_key
+from ..employer_names import employer_key
 
 
 def migrate(conn, _version):

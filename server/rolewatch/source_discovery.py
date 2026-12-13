@@ -15,7 +15,7 @@ from openai import LengthFinishReasonError
 from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
-from .employers import employer_key
+from .employer_names import employer_key
 from .boards import ats_lead, board_identity
 from .boards.common import host_of
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd

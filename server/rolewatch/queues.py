@@ -1,9 +1,9 @@
 """Shared predicates for jobs and assessment queues."""
 
-from .boards import ADAPTERS
+from .boards import CASE_INSENSITIVE_KINDS
 
 CANONICAL_JOB = "j.duplicate_of IS NULL"
-_CASELESS_BOARDS = ",".join(f"'{kind}'" for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
+_CASELESS_BOARDS = ",".join(f"'{kind}'" for kind in CASE_INSENSITIVE_KINDS)
 SAME_BOARD = f"""i.kind=w.kind AND i.state<>'retired' AND
     (i.url=w.url OR i.kind IN ({_CASELESS_BOARDS}) AND lower(i.url)=lower(w.url))"""
 SAME_NATIVE_KEY = f"""(p.posting_key=j.posting->>'key' OR

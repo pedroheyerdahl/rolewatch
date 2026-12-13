@@ -10,14 +10,13 @@ from uuid import UUID
 
 from ... import application_facts, description_facts, employer, graph
 from ...boards.application import Form
-from ...config import exa_configured
+from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
-from ...store import (POLICY, bind_workspace, db, posting_board_facts, profile_data, replay_workspace_id,
-                      with_board_facts)
+from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
 from ..decision_set import LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, measured
@@ -140,7 +139,7 @@ def incident_rows(case, profiles):
                "profile": profiles[expected["profile"]], "expected": decision}
 
 
-def legacy_rows(case, profiles):
+def single_profile_rows(case, profiles):
     expected = case.get("expected")
     if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
             or expected.keys() - EXPECTED_FIELDS
@@ -175,7 +174,7 @@ def fixture_panel(path):
                 or not all(isinstance(posting.get(field), str) and posting[field].strip() for field in ("title", "description"))):
             raise ValueError(f"Case {case_id} needs a posting title and description.")
         posting = panel_posting(case_id, posting)
-        for row in (incident_rows if isinstance(case.get("expected"), list) else legacy_rows)(case, profiles):
+        for row in (incident_rows if isinstance(case.get("expected"), list) else single_profile_rows)(case, profiles):
             if not isinstance(row["profile"], dict):
                 raise ValueError(f"Case {case_id} needs a known profile.")
             rows.append({"version": row["id"], "label": "consider" if row["expected"]["outcome"] == "visible" else "skip",
@@ -224,6 +223,21 @@ def fixture_score(item):
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
 FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, employer.STEP)
 SEARCH_STEPS = ("eligibility_research",)
+
+
+def replay_workspace_id(workspace_id: UUID | None) -> UUID:
+    with db(control=True) as conn:
+        if workspace_id is not None:
+            if conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s", (workspace_id,)).fetchone():
+                return workspace_id
+            raise ValueError("Workspace not found")
+        rows = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE id<>%s LIMIT 2",
+                            (INDEX_WORKSPACE_ID,)).fetchall()
+    if not rows:
+        raise ValueError("No workspace exists")
+    if len(rows) > 1:
+        raise ValueError("Multiple workspaces exist. Select one with --workspace.")
+    return rows[0]["id"]
 
 
 def build(args):
@@ -411,7 +425,7 @@ def summary(rows):
 
 
 def expected_unknowns(row):
-    """Legacy panels mark a field `unknown`. Incident rows list each setting with its state or unread cause."""
+    """Single-profile cases mark a field `unknown`. Incident rows list each setting with its state or unread cause."""
     expected = row["expected"]
     return sum(value == "unknown" for value in expected.values()) + len(expected.get("unknowns", ()))
 

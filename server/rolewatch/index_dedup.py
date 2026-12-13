@@ -17,7 +17,7 @@ from openai import LengthFinishReasonError
 from pydantic import BaseModel
 from rapidfuzz.distance import LCSseq
 
-from . import employers, index_store, index_version
+from . import employer_names, index_store, index_version
 from .boards.facts import _TITLE_PART, label_part, located, location_like, title_place
 from .countries import COUNTRIES, country_code, folded
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
@@ -315,15 +315,15 @@ def sign_openings(check_claim, totals):
             if not rows:
                 return
             after = max(rows)
-            claims = {opening_id: employers.name_claim(row["posting"], row["board_name"])
+            claims = {opening_id: employer_names.name_claim(row["posting"], row["board_name"])
                       for opening_id, row in rows.items()}
             # A slug's own spelling is looked up in a few descriptions of each employer that has no better name yet.
             for opening_id, description in index_store.opening_descriptions(
-                    conn, employers.to_spell(conn, claims)).items():
+                    conn, employer_names.to_spell(conn, claims)).items():
                 row = rows[opening_id]
-                claims[opening_id] = employers.name_claim({**row["posting"], "description": description},
-                                                          row["board_name"])
-            employers.register(conn, [claim for claim in claims.values() if claim])
+                claims[opening_id] = employer_names.name_claim(
+                    {**row["posting"], "description": description}, row["board_name"])
+            employer_names.register(conn, [claim for claim in claims.values() if claim])
             index_store.sign_openings(conn, [
                 {"id": opening_id, "version": row["version"],
                  "employer_key": claims[opening_id][0] if claims[opening_id] else None,

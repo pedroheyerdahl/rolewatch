@@ -82,8 +82,6 @@ export async function guestPreviewStep(
     }
     session.verifiedUntil = Date.now() + verifiedFor;
   }
-  // Tabs loaded before the preparation step still send POST directly.
-  if (path === 'guest-preview') session.previewId ??= crypto.randomUUID();
   const timeout = AbortSignal.timeout(120_000);
   const response = await fetch(`${apiOrigin()}/internal/${path}`, {
     method: 'POST',

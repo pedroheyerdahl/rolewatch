@@ -564,7 +564,7 @@ outside crawl windows. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
-`employers.employer_key`), openings signed under the old rule keep their old keys until
+`employer_names.employer_key`), openings signed under the old rule keep their old keys until
 they are signed again, so new openings miss them as duplicates. With the owner's
 approval, clear `signed_version` on the openings the change can affect, in ID
 ranges, outside crawl windows, and sign them right after with a one-off process
