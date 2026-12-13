@@ -536,8 +536,9 @@ After the deploy, report which past merges today's rules would not make:
 python -m rolewatch.pilot recheck-merges
 ```
 
-It prints how many merges stay and how many would be reversed, with examples,
-and changes nothing. With the owner's approval, run it again with `--apply`
+It compares only the merges into survivors that hold a merge made before this
+dedup (one without a `same` decision), and prints how many of those stay and
+how many would be reversed, with examples. It changes nothing. With the owner's approval, run it again with `--apply`
 outside crawl windows. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 
