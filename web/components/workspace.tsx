@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { jobCountsQuery } from '../lib/api-client';
-import { useMatchingStatus } from '../lib/matching';
+import { MatchingStatusContext, useMatchingStatus } from '../lib/matching';
 import { BetaFeedback } from './product-feedback';
 import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
@@ -99,17 +99,15 @@ export default function Workspace({
   const inScreenedOut = pathname === JOB_VIEWS.screened_out.href;
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
-  const { data: matching, refetch: refetchMatching } = useMatchingStatus({
-    enabled: inInbox || inScreenedOut || waitingForBanner,
-    idlePoll: inInbox || inScreenedOut,
-  });
+  const status = useMatchingStatus(inInbox, inInbox || inScreenedOut, waitingForBanner);
+  const { data: matching, refetch: refetchMatching } = status;
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    // Other pages don't poll an idle status, so each page change checks whether the first search finished.
-    if (waitingForBanner) void refetchMatching({ cancelRefetch: false });
-  }, [pathname, refetchMatching, waitingForBanner]);
+    if (inScreenedOut || (!inInbox && waitingForBanner))
+      void refetchMatching({ cancelRefetch: false });
+  }, [inInbox, inScreenedOut, pathname, refetchMatching, waitingForBanner]);
   // Keep the banner once the first search completes, whichever page is open.
   if (matching?.onboarding.search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
   const countsQuery = useQuery(jobCountsQuery());
@@ -145,7 +143,7 @@ export default function Workspace({
               onRetry={() => void countsQuery.refetch()}
             />
           )}
-          {children}
+          <MatchingStatusContext value={status}>{children}</MatchingStatusContext>
           {visitedProfile && (
             <div id="experience" hidden={!isProfile}>
               <ProfileEditor active={isProfile} guidedSetup={isProfile && guidedSetup} />
