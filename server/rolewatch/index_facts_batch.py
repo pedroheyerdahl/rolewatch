@@ -122,7 +122,9 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                                   counters.map(lambda item: count(client, provider, *item), uncounted), strict=True))
                 with store.db(control=True) as conn:
                     index_store.renew_description_facts(conn, claim_id)
-                    index_store.save_input_tokens(conn, step_digest, counts)
+                    # A byte bound is no provider count, so a later OpenAI submit must not reuse it.
+                    if provider == ai_route.OPENAI:
+                        index_store.save_input_tokens(conn, step_digest, counts)
                 counted |= counts
             full = False
             for key, ref, posting in ready:
@@ -191,7 +193,7 @@ def dispatch(client, job, claim_id):
         batch = client.batches.create(input_file_id=job["input_file_id"], endpoint=job["endpoint"], completion_window="24h",
                                       **options)
     except APIStatusError as error:
-        if error.status_code in {400, 401, 403, 404, 422, 429}:
+        if error.status_code in {400, 401, 402, 403, 404, 422, 429}:
             # The provider rejected the request before it could start paid inference.
             finish(job, claim_id, {}, Decimal(0), 0, 0)
         raise
