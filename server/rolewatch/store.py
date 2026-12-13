@@ -1054,37 +1054,37 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                      (posting->'raw') ? 'pay_input_ranges' AS pay_checked,
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
-    previous_lead = ats_lead(current["url"]) if current and lead else None
-    if (kind == "greenhouse" and lead and previous_lead == lead
+    if (kind == "greenhouse" and current and lead and ats_lead(current["url"]) == lead
             and current["pay_checked"] and "pay_input_ranges" not in raw
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
         posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
                                       salary=current["salary"] or posting["salary"])
         raw = posting["raw"]
     fingerprint = review_fingerprint(posting)
+    employer = posting_employer_key(posting)
     if current and current["status"] != "Not applied yet":
         posting = posting | {"url": current["url"], "application_url": current["application_url"]}
         conn.execute("""UPDATE jobs SET title=%s,company=%s,employer_key=%s,posting=%s,review_fingerprint=%s
                       WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)
                         AND NOT (posting @> '{"tracker_import":true}')""",
-                     (posting["title"], posting["company"], posting_employer_key(posting),
-                      Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
+                     (posting["title"], posting["company"], employer, Jsonb(posting), fingerprint, job_id, Jsonb(posting),
+                      fingerprint))
         return False
     envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
     material, profile = envelope["posting"], envelope["profile"]
     version = assessment_version(material, profile, POLICY)
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
-    envelope["employer_key"] = posting_employer_key(posting)
+    envelope["employer_key"] = employer
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         updates = {key: value for key, value in links.items() if current[key] != value}
-        if (kind == "greenhouse" and "pay_input_ranges" in raw
-                and (not current["pay_checked"] or current["revision"] != raw.get("updated_at"))):
+        review_changed = current["review_fingerprint"] != fingerprint
+        pay_changed = kind == "greenhouse" and "pay_input_ranges" in raw and (
+            not current["pay_checked"] or current["revision"] != raw.get("updated_at"))
+        if pay_changed or (review_changed and "raw" in posting):
             updates["raw"] = raw
-        if current["review_fingerprint"] != fingerprint and "raw" in posting:
-            updates["raw"] = raw
-        if updates or current["review_fingerprint"] != fingerprint:
+        if updates or review_changed:
             conn.execute("UPDATE jobs SET url=%s,posting=posting || %s,review_fingerprint=%s WHERE id=%s",
                          (posting["url"], Jsonb(updates), fingerprint, job_id))
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
@@ -1125,7 +1125,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                 )
                 if (reuse and previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))
-                        == screening_content(material, envelope["employer_key"])):
+                        == screening_content(material, employer)):
                     conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
                                     WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
                                  (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
@@ -1145,7 +1145,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                          AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",
-        (job_id, posting["title"], posting["company"], posting_employer_key(posting), posting["url"], version,
+        (job_id, posting["title"], posting["company"], employer, posting["url"], version,
          Jsonb(posting), fingerprint),
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
