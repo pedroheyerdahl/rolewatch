@@ -385,14 +385,13 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-With the worker still stopped, poll reserved batches using its environment.
-Repeat as needed and recheck the pending rows.
+Leave pending batch holds in place, including batches without a provider ID.
+The worker resumes them on its normal restart. Leave any balance intact if
+you cannot separate an abandoned hold from a pending one.
 
-    INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= \
-      python -c 'from rolewatch.index_facts import run_index_facts; run_index_facts()'
-
-Move only confirmed abandoned holds to unreported provider cost and any matching
-budget spend in one transaction. Count each charge once and keep call counts.
+With writers still stopped, move only confirmed abandoned holds to unreported
+provider cost and any matching budget spend in one transaction. Both ledgers
+track the same charge. Keep call counts.
 
 ## Backfills
 
