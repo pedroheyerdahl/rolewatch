@@ -109,20 +109,6 @@ def classify_failure(exc):
     return 'operation_failed'
 
 
-def source_failure_category(reason):
-    return {
-        OPENAI_QUOTA_ERROR: OPENAI_QUOTA_ERROR,
-        EXA_QUOTA_ERROR: EXA_QUOTA_ERROR,
-        MONTHLY_BUDGET_ERROR: MONTHLY_BUDGET_ERROR,
-        'rate_limited': 'rate_limited',
-        'authentication_failed': 'blocked',
-        'not_found': 'unavailable',
-        'upstream_unavailable': 'temporarily_unavailable',
-        'timeout': 'temporarily_unavailable',
-        'network_error': 'temporarily_unavailable',
-    }.get(reason, 'failed')
-
-
 @contextmanager
 def stage(name, **fields):
     start = time.monotonic()

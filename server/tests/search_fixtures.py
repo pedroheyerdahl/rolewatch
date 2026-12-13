@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, description_facts, graph, index_cascade, screening_runs, source_http, store, title_triage, worker
+from rolewatch import api, description_facts, graph, index_cascade, index_crawl, screening_runs, source_http, store, title_triage, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
 
@@ -18,7 +18,8 @@ def search_connections(monkeypatch, conn):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
     # Index matching commits in its own transactions, which cannot see the rollback connection's rows.
     # tests/db/test_index_matching.py covers it on a disposable database.
-    monkeypatch.setattr(index_cascade, "live_run", lambda *_: None)
+    monkeypatch.setattr(index_cascade, "live_run", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(index_crawl, "refresh_watched", lambda *_: None)
 
 
 def start_search():
@@ -76,7 +77,6 @@ def search_stack(api_client, conn, monkeypatch, search_connections):
 
     monkeypatch.setattr(graph, "structured_model", review)
     monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
-    monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, None
 
 
@@ -118,3 +118,22 @@ def refresh_index(finished_at=None):
         return conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,scope,state,started_at,finished_at,summary)
             VALUES (%(at)s,'boards','complete',%(at)s,%(at)s,'{"sources":38,"description_facts":{"open":700}}')
             RETURNING finished_at""", {"at": finished_at or datetime.now(UTC)}).fetchone()["finished_at"]
+
+
+def record_presence(conn, source_id: str, job_ids: list[str]):
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
+               ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
+            [(job_id, source_id) for job_id in job_ids],
+        )
+
+
+def record_absences(conn, source_id: str, seen_ids: list[str] | None = None) -> int:
+    """Close source links absent from a verified listing, without rewriting sightings."""
+    return conn.execute(
+        """UPDATE job_sources SET on_board=false,last_check_present=false
+           WHERE source_id=%s AND (on_board OR last_check_present IS DISTINCT FROM false)
+             AND NOT (job_id = ANY(%s))""",
+        (source_id, seen_ids or []),
+    ).rowcount

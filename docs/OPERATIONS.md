@@ -15,7 +15,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
-| Worker | `ROLEWATCH_CRAWL_SCOPES` lists the scopes this worker runs. Unset runs all three. To pause boards, set `ROLEWATCH_CRAWL_SCOPES=slow,workday`. To pause Workday crawls, set `ROLEWATCH_CRAWL_SCOPES=boards,slow`. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
 | API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -525,6 +525,28 @@ slow-site runs publish so newly indexed openings can link. The command keeps
 existing links and checks that confirmed a page was gone. Repeating it is safe.
 The applied changes persist across release rollbacks.
 
+### Cut over watched boards to the shared index
+
+Drain the old worker before applying migration 60. The migration links
+existing canonical jobs only when the active public board and native key
+identify one uncontested index opening. It retires the old sighting for a
+verified open posting or a closure newer than the workspace's last sighting
+and confirmed by a complete shared read. Unresolved sightings retain their
+last known state. Existing job IDs, saved application URLs and history carry
+over. Rehearse from schema 59 and keep a backup before the upgrade.
+To return to the previous release, restore the pre-upgrade database before
+starting either service. The restore recovers the migration ledger and the old
+worker's board title cache.
+
+Before deploying, check active applications separately from present sightings.
+Compare unlinked applications with watched boards using their saved URLs and
+known requisitions, including applications already marked off-board. A later
+shared read relinks a verified repost to the existing application. Keep
+closure evidence for applications the shared index has yet to see.
+The shared index accepts a saved Workday route only on the validated public
+board, without query or fragment fields. A provider detail response that
+still offers the posting is public posting evidence even if its listing omits it.
+
 ### Employer registry and dedup recheck
 
 Migration 53 adds the employer registry, drops `openings.employer`, keys
@@ -533,7 +555,7 @@ It backfills `jobs.employer_key` and rekeys blocked companies and source
 discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
 the deploy outside crawl windows so the `openings` changes don't wait on crawl
 writes. After the deploy, the worker builds the dedup indexes
-(`openings_role`, `openings_role_first_places`, `openings_unsigned`) concurrently,
+(`openings_role`, `openings_role_first_places`, `openings_unsigned`, `opening_merges_into`) concurrently,
 with the search indexes. Openings start unsigned: the worker's dedup passes sign
 every opening (employer key, role, places) in batches, then compare every
 opening never compared before. Measured locally with a pool, signing takes
@@ -550,8 +572,9 @@ After the deploy, report which past merges today's rules would not make:
 python -m rolewatch.pilot recheck-merges
 ```
 
-It prints how many merges stay and how many would be reversed, with examples,
-and changes nothing. With the owner's approval, run it again with `--apply`
+It compares only the merges into survivors that hold a merge made before this
+dedup (one without a `same` decision), and prints how many of those stay and
+how many would be reversed, with examples. It changes nothing. With the owner's approval, run it again with `--apply`
 outside crawl windows. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 
@@ -767,8 +790,12 @@ page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
 the way. A pause for review, such as held closures, clears the failure count, so
-that source stays paused. To suspend an adapter, pause its sources by kind and clear
-their consecutive failure counts so the weekly retry leaves them paused. To roll back
+that source stays paused. To pause registered sources by adapter, stop new
+searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear
+both `consecutive_failures` (to zero) and `pending_closure` (to NULL).
+This keeps the weekly and watched retries from resuming those sources. Keep
+workspace search admission stopped for a full adapter suspension because new
+subscriptions can register active sources. To roll back
 a registry harvest, retire the affected sources with origin `harvest`.
 To stop new deduplication merges, deploy a worker that skips
 `index_dedup.dedup_new_openings`. Reverse affected merges with `index_store.unmerge_opening`.

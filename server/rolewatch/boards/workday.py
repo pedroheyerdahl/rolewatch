@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
-from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, pages, plain
+from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, opening_path, pages, plain
 from .facts import workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
@@ -202,25 +202,29 @@ def _detail_path(path):
     return _WORKDAY_POSTING.fullmatch(path)[2]
 
 
-def confirmed_closures(source, exact, targets, closed):
+def confirmed_closures(source, targets, closed, known):
     parts = urlsplit(source["url"])
-    pages = {(req, _workday_lead(parts, path, exact=True)[2]) for req, path in exact if _detail_path(path) in closed}
-    requisitions = {req for req, _ in pages}
-    if requisitions:
-        site = parts.path.rsplit("/", 2)[1]
-        # A live or unread alternate URL can still represent the same opening.
-        for path in targets:
-            if path not in closed and (lead := _workday_lead(parts, f"/{site}{path}")):
-                requisitions.discard(lead[2])
-    # Saved identities keep the requisition as the closed page writes it, so it closes along with its routing ID.
-    return requisitions | {page for req, page in pages if req in requisitions}
+    site = parts.path.rsplit("/", 2)[1]
+    # A live or unread alternate URL can still represent the same opening.
+    blocked = {lead[2] for path in targets if path not in closed and (lead := _workday_lead(parts, f"/{site}{path}"))}
+    aliases = {lead[2] for path in closed if (lead := _workday_lead(parts, f"/{site}{path}", exact=True))
+               and _requisition(lead[2]) not in blocked}
+    if not aliases:
+        return set()
+    by_alias = {}
+    for key, posting in known:
+        url = urlsplit(posting["url"])
+        lead = _workday_lead(url, opening_path(url), exact=True)
+        if lead and lead[1].casefold() == source["url"].casefold() and lead[2] in aliases:
+            by_alias.setdefault(lead[2], set()).add(key)
+    return {next(iter(keys)) for keys in by_alias.values() if len(keys) == 1}
 
 
-def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=(), saved=()):
+def _workday_targets(source, exact, *, exact_only, saved=()):
     targets, moving = {_detail_path(path) for _, path in exact}, None
     if not exact_only:
         board = source["url"]
-        candidates, unlinked = {}, set()
+        candidates, unlinked = set(), set()
         try:
             # Workday reports the board total only on the first page.
             listing = pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
@@ -238,22 +242,12 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
-            candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+            candidates.add(path)
         # A saved opening listed without a link is still listed: its saved page decides whether it closed.
         targets.update(_detail_path(path) for requisition, path in saved if requisition in unlinked)
         if check_cancelled := _check_cancelled.get():
             check_cancelled()
-        # A moving listing's titles are not all of the board's, so they keep the board's other saved decisions.
-        skipped = skip_titles(candidates.values(), complete=moving is None) if skip_titles else set()
-        parts, site = urlsplit(board), board.split("/")[-2]
-        for path, title in candidates.items():
-            if title not in skipped:
-                targets.add(path)
-                continue
-            # Saved identities keep the exact requisition; routing keys are cut (see _requisition).
-            leads = [_workday_lead(parts, f"/{site}{path}", exact=exact) for exact in (False, True)]
-            if not all(leads) or any(ADAPTER.posting_key("workday", board, lead[2]) in known_keys for lead in leads):
-                targets.add(path)
+        targets.update(candidates)
     if moving:
         moving.targets = sorted(targets)
         raise moving

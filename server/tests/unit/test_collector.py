@@ -241,6 +241,6 @@ def test_a_slow_board_holds_only_its_own_slot():
         return []
 
     checks = [({"name": name, "kind": "greenhouse"}, {}) for name in ("slow", "quick", "third")]
-    results = list(collector.collect_boards(checks, read, concurrency=2))
+    results = list(collector.collect_boards(checks, read, check_cancelled=lambda: None, concurrency=2))
     assert sorted((source["name"], failure) for source, _, _, failure in results) == [
         ("quick", None), ("slow", None), ("third", None)]

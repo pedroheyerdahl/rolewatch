@@ -281,10 +281,27 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
 
     def read_page(_source, path):
         checked.append(title := path.rsplit("/", 1)[1].split("_")[0])
+        if title == "Nurse" and restore_on_read:
+            with store.db(control=True) as conn:
+                conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s WHERE opening_id=%s",
+                             (snapshot + timedelta(hours=1), nurse))
         return pages[title]
 
+    restore_on_read = True
     monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(fetch_detail=read_page)})
     # The inbox job's candidate is due a check. The other waits for capacity the run has left.
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
+        "checked_live": 0, "checked_closed": 0}
+    assert checked == ["Nurse"] and openings()["Nurse"] == "open"
+    assert index_rows("""SELECT feed_missing_since,check_due_at IS NOT NULL AS due
+                         FROM rolewatch_index.posting_presence WHERE opening_id=%s""", nurse) == [
+        {"feed_missing_since": snapshot + timedelta(hours=1), "due": True},
+    ]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s WHERE opening_id=%s",
+                     (snapshot + timedelta(days=1), nurse))
+    checked.clear()
+    restore_on_read = False
     assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
         "checked_live": 0, "checked_closed": 1}
     assert checked == ["Nurse"]

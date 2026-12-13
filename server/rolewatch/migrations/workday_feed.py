@@ -128,7 +128,7 @@ def split_collapsed_openings(conn):
         _refresh_openings(conn, [opening_id, *split[opening_id]])
     if split:
         opening_ids = [opening_id for old, new in split.items() for opening_id in (old, *new)]
-        repair_split_links(conn, opening_ids, [])
+        repair_split_links(conn, opening_ids, [], ranked_column=False)
         event("index_openings_split", kind="workday", openings=len(split), new_openings=len(opening_ids) - len(split))
     return split
 

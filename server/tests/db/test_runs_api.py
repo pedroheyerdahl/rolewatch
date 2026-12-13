@@ -1,3 +1,5 @@
+from tests.search_fixtures import record_presence, record_absences
+
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
 from types import SimpleNamespace
@@ -11,9 +13,9 @@ from psycopg.types.json import Jsonb
 
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
 
-from rolewatch import api, collector, screening_runs, store, worker
-from rolewatch.store import add_source, enqueue_run, profile_data, record_presence, record_status, version_posting
+from rolewatch import api, screening_runs, store, worker
 from rolewatch.paid_usage import INFERENCE_CEILING
+from rolewatch.store import add_source, enqueue_run, profile_data, record_status, version_posting
 
 from tests.search_fixtures import POSTING
 
@@ -258,7 +260,7 @@ def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, pr
     path = f"/api/jobs/{job_id}"
     if restored:
         assert api_client.post(f"{path}/skip", json={"version": version}).status_code == 200
-        assert store.record_absences(conn, "review-source", []) == 1
+        assert record_absences(conn, "review-source", []) == 1
         assert api_client.post(f"{path}/restore", json={"version": version}).status_code == 200
         job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
         assert job["id"] == job_id and job["review_pending"]
@@ -312,7 +314,7 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(s
     assert detail["review_question"] == new_question
     path = f"/api/jobs/{job_id}/review"
     answer = {"decision": "accept", "version": detail["version"]}
-    store.record_absences(conn, "review-source")
+    record_absences(conn, "review-source")
     assert api_client.post(path, json=answer).status_code == 409
     record_presence(conn, "review-source", [job_id])
     assert api_client.post(path, json=answer).status_code == 200
@@ -375,14 +377,13 @@ def test_cancelling_during_a_board_read_discards_the_late_postings(conn, monkeyp
     run_id = enqueue_run(conn, "search")
     add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker.index_cascade, "live_run", lambda *_: pytest.fail("Matching started after cancellation"))
+    monkeypatch.setattr(worker.index_cascade, "live_run",
+                        lambda *_args, **_kwargs: pytest.fail("Matching started after cancellation"))
 
-    def collect_results(checks, collect, *, check_cancelled):
-        check_cancelled()
+    def cancel_refresh(_run):
         screening_runs.cancel_run(conn, run_id)
-        yield checks[0][0], 0, [POSTING], None
 
-    monkeypatch.setattr(worker, "collect_boards", collect_results)
+    monkeypatch.setattr(worker.index_crawl, "refresh_watched", cancel_refresh)
     assert process_next(None)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "cancelled"
     assert conn.execute("SELECT count(*) AS total FROM jobs").fetchone()["total"] == 0
@@ -647,7 +648,7 @@ def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individua
         assert [(job["id"], job["location"]) for job in jobs] == [(job_id, location)]
 
 
-def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch(api_client, conn, profile, monkeypatch):
+def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch(api_client, conn, profile):
     board_url = "https://api.lever.co/v0/postings/fixture"
     job_url = "https://jobs.lever.co/fixture/first"
     board = add_source(conn, "Fixture", "lever", board_url)
@@ -671,24 +672,9 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     assert first_detail["posting_status"] is None
     assert api_client.get(f"/api/jobs/{second_id}").json()["has_live_source"]
 
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    checks = []
-
-    def collect(source):
-        checks.append(source["id"])
-        return [first, second] if source["id"] == board["id"] else [second]
-
-    monkeypatch.setattr(worker, "collect", collect)
-    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
-    assert checks == [other["id"]]
-
-    assert api_client.put("/api/companies/cover", json={"name": "Fixture", "url": job_url, "covered": True}).status_code == 200
+    assert api_client.put("/api/companies/cover", json={**uncover, "url": job_url, "covered": True}).status_code == 200
     assert conn.execute("SELECT id FROM sources WHERE watched AND name='Fixture'").fetchone() == {"id": board["id"]}
-    first_detail = api_client.get(f"/api/jobs/{first_id}").json()
-    assert not first_detail["has_live_source"]
-    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
-    assert checks == [other["id"], board["id"]]
-    assert api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
+    assert not api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
 
 
 @pytest.mark.parametrize("url", ["https://jobs.lever.co/jobgether", "https://jobs.lever.co/jobgether/repost"])
@@ -711,26 +697,6 @@ def test_cover_company_reuses_the_keyrus_board_for_official_links(api_client, co
                                   json={"name": name, "url": f"https://jobs.keyrus.com.br{path}", "covered": True})
         assert official.status_code == 200
         assert conn.execute(watched).fetchall() == board
-
-
-def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch):
-    url = "https://jobs.lever.co/fixture/first"
-    board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
-    reads = []
-
-    def collect(source):
-        reads.append(source["id"])
-        assert api_client.put("/api/companies/cover", json={"name": "Fixture", "covered": False}).status_code == 200
-        return [collector._normalize(source, {"id": "first", "text": "Data Engineer", "hostedUrl": url})]
-
-    monkeypatch.setattr(worker, "collect", collect)
-    for _ in range(2):
-        run_id = enqueue_run(conn, "live")
-        worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
-        assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
-    assert reads == [board["id"]]
-    assert api_client.get("/api/companies").json()["cover"] == []
-    assert not conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
 
 
 @pytest.mark.parametrize(("application_url", "expected"), [
