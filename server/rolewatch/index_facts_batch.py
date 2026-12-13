@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
-from itertools import islice
+from itertools import batched, islice
 from time import monotonic
 
 from openai import APIStatusError, NotFoundError
@@ -311,16 +311,17 @@ def collect(client, job, claim_id):
 def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        for key, (posting, reading) in facts.items():
-            # A batch submitted before readings were kept saves its facts alone.
-            store.save_posting_facts(job["step_digest"], key, posting,
-                                     (job["reading_digest"], reading) if job["reading_digest"] else None, conn=conn)
+        step_digest, reading_digest = job["step_digest"], job["reading_digest"]
+        for page in batched(facts.items(), 500):
+            with conn.pipeline():
+                for key, (posting, reading) in page:
+                    saved = (reading_digest, reading) if reading_digest else None
+                    store.save_posting_facts(step_digest, key, posting, saved, conn=conn)
         call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], (BUDGET, job["hold_dollars"])
         paid_usage.record_usage(call, estimated_dollars=cost, input_tokens=input_tokens, output_tokens=output_tokens,
                                 conn=conn)
         conn.execute("DELETE FROM rolewatch_index.read_input_tokens WHERE step_digest=%s AND read_digest=ANY(%s)",
-                     (job["step_digest"], list(job["items"])))
+                     (step_digest, list(job["items"])))
         conn.execute("DELETE FROM rolewatch_index.description_batches WHERE id=%s", (job["id"],))
-        # Saving thousands of facts can outlast the lease. Renewing last, in the same transaction, rolls the save back if
-        # another poll took the lease meanwhile, and otherwise leaves a fresh lease for the poll's next step.
+        # Renew again so the next step starts with a fresh lease.
         index_store.renew_description_facts(conn, claim_id)
