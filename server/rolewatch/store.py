@@ -75,7 +75,8 @@ API_POOL_SIZE = 8
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
 # processes wait for one this long instead of crashing, which a deploy would count as a failed release.
 CONNECT_RETRY_SECONDS = 60
-APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
+INTERVIEW_STAGES = ("Interviewing", "Technical interview", "Final interview")
+APPLICATION_STAGES = ("Submitted", "Recruiter screen", *INTERVIEW_STAGES, "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
