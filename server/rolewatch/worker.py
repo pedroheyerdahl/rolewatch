@@ -150,7 +150,7 @@ def assess(task, graph):
               stage("assessment", attempt=task["attempt"])):
             output = graph.invoke({"input": task["input"]}, context=attempt)
             with db() as conn:
-                screening_runs.finish_assessment(conn, task, output["result"], issues=output.get("screening_issues", ()))
+                screening_runs.finish_assessment(conn, task, output["result"], issues=attempt.issues)
     except CancelledError:
         return
     except Exception as exc:

@@ -1,6 +1,5 @@
 from contextvars import copy_context
 from contextlib import nullcontext
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -115,8 +114,9 @@ def refresh_index(finished_at=None):
     """Record a full boards crawl, the index refresh every active account is matched after."""
     with store.db(control=True) as conn:
         return conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,scope,state,started_at,finished_at,summary)
-            VALUES (%(at)s,'boards','complete',%(at)s,%(at)s,'{"sources":38,"description_facts":{"open":700}}')
-            RETURNING finished_at""", {"at": finished_at or datetime.now(UTC)}).fetchone()["finished_at"]
+            SELECT at,'boards','complete',at,at,'{"sources":38,"description_facts":{"open":700}}'
+            FROM (SELECT COALESCE(%s,now()) AS at) refresh
+            RETURNING finished_at""", (finished_at,)).fetchone()["finished_at"]
 
 
 def ingest_fixture(conn, posting, profile, run_id, *, reposts=()):

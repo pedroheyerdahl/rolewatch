@@ -472,7 +472,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
         }
 
 
-def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace_database, profile):
+def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace_database, profile, caplog):
     from tests.search_fixtures import POSTING
 
     with store.db() as conn:
@@ -492,6 +492,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
         return {"result": {"outcome": "strong"}}
 
     worker.assess(task, SimpleNamespace(invoke=block))
+    assert [r.outcome for r in caplog.records if getattr(r, "stage", None) == "assessment"] == ["deferred"]
     with store.db(control=True) as conn:
         assert conn.execute("SELECT state,attempts,result FROM assessments").fetchone() == {
             "state": "queued", "attempts": 0, "result": None,
@@ -827,7 +828,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
 def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(workspace_database, monkeypatch, settles):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        assert start_search()
+        assert client.put("/api/criteria", json=DEMO_PROFILE["criteria"]).status_code == 200
         assert process_next(pool)
         temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_monthly_pending")
         with monkeypatch.context() as pending:
@@ -839,8 +840,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
                 assert assessment["attempts"] == 1 and not assessment["budget_deferred"]
                 assert assessment["retry_at"] > datetime.now(UTC)
                 conn.execute("UPDATE assessments SET retry_at=now()")
-                conn.execute("UPDATE rolewatch_control.workspaces SET inbox_visited_at=now()-interval '1 hour'")
-            assert client.post("/api/matching/visit").status_code == 200
+                conn.execute("UPDATE rolewatch_control.workspaces SET previous_inbox_visit_at=now()-interval '1 hour'")
             if not settles:
                 for _ in range(1, screening_runs.MAX_ATTEMPTS):
                     assert process_next(pool)

@@ -730,7 +730,6 @@ def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypa
 
 @pytest.mark.parametrize("transition", ["stays_obsolete", "becomes_obsolete", "becomes_current"])
 def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn, profile, transition):
-
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")

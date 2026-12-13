@@ -581,6 +581,9 @@ def _failed_attempt(task, exc, draft, categories):
 def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft_result=None):
     """Commit one claimed attempt. A final fallback goes through the same publication as a finished card."""
     if workspace_blocked(conn, lock=True):
+        # A block during the model call must leave the worker stage as deferred, just like a block before it.
+        if not isinstance(outcome, Exception):
+            raise WorkspaceBlocked
         outcome = WorkspaceBlocked()
     _lock_assessment_run(conn, task)
     run_id = task["run_id"]

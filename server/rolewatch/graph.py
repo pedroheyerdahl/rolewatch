@@ -233,8 +233,9 @@ def read_stage(state, runtime, name, read, *, parts=None):
     facts = merge(*records) if len(records) > 1 else records[0]
     update = {"stages": {**state.get("stages", {}), name: facts}, "model_calls": state.get("model_calls", 0) + calls}
     if issues:
-        attempt.issues.extend(issues)
-        update["screening_issues"] = list(dict.fromkeys([*state.get("screening_issues", ()), *issues]))
+        # The worker needs the same issues even when a later stage raises and the graph returns no output.
+        attempt.issues = list(dict.fromkeys([*state.get("screening_issues", ()), *issues]))
+        update["screening_issues"] = attempt.issues
     return Command(update=update, goto="check")
 
 
