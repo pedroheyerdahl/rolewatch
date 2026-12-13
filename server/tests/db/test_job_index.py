@@ -1113,9 +1113,13 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.version_board_facts")
         conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL,city_keys='{}',country_keys='{}'")
+        # A role key signed under an older rule: the new key is looked up again, so the opening is compared again.
+        conn.execute("UPDATE rolewatch_index.openings SET role_key='nürse' WHERE role_key='nurse'")
     index_dedup.sign_openings(lambda: None, Counter())
-    assert index_rows("SELECT city_keys,country_keys FROM rolewatch_index.openings ORDER BY id")[0] == {
-        "city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"]}
+    assert index_rows("""SELECT city_keys,country_keys,dedup_checked_at IS NOT NULL AS checked
+                         FROM rolewatch_index.openings ORDER BY id""") == [
+        {"city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"], "checked": True},
+        {"city_keys": [], "country_keys": [], "checked": False}]
     assert index_rows("SELECT key,name,quality FROM rolewatch_index.employers") == [
         {"key": "acmehealth", "name": "ACME Health", "quality": employers.SPELLED}]
     with store.db(control=True) as conn:

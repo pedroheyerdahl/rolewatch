@@ -2177,9 +2177,13 @@ def opening_descriptions(conn, opening_ids):
 
 
 def sign_openings(conn, signatures):
+    """Save each opening's keys for its current version. An opening whose employer or role key changes is compared
+    again, since its old keys looked up other duplicates."""
     conn.execute("""UPDATE rolewatch_index.openings o
                     SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries,
-                        signed_version=r.version
+                        signed_version=r.version,
+                        dedup_checked_at=CASE WHEN (o.employer_key,o.role_key)=(r.employer_key,r.role_key)
+                                              THEN o.dedup_checked_at END
                     FROM jsonb_to_recordset(%s) AS r(id bigint,version text,employer_key text,role_key text,
                                                     cities text[],countries text[])
                     -- A version published while signing waits for the next pass rather than taking another's keys.

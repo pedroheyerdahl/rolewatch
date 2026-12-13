@@ -70,10 +70,10 @@ class DedupVerdict(BaseModel):
     verdict: Literal["same", "different", "unclear"]
 
 
-# Gender tags such as (m/w/d), H/F or (all genders) say who may apply, not which role it is. Only gender letters
-# count, so specialties such as (AI/ML) or AR/VR stay part of the role.
-_GENDER = re.compile(r"\(\s*(?:all genders|(?:[mwfhdxn]|div)(?:\s*/\s*(?:[mwfhdxn*]|div)){1,3})\s*\)"
-                     r"|(?<!\w)[mwfhdxn](?:\s*/\s*[mwfhdxn*]){1,3}(?!\w)", re.I)
+# Gender tags such as (m/w/d), H/F, (K/M), (m/v) or (all genders) say who may apply, not which role it is. Only
+# gender letters count, so specialties such as (AI/ML) or AR/VR stay part of the role.
+_GENDER = re.compile(r"\(\s*(?:all genders|(?:[mwfhdxnkv]|div)(?:\s*/\s*(?:[mwfhdxnkv*]|div)){1,3})\s*\)"
+                     r"|(?<!\w)[mwfhdxnkv](?:\s*/\s*[mwfhdxnkv*]){1,3}(?!\w)", re.I)
 # A requisition or reference number: a labelled reference, a code that mixes letters and digits such as R01571847 or
 # JR-12345, or a bare number of six digits or more. Bare four- and five-digit numbers stay, since `ISO 27001
 # Auditor` and `ISO 9001 Auditor` are two roles and `Intern 2027` and `Intern 2026` two cohorts.
@@ -95,7 +95,7 @@ def title_modes(title):
 def _title_parts(title):
     """A title's role, the cities and countries its place parts name, and the modes they state.
 
-    The role is the title's words without case or form, the place and mode parts a board appends, gender tags or
+    The role is the title's words without case, accents or form, the place and mode parts a board appends, gender tags or
     requisition numbers. Seniority words stay, spelled one way. Place and mode parts still tell openings apart, so
     they are returned to be compared with the board's."""
     title = unicodedata.normalize("NFKC", title or "")
@@ -118,7 +118,7 @@ def _title_parts(title):
         else:
             role.append(piece)
     # `+` and `#` after a word name a language: C++ and C# are two roles.
-    words = re.findall(r"\w+[+#]*", " ".join(role).casefold())
+    words = re.findall(r"\w+[+#]*", folded(" ".join(role)))
     return " ".join(_ABBREVIATIONS.get(word, word) for word in words), cities, countries, modes
 
 
