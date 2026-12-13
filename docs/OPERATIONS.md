@@ -541,7 +541,7 @@ It backfills `jobs.employer_key` and rekeys blocked companies and source
 discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
 the deploy outside crawl windows so the `openings` changes don't wait on crawl
 writes. After the deploy, the worker builds the dedup indexes
-(`openings_role`, `openings_role_first_places`, `openings_unsigned`) concurrently,
+(`openings_role`, `openings_role_first_places`, `openings_unsigned`, `opening_merges_into`) concurrently,
 with the search indexes. Openings start unsigned: the worker's dedup passes sign
 every opening (employer key, role, places) in batches, then compare every
 opening never compared before. Measured locally with a pool, signing takes
@@ -558,8 +558,9 @@ After the deploy, report which past merges today's rules would not make:
 python -m rolewatch.pilot recheck-merges
 ```
 
-It prints how many merges stay and how many would be reversed, with examples,
-and changes nothing. With the owner's approval, run it again with `--apply`
+It compares only the merges into survivors that hold a merge made before this
+dedup (one without a `same` decision), and prints how many of those stay and
+how many would be reversed, with examples. It changes nothing. With the owner's approval, run it again with `--apply`
 outside crawl windows. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 

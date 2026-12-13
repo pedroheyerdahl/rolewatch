@@ -2106,9 +2106,11 @@ def unmerge_opening(conn, opening_id):
 
 
 def dedup_merges(conn):
-    """Each merge dedup made that still stands, newest first, with the merged posting's latest version and the
-    survivor's own latest posting, none another merge brought, in the fields dedup compares. A survivor merged on
-    since has no posting here."""
+    """Each merge an earlier dedup made that still stands, newest first, with the merged posting's latest version and
+    the survivor's own latest posting, none another merge brought, in the fields dedup compares. A survivor merged on
+    since has no posting here. Today's dedup records a "same" decision for every merge it makes, so only survivors
+    holding a merge without one are rechecked, with all their merges: today's merges into them were compared
+    against postings an earlier merge may have brought."""
     fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',work_options),
                 'unread_posting',unread_posting,'kind',kind,
                 'posting',jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
@@ -2127,7 +2129,12 @@ def dedup_merges(conn):
                           AND v.posting->>'key'=ANY(other.posting_keys))
                     ORDER BY v.seen_at DESC LIMIT 1) v) AS survivor
         FROM rolewatch_index.opening_merges m JOIN rolewatch_index.openings i ON i.id=m.into_id AND i.state<>'merged'
-        WHERE m.reversed_at IS NULL AND m.method<>'identity_key' ORDER BY m.id DESC""").fetchall()
+        WHERE m.reversed_at IS NULL AND m.method<>'identity_key' AND EXISTS (
+            SELECT FROM rolewatch_index.opening_merges past
+            WHERE past.into_id=m.into_id AND past.method<>'identity_key' AND NOT EXISTS (
+                SELECT FROM rolewatch_index.dedup_decisions d
+                WHERE (d.opening_id,d.other_id,d.verdict)=(past.opening_id,past.into_id,'same')))
+        ORDER BY m.id DESC""").fetchall()
 
 
 # The payload the board reader reads a version's work options from when the version saved none.
