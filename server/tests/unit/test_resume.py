@@ -1,14 +1,16 @@
 import json
 from contextlib import nullcontext
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
 
 from rolewatch import api, config, paid_usage, resume, store
 from rolewatch.criteria import criteria_from
-from rolewatch.resume import ResumeImport, SearchTargetSuggestions, merge, preview
+from rolewatch.resume import MAX_RESUME_TEXT, ResumeImport, SearchTargetSuggestions, docx_text, merge, preview
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -97,7 +99,6 @@ def test_resume_preview_refuses_files_it_cannot_read(content_type, content, stat
 
 
 def pdf(pages=1, *, password=None):
-    from io import BytesIO
     from pypdf import PdfWriter
 
     writer = PdfWriter()
@@ -164,56 +165,40 @@ def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manua
     assert {f['text'] for f in refreshed['facts']} == {'Led a data modeling project.', 'Skill: SQL', 'Skill: Rust'}
 
 
-def test_docx_reader_extracts_paragraphs():
-    from io import BytesIO
-    from zipfile import ZipFile
-    from rolewatch.resume import docx_text
+def docx(body):
     data = BytesIO()
-    with ZipFile(data, 'w') as doc:
-        doc.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Python and SQL</w:t></w:r></w:p></w:body></w:document>')
-    assert docx_text(data.getvalue()) == 'Python and SQL'
-    with pytest.raises(ValueError, match='Could not read'):
-        docx_text(b'not a document')
+    with ZipFile(data, "w") as doc:
+        doc.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                     f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
+    return data.getvalue()
+
+
+def test_docx_reader_rejects_invalid_and_locked_documents():
+    locked = bytearray(docx("<w:p><w:t>Python</w:t></w:p>"))
+    # Set the encrypted flag in the ZIP central directory. ZipFile can read encrypted entries but cannot write them.
+    locked[locked.index(b"PK\x01\x02") + 8] |= 1
+    for content in (b"not a document", bytes(locked)):
+        with pytest.raises(ValueError, match="Could not read this DOCX file"):
+            docx_text(content)
 
 
 def test_docx_reader_preserves_tabs_and_line_breaks():
-    from io import BytesIO
-    from zipfile import ZipFile
-    from rolewatch.resume import docx_text
-
-    data = BytesIO()
-    with ZipFile(data, "w") as doc:
-        doc.writestr("word/document.xml", """
-            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-              <w:body><w:p>
-                <w:r><w:t>Staff Engineer</w:t><w:tab/><w:t>2020 – 2024</w:t><w:br/></w:r>
-                <w:r><w:t>Example Company</w:t></w:r>
-              </w:p></w:body>
-            </w:document>
-        """)
-    assert docx_text(data.getvalue()) == "Staff Engineer\t2020 – 2024\nExample Company"
+    content = docx("""<w:p>
+        <w:r><w:t>Staff Engineer</w:t><w:tab/><w:t>2020 – 2024</w:t><w:br/></w:r>
+        <w:r><w:t>Example Company</w:t></w:r>
+    </w:p>""")
+    assert docx_text(content) == "Staff Engineer\t2020 – 2024\nExample Company"
 
 
 def test_docx_reader_reads_nested_paragraphs_once_and_caps_text():
-    from io import BytesIO
-    from zipfile import ZipFile
-    from rolewatch.resume import MAX_RESUME_TEXT, docx_text
-
-    def document(body):
-        data = BytesIO()
-        with ZipFile(data, "w") as doc:
-            doc.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
-                         f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
-        return data.getvalue()
-
     # A text box's paragraph stays its own line inside the paragraph that holds it.
-    assert docx_text(document("<w:p><w:t>Skills</w:t><w:r><w:p><w:t>Python</w:t></w:p></w:r><w:t>Experience</w:t>"
-                              "</w:p><w:p/><w:p><w:t>Engineer</w:t></w:p>")) == "Skills\nPython\nExperience\n\nEngineer"
+    assert docx_text(docx("<w:p><w:t>Skills</w:t><w:r><w:p><w:t>Python</w:t></w:p></w:r><w:t>Experience</w:t>"
+                          "</w:p><w:p/><w:p><w:t>Engineer</w:t></w:p>")) == "Skills\nPython\nExperience\n\nEngineer"
     # Before the single pass, 2,000 nested paragraphs copied their text about 2 million times.
     nested = "<w:p><w:t>x</w:t>" * 2_000 + "</w:p>" * 2_000
-    assert len(docx_text(document(nested))) == 3_999
+    assert len(docx_text(docx(nested))) == 3_999
     with pytest.raises(ValueError, match="40,000 characters"):
-        docx_text(document("<w:p><w:t>" + "x" * MAX_RESUME_TEXT + "</w:t></w:p><w:p><w:t>y</w:t></w:p>"))
+        docx_text(docx("<w:p><w:t>" + "x" * MAX_RESUME_TEXT + "</w:t></w:p><w:p><w:t>y</w:t></w:p>"))
 
 
 def test_structured_resume_import_projects_and_updates_work(monkeypatch):
