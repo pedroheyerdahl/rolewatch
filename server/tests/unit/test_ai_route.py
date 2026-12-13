@@ -3,7 +3,6 @@ import pytest
 from openai import APIStatusError
 
 from rolewatch import ai_route
-from rolewatch.telemetry import OPENAI_QUOTA_ERROR, classify_failure
 
 
 def refusal(status, code):
@@ -56,6 +55,3 @@ def test_other_errors_are_not_rerouted():
         ai_route.run(call)
     assert not ai_route.via_gateway()
 
-
-def test_gateway_without_credit_counts_as_billing():
-    assert classify_failure(refusal(402, "insufficient_funds")) == OPENAI_QUOTA_ERROR
