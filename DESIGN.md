@@ -78,9 +78,9 @@ honor reduced-motion preferences.
 
 ## Localization
 
-Every page is available in English, Portuguese and Spanish, and the build fails
-on a missing translation. Write the English text as the key and give a
-`[pt-BR, es]` pair in the area's message catalog in `web/lib`, then read it with
+Support English, Portuguese and Spanish. The build checks fixed keys against
+their catalog. Untranslated dynamic text falls back to English. Use an English
+key with a `[pt-BR, es]` pair in the area's message catalog in `web/lib`, then read it with
 `useT`. Put terms that several screens share in
 [domain-messages.ts](web/lib/domain-messages.ts) and spread them into each
 catalog. Show server text with `ErrorAlert`, which translates

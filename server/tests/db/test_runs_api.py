@@ -150,7 +150,7 @@ def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
         existing_retries = conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall()
 
     checking = TestClient(api.app).get("/api/matching").json()["checking"]
-    # The indefinite manual hold stays out of the active count.
+    # Indefinite manual holds stay out of the matching count.
     assert checking["delay"] == "limit" and checking["count"] == 2
     worker.maintenance_tick()
     with store.db() as conn:
