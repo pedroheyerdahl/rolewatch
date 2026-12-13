@@ -47,6 +47,8 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
                     ELSE interval '20 days' END""", (store.posting_id({**POSTING, "key": "fixture:recheck"}),) * 2)
     monthly = api_client.get("/api/matching").json()["checking"]
     assert monthly["delay"] == "monthly" and monthly["resumes_at"] > waiting["checking"]["resumes_at"]
+    conn.execute("UPDATE assessments SET retry_at='infinity',budget_deferred=false")
+    assert api_client.get("/api/matching").json()["checking"] == {"count": 0, "delay": None, "resumes_at": None}
     conn.execute("DELETE FROM assessments WHERE job_id=%s", (store.posting_id({**POSTING, "key": "fixture:recheck"}),))
     # A cancelled pass checked nothing, so the status keeps the pass before it.
     cancelled = enqueue_run(conn, "search")
@@ -58,7 +60,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     assert api_client.get("/api/matching").json()["inbox_revision"] == waiting["inbox_revision"]
 
     conn.execute("UPDATE assessments SET retry_at=now()")
-    assert api_client.get("/api/matching").json()["checking"]["delay"] is None
+    assert api_client.get("/api/matching").json()["checking"] == {"count": 1, "delay": None, "resumes_at": None}
     task, = claim_test_assessments(conn)
     screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
     assert api_client.get("/api/matching").json()["inbox_revision"] != waiting["inbox_revision"]
@@ -490,7 +492,6 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
 
     assert total("review") == 2
     assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
-    assert total("review", status="Assessment unavailable") == 0
     assert total("applications") == 1
     assert total("all") == 4
     undisclosed = api_client.get("/api/jobs/browse", params={

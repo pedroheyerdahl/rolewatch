@@ -194,19 +194,16 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 23
 
 
-@pytest.mark.parametrize("retired_target", [None, 200_000_000])
-def test_pay_settings_keep_the_minimum_when_an_old_tab_sends_a_target(api_client, retired_target):
+def test_pay_settings_save_the_monthly_minimum(api_client):
     payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
                "pay_period": "monthly", "salary_minimum": 180_000_000}
-    response = api_client.put("/api/criteria", json={
-        **payload, "salary_target": retired_target, "preferred_employers": ["Old company"],
-    })
+    response = api_client.put("/api/criteria", json=payload)
     assert response.status_code == 200
     saved = api_client.get("/api/criteria").json()
     assert response.json() == saved
-    assert "salary_target" not in saved
-    assert "preferred_employers" not in saved
     assert {key: saved[key] for key in payload} == payload
+    for field, value in (("salary_target", 200_000_000), ("preferred_employers", ["Old company"])):
+        assert api_client.put("/api/criteria", json={**payload, field: value}).status_code == 422
 
 
 def test_oversized_profile_is_rejected(api_client):

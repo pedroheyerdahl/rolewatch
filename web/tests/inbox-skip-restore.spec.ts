@@ -3,14 +3,12 @@ import { chooseOption } from './choose-option';
 import {
   mockMatching,
   browseResponse,
-  emptyMetadata,
   pollingJob,
   matchingStatus,
+  mockMetadata,
 } from './responses.mjs';
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-});
+test.beforeEach(({ page }) => mockMetadata(page));
 
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -252,7 +250,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   });
   const restoreStarted = Promise.withResolvers<void>();
   const releaseRestore = Promise.withResolvers<void>();
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const visibleJobs = skipped === (queue === 'skipped') ? [currentJob()] : [];

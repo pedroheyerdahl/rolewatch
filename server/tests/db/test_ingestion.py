@@ -403,9 +403,9 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     restored = conn.execute("SELECT url,posting->>'application_url' AS apply FROM jobs WHERE id=%s",
                             (old_id,)).fetchone()
     assert restored == {"url": old["url"], "apply": None}
-    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == [
-        {"disposition": "reused"},
-    ]
+    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == []
+    # A run interrupted before the upgrade may already have recorded a reuse.
+    conn.execute("INSERT INTO run_postings (run_id,job_id,disposition) VALUES (%s,%s,'reused')", (repeat, old_id))
     changed = {**profile, "criteria": {"skills": ["Agent runtimes"]}}
     assert version_posting(conn, old, changed, repeat)
     assert version_posting(conn, new, changed, repeat)

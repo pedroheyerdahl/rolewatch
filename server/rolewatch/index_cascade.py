@@ -126,7 +126,6 @@ def live_run(run, *, collection_failed=False):
                 # A previously linked identity can be counted as seen without refreshing the job.
                 if (known and known["job_id"] not in repaired and known["linked"]
                         and set(row["identity_keys"]).issubset(known["identity_keys"] or ())):
-                    store.record_run_posting(conn, run["id"], known["job_id"], "reused")
                     if opening_id in ranked and not known["ranked"]:
                         links.append((known["job_id"], opening_id, True))
                     matched_jobs.append(known["job_id"])

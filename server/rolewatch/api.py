@@ -374,9 +374,8 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    # Older tabs may still send the retired assessment filter until they reload.
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
-                         "Closed", "Assessment unavailable") for value in status):
+                         "Closed") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -422,13 +421,10 @@ def job_choices(params, *, ordered: bool = False):
 
 @app.get("/api/jobs/browse")
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
-                sort: Literal["recommended", "newest"] = "recommended", separate_counts: bool = False,
+                sort: Literal["recommended", "newest"] = "recommended",
                 params: dict = Depends(job_filters)):
     recommended = params["queue"] == "review" and sort == "recommended"
-    params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
-    # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
-    metadata_column = ("(SELECT revision::text FROM inbox_revision) AS inbox_revision," if separate_counts
-                       else "(SELECT count(*) FROM matching) AS total,")
+    params.update(limit=limit + 1, offset=offset, sort=sort, recommended=recommended)
     skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
     group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
     group_order = f"ORDER BY group_key, {JOB_SORT_ORDER}, can_apply DESC, {JOB_TIE_BREAKERS}" if group_selection else ""
@@ -444,16 +440,14 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date{skip_reason_column}
             {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
-        SELECT {metadata_column}
+        SELECT (SELECT revision::text FROM inbox_revision) AS inbox_revision,
                COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','fit_rank','queue_date','job_date']
                    ORDER BY {JOB_ORDER}), '[]'::jsonb) AS jobs
         FROM cards
         """, params).fetchone()
 
-    if separate_counts:
-        jobs = rows["jobs"]
-        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"]}
-    return rows
+    jobs = rows["jobs"]
+    return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"]}
 
 
 JOB_QUEUE_COUNTS = f"""
@@ -797,7 +791,6 @@ def analyze_application_skills(days: application_stats.Days = "90"):
     return {"saved": saved, "more": False, "analysis_error": error}
 
 
-SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
@@ -1175,21 +1168,20 @@ MATCHING_STATUS = f"""
         SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live') AND state<>'cancelled'
         ORDER BY created_at DESC, id DESC LIMIT 1
     ), paused AS (
-        SELECT id FROM runs WHERE state='paused'
+        SELECT id,error FROM runs WHERE state='paused'
     ), pending AS (
         SELECT count(*) AS total,
-               count(*) FILTER (WHERE budget_deferred AND retry_at>now()) AS deferred,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()
                                            AND error='{MONTHLY_BUDGET_ERROR}') AS monthly_resumes_at,
                -- Checks that can run now; a paused run's checks wait for its billing to recover.
                count(*) FILTER (WHERE (state='running' OR retry_at IS NULL OR retry_at<=now())
                                   AND run_id NOT IN (SELECT id FROM paused)) AS ready
-        FROM assessments WHERE state IN ('queued','running')
+        FROM assessments WHERE state IN ('queued','running') AND retry_at IS DISTINCT FROM 'infinity'::timestamptz
     )
     SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
-           EXISTS (SELECT FROM runs WHERE {SCREENING_BILLING_BLOCKED}) AS billing_blocked,
-           pending.total AS checking, pending.deferred, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
+           EXISTS (SELECT FROM paused WHERE error='{OPENAI_QUOTA_ERROR}') AS billing_blocked,
+           pending.total AS checking, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
                        'total',count(a.version),
                        'checked',count(a.version) FILTER (WHERE a.state NOT IN ('queued','running','cancelled')),
@@ -1201,10 +1193,9 @@ MATCHING_STATUS = f"""
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*
     FROM pending CROSS JOIN (
-        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER} AND j.surfaced_at>visit.previous)
-                   AS new_since_visit
-        {JOBS} {REVIEW_AD_JOIN} LEFT JOIN visit ON true
-        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
+        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) AS new_since_visit
+        {JOBS} {REVIEW_AD_JOIN} CROSS JOIN visit
+        WHERE j.surfaced_at>visit.previous AND {CANONICAL_JOB} AND {INBOX_FILTER}
     ) inbox
 """
 
@@ -1218,7 +1209,7 @@ def matching_status():
         onboarding = inbox_onboarding(conn)
     # A billing pause or a limit delays matching only while no other check can run now; until then screening carries on.
     delay = None if row["ready"] else "billing" if row["billing_blocked"] else (
-        "monthly" if row["monthly_resumes_at"] else "limit") if row["deferred"] else None
+        "monthly" if row["monthly_resumes_at"] else "limit") if row["resumes_at"] else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
         "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
@@ -1530,15 +1521,6 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
-    # Older tabs may still send preferred employers with their search settings.
-    preferred_employers: list[str] | None = Field(default=None, exclude=True)
-
-    @model_validator(mode="before")
-    @classmethod
-    def discard_retired_pay_target(cls, data):
-        if isinstance(data, dict) and "salary_target" in data:
-            data = {key: value for key, value in data.items() if key != "salary_target"}
-        return data
 
 
 @app.put("/api/criteria")

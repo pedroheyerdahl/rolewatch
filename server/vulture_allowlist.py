@@ -7,7 +7,6 @@ certifications
 avoid
 avoid_required_duties
 target_levels
-preferred_employers
 pay_period
 
 # LangGraph state keys are accessed by string.
