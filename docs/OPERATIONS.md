@@ -101,19 +101,19 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 Set `INFERENCE_DAILY_USD` on the API and worker (default $20 per UTC day).
 Admin's AI spend combines estimated charges, unreported attempts at their
 reserved cost, and in-flight holds from `rolewatch_control.provider_usage`.
-The Index work figure shows the background portion, capped at 75% of the
-base ceiling. Shared reads and guest previews count as foreground. Use
-`rolewatch_control.daily_budgets` to break down the named portion by activity.
+Admin shows background spend against its reservation ceiling, 75% of the
+base limit plus any backlog allowance. Batch settlements can push spend above
+that ceiling. Shared reads and guest previews count as foreground.
+`rolewatch_control.daily_budgets` breaks down named charges by activity.
 Discovery, extractor generation and guest previews also have their own caps.
-Batch estimates can settle above their holds.
 
 Set `INFERENCE_BACKLOG_USD` and `INFERENCE_BACKLOG_UNTIL` on both services to
 add the same amount to both ceilings through the specified UTC date. Remove
 them after `inference_backlog_ended`. A zero base with no allowance stops new
 paid calls. Ceiling stops (`shared_inference` or `shared_background`) alert
 immediately and retry after midnight UTC. Provider credit refusals are separate.
-`spend_spike <step>` flags named index spend of at least $1 and over twice
-its median day of the previous week.
+`spend_spike <step>` flags a step when yesterday's spend plus open holds is at
+least $1 and over twice its median settled spend for the prior seven UTC days.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
