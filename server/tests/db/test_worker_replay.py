@@ -993,8 +993,8 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
                                  (accepted["version"],)).fetchone()["input"]
             assert saved["profile"] == snapshot
             assert isinstance(saved["posting"]["salary_cap"]["annual_maximum"], int)
-            assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s AND job_id=%s",
-                                (search_id, ids["ambiguous"])).fetchone() == {"disposition": "reused"}
+            assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s",
+                                (search_id,)).fetchall() == [{"disposition": "updated"}]
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
         assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
         assert detail("ambiguous")["version"] == accepted["version"]
