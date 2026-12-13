@@ -351,6 +351,7 @@ def _dedup_batch(pending, check_claim, totals):
     with db(control=True) as conn:
         pairs = index_store.dedup_pairs(conn, pending, timedelta(days=DEDUP_CLOSED_DAYS))
         postings = _postings(conn, sorted({opening_id for pair in pairs for opening_id in pair}))
+        apart = index_store.kept_apart(conn, pending)
     olders = {}
     for new, old in pairs:
         olders.setdefault(new, []).append(old)
@@ -363,8 +364,10 @@ def _dedup_batch(pending, check_claim, totals):
 
     for new in sorted(olders):
         check_claim()
-        # A candidate merged earlier in the batch is compared as its survivor, as the survivor now shows it.
-        candidates = list(dict.fromkeys(old for old in map(survivor, olders[new]) if old != new))
+        # A candidate merged earlier in the batch is compared as its survivor, as the survivor now shows it, unless a
+        # reversed merge keeps the pair apart.
+        candidates = list(dict.fromkeys(old for old in map(survivor, olders[new])
+                                        if old != new and (new, old) not in apart))
         try:
             into, decisions = _decide_new(new, candidates, postings, totals)
         except (CancelledError, PaidUsageLimit):

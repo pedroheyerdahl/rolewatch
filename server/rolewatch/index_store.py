@@ -2205,6 +2205,18 @@ def sign_openings(conn, signatures):
               AND n.state<>'merged' AND n.dedup_checked_at IS NOT NULL""", (Jsonb(moved),))
 
 
+# A merge the recheck of past merges reversed keeps the pair apart for good. Other verdicts judged the postings as they
+# were, so a pair compared again after its keys change is decided afresh.
+_KEPT_APART = "d.verdict='different' AND d.method LIKE 'recheck%%'"
+
+
+def kept_apart(conn, opening_ids):
+    """The pairs, newer opening first, that a reversed merge keeps apart, among those of the given newer openings."""
+    return {(row["opening_id"], row["other_id"]) for row in conn.execute(
+        f"SELECT opening_id,other_id FROM rolewatch_index.dedup_decisions d WHERE opening_id=ANY(%s) AND {_KEPT_APART}",
+        (list(opening_ids),))}
+
+
 def dedup_pending(conn, after, limit):
     """Signed openings dedup has not compared yet, after an ID, oldest first."""
     return [row["id"] for row in conn.execute("""
@@ -2225,13 +2237,13 @@ def dedup_pairs(conn, opening_ids, closed_within):
     closed or not compared yet, and that no board lists beside it, at most DEDUP_PAIRS_PER_OPENING: same places first, then openings with no place,
     then the role's DEDUP_RECENT_OPENINGS newest openings. Only index lookups, so a role with thousands of
     openings in other cities costs no more than a small one."""
-    # A board that lists both at once keeps them apart, and so does a pair already found different (a reversed merge
-    # among them), so such openings take no place in the budget.
+    # A board that lists both at once keeps them apart, and so does a merge the recheck reversed, so such openings
+    # take no place in the budget.
     live = """o.state<>'merged' AND o.id<n.id AND (o.state='open' OR o.closed_at>now()-%(closed)s OR o.dedup_checked_at IS NULL)
         AND NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p
                         WHERE p.opening_id=o.id AND p.present AND p.source_id=ANY(ns.sources))
-        AND NOT EXISTS (SELECT FROM rolewatch_index.dedup_decisions d
-                        WHERE (d.opening_id,d.other_id,d.verdict)=(n.id,o.id,'different'))"""
+        AND NOT EXISTS (SELECT FROM rolewatch_index.dedup_decisions d WHERE (d.opening_id,d.other_id)=(n.id,o.id)
+                        AND """ + _KEPT_APART + ")"
     return [(row["new"], row["old"]) for row in conn.execute(f"""
         SELECT n.id AS new,o.id AS old FROM rolewatch_index.openings n
         CROSS JOIN LATERAL (SELECT ARRAY(SELECT source_id FROM rolewatch_index.posting_presence
