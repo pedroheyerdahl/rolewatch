@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import (
     api, description_facts, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
-    screening_runs, store, worker,
+    screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
 from rolewatch.boards.facts import board_facts
@@ -451,25 +451,30 @@ def test_a_watched_refresh_keeps_no_opening_a_split_took_from_it(match_search, m
                          WHERE x.opening_id=%s""", split["id"]) == [{"title": "Engineer 2"}]
 
 
-@pytest.mark.parametrize("watched", [False, True])
-def test_live_index_timeout_settles_the_run_partial(match_search, monkeypatch, watched):
+@pytest.mark.parametrize(("watched", "rank_error"), [(False, "timeout"), (True, "timeout"), (False, "rate_limited")])
+def test_live_index_failure_settles_partial_and_records_the_stop(match_search, monkeypatch, watched, rank_error):
     run, _, screen = match_search
+    if rank_error == "timeout":
+        monkeypatch.setattr(index_match, "query_vectors", Mock(side_effect=TimeoutError))
+        expected_stop = dict(kind="provider_failed", reason="openai timeout", workspace_id=LOCAL_WORKSPACE_ID, urgent=False)
+    else:
+        monkeypatch.setattr(paid_usage, "daily_ceilings", lambda _: (Decimal(0), Decimal(0)))
+        expected_stop = dict(kind="paid_limit_reached", reason=paid_usage.INFERENCE_CEILING, workspace_id=None, urgent=True)
 
-    def timeout(*_):
-        raise TimeoutError
-
-    monkeypatch.setattr(index_match, "query_vectors", timeout)
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     if watched:
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             store.add_source(conn, "Acme", "greenhouse", BOARD)
-    run_id = run()
+    monkeypatch.setattr(stops, "_seen", set())
+    with stops.recording():
+        run_id = run()
     if watched:
         assert len(screen()) == 3
     assert index_rows("SELECT state FROM runs WHERE id=%s", run_id) == [{"state": "partial"}]
     assert index_rows("SELECT state,seen,error FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id) == [
-        {"state": "partial" if watched else "error", "seen": 3 if watched else 0, "error": "timeout"},
+        {"state": "partial" if watched else "error", "seen": 3 if watched else 0, "error": rank_error},
     ]
+    assert index_rows("SELECT kind,reason,workspace_id,urgent FROM rolewatch_control.stops") == [expected_stop]
 
 
 @pytest.mark.parametrize("newer_representative", [False, True])

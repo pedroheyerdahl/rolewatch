@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from . import graph, index_match, index_store, screening_runs, store, title_triage
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit
-from .telemetry import failure_reason
+from .telemetry import event, failure_reason
 
 SAVE_BATCH_SIZE = 25
 
@@ -83,6 +83,8 @@ def live_run(run, *, collection_failed=False):
     except (APIError, PaidUsageLimit, TimeoutError) as error:
         candidates = []
         rank_error = failure_reason(error)
+        if not isinstance(error, PaidUsageLimit):
+            event("provider_failed", level="warn", provider="openai", reason=rank_error)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
         subscribed, watched, reposts = index_store.watched_ads(conn)
