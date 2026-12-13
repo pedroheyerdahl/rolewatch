@@ -109,10 +109,10 @@ def settle_silent(backlogs, *, save=True, funded=False):
             for key in settled_keys if save and not funded else silent:
                 del backlog[key]
             if save and settled_keys:
-                with db(control=True) as conn:
+                facts = description_facts.silent_location_facts()
+                with db(control=True) as conn, conn.pipeline():
                     for key in settled_keys:
-                        store.save_posting_facts(location, key, description_facts.silent_location_facts(),
-                                                 conn=conn, replace=False)
+                        store.save_posting_facts(location, key, facts, conn=conn, replace=False)
             settled += len(settled_keys)
     if save and details:
         settled += read_details(details)
