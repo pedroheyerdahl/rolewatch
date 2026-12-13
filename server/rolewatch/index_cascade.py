@@ -48,7 +48,7 @@ def _triage(titles, brief):
         return None
     with store.db() as conn:
         saved = conn.execute("SELECT cache FROM index_match_title_triage").fetchone()
-    result = title_triage.Triage(title_triage.ordered_brief(brief), saved["cache"] if saved else None).select(titles)
+    result = title_triage.select_titles(titles, title_triage.ordered_brief(brief), saved["cache"] if saved else None)
     with store.db() as conn:
         conn.execute("""INSERT INTO index_match_title_triage(cache) VALUES (%s)
                         ON CONFLICT (workspace_id) DO UPDATE SET cache=EXCLUDED.cache""",
