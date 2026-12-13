@@ -387,11 +387,13 @@ def requeue_claimed_run(conn, run):
     """, (run["id"], run["claim_id"]))
 
 
-def resume_waiting_screening(conn):
-    """Resume screening that waits for someone to act: runs paused for provider billing, and the latest preference
-    update if it failed. A refresh calls this, since nobody else can."""
+def resume_billing_screening(conn):
+    """Resume billing-paused screening after a match pass without a billing refusal."""
     for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
         settle_run(conn, run["id"])
+
+
+def retry_failed_rescreen(conn):
     # A rescreen run always sweeps every job when it runs again, so the latest failed one stands in for the failed
     # update even when a narrower rescreen (an answered question) came after it. One already waiting covers it.
     conn.execute("""UPDATE runs SET state='queued',error=NULL,finished_at=NULL WHERE id=(

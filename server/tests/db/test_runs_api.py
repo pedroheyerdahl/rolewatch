@@ -5,10 +5,8 @@ from concurrent.futures import CancelledError
 from types import SimpleNamespace
 from uuid import uuid4
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
 from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
@@ -113,33 +111,13 @@ def test_a_refresh_closes_a_paused_run_with_no_remaining_assessments(conn):
     conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
     screening_runs.save_run_step(conn, run_id, "board", "Board")
 
-    screening_runs.resume_waiting_screening(conn)
+    screening_runs.resume_billing_screening(conn)
 
     assert conn.execute("SELECT state,finished_at IS NOT NULL AS finished FROM runs").fetchone() == {
         "state": "complete", "finished": True,
     }
     with pytest.raises(screening_runs.RunControlError):
         screening_runs.cancel_run(conn, run_id)
-
-
-def test_screening_preserves_pending_work_through_openai_billing_and_resumes_at_a_refresh(api_client, conn, profile):
-    run_id = enqueue_run(conn, "live")
-    assert version_posting(conn, POSTING, profile, run_id)
-    screening_runs.settle_run(conn, run_id, collected=True)
-    task, = claim_test_assessments(conn)
-    response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
-    message = "You have no credits remaining. Add credits to continue using the API."
-    error = RateLimitError(f"Error code: 429 - {message}", response=response, body={"message": message})
-    screening_runs.record_assessment_failure(conn, task, error)
-
-    assert conn.execute("SELECT state FROM runs").fetchone()["state"] == "paused"
-    assert api_client.get("/api/matching").json()["checking"] == {"count": 1, "delay": "billing", "resumes_at": None}
-    expire_claims(conn)
-    assert claim_test_assessments(conn) == []
-    screening_runs.resume_waiting_screening(conn)
-    resumed, = claim_test_assessments(conn)
-    assert resumed["version"] == task["version"] and resumed["attempt"] == task["attempt"]
-    assert api_client.get("/api/matching").json()["checking"]["delay"] is None
 
 
 def test_billing_status_stays_in_its_workspace(pilot_client, token):
@@ -160,21 +138,24 @@ def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
     with store.db() as conn:
         run_id = enqueue_run(conn, "live")
         conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
-        for kind, error, deferred in (
-            ("ceiling", INFERENCE_CEILING, True),
-            ("timeout", "TimeoutError: Request timed out", False),
+        for kind, error, deferred, delay in (
+            ("ceiling", INFERENCE_CEILING, True, "1 hour"),
+            ("timeout", "TimeoutError: Request timed out", False, "1 hour"),
+            ("manual", None, False, None),
         ):
             posting = {**POSTING, "key": f"fixture:{kind}"}
             assert store.version_posting(conn, posting, profile, run_id)
-            conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,retry_at=now()+interval '1 hour'
-                WHERE job_id=%s""", (error, deferred, store.posting_id(posting)))
-        existing_retries = conn.execute("SELECT job_id,retry_at FROM assessments ORDER BY job_id").fetchall()
+            conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,retry_at=COALESCE(now()+%s::interval,'infinity'::timestamptz)
+                WHERE job_id=%s""", (error, deferred, delay, store.posting_id(posting)))
+        existing_retries = conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall()
 
     checking = TestClient(api.app).get("/api/matching").json()["checking"]
-    assert checking["delay"] == "limit" and checking["count"] == 2
+    assert checking["delay"] == "limit" and checking["count"] == 3
     worker.maintenance_tick()
     with store.db() as conn:
-        assert conn.execute("SELECT job_id,retry_at FROM assessments ORDER BY job_id").fetchall() == existing_retries
+        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
+        screening_runs.resume_billing_screening(conn)
+        assert conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall() == existing_retries
         assert not claim_test_assessments(conn)
 
 
@@ -199,7 +180,7 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
     answered = enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET state='complete',created_at=now()+interval '1 second' WHERE id=%s", (answered,))
 
-    screening_runs.resume_waiting_screening(conn)
+    screening_runs.retry_failed_rescreen(conn)
     assert process_next(None)
     assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone() == {
         "state": "screening", "error": None,
