@@ -187,7 +187,7 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
     checks.append((source("https://jobs.lever.co/fixture/engineer")[0], {}))
 
     with telemetry.context(run_id="test-run", workspace_id="test-workspace"):
-        results = list(collector.collect_boards(checks, collector.collect, concurrency=1))
+        results = list(collector.collect_boards(checks, collector.collect, check_cancelled=lambda: None, concurrency=1))
 
     # The boards that found the lane resting are read first once it rests out. The one that drew the 429 goes last,
     # and fails at its next rest: the second pass already waited out the one rest it allows in all.
@@ -202,6 +202,10 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
         "reason": "rate_limited", "host": calls[index][0], "lane": 0, "run_id": "test-run",
         "workspace_id": "test-workspace",
     } for index in (0, 4)]
+
+
+def saved_routes(*urls):
+    return DetailHistory({}, lambda _: False, saved=[(source(url)[1], {"url": url}) for url in urls])
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
@@ -224,13 +228,13 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
-    postings = collector.collect(board, known_urls=[public])
+    postings = collector.collect(board, history=saved_routes(public))
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {req.lower() for req in requisitions}
     assert [payload["offset"] for _, payload in calls if payload is not None] == [0, 20, 40]
     assert len([call for call in calls if call[1] is None]) == len(requisitions)
     # A saved opening listed without a link stays: a watched board reads its saved page, and a crawl reuses it.
     saved = public.replace("JR1234", "R34097")
-    watched = collector.collect(board, saved_urls=[saved])
+    watched = collector.collect(board, history=saved_routes(saved))
     known, = (posting for posting in watched if posting["key"].endswith(":r34097"))
     calls.clear()
     crawled = collector.collect(board, history=DetailHistory({known["key"]: known}, lambda _key: False))
@@ -251,26 +255,44 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
         return {**fetch(url, payload), "total": len(rows) - 1} if payload and payload["offset"] == 0 else fetch(url, payload)
 
     monkeypatch.setattr(workday, "fetch_json", moving)
-    listings = []
     with pytest.raises(collector.PartialBoardRead) as partial:
-        collector.collect(board, known_urls=[public],
-                          skip_titles=lambda _titles, *, complete: listings.append(complete) or set())
+        collector.collect(board, history=saved_routes(public))
     # Even the saved page that is gone closes nothing, as the listing may have missed its live alternate.
-    assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_requisitions
-    assert listings == [False]  # Title triage keeps its decisions on titles the listing may have skipped.
+    assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_keys
 
 
 def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
     public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
-    board, _ = source(public)
+    board, key = source(public)
+    rows = []
 
     def fetch(url, payload=None):
         if payload is not None:
-            return {"total": 0, "jobPostings": []}
+            return {"total": len(rows), "jobPostings": rows}
         raise HTTPError(url, 404 if url.endswith("JR1234") else 410, "Posting unavailable", None, None)
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
-    assert collector.collect(board, known_urls=[public, public.replace("JR1234", "JR1235")]) == []
+    assert collector.collect(board, history=saved_routes(public, public.replace("JR1234", "JR1235"))) == []
+    rows.append({"externalPath": "/job/Engineer_JR1234"})
+    outcomes = {}
+    assert collector.collect(board, history=DetailHistory({key: {"url": public}}, lambda _: True), outcomes=outcomes) == []
+    assert outcomes["gone"] == {key}
+
+
+def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closure_evidence():
+    board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234")
+    failures = iter([
+        collector.PartialBoardRead([{"key": "earlier"}], HTTPError(board["url"], 429, "Throttled", None, None),
+                                   closed_keys=["closed-on-first-attempt"]),
+        collector.PartialBoardRead([{"key": "later"}], TimeoutError("Alternate page unavailable"), closed_keys=["later"]),
+    ])
+
+    def read(_board):
+        raise next(failures)
+
+    (_, _, postings, failure), = collector.collect_boards([(board, {})], read, check_cancelled=lambda: None)
+    assert postings == [{"key": "earlier"}, {"key": "later"}]
+    assert not failure.closed_keys
 
 
 @pytest.mark.parametrize("exact", [False, True], ids=["listing-alias", "saved-alias"])
@@ -288,7 +310,7 @@ def test_workday_preserves_opening_when_an_alternate_link_cannot_be_read(monkeyp
         raise HTTPError(url, 500, "Alternate detail unavailable", None, None)
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
-    options = {"exact_urls": [public.split("/job/")[0] + alternate, public]} if exact else {"known_urls": [public]}
+    options = {"exact_urls": [public.split("/job/")[0] + alternate, public]} if exact else {"history": saved_routes(public)}
     with pytest.raises(HTTPError, match="Alternate detail unavailable") as failure:
         collector.collect(board, **options)
     assert failure.value.code == 500
@@ -794,19 +816,6 @@ def test_a_workday_403_with_the_closed_posting_code_is_a_closed_posting_and_any_
         workday._workday_detail({"url": board}, path)
 
 
-def test_workday_skip_titles_skips_a_new_posting_but_reads_one_whose_key_is_known(monkeypatch):
-    board = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
-    rows = [{"externalPath": "/job/Remote/Known_JR1", "title": "Janitor"},
-            {"externalPath": "/job/Remote/New_JR2", "title": "Janitor"},
-            # A saved identity keeps a dashed requisition exact, while routing cuts it to jr26.
-            {"externalPath": "/job/Remote/Replacement_JR26-51933", "title": "Janitor"}]
-    monkeypatch.setattr(workday, "fetch_json", lambda *_a, **_k: {"total": 3, "jobPostings": rows})
-    known = {ADAPTERS["workday"].posting_key("workday", board, req) for req in ("jr1", "jr26-51933")}
-    targets = workday._workday_targets({"url": board}, (), exact_only=False,
-                                       skip_titles=lambda titles, complete: set(titles), known_keys=known)
-    assert targets == ["/job/Remote/Known_JR1", "/job/Remote/Replacement_JR26-51933"]
-
-
 def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
     board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
 
@@ -1054,7 +1063,7 @@ def test_icims_reads_the_page_header_locations_where_the_markup_addresses_are_pl
     ("taleo", _TALEO, "10034215", "10036733", "Patient Care Assistant I", "United States-California-Duarte"),
     ("successfactors", _SUCCESSFACTORS, "16539", None, "Corporate Auditor", "Attendorn|Cologne"),
 ])
-def test_enterprise_site_reads_listing_details_and_skips_closed_requisitions(
+def test_enterprise_site_reads_listing_details_and_skips_closed_keys(
         enterprise_http, kind, board, posted, closed, text, place):
     postings = collector.collect({"kind": kind, "url": board, "name": "Employer"})
 
@@ -1087,7 +1096,7 @@ def test_throttled_enterprise_site_gets_a_second_pass_after_other_boards(enterpr
             routes[listing] = saved
         return collector.collect(source)
 
-    results = list(collector.collect_boards([({"kind": kind, "url": board, "name": "Employer"}, {}), (other, {})], read))
+    results = list(collector.collect_boards([({"kind": kind, "url": board, "name": "Employer"}, {}), (other, {})], read, check_cancelled=lambda: None))
 
     assert sorted(order[:2]) == sorted([kind, "greenhouse"]) and order[2] == kind
     assert [(item[0]["kind"], item[3]) for item in results] == [("greenhouse", None), (kind, None)]
@@ -1111,7 +1120,7 @@ def test_enterprise_throttle_after_another_detail_failure_still_gets_a_second_pa
             routes.update(saved)
         return collector.collect(source)
 
-    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read)
+    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read, check_cancelled=lambda: None)
 
     assert len(reads) == 2 and failure is None
     assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
@@ -1128,7 +1137,7 @@ def test_failed_second_pass_keeps_postings_read_before_the_throttle(enterprise_h
             routes["recruitingCEJobRequisitions?"] = TimeoutError("timed out")
         return collector.collect(source)
 
-    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read)
+    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read, check_cancelled=lambda: None)
 
     assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, TimeoutError)
     assert [posting["raw"]["id"] for posting in postings] == ["210664604"]

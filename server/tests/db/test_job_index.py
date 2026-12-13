@@ -53,14 +53,29 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert all(not row["compliance"] and row["published_at"] == datetime(2026, 11, 1, tzinfo=UTC)
                for row in (before, after))
 
-    boards.rows[BOARD] = OSError("Board unavailable")
+    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
+                         {key: value for key, value in paid.items() if key != "pay_input_ranges"}]
+    reads = boards.reads.count(BOARD)
+    sighting = """SELECT p.last_seen FROM rolewatch_index.posting_presence p
+                  JOIN rolewatch_index.openings o ON o.id=p.opening_id WHERE o.title='Engineer 2'"""
+    before = index_rows(sighting)[0]["last_seen"]
     crawl(24)
+    assert boards.reads.count(BOARD) == reads + 1
+    assert index_rows(sighting)[0]["last_seen"] > before
+    assert index_rows("""SELECT v.posting->'raw'->'pay_input_ranges' AS pay
+                         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
+                         ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.title='Engineer 2'""") == [
+        {"pay": [{**pay, "max_cents": 14000000}]},
+    ]
+
+    boards.rows[BOARD] = OSError("Board unavailable")
+    crawl(36)
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 1, "state": "active"}
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
-    crawl(36)
+    crawl(48)
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
@@ -201,6 +216,60 @@ def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source
     age_source(index_store.PAUSED_RETRY + timedelta(days=1))
     crawl(36)
     assert boards.reads.count(BOARD) == 2
+
+
+@pytest.mark.parametrize("unwatch", [False, True])
+def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boards, monkeypatch, unwatch):
+    store.migrate(provision_local=True)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        watch = store.add_source(conn, "Acme", "greenhouse", BOARD)
+    boards.rows[BOARD] = [listing(n) for n in (1, 2, 3)]
+    crawl()
+
+    known = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")[0]["posting"]
+    partial = PartialBoardRead([known], TimeoutError("board unavailable"))
+    for hours, result in ((12, []), (24, [listing(1)]), (36, []), (48, partial)):
+        boards.rows[BOARD] = result
+        crawl(hours)
+        assert set(openings().values()) == {"open"}
+        assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "active"}]
+
+    save = index_store.record_source_read
+
+    def save_after_unwatch(run, source, postings, **kwargs):
+        if source["url"] == BOARD:
+            assert source["watched"]
+            with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+                store.remove_watched_board(conn, watch["id"])
+        return save(run, source, postings, **kwargs)
+
+    if unwatch:
+        monkeypatch.setattr(index_store, "record_source_read", save_after_unwatch)
+    boards.rows[BOARD] = []
+    crawl(60)
+    assert set(openings().values()) == ({"open"} if unwatch else {"closed"})
+    assert index_rows("SELECT state,pending_closure FROM rolewatch_index.sources WHERE url=%s", BOARD) == [
+        {"state": "paused" if unwatch else "active", "pending_closure": "" if unwatch else None},
+    ]
+    if unwatch:
+        monkeypatch.setattr(index_store, "record_source_read", save)
+        boards.rows[BOARD] = TimeoutError("Retry unavailable")
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
+            store.enqueue_run(conn, "live")
+        with store.db(control=True) as conn:
+            run = screening_runs.claim_run(conn, uuid4())
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            reads = boards.reads.count(BOARD)
+            assert index_crawl.refresh_watched(run)
+            assert index_crawl.refresh_watched(run)
+            assert boards.reads.count(BOARD) == reads + 1
+        boards.rows[BOARD] = [listing(n) for n in (1, 2, 3, 4)]
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=NULL WHERE url=%s", (BOARD,))
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            assert not index_crawl.refresh_watched(run)
+        assert openings()["Engineer 4"] == "open"
 
 
 def test_five_failed_reads_pause_a_source(boards):
@@ -353,9 +422,14 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
         # A subset of one paces its reads as the full crawl does.
         run = {"id": 0, "source_ids": None, "scope": "boards"}
         assert [source["platform"] for source in index_store.crawl_sources(conn, run)] == [True, True]
+        interrupted = index_store.start_crawl(conn, uuid4(), source_ids=[acme["id"]])
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=now() WHERE id=%s", (interrupted["id"],))
+        resumed = index_store.claim_crawl(conn, uuid4(), "boards")
+    assert resumed["id"] == interrupted["id"]
 
 
 @pytest.mark.parametrize(("kind", "body_field"), [("personio", "descriptions"), ("recruitee", "requirements")])
@@ -399,6 +473,7 @@ def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
                      (LOCAL_WORKSPACE_ID,))
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT url FROM rolewatch_index.sources").fetchone()["url"] == BOARD
+        assert not conn.execute("SELECT source_id FROM rolewatch_index.posting_presence").fetchall()
         with pytest.raises(InsufficientPrivilege), conn.transaction():
             conn.execute("SELECT last_seen FROM rolewatch_index.posting_presence")
         with pytest.raises(InsufficientPrivilege), conn.transaction():
