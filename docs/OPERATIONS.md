@@ -577,16 +577,17 @@ Rolling the release back does not merge the openings again.
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
 `employers.employer_key`), openings signed under the old rule keep their old keys until
 they are signed again, so new openings miss them as duplicates. With the owner's
-approval, clear `signed_version` on the openings the change can affect, in batches,
-outside crawl windows; the worker signs them again, and an opening whose key changes
-is compared again. For the accent and `(K/M)` / `(m/v)` change:
+approval, clear `signed_version` on the openings the change can affect, in ID
+ranges, outside crawl windows. The worker signs them again; an opening whose key
+changes is compared again, with the newer openings under its new keys. For the
+accent and `(K/M)` / `(m/v)` change (role keys with a non-ASCII letter or a lone `k`
+or `v` word, which only an unstripped gender tag leaves):
 
 ```sql
-UPDATE rolewatch_index.openings SET signed_version=NULL WHERE id IN (
-  SELECT id FROM rolewatch_index.openings
-  WHERE state<>'merged' AND signed_version IS NOT NULL
-    AND (role_key ~ '[^[:ascii:]]' OR role_key ~ '(^| )(k m|m k|m v|v m)( |$)')
-  LIMIT 5000);  -- repeat until it updates 0 rows
+UPDATE rolewatch_index.openings SET signed_version=NULL
+WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
+  AND (role_key ~ '[^[:ascii:]]' OR role_key ~ '(^| )[kv]( |$)');
+-- run once per range, :start = 0, 50000, ... up to max(id)
 ```
 
 ### Versioned index board facts

@@ -1120,6 +1120,19 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
                          FROM rolewatch_index.openings ORDER BY id""") == [
         {"city_keys": ["berlin", "berlin/de"], "country_keys": ["DE"], "checked": True},
         {"city_keys": [], "country_keys": [], "checked": False}]
+    # When the older opening's key moves onto a newer, compared opening's key, the newer one is compared again too.
+    index_dedup.dedup_tick()
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET role_key='data engineer' WHERE role_key='nurse'")
+        conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL,role_key='data enginéer' "
+                     "WHERE id=(SELECT min(id) FROM rolewatch_index.openings)")
+    index_dedup.sign_openings(lambda: None, Counter())
+    assert [row["checked"] for row in index_rows(
+        "SELECT dedup_checked_at IS NOT NULL AS checked FROM rolewatch_index.openings ORDER BY id")] == [False, False]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL "
+                     "WHERE id>(SELECT min(id) FROM rolewatch_index.openings)")
+    index_dedup.sign_openings(lambda: None, Counter())
     assert index_rows("SELECT key,name,quality FROM rolewatch_index.employers") == [
         {"key": "acmehealth", "name": "ACME Health", "quality": employers.SPELLED}]
     with store.db(control=True) as conn:
@@ -1234,6 +1247,9 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
         assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == []
         conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (first,))
         assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == [(second, first)]
+        # A pair already found different, such as a reversed merge, is not compared again.
+        index_store.record_dedup_decisions(conn, second, [(first, "different", {"method": "recheck"})])
+        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == []
 
 
 @pytest.fixture
