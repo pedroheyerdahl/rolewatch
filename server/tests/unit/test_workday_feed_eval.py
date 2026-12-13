@@ -11,7 +11,7 @@ FIXTURE = Path(__file__).parents[1] / "fixtures" / "workday_feed_eval.json"
 
 
 @pytest.mark.parametrize("reference_shift", [0, 30], ids=["comparable", "unavailable"])
-def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tmp_path, capsys, reference_shift):
+def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tmp_path, reference_shift):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -37,20 +37,17 @@ def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tm
     with pytest.raises(FileExistsError):
         workday_feed.pin(panel, files, data["references"])
 
-    args = ["workday_feed", "--dataset", str(panel), "--out", str(tmp_path / "r.json")]
-    if reference_shift:
-        with pytest.raises(SystemExit) as error:
-            evals.main(args)
-        assert error.value.code == 2
-        assert "no file observation overlaps a reference window" in capsys.readouterr().err
-        assert not (tmp_path / "r.json").exists()
-        return
-    assert evals.main(args) == 0
-
+    assert evals.main(["workday_feed", "--dataset", str(panel), "--out", str(tmp_path / "r.json"),
+                       "--markdown", str(tmp_path / "report.md")]) == 0
     quality = json.loads((tmp_path / "r.json").read_text())["quality"]
-    # R1 and the suffixed URL of R6 are in the Dec 9 file, R3 in Dec 8's. R2 left before its find; Gamma is absent.
-    assert quality["membership"] == {"found": 3, "references": 5, "outside_window": 1}
-    assert quality["described"] == {"rows": 2, "members": 3}
+    if reference_shift:
+        assert quality["membership"] is None
+        assert quality["primary_errors"] is None and quality["primary_denominator"] == 0
+        assert "Membership unavailable" in (tmp_path / "report.md").read_text()
+    else:
+        # R1 and R6 are in the Dec 9 file, R3 in Dec 8's. R2 left before its find and Gamma is absent.
+        assert quality["membership"] == {"found": 3, "references": 5, "outside_window": 1}
+        assert quality["described"] == {"rows": 2, "members": 3}
     assert quality["boards"] == {"references": 2, "covered": 1, "per_file": {"2026-12-08": 2, "2026-12-09": 1}}
     assert quality["churn"] == [{"from": "2026-12-08", "to": "2026-12-09", "added": 1, "dropped": 2,
                                  "dropped_on_listed_sites": 1}]

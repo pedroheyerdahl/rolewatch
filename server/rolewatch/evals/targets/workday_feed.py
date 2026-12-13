@@ -70,19 +70,17 @@ def load(directory):
                       "sites": sites, "postings": postings})
     if not found_times:
         raise ValueError("Workday coverage is unavailable without pinned references.")
-    if not overlaps:
-        raise ValueError("Workday coverage is unavailable because no file observation overlaps a reference window.")
-    return panel, files
+    return panel, files, overlaps
 
 
 def cases(args):
     if args.dataset is None or not (args.dataset / "panel.json").is_file():
         raise ValueError("workday_feed requires --dataset: a panel directory with panel.json.")
     directory = str(args.dataset.resolve())
-    panel, files = load(directory)
+    panel, files, _ = load(directory)
     pins = {"files": [{key: file[key] for key in ("published", "sha256")} for file in files],
             "references": panel["references"], "checked_drops": panel.get("checked_drops", [])}
-    pins = {"version": files[-1]["published"], "digest": digest(pins)}
+    pins = {"version": files[-1]["published"] if files else None, "digest": digest(pins)}
     for ref in panel["references"]:
         yield {"id": digest(ref["url"])[:16], "group": ref["employer"].casefold(), "split": "test",
                "panel": pins, "input": {**ref, "directory": directory}, "expected": {}, "steps": (), "providers": ()}
@@ -92,7 +90,9 @@ def run(case):
     ref = case["input"]
     found_at = datetime.fromisoformat(ref["found_at"])
     keys = _keys(ref["url"])
-    _, files = load(ref["directory"])
+    _, files, overlaps = load(ref["directory"])
+    if not overlaps:
+        return {"member": None}
     for file in files:
         sightings = [sighting for key in keys for sighting in file["by_key"].get(key, ())
                      if abs(sighting["seen"] - found_at) <= FOUND_WINDOW]
@@ -136,12 +136,13 @@ def summary(rows):
     members = [row for row in valid if row["member"]]
     boards = {row["board"] for row in valid}
     directories = {row["directory"] for row in valid}
-    panel, files = load(next(iter(directories))) if len(directories) == 1 else ({}, [])
+    panel, files, overlaps = load(next(iter(directories))) if len(directories) == 1 else ({}, [], False)
     covered = {url for file in files for url in file["sites"]}
-    return {"primary_errors": len(valid) - len(members), "secondary_errors": 0,
-            "primary_denominator": len(valid), "secondary_denominator": 0,
+    return {"primary_errors": len(valid) - len(members) if overlaps else None, "secondary_errors": 0,
+            "primary_denominator": len(valid) if overlaps else 0, "secondary_denominator": 0,
             "membership": {"found": len(members), "references": len(valid),
-                           "outside_window": sum(row.get("reason") == "outside_window" for row in valid)},
+                           "outside_window": sum(row.get("reason") == "outside_window" for row in valid)}
+            if overlaps else None,
             "described": {"rows": sum(row["described"] for row in members), "members": len(members)},
             "boards": {"references": len(boards), "covered": len(boards & covered),
                        "per_file": {file["published"]: len(file["sites"]) for file in files}},
@@ -151,11 +152,15 @@ def summary(rows):
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     member, boards = quality["membership"], quality["boards"]
-    lines = ["", f"In a file within the found-time window: {member['found']}/{member['references']} "
-                 f"({member['outside_window']} only outside it)",
-             f"With a description: {quality['described']['rows']}/{quality['described']['members']}",
-             f"Reference boards covered: {boards['covered']}/{boards['references']}",
-             "", "| From | To | Added | Dropped | Dropped on listed sites |", "| --- | --- | ---: | ---: | ---: |"]
+    lines = [""]
+    if member is None:
+        lines.append("Membership unavailable. No file observation overlaps a reference window.")
+    else:
+        lines.extend([f"In a file within the found-time window: {member['found']}/{member['references']} "
+                      f"({member['outside_window']} only outside it)",
+                      f"With a description: {quality['described']['rows']}/{quality['described']['members']}"])
+    lines.extend([f"Reference boards covered: {boards['covered']}/{boards['references']}",
+             "", "| From | To | Added | Dropped | Dropped on listed sites |", "| --- | --- | ---: | ---: | ---: |"])
     lines.extend(f"| {pair['from']} | {pair['to']} | {pair['added']} | {pair['dropped']} | "
                  f"{pair['dropped_on_listed_sites']} |" for pair in quality["churn"])
     if checks := quality["checked_drops"]:
@@ -169,6 +174,7 @@ def pin(directory, files, references, checked=None):
     if not references:
         raise ValueError("Workday coverage is unavailable without pinned references.")
     directory.mkdir(parents=True)
+    manifest = directory / "panel.json"
     try:
         pinned = []
         for published, path in sorted(files.items()):
@@ -177,9 +183,10 @@ def pin(directory, files, references, checked=None):
             pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
         panel = {"files": pinned, "references": references,
                  "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
-        write_json(directory / "panel.json", panel)
+        write_json(manifest, panel)
     except BaseException:
-        shutil.rmtree(directory)
+        if not manifest.exists():
+            shutil.rmtree(directory)
         raise
     return {"files": pinned, "references": len(references), "checked_drops": len(panel["checked_drops"])}
 
