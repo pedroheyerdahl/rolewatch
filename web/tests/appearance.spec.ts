@@ -86,7 +86,7 @@ test('desktop navigation slides in both directions and respects reduced motion',
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
+  await page.route('**/api/jobs/metadata?scope=queues', (route) =>
     route.fulfill({ json: { totals: { review: 123456, applications: 3, skipped: 0 } } }),
   );
   await page.goto('/inbox');

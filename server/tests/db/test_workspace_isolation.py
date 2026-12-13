@@ -16,7 +16,7 @@ from tests.search_fixtures import expire_claims, ingest_fixture, process_next, r
 from rolewatch import screening_runs
 from rolewatch import api, guest_preview, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
-from rolewatch.employers import employer_key
+from rolewatch.employer_names import employer_key
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
                                   daily_budget, record_usage, reserve_call)
@@ -1036,7 +1036,7 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     bob = token('user_bob', 'bob@example.test')
     with TestClient(api.app) as client:
         for headers, revision in ((alice, '1'), (bob, '2')):
-            assert client.get('/api/jobs/metadata?scope=queues', headers=headers).json()['inbox_revision'] == revision
+            assert client.get('/api/jobs/browse', headers=headers).json()['inbox_revision'] == revision
             assert client.get('/api/matching', headers=headers).json()['inbox_revision'] == revision
         skipped, = client.get('/api/jobs/browse?queue=skipped', headers=alice).json()['jobs']
         assert skipped['skip_reason'] == 'Reason 1'

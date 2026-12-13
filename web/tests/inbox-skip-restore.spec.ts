@@ -19,7 +19,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   const skipReasons = ['possible-duplicate', 'employer-location-mismatch'];
   const counts = Promise.withResolvers<void>();
   const browse = Promise.withResolvers<void>();
-  await page.route('**/api/jobs/metadata?scope=queues&*', async (route) => {
+  await page.route('**/api/jobs/metadata?scope=queues', async (route) => {
     if (skipped) await counts.promise;
     await route.fulfill({
       json: { totals: { review: skipped ? 0 : 1, skipped: skipped ? 1 : 0 } },

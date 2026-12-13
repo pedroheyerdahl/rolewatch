@@ -13,7 +13,7 @@ from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
 from .content_hash import digest
 from .countries import COUNTRIES
-from .employers import employer_key
+from .employer_names import employer_key
 from .index_dedup import role_key
 
 from .paid_usage import PaidUsageLimit

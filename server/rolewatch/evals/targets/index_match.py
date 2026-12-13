@@ -11,6 +11,7 @@ from uuid import UUID
 
 from openai import RateLimitError
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from ... import eligibility, index_cascade, index_match, index_store, index_version, store
 from ...config import admin_subject
@@ -446,18 +447,40 @@ def audit(workspace, labels, *, rank=True):
     }
 
 
-def _decision_labels(conn, data):
-    if data.get("version") != DECISIONS_VERSION:
-        raise ValueError("Unsupported decision set version.")
-    cases = {case["id"]: case for case in data["cases"] if case["label"] in (GOOD, BAD)}
-    postings = [{"id": job_id, "posting_key": case["posting"]["key"],
-                 "identity_keys": store.identity_keys(case["posting"])} for job_id, case in cases.items()]
+def matching_labels(conn, decision_set=None):
+    """Resolve current workspace decisions or a frozen panel to open postings. A positive wins a tie."""
+    if decision_set is None:
+        case_count = None
+        jobs = f"""
+            SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
+                   CASE WHEN {SKIPPED} THEN 'dismissed' ELSE 'positive' END AS label
+            FROM jobs j WHERE {CANONICAL_JOB} AND ({DECIDED} OR j.restore_override IS NOT NULL)
+        """
+        params = None
+    else:
+        if decision_set.get("version") != DECISIONS_VERSION:
+            raise ValueError("Unsupported decision set version.")
+        cases = {case["id"]: case for case in decision_set["cases"] if case["label"] in (GOOD, BAD)}
+        case_count = len(cases)
+        postings = [{"id": job_id, "posting_key": case["posting"]["key"],
+                     "identity_keys": store.identity_keys(case["posting"]),
+                     "label": "positive" if case["label"] == GOOD else "dismissed"} for job_id, case in cases.items()]
+        jobs = """
+            SELECT %s::uuid AS workspace_id,id,identity_keys,posting_key,label
+            FROM jsonb_to_recordset(%s) j(id text,identity_keys text[],posting_key text,label text)
+        """
+        params = (decision_set["workspace"], Jsonb(postings))
+    rows = conn.execute(f"""
+        WITH workspace_jobs AS ({jobs})
+        SELECT j.label,m.opening_id FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs j
+          ON (j.workspace_id,j.id)=(m.workspace_id,m.job_id)
+        JOIN rolewatch_index.openings o ON o.id=m.opening_id AND o.state='open'
+    """, params)
     labels = {"positive": set(), "dismissed": set()}
-    for row in index_store.posting_openings(conn, postings):
-        label = "positive" if cases[row["job_id"]]["label"] == GOOD else "dismissed"
-        labels[label].add(row["opening_id"])
+    for row in rows:
+        labels[row["label"]].add(row["opening_id"])
     labels["dismissed"] -= labels["positive"]
-    return labels, len(cases)
+    return labels, case_count
 
 
 def backtest(hand_labels, decision_set=None, query_replies=None):
@@ -486,7 +509,7 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
     records, statuses = [], Counter()
     for workspace in sorted(workspaces | hand_labels.keys()):
         with store.bind_workspace(UUID(workspace)), store.db(read_snapshot=True) as conn:
-            labels = index_store.matching_labels(conn)
+            labels, _ = matching_labels(conn)
             # A hand label is a positive only while its opening is open in the index.
             labels["positive"].update(row["id"] for row in conn.execute("""
                 SELECT id FROM rolewatch_index.openings WHERE state='open' AND id=ANY(%s)
@@ -499,7 +522,7 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
     if decision_set:
         workspace = str(UUID(decision_set["workspace"]))
         with store.db(control=True, read_snapshot=True) as conn:
-            labels, cases = _decision_labels(conn, decision_set)
+            labels, cases = matching_labels(conn, decision_set)
         report = run(workspace, labels)
         result["decisions"] = {"ranking": report["ranking"], "labeled_cases": cases,
                                **score_audits([(workspace, report)], {})}

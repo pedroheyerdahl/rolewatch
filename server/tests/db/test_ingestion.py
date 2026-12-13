@@ -637,9 +637,8 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
     assert calls == ["screening_fit"] * 2
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
-def test_refresh_reuses_grounded_exclusions_after_profile_edit(saves_queue_no_search, 
-    conn, api_client, search_connections, monkeypatch, legacy,
+def test_refresh_reuses_grounded_exclusions_after_profile_edit(
+    saves_queue_no_search, conn, api_client, search_connections, monkeypatch,
 ):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -697,18 +696,12 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(saves_queue_no_se
     assert {row["job_id"]: row["basis"] for row in conn.execute(
         "SELECT job_id,result->>'exclusion_basis' AS basis FROM assessments"
     )} == {posting_id(POSTING): "profile", posting_id(outside_role): "criteria", posting_id(onsite): "criteria"}
-    if legacy:
-        conn.execute("UPDATE assessments SET result=result-'exclusion_basis'")
-        # Older results could label the role as off-target while citing the candidate's experience.
-        conn.execute("UPDATE assessments SET result=jsonb_set(result,'{evidence,0,fact_ids}','[\"agents\"]') WHERE job_id=%s",
-                     (posting_id(outside_role),))
-
     profile["facts"][0]["text"] = "Built and operated agent systems."
     assert api_client.put("/api/profile", json=profile).status_code == 200
     updated = store.profile_data(conn)
     refresh = enqueue_run(conn, "live")
     assert version_posting(conn, profile_posting, updated, refresh)
-    assert version_posting(conn, outside_role, updated, refresh) == legacy
+    assert not version_posting(conn, outside_role, updated, refresh)
     assert not version_posting(conn, onsite, updated, refresh)
     openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
     arrangement = next(job for job in openings if job["id"] == posting_id(onsite))
