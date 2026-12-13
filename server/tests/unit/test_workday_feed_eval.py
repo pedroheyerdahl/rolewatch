@@ -5,7 +5,6 @@ import pytest
 
 from rolewatch.evals import __main__ as evals
 from rolewatch.evals.targets import workday_feed
-from rolewatch.workday_feed import file_sha256
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "workday_feed_eval.json"
 
@@ -15,12 +14,17 @@ def test_a_workday_file_panel_reports_membership_in_window_descriptions_boards_c
     import pyarrow.parquet as pq
 
     data = json.loads(FIXTURE.read_text())
-    files = []
+    files = {}
     for published, rows in data["files"].items():
         path = tmp_path / f"{published}.parquet"
         pq.write_table(pa.Table.from_pylist(rows), path)
-        files.append({"published": published, "path": path.name, "sha256": file_sha256(path)})
-    (tmp_path / "panel.json").write_text(json.dumps({**data, "files": files}))
+        files[published] = path
+    checked = tmp_path / "checked.json"
+    checked.write_text(json.dumps(data["checked_drops"]))
+    with pytest.raises(ValueError, match="coverage is unavailable"):
+        workday_feed.pin(tmp_path, files, [])
+    workday_feed.main(["--pin", str(tmp_path), "--references-from", str(FIXTURE),
+                       "--checked", str(checked), *(f"{day}={path}" for day, path in files.items())])
 
     assert evals.main(["workday_feed", "--dataset", str(tmp_path), "--out", str(tmp_path / "r.json")]) == 0
 

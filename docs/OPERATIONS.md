@@ -953,14 +953,13 @@ To count what a file would add, or import one by hand:
 uv run --directory server python -m rolewatch.workday_feed path/to/workday.parquet --dry-run
 ```
 
-To judge a file before it feeds the index, pin dated files and the Workday user finds into a panel, then run the
-`workday_feed` eval. It reports which finds a file held within their found-time window, the share with a
-description, boards covered, churn between files and the checked drop sample. `index_coverage` reports Workday
-recall split by read path (the file, our reads, both, either).
+Pin dated Workday files with an existing reference panel. The eval compares file membership, descriptions,
+boards, churn and checked drops. Use the weekly audit or licensed samples for current index coverage.
+Pinned `user_finds` samples remain readable. Per-user discovery no longer supplies new references.
 
 ```sh
 uv run --directory server python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/dec9 \
-  2026-12-09=path/to/workday.parquet --checked checked-drops.json
+  --references-from path/to/pinned-panel.json 2026-12-09=path/to/workday.parquet --checked checked-drops.json
 uv run --directory server python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/dec9
 ```
 

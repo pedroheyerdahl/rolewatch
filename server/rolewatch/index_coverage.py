@@ -12,19 +12,13 @@ from . import index_store, job_search_apis, posting_facts, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
 from .content_hash import digest
-from .countries import COUNTRIES, country_code
+from .countries import COUNTRIES
 from .employers import employer_key
 from .index_dedup import role_key
 
 from .paid_usage import PaidUsageLimit
 
 UNKNOWN = "unknown"
-USER_FINDS_DAYS = 30
-# Until then, a board per-user search found joined the index only as source discovery or a migration caught up, often
-# a day after the find. Since then a verified find registers its board at once. A find from before then whose board
-# the index registered after it could not be in the index, so it does not count. Such finds leave the 30 days by
-# 2027-01-09, and this rule with them.
-BOARDS_REGISTERED_AT_FIND = datetime(2026, 12, 9, 22, 58, tzinfo=UTC)
 FRESHNESS_DAYS = 30
 SPEND_DAYS = 7
 # Due weekly, checked after each crawl.
@@ -325,32 +319,6 @@ def score_references(conn, references):
     misses = [{"employer": ref["employer"], "url": ref["url"]}
               for ref, result in zip(references, found) if not result["found"]]
     return scorecard(conn, rows) | {"misses": misses}
-
-
-def user_finds_references(conn):
-    """Openings per-user discovery verified recently, read across workspaces inside a control transaction.
-
-    Only finds since the index's first crawl count, since the index cannot hold what closed before it existed, and
-    not finds of a board the index registered only after them (BOARDS_REGISTERED_AT_FIND). Each opening's find time
-    is its latest find, when per-user search last saw it open."""
-    rows = conn.execute("""
-        SELECT j.url, j.title, j.company, j.posting->>'location' AS location, r.created_at AS found_at
-        FROM discovery_leads l
-        JOIN runs r ON r.workspace_id=l.workspace_id AND r.id=l.run_id
-        JOIN jobs j ON j.workspace_id=l.workspace_id AND j.id=l.job_id
-        LEFT JOIN rolewatch_index.sources b ON b.url=l.board->>'url'
-        WHERE l.state='verified' AND r.created_at > now() - make_interval(days => %s)
-          AND r.created_at >= (SELECT min(started_at) FROM rolewatch_index.crawl_runs WHERE source_ids IS NULL)
-          AND NOT (r.created_at < %s AND COALESCE(b.created_at > r.created_at, false))
-        ORDER BY j.url, r.created_at DESC
-    """, (USER_FINDS_DAYS, BOARDS_REGISTERED_AT_FIND)).fetchall()
-    references = {}
-    for row in rows:
-        location = row["location"] or ""
-        references.setdefault(row["url"], reference(
-            "user_finds", row["url"], row["company"], row["title"], location,
-            country=country_code(location.split(",")[-1]) or country_code(location), found_at=row["found_at"]))
-    return list(references.values())
 
 
 def _audit_url(links):

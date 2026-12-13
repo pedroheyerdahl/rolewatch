@@ -1,12 +1,9 @@
 """Judge a daily Workday dataset file before it feeds the index.
 
     python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/<panel>
-    python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/<panel> 2026-12-09=path/to/file ...
 
-A panel is a directory with panel.json, which pins dated files by their hash, a cohort of Workday user finds, and the
-drop candidates our own reads checked. Pinning copies each file into the panel and reads the user finds from the
-index database. A reference counts only if a file row of its posting was seen within its found-time window, as
-index_coverage counts the index. The target makes no provider call.
+A panel pins dated files by hash, a fixed set of Workday references, and checked drops. A reference counts only
+when a file saw the posting within its found-time window. The target makes no provider call.
 """
 import argparse
 import json
@@ -16,11 +13,10 @@ from datetime import date, datetime
 from functools import cache
 from pathlib import Path
 
-from ... import store
 from ...boards import ats_lead, posting_key, url_identity_key, workday
 from ...boards.common import opening_path, url_parts
 from ...content_hash import digest
-from ...index_coverage import FOUND_WINDOW, user_finds_references
+from ...index_coverage import FOUND_WINDOW
 from ...workday_feed import file_rows, file_sha256, row_site
 from ..recordings import write_json
 from ..scorecard import completed
@@ -74,6 +70,8 @@ def cases(args):
         raise ValueError("workday_feed requires --dataset: a panel directory with panel.json.")
     directory = str(args.dataset.resolve())
     panel, files = load(directory)
+    if not panel["references"]:
+        raise ValueError("Workday coverage is unavailable without pinned references.")
     pins = {"files": [{key: file[key] for key in ("published", "sha256")} for file in files],
             "references": panel["references"], "checked_drops": panel.get("checked_drops", [])}
     pins = {"version": files[-1]["published"] if files else None, "digest": digest(pins)}
@@ -159,8 +157,9 @@ def markdown_details(report, _amount, _whole):
     return lines
 
 
-def pin(directory, files, checked=None):
-    """Copy dated files into a panel with their hashes, and pin the Workday user finds the index database holds."""
+def pin(directory, files, references, checked=None):
+    if not references:
+        raise ValueError("Workday coverage is unavailable without pinned references.")
     directory.mkdir(parents=True, exist_ok=True)
     pinned = []
     for published, path in sorted(files.items()):
@@ -168,9 +167,6 @@ def pin(directory, files, checked=None):
         if path.resolve() != target.resolve():
             shutil.copyfile(path, target)
         pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
-    with store.db(control=True) as conn:
-        references = [{key: ref[key] for key in ("url", "employer", "title", "found_at")}
-                      for ref in user_finds_references(conn) if ref["source_kind"] == "workday" and ref["found_at"]]
     panel = {"files": pinned, "references": references,
              "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
     write_json(directory / "panel.json", panel)
@@ -178,10 +174,10 @@ def pin(directory, files, checked=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Pin dated Workday dataset files and the Workday user finds into a "
-                                                 "workday_feed panel.")
+    parser = argparse.ArgumentParser(description="Pin dated Workday files against a fixed reference panel.")
     parser.add_argument("--pin", type=Path, required=True, metavar="DIR")
     parser.add_argument("files", nargs="+", metavar="DATE=PATH", help="A file and the date it was published.")
+    parser.add_argument("--references-from", type=Path, required=True, help="Panel JSON with pinned Workday references.")
     parser.add_argument("--checked", type=Path, help='JSON list of {"url", "outcome"} drop checks.')
     args = parser.parse_args(argv)
     try:
@@ -189,7 +185,8 @@ def main(argv=None):
         for name in args.files:
             published, _, path = name.partition("=")
             files[date.fromisoformat(published).isoformat()] = Path(path)
-        print(json.dumps(pin(args.pin, files, args.checked), indent=2))
+        references = json.loads(args.references_from.read_text(encoding="utf-8")).get("references")
+        print(json.dumps(pin(args.pin, files, references, args.checked), indent=2))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
