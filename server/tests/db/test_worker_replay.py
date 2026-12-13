@@ -445,6 +445,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     owner = uuid4()
     with store.db(control=True) as conn:
         original, = screening_runs.claim_assessments(conn, owner)
+        assert original["scheduled"] is False
         conn.execute("UPDATE assessments SET lease_expires_at=now()+interval '1 second'")
         screening_runs.renew_leases(conn, owner)
         assert conn.execute("SELECT lease_expires_at>now()+interval '25 seconds' AS renewed "
@@ -457,6 +458,8 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     def resume_model(_, *, context):
         with store.db() as conn:
             conn.execute("UPDATE assessments SET lease_expires_at=now()-interval '1 second'")
+            # A scheduled pass's checks are background work, so they may wait for cheaper capacity.
+            conn.execute("UPDATE runs SET scheduled_for=now()")
         worker.maintenance_tick()
         with store.db(control=True) as conn:
             replacements.extend(screening_runs.claim_assessments(conn, owner))
@@ -465,6 +468,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
 
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
+    assert replacement["scheduled"] is True
     assert replacement["claim_id"] != original["claim_id"]
     assert not exa_transport.requests
     with store.db() as conn:
