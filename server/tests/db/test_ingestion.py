@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -38,15 +39,14 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     screening_runs.settle_run(conn, run_id, collected=True)
     first, = claim_test_assessments(conn)
 
-    def fail(*_, attempt):
+    def fail(*_, **_options):
         if headers is None:
             raise ValueError("Invalid model response")
         response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
         raise RateLimitError("Provider rate limit", response=response, body=None)
 
-    monkeypatch.setattr(worker, "process_assessment", fail)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    worker.assess(first, None)
+    worker.assess(first, SimpleNamespace(invoke=fail))
 
     saved = conn.execute("""SELECT extract(epoch FROM retry_at-now()) AS delay,budget_deferred
                          FROM assessments WHERE version=%s""",
@@ -79,7 +79,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
     screening_runs.settle_run(conn, run_id, collected=True)
     task, = claim_test_assessments(conn)
     assert screening_runs.start_final_attempt(conn, task)
-    screening_runs.record_assessment_failure(conn, task, TimeoutError("Provider diagnostic"))
+    screening_runs.finish_assessment(conn, task, TimeoutError("Provider diagnostic"))
     assert jobs_in("review") == []
 
     retry_id = enqueue_run(conn, "search")
@@ -97,7 +97,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
     assert metadata["totals"]["review"] == 0
     assert jobs_in("screened_out") == []
 
-    screening_runs.record_assessment_result(conn, retry, {"outcome": "plausible"})
+    screening_runs.finish_assessment(conn, retry, {"outcome": "plausible"})
     job, = jobs_in("review")
     assert (job["id"], job["outcome"]) == (job_id, "plausible")
 
@@ -572,7 +572,6 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
     matcher = graph.build_graph()
     screening_runs.settle_run(conn, run, collected=True)
     task, = claim_test_assessments(conn)
@@ -615,7 +614,6 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
     monkeypatch.setattr(graph, "invoke_openai", invoke)
     workspace_db = store.db
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(store, "db", lambda control=False: workspace_db(control=True) if control else nullcontext(conn))
     matcher = graph.build_graph()
 
@@ -720,24 +718,18 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(saves_queue_no_se
 
 
 def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypatch):
-    from rolewatch import graph, paid_usage
+    from rolewatch import paid_usage
     from rolewatch.evals import jev
 
     monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "1")
     assert paid_usage.reserve_call("jev", Decimal("0.01"))
     monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Jev request passed the provider limit"))
-    token = graph.screening_call_guard.set(screening_runs.check_screening_call)
-    try:
-        with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
-            jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
-    finally:
-        graph.screening_call_guard.reset(token)
+    with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
+        jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
 
 
 @pytest.mark.parametrize("transition", ["stays_obsolete", "becomes_obsolete", "becomes_current"])
 def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn, profile, transition):
-    from types import SimpleNamespace
-
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")

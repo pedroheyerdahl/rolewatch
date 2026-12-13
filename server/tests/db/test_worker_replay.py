@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from tests.index_fixtures import index_rows
 from tests.search_fixtures import POSTING, cancel_search, ingest_fixture, match_runs, process_next, record_presence, start_search
 
-from rolewatch import screening_runs
+from rolewatch import paid_usage, screening_runs
 from rolewatch import api, description_facts, exa_client, graph, index_crawl, index_match, index_store, store, title_triage, worker
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
@@ -304,19 +304,20 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
     queue(slow)
     started, release, next_started, stop = Event(), Event(), Event(), Event()
 
-    def assess(task, _, *, attempt):
-        if task["workspace_id"] == slow:
+    def assess(_, *, context):
+        if store.current_workspace_id() == slow:
             started.set()
             assert release.wait(8)
         else:
             assert not release.is_set()
             next_started.set()
+        return {"result": {"outcome": "strong"}}
 
     def tick(_):
         if stop.wait(0.05):
             raise StopIteration
 
-    monkeypatch.setattr(worker, "process_assessment", assess)
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=assess))
     monkeypatch.setattr(worker, "sleep", tick)
     with ThreadPoolExecutor(max_workers=1) as process:
         running = process.submit(worker.main)
@@ -342,7 +343,7 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
         record_presence(conn, "fixture", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
     monkeypatch.setattr(store, "_worker_draining", Event())
-    monkeypatch.setattr(worker, "process_assessment", lambda *_args, **_kwargs: pytest.fail("A drained worker assessed"))
+    monkeypatch.setattr(worker, "assess", lambda *_args: pytest.fail("A drained worker assessed"))
     store.drain_worker()
     gc_state = gc.callbacks.copy(), gc.get_threshold()
     with ThreadPoolExecutor(max_workers=1) as process:
@@ -460,18 +461,18 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     assert not exa_transport.requests
     with store.db() as conn:
         assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
-        screening_runs.record_assessment_result(conn, original, {"outcome": "excluded"})
-        screening_runs.record_assessment_failure(conn, original, TimeoutError("stale"))
+        screening_runs.finish_assessment(conn, original, {"outcome": "excluded"})
+        screening_runs.finish_assessment(conn, original, TimeoutError("stale"))
         assert conn.execute("SELECT state,attempts,result,error FROM assessments").fetchone() == {
             "state": "running", "attempts": 2, "result": None, "error": None,
         }
-        screening_runs.record_assessment_result(conn, replacement, {"outcome": "strong"})
+        screening_runs.finish_assessment(conn, replacement, {"outcome": "strong"})
         assert conn.execute("SELECT state,result FROM assessments").fetchone() == {
             "state": "complete", "result": {"outcome": "strong"},
         }
 
 
-def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace_database, profile):
+def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace_database, profile, caplog):
     from tests.search_fixtures import POSTING
 
     with store.db() as conn:
@@ -486,9 +487,12 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     def block(_, *, context):
         with store.db(control=True) as conn:
             conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=now()")
+        with pytest.raises(store.WorkspaceBlocked), paid_usage.shared_read():
+            pytest.fail("Blocked work reached the shared budget")
         return {"result": {"outcome": "strong"}}
 
     worker.assess(task, SimpleNamespace(invoke=block))
+    assert [r.outcome for r in caplog.records if getattr(r, "stage", None) == "assessment"] == ["deferred"]
     with store.db(control=True) as conn:
         assert conn.execute("SELECT state,attempts,result FROM assessments").fetchone() == {
             "state": "queued", "attempts": 0, "result": None,
@@ -824,7 +828,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
 def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(workspace_database, monkeypatch, settles):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
-        assert start_search()
+        assert client.put("/api/criteria", json=DEMO_PROFILE["criteria"]).status_code == 200
         assert process_next(pool)
         temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_monthly_pending")
         with monkeypatch.context() as pending:
@@ -836,6 +840,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
                 assert assessment["attempts"] == 1 and not assessment["budget_deferred"]
                 assert assessment["retry_at"] > datetime.now(UTC)
                 conn.execute("UPDATE assessments SET retry_at=now()")
+                conn.execute("UPDATE rolewatch_control.workspaces SET previous_inbox_visit_at=now()-interval '1 hour'")
             if not settles:
                 for _ in range(1, screening_runs.MAX_ATTEMPTS):
                     assert process_next(pool)
@@ -851,6 +856,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
             saved = conn.execute("SELECT state,result FROM assessments").fetchone()
         # An opening that passed every check stays visible for review when the fit step never finishes.
         assert (saved["state"], saved["result"]["outcome"]) == ("complete", "strong" if settles else "needs_review")
+        assert client.get("/api/matching").json()["new_since_visit"] == 1
 
 
 def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspace_database, monkeypatch):
@@ -1000,7 +1006,6 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
 
         with monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
-            old.setattr(worker, "POLICY", store.POLICY)
             old.setattr(store, "screening_profile", lambda _: snapshot)
             run_id = start_search()
             drain()

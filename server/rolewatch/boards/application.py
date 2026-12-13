@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, Field
 
-from ..paid_usage import check_unpaid_provider_access, observe_provider_call, provider_observer, provider_reply
+from ..paid_usage import check_provider_access, observe_provider_call, provider_observer, provider_reply
 from ..source_http import build_request, fetch, fetch_json, read_response
 from ..telemetry import event
 from . import ats_lead
@@ -110,7 +110,7 @@ def _questions(fields):
 
 
 def _read(host, slug, job_id):
-    check_unpaid_provider_access()
+    check_provider_access()
     form_url = _form_url(host, slug, job_id)
     failed = Form(state="read_failed", url=form_url)
     if host in _GREENHOUSE_HOSTS:

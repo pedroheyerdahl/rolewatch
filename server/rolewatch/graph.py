@@ -7,7 +7,6 @@ can supply one of them, and the fit step, the only one that sees the user, runs 
 import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from http.client import HTTPException
 from typing import Literal, NamedTuple, TypedDict
@@ -38,7 +37,6 @@ from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 FIT_MODEL = OPENAI_MODEL
 CONFIRMATION_MODEL = OPENAI_MODEL
 
-screening_call_guard = ContextVar("screening_call_guard", default=None)
 # A failed model call or an unreadable reply. Code defects still raise.
 READ_ERRORS = (APIError, ValueError, ModelRefusalError, LengthFinishReasonError, OSError, HTTPException)
 
@@ -59,7 +57,6 @@ def invoke_screening(schema, prompt, data, *, step, model):
     if key and (saved := saved_reply(*key)) is not None:
         return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)
-    check_screening_call()
     with stage("model_call", provider="model", step=step):
         reply = invoke_openai(structured, prompt, data, step=step)
         if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
@@ -67,11 +64,6 @@ def invoke_screening(schema, prompt, data, *, step, model):
     if key and reply.get("parsing_error") is None and (parsed := reply.get("parsed")) is not None:
         save_reply(*key, schema.model_validate(parsed).model_dump(mode="json"))
     return reply
-
-
-def check_screening_call():
-    if guard := screening_call_guard.get():
-        guard()
 
 
 # The funnel
@@ -241,8 +233,9 @@ def read_stage(state, runtime, name, read, *, parts=None):
     facts = merge(*records) if len(records) > 1 else records[0]
     update = {"stages": {**state.get("stages", {}), name: facts}, "model_calls": state.get("model_calls", 0) + calls}
     if issues:
-        attempt.issues.extend(issues)
-        update["screening_issues"] = list(dict.fromkeys([*state.get("screening_issues", ()), *issues]))
+        # The worker needs the same issues even when a later stage raises and the graph returns no output.
+        attempt.issues = list(dict.fromkeys([*state.get("screening_issues", ()), *issues]))
+        update["screening_issues"] = attempt.issues
     return Command(update=update, goto="check")
 
 
@@ -253,7 +246,6 @@ def saved_read(runtime, step, read_digest, read, posting=None):
     store = attempt_of(runtime).saved_facts
     step_digest = digests([step])[step]
     if not store:
-        check_screening_call()
         return read()[0], 1
     if (saved := store.load(step_digest, read_digest)) is not None:
         return saved, 0
@@ -263,7 +255,6 @@ def saved_read(runtime, step, read_digest, read, posting=None):
             return saved, 0
         if posting is not None and (kept := store.carry(step, read_digest, posting)) is not None:
             return kept, 0
-        check_screening_call()
         with shared_read():
             facts, reading = read()
         store.save(step_digest, read_digest, facts,
