@@ -345,8 +345,7 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     check_run_cancelled(conn, run_id, lock=True)
     jobs = conn.execute(f"""SELECT j.id,j.posting {RESCREEN_JOBS} AND j.id>%s
                             ORDER BY j.id LIMIT %s""", (after, limit)).fetchall()
-    for job in jobs:
-        version_posting(conn, job["posting"], profile, run_id)
+    queue_postings(conn, [job["posting"] for job in jobs], profile, run_id)
     if jobs:
         mark_inbox_changed(conn)
     return (jobs[-1]["id"] if jobs else after), len(jobs)
@@ -360,12 +359,28 @@ def finish_rescreen(conn, run_id, seen):
     settle_run(conn, run_id, collected=True)
 
 
+def queue_postings(conn, postings, profile, run_id, *, reuse=True):
+    """Version each posting for screening in this run, and return how many assessments it queued. A posting whose
+    board facts the index can't give, its version and key both gone, keeps its saved result and is counted in an
+    alert, so it blocks no other posting."""
+    queued = deferred = 0
+    for posting in postings:
+        try:
+            with conn.transaction():
+                queued += version_posting(conn, posting, profile, run_id, reuse=reuse)
+        except store.BoardFactsUnavailable:
+            deferred += 1
+    if deferred:
+        event("rescreen_deferred", level="warn", reason=f"{deferred} of {len(postings)} jobs")
+    return queued
+
+
 def rescreen_postings(conn, profile, postings, *, reuse=True):
     """Queue a rescreen run that assesses these postings now, and return how many assessments it queued. Without
     reuse, a result saved under an earlier policy is screened again instead of carried over."""
     run_id = enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
-    queued = sum(version_posting(conn, posting, profile, run_id, reuse=reuse) for posting in postings)
+    queued = queue_postings(conn, postings, profile, run_id, reuse=reuse)
     finish_rescreen(conn, run_id, len(postings))
     return queued
 

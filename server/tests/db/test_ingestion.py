@@ -259,6 +259,16 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     assert check(facts, graph.settings({"profile": profile})).outcome != "excluded"
 
 
+def test_a_rescreen_counts_a_posting_whose_board_facts_are_unreadable_and_queues_the_rest(conn, profile, caplog):
+    from rolewatch import index_version
+
+    unread = {**POSTING, "key": "greenhouse:fixture:unread", "url": "https://example.test/unread",
+              index_version.INDEX_BOARD_VERSION: "gone"}
+    assert screening_runs.rescreen_postings(conn, profile, [unread, POSTING]) == 1
+    deferred, = (record for record in caplog.records if record.message == "rescreen_deferred")
+    assert deferred.reason == "1 of 2 jobs"
+
+
 def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reopen_it(conn):
     posting = {"key": "fixture:version", "company": "Fixture", "title": "AI Engineer",
                "url": "https://example.test/job", "location": "Brazil | Remote",
