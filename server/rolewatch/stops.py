@@ -236,8 +236,10 @@ def deliver_alerts(admin_subject, *, now=None):
 
         urgent = due("s.alerted_at IS NULL AND s.urgent")
         daily = due("s.digested_at IS NULL AND NOT s.urgent AND s.first_at<%s",
-                    digest_after) if now >= digest_after else []
+                    digest_after) if now >= digest_after else None
     for column, stops in (("alerted_at", urgent), ("digested_at", daily)):
+        if stops is None:
+            continue
         if retry := _retries.get(column):
             deadline, batch = retry
             if monotonic() < deadline:

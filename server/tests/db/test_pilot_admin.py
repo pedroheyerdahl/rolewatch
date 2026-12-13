@@ -461,7 +461,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=1))
     assert "(synthetic_failure)" in sent[-1]["text"] and len(keys) == 5
     tick += stops.RETRY_SECONDS
-    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
+    next_day = before_digest + timedelta(days=1)
+    stops.record("location_unread", "New campus")
+    stops.deliver_alerts("user_alice", now=next_day)
+    assert len(keys) == 5
+    stops.deliver_alerts("user_alice", now=next_day.replace(hour=8, minute=0))
     [_, _, _, summary] = sent
     assert keys[3] == keys[5] != keys[4]
     assert summary["subject"] == "Rolewatch stops summary: 5 since the last one"
