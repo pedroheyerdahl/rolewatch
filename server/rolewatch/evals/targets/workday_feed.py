@@ -169,14 +169,18 @@ def pin(directory, files, references, checked=None):
     if not references:
         raise ValueError("Workday coverage is unavailable without pinned references.")
     directory.mkdir(parents=True)
-    pinned = []
-    for published, path in sorted(files.items()):
-        target = directory / f"{published}.parquet"
-        shutil.copyfile(path, target)
-        pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
-    panel = {"files": pinned, "references": references,
-             "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
-    write_json(directory / "panel.json", panel)
+    try:
+        pinned = []
+        for published, path in sorted(files.items()):
+            target = directory / f"{published}.parquet"
+            shutil.copyfile(path, target)
+            pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
+        panel = {"files": pinned, "references": references,
+                 "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
+        write_json(directory / "panel.json", panel)
+    except BaseException:
+        shutil.rmtree(directory)
+        raise
     return {"files": pinned, "references": len(references), "checked_drops": len(panel["checked_drops"])}
 
 

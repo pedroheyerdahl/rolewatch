@@ -29,6 +29,8 @@ def test_a_workday_file_panel_reports_membership_only_for_a_comparable_period(tm
     data["references"][0]["directory"] = str(tmp_path / "wrong-panel")
     references.write_text(json.dumps(data))
     panel = tmp_path / "panel"
+    with pytest.raises(FileNotFoundError):
+        workday_feed.pin(panel, {**files, "2026-12-10": tmp_path / "missing.parquet"}, data["references"])
     workday_feed.main(["--pin", str(panel), "--references-from", str(references),
                        "--checked", str(checked), *(f"{day}={path}" for day, path in files.items())])
 
