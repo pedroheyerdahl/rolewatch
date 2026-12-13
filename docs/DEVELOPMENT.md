@@ -233,7 +233,7 @@ ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 
 Playwright writes failure traces to `web/test-results/**/trace.zip`. Open the
 failed GitHub Actions run and look under **Summary → Artifacts** for
-`playwright-failure-traces-1`, `-2` or `-3`, one per browser shard. CI keeps
+`playwright-failure-traces-1` or `-2`, one per browser shard. CI keeps
 the artifacts for seven days.
 
 From `web/`, replace `RUN_ID` with the number at the end of the run URL.

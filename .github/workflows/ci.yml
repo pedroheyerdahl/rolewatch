@@ -67,15 +67,16 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.10.9'
-      - name: Check worker crawl settings in Compose
+      - name: Check API and worker settings in Compose
         shell: bash
         env:
+          GUEST_PREVIEW_DAILY_USD: '0'
           ROLEWATCH_CRAWL_SCOPES: slow,workday
           ROLEWATCH_WORKDAY_FEED: 'on'
         run: |
           docker compose config --format json | jq -e '
-            .services.worker.environment |
-            .ROLEWATCH_CRAWL_SCOPES == "slow,workday" and .ROLEWATCH_WORKDAY_FEED == "on"
+            .services | .api.environment.GUEST_PREVIEW_DAILY_USD == "0" and
+            (.worker.environment | .ROLEWATCH_CRAWL_SCOPES == "slow,workday" and .ROLEWATCH_WORKDAY_FEED == "on")
           '
       - name: Start PostgreSQL while running lint and unit tests
         run: |
@@ -128,8 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The suite is CPU-bound on one runner.
-        shard: [1, 2, 3]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,7 +210,7 @@ jobs:
             --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
             --env CI=true --env ROLEWATCH_BROWSER_URL \
             --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_OPEN_SIGNUP_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
-            "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4 --shard=${{ matrix.shard }}/3
+            "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4 --shard=${{ matrix.shard }}/2
 
       - name: Upload browser failure traces
         if: failure()

@@ -1,5 +1,3 @@
-from contextlib import contextmanager
-
 import pytest
 
 
@@ -47,8 +45,7 @@ def test_no_key_fails_before_network(monkeypatch, exa_transport):
     assert not exa_transport.requests
 
 
-def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch, record_provider_replies):
-    monkeypatch.setattr(employer, "time", lambda: 0)
+def test_employer_research_observes_a_failed_query_and_the_configured_limit(monkeypatch, record_provider_replies):
     company = "Research Fixture"
     url = "https://jobs.ashbyhq.com/research-fixture/123"
     posting = {"key": "ashby:api.ashbyhq.com:research-fixture:123", "company": company,
@@ -74,15 +71,11 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
         sources, unavailable = employer.research(posting, need_hiring_area=True, need_employer=True)
         return [source["url"] for source in sources], unavailable
 
-    assert find_sources() == ([remote], "employer_research_unavailable")
-    assert find_sources() == ([headquarters, remote], None)
-    assert find_sources() == ([headquarters, remote], None)
-    assert calls == [True, False, True]
-
     with record_provider_replies():
+        assert find_sources() == ([remote], "employer_research_unavailable")
         monkeypatch.setattr(employer, "RESEARCH_RESULT_LIMIT", 1)
         assert find_sources() == ([headquarters, remote], None)
-    assert limits == [8, 8, 8, 1, 1]
+    assert limits == [8, 8, 1, 1]
 
 
 @pytest.mark.parametrize(("text", "country", "expected"), [
@@ -129,42 +122,13 @@ def test_research_keeps_a_work_option_only_where_its_own_page_holds_the_quote(mo
 def test_research_keeps_a_shorter_brand_site_only_when_it_links_the_board(monkeypatch, text, kept):
     monkeypatch.setattr(exa_client, "post", lambda *_args, **_kwargs: {
         "results": [{"url": "https://acme.com/about", "text": text}]})
-    sources = employer._research.__wrapped__("Acme Robotics careers", None,
-                                             "https://api.lever.co/v0/postings/acmerobotics", "Acme Robotics", 0)
+    sources = employer._research("Acme Robotics careers", None,
+                                             "https://api.lever.co/v0/postings/acmerobotics", "Acme Robotics")
     assert [source["url"] for source in sources] == (["https://acme.com/about"] if kept else [])
 
 
-def test_a_saved_headquarters_search_serves_every_posting_of_the_company(monkeypatch):
-    url = "https://jobs.ashbyhq.com/research-fixture/{}"
-    posting = {"key": "ashby:api.ashbyhq.com:research-fixture:{}", "company": "Research Fixture", "title": "Engineer"}
-    saved, claims, searches = {}, [], []
-
-    @contextmanager
-    def claim(key):
-        claims.append(key)
-        yield
-
-    pages = employer.PageStore(saved.get, saved.__setitem__, claim)
-
-    def search(endpoint, payload, *, step):
-        searches.append(payload["query"])
-        return {"results": [{"url": "https://researchfixture.com/contact", "text": "Evi\x00dence",
-                             "highlights": ["Head\x00quarters"]}]}
-
-    monkeypatch.setenv("EXA_API_KEY", "test-exa")
-    monkeypatch.setattr(employer.exa_client, "post", search)
-    for job in ("1", "2", "3"):
-        found = employer.research({**posting, "key": posting["key"].format(job), "url": url.format(job),
-                                   "title": f"Engineer {job}"}, need_employer=True, need_hiring_area=True, pages=pages)
-        assert [source["url"] for source in found[0]] == ["https://researchfixture.com/contact"]
-        assert all("\x00" not in source["text"] for source in found[0])
-    # One headquarters search for the company, and a hiring-area search for each posting's title.
-    assert [("headquarters" in query) for query in searches] == [True, False, False, False]
-    assert len(saved) == len(set(claims)) == 1
-
-
 @pytest.mark.parametrize("publisher", [True, False])
-def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch, publisher):
+def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch, publisher, record_provider_replies):
     url = "https://careers.fixturehiring.com/jobs/123"
     domain = "researchfixture.com" if publisher else "fixturehiring.com"
     official = f"https://{domain}/contact"
@@ -177,7 +141,8 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
 
     monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(employer.exa_client, "post", search)
-    sources, unavailable = employer.research(posting, need_hiring_area=False, need_employer=True)
+    with record_provider_replies():
+        sources, unavailable = employer.research(posting, need_hiring_area=False, need_employer=True)
     assert not unavailable
     assert [source["url"] for source in sources] == [official]
 

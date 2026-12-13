@@ -3,10 +3,11 @@ import { resolve } from 'node:path';
 import { chromium, devices, expect } from '@playwright/test';
 import {
   browseResponse,
-  emptyMetadata,
   pollingJob,
-  matchingStatus,
   mockMatching,
+  mockMetadata,
+  filteredMetadata,
+  queueMetadata,
 } from './responses.mjs';
 
 const inboxUrl = new URL('/inbox', process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3039')
@@ -57,17 +58,12 @@ const submittedJob = {
 };
 
 async function mockInbox(page) {
-  await mockMatching(page, () => matchingStatus(false));
-  await page.route('**/api/jobs/metadata?*', (route) => {
-    const queue = new URL(route.request().url()).searchParams.get('queue');
-    return route.fulfill({
-      json: {
-        ...emptyMetadata,
-        total: queue === 'review' ? 2 : 1,
-        totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
-      },
-    });
-  });
+  await mockMatching(page);
+  await mockMetadata(page, (params) =>
+    params.get('scope') === 'queues'
+      ? queueMetadata({ review: 2, applications: 1 })
+      : filteredMetadata(params.get('queue') === 'review' ? 2 : 1),
+  );
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const jobs =

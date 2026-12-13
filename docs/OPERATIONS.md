@@ -98,26 +98,24 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 
 #### Daily inference ceiling
 
-Paid calls from user workspaces and the index share `INFERENCE_DAILY_USD`
-on the API and worker (default $20 per UTC day). Live evaluations outside a
+Set `INFERENCE_DAILY_USD` on the API and worker (default $20 per UTC day).
+The ceiling covers paid workspace and index calls. Live evaluations outside a
 workspace can incur provider charges under their own evaluation limits.
-Each call holds its worst-case cost before it starts and settles to the reported
-cost after, so calls in flight count too. Background index work (location reads,
-embeddings, dedup and source discovery) stops at 75% of the ceiling, so the rest
-stays for the screening people wait on, the shared posting reads and the
-signed-out preview. With no backlog allowance, `0` stops paid workspace and index calls. When the ceiling or the background
-share is reached, the call raises `paid_limit_reached` with reason
-`shared_inference` or `shared_background`, the stop is emailed at once, and the
-work resumes after midnight UTC.
+Admin's AI spend combines estimated charges, unreported attempts at their
+reserved cost, and in-flight holds from `rolewatch_control.provider_usage`.
+Admin shows background spend against its reservation ceiling, 75% of the
+base limit plus any backlog allowance. Batch settlements can push spend above
+that ceiling. Shared reads and guest previews count as foreground.
+`rolewatch_control.daily_budgets` breaks down named charges by activity.
+Discovery, extractor generation and guest previews also have their own caps.
 
-To clear a one-off backlog faster, set `INFERENCE_BACKLOG_USD` (extra dollars a
-day) and `INFERENCE_BACKLOG_UNTIL` (its last UTC day, like `2026-12-20`) on both
-services. The extra raises both ceilings, so screening keeps its share. A
-watchdog stop (`inference_backlog_ended`) reminds you to remove them after the
-last day. No step has a cap of its own: each index step's spend is metered under
-its name in `rolewatch_control.daily_budgets`, and a step that spent at least $1
-and over twice its median day of the previous week raises `spend_spike <step>`.
-Admin shows today's spend against the ceiling and the background share.
+Set `INFERENCE_BACKLOG_USD` and `INFERENCE_BACKLOG_UNTIL` on both services to
+add the same amount to both ceilings through the specified UTC date. Remove
+them after `inference_backlog_ended`. A zero base with no allowance stops new
+paid workspace and index calls. Ceiling stops (`shared_inference` or `shared_background`) alert
+immediately and retry after midnight UTC. Provider credit refusals are separate.
+`spend_spike <step>` flags a step when yesterday's spend plus open holds is at
+least $1 and over twice its median settled spend for the prior seven UTC days.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
@@ -238,8 +236,8 @@ a fact the description also reads (location, pay, employment type, payroll,
 headquarters) first waits for the description, which can offer another option or
 the candidate's own pay range. Facts read
 for a posting version are saved for every workspace and the job index, so each
-description is read once and a settings change re-screens with no new read. The pages of the
-headquarters search are saved the same way for 30 days, so Exa is searched once per company, not once per posting. The fit step runs last, only for openings that pass every check.
+description read can serve another screening. Workers share successful employer searches for 30 days
+for headquarters and through the UTC day for identical hiring-area searches. Fit runs last.
 
 Each workspace saves the replies of the steps that read its profile (the fit step
 and its conflict confirmations) by step digest and exact input. A re-screen after
@@ -251,8 +249,8 @@ A daily limit holds the assessment until the next UTC day, and the monthly limit
 until the 1st of the next month. A
 stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
-confirm. When billing pauses a run, restore credit; the next index refresh
-resumes it.
+confirm. When billing pauses a run, restore credit. The next matching pass
+that finishes without a billing refusal resumes it.
 
 ### Long-tail index sources
 
@@ -361,27 +359,26 @@ so actual cost can exceed the estimate. Saved application decisions stay.
 
 ### Recover provider reservations after a forced stop
 
-With all API replicas, workers, and operator commands that use the database
-stopped, inspect the remaining reservations. The database commits a reservation
-before the provider call and settles it when the call returns. An interrupted
-call may still be billed.
+Stop all API replicas, workers, and provider-calling commands. Inspect holds and
+pending batches, including those without a provider ID.
 
 ```sql
 SELECT workspace_id, day, provider, reserved_dollars
-FROM rolewatch_control.provider_usage
-WHERE reserved_dollars > 0;
+FROM rolewatch_control.provider_usage WHERE reserved_dollars > 0;
+SELECT workspace_id, day, budget, reserved_dollars
+FROM rolewatch_control.daily_budgets WHERE reserved_dollars > 0;
+SELECT hold_day, hold_dollars, input_file_id, batch_id
+FROM rolewatch_index.description_batches;
 ```
 
-After confirming every returned reservation is abandoned, move those amounts
-to unreported cost in one transaction. This keeps the monthly budget
-conservative and releases the holds. Daily call counts stay recorded.
+Leave pending batches for normal worker recovery. Their holds use workspace
+`00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
+`openai`, and budget `index_facts`. Leave a balance intact if you cannot
+separate its abandoned holds from pending ones.
 
-```sql
-UPDATE rolewatch_control.provider_usage
-SET unreported_dollars = unreported_dollars + reserved_dollars,
-    reserved_dollars = 0
-WHERE reserved_dollars > 0;
-```
+With writers still stopped, move only confirmed abandoned holds to unreported
+provider cost and any matching budget spend in one transaction. Both ledgers
+track the same charge. Keep call counts.
 
 ## Backfills
 
@@ -898,11 +895,10 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
-The worker runs it daily and saves the counts and bytes per step as a scorecard (sample `retention`). It removes only
-with `ROLEWATCH_INDEX_RETENTION=on`; otherwise each run is a dry run. Each opening falls in one step's age range, so
-the counts add up. Stops: `index_retention_failed` (urgent), retried
-the next hour; `index_retention_overdue` when the last run is over two days old. `python -m rolewatch.index_retention`
-prints a dry run from a shell with the worker's environment; `--apply` removes.
+The daily retention check expires cached employer pages after 30 days and records an index retention scorecard. In the worker,
+`ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
+hour and reports `index_retention_overdue` when an existing scorecard is two days old.
+`python -m rolewatch.index_retention` previews the changes. The CLI's `--apply` removes data regardless of the worker setting.
 
 ```sh
 ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
@@ -943,14 +939,14 @@ To count what a file would add, or import one by hand:
 uv run --directory server python -m rolewatch.workday_feed path/to/workday.parquet --dry-run
 ```
 
-To judge a file before it feeds the index, pin dated files and the Workday user finds into a panel, then run the
-`workday_feed` eval. It reports which finds a file held within their found-time window, the share with a
-description, boards covered, churn between files and the checked drop sample. `index_coverage` reports Workday
-recall split by read path (the file, our reads, both, either).
+Pin dated Workday files with references from the same period into a new directory. The eval compares membership, descriptions,
+boards, churn and checked drops. If the dates do not overlap, membership is unavailable and the report still shows
+file churn and checked drops. Use the weekly audit or licensed samples for current index coverage.
+Pinned `user_finds` samples remain readable. Per-user discovery no longer supplies new references.
 
 ```sh
 uv run --directory server python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/dec9 \
-  2026-12-09=path/to/workday.parquet --checked checked-drops.json
+  --references-from path/to/pinned-panel.json 2026-12-09=path/to/workday.parquet --checked checked-drops.json
 uv run --directory server python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/dec9
 ```
 

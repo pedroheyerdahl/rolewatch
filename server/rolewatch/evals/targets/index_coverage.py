@@ -16,7 +16,7 @@ from ... import index_harvest, store
 from ...boards import ats_lead, career, jsonld
 from ...content_hash import digest
 from ...index_coverage import (AUDIT_ENGINES, UNKNOWN, audit_engines, audit_references, lookup_all, reference,
-                               scorecard, scored, user_finds_references)
+                               scorecard, scored)
 from ...paid_usage import provider_observer
 from ..recordings import PRIVATE_EVALS, CaseCalls, CaseStopped, Recorder, locked_directory, private_path, write_json
 from ..scorecard import completed
@@ -221,9 +221,8 @@ def licensed_references(root=LICENSED_ROOT):
 
 def build(sample):
     """Return the sample's references and build notes."""
-    if sample == "user_finds":
-        with store.db(control=True) as conn:
-            return user_finds_references(conn), {}
+    if sample not in ("licensed", "audit"):
+        raise ValueError("Build licensed or audit samples. Use --dataset to score a pinned user_finds sample.")
     if sample == "licensed":
         return licensed_references()
     if not (engines := audit_engines()):
@@ -261,8 +260,6 @@ def main(argv=None):
     parser.add_argument("--max-calls", type=int)
     args = parser.parse_args(argv)
     sample, destination = args.build
-    if sample not in SAMPLES:
-        parser.error(f"Choose a sample from {', '.join(SAMPLES)}.")
     try:
         max_usd = Decimal(args.max_usd)
     except InvalidOperation:

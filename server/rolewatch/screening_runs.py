@@ -275,18 +275,14 @@ def mark_inbox_changed(conn):
     conn.execute("UPDATE inbox_revision SET revision=revision+1")
 
 
-def save_run_step(conn, run_id, step_id, name, *, state="ok", stage=None, seen=0, error=None,
-                  category=None, triage_issue=None, stop=False, payload=None):
-    """Write a step while holding the run lock. Updates keep the original position."""
-    conn.execute("""INSERT INTO run_steps (run_id,step_id,name,state,stage,seen,error,category,triage_issue,stop,
-                                            payload,position)
-        SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(max(position),0)+1
-        FROM run_steps WHERE run_id=%s
-        ON CONFLICT (workspace_id,run_id,step_id) DO UPDATE
-        SET name=EXCLUDED.name, state=EXCLUDED.state, stage=EXCLUDED.stage, seen=EXCLUDED.seen,
-            error=EXCLUDED.error, category=EXCLUDED.category, triage_issue=EXCLUDED.triage_issue,
-            stop=EXCLUDED.stop, payload=EXCLUDED.payload""",
-        (run_id, step_id, name, state, stage, seen, error, category, triage_issue, stop, Jsonb(payload or {}), run_id))
+def save_run_step(conn, run_id, step_id, name, *, state="ok", stage=None, seen=0, error=None, category=None):
+    """Write under the run lock, preserving the original position and historical metadata."""
+    conn.execute("""INSERT INTO run_steps (run_id,step_id,name,state,stage,seen,error,category,position)
+        SELECT %s,%s,%s,%s,%s,%s,%s,%s,COALESCE(max(position),0)+1 FROM run_steps WHERE run_id=%s
+        ON CONFLICT (workspace_id,run_id,step_id) DO UPDATE SET
+            (name,state,stage,seen,error,category) =
+            (EXCLUDED.name,EXCLUDED.state,EXCLUDED.stage,EXCLUDED.seen,EXCLUDED.error,EXCLUDED.category)""",
+        (run_id, step_id, name, state, stage, seen, error, category, run_id))
 
 
 def record_run_progress(conn, run_id, *, seen=0, new_versions=0, inbox_changed=False):
@@ -391,11 +387,13 @@ def requeue_claimed_run(conn, run):
     """, (run["id"], run["claim_id"]))
 
 
-def resume_waiting_screening(conn):
-    """Resume screening that waits for someone to act: runs paused for provider billing, and the latest preference
-    update if it failed. A refresh calls this, since nobody else can."""
+def resume_billing_screening(conn):
+    """Resume billing-paused screening after a match pass without a billing refusal."""
     for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
         settle_run(conn, run["id"])
+
+
+def retry_failed_rescreen(conn):
     # A rescreen run always sweeps every job when it runs again, so the latest failed one stands in for the failed
     # update even when a narrower rescreen (an answered question) came after it. One already waiting covers it.
     conn.execute("""UPDATE runs SET state='queued',error=NULL,finished_at=NULL WHERE id=(

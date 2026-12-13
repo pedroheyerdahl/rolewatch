@@ -4,7 +4,7 @@ import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { workspaceMessages } from '../lib/workspace-messages';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiQuery, jobMetadataQuery } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
@@ -13,7 +13,7 @@ import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
 import type { JobBrowse, JobFacetName, ScreenOuts } from '../lib/types';
 import { jobStatusLabel } from '../lib/job-status';
-import { matchingBusy, matchingQuery, useInboxVisit } from '../lib/matching';
+import { matchingBusy, MatchingStatusContext } from '../lib/matching';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import { SelectedJob } from './selected-job';
@@ -107,10 +107,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
 
   // The inbox and Screened out change as matching finishes, so they follow its revision.
   const followsMatching = queue === 'review' || queue === 'screened_out';
-  useInboxVisit(inInbox);
-  // The workspace shell polls the status; this view only reads it.
-  const statusQuery = useQuery({ ...matchingQuery, enabled: followsMatching });
-  const matching = followsMatching ? statusQuery.data : undefined;
+  const statusQuery = useContext(MatchingStatusContext);
+  const matching = followsMatching ? statusQuery?.data : undefined;
   const inboxRevision = matching?.inbox_revision;
   const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
   const browseQuery = useQuery(
@@ -249,7 +247,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const visibleQueries = [
     browseQuery,
     metadataQuery,
-    ...(followsMatching ? [statusQuery] : []),
+    ...(followsMatching && statusQuery ? [statusQuery] : []),
     ...(explainEmpty ? [screenOutsQuery] : []),
   ];
   const queryError = visibleQueries.find((query) => query.error)?.error?.message;
@@ -262,7 +260,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       : undefined;
   const emptyInboxTitle = matchingNow
     ? t('No jobs to review yet')
-    : emptyInbox && statusQuery.isSuccess
+    : emptyInbox && statusQuery?.isSuccess
       ? t('You’re all caught up')
       : t('No jobs to review');
 
