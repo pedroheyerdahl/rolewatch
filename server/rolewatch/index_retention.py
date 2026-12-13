@@ -3,8 +3,8 @@
     python -m rolewatch.index_retention           # dry run: what each step would remove, and its bytes
     python -m rolewatch.index_retention --apply   # remove it
 
-The worker expires cached employer pages daily and saves a scorecard for the index retention run.
-Index retention removes data only with ROLEWATCH_INDEX_RETENTION=on.
+The worker runs it daily and saves each run's counts as a scorecard. It removes only when
+ROLEWATCH_INDEX_RETENTION=on; until then each daily run is a dry run.
 
 Steps, by how long an opening has been closed:
 - any time: search embeddings no open opening's current posting uses (matching reads only open openings);
@@ -23,7 +23,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import employer, index_dedup, index_match, index_store, index_version, store
+from . import index_dedup, index_match, index_store, index_version, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -279,12 +279,8 @@ def retention_tick():
     try:
         with db(control=True) as conn:
             last = index_store.last_coverage_scorecard(conn, SAMPLE)
-            now = datetime.now(UTC)
-            if last is not None and last["created_at"] > now - RUN_INTERVAL:
-                return
-            conn.execute("SET LOCAL statement_timeout = '5min'")
-            conn.execute("DELETE FROM rolewatch_index.employer_pages WHERE saved_at < %s",
-                         (now - timedelta(days=employer.EMPLOYER_PAGES_DAYS),))
+        if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
+            return
         card = trim(store.check_worker_stopping, apply=enabled())
         with db(control=True) as conn:
             index_store.save_coverage_scorecard(conn, SAMPLE, card)

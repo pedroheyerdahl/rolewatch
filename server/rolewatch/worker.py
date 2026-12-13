@@ -16,7 +16,7 @@ from openai import APIError
 from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 
-from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
+from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
                index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
 from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
@@ -40,6 +40,7 @@ def periodic_jobs():
         index_harvest.harvest_tick: 6 * 3600,
         closure_audit.audit_tick: 3600,
         index_retention.retention_tick: 3600,
+        employer.expire_pages: 24 * 3600,
         source_discovery.discovery_tick: 10 * 60,
     }
 

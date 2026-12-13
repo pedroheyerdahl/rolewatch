@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
@@ -75,7 +76,7 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     assert scheduled.count(dedup) == scheduled.count(harvest) == 2
     for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
                 worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
-                worker.source_discovery.discovery_tick):
+                worker.source_discovery.discovery_tick, worker.employer.expire_pages):
         assert scheduled.count(job) == 1
 
 
@@ -389,7 +390,13 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
         assert search(posting | {"title": "Analyst"}, second) == (found, "employer_research_unavailable")
         post.assert_called_once()
     assert search(posting | {"title": "Analyst"}, second) == (found, None)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "saved_employer_pages", Mock(side_effect=QueryCanceled()))
+        assert search(posting, second) == ((), "employer_research_unavailable")
     assert len(exa_transport.requests) == 7
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "save_employer_pages", Mock(side_effect=QueryCanceled()))
+        assert search(posting | {"title": "Writer"}, second) == (found, None)
 
 
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):

@@ -6,6 +6,7 @@ one model step reports quoted facts that code checks against those pages. It nev
 import re
 from datetime import UTC, datetime, timedelta
 
+from psycopg import Error as DatabaseError
 from pydantic import BaseModel, Field
 
 from . import exa_client, store
@@ -30,6 +31,16 @@ STEP = "research_facts"
 EMPLOYER_PAGES_DAYS = 30
 # Asks for the page that says where the company is run from, not its legal or contact pages.
 HEADQUARTERS_QUERY = "{company} about us company headquarters"
+
+
+def expire_pages():
+    try:
+        with store.db(control=True) as conn:
+            conn.execute("SET LOCAL statement_timeout = '5min'")
+            conn.execute("DELETE FROM rolewatch_index.employer_pages WHERE saved_at < %s",
+                         (datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS),))
+    except DatabaseError as error:
+        event("employer_pages_expiry_failed", level="error", reason=failure_reason(error))
 
 
 def linked_employer(text, board_url):
@@ -81,7 +92,10 @@ def _saved_research(query, official, board_url, company, company_level):
     with store.claim_posting_facts("employer_pages", page_key):
         if (found := store.saved_employer_pages(page_key, since)) is None:
             found = _research(query, official, board_url, company)
-            store.save_employer_pages(page_key, found)
+            try:
+                store.save_employer_pages(page_key, found)
+            except DatabaseError as error:
+                event("employer_pages_save_failed", level="warn", reason=failure_reason(error))
         return found
 
 
@@ -112,6 +126,10 @@ def research(posting, *, need_employer, need_hiring_area):
                 found = _saved_research(query, official, board_url, company, company_level)
             else:
                 found = _research(query, official, board_url, company)
+        except DatabaseError as error:
+            issue = "employer_research_unavailable"
+            event(issue, level="warn", reason=failure_reason(error))
+            continue
         except exa_client.ExaError as error:
             limit = error.__cause__
             if isinstance(limit, PaidUsageLimit) and limit.reason == MONTHLY_BUDGET_ERROR and limit.work_deferred:

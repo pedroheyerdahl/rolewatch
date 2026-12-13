@@ -148,8 +148,6 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
-        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key,pages,saved_at)
-                        VALUES ('recent','[]',now()),('expired','[]',now()-interval '31 days')""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         # An application pins Engineer 3.
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
@@ -168,11 +166,8 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert {step: total["rows"] for step, total in dry["steps"].items()} == {
         "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
 
-    pages = "SELECT page_key FROM rolewatch_index.employer_pages ORDER BY page_key"
-    assert index_rows(pages) == [{"page_key": "expired"}, {"page_key": "recent"}]
     monkeypatch.setenv("ROLEWATCH_INDEX_RETENTION", "off")
     index_retention.retention_tick()
-    assert index_rows(pages) == [{"page_key": "recent"}]
     assert versions() == before
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
     assert card["scorecard"]["applied"] is False

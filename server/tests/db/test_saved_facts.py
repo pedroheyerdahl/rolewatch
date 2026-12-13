@@ -8,7 +8,7 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import description_facts, graph, read_reuse, store
+from rolewatch import description_facts, employer, graph, read_reuse, store
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, unread_facts
@@ -62,8 +62,11 @@ def test_saved_employer_pages_are_shared_until_they_are_older_than_the_limit(dis
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '31 days'")
     assert store.saved_employer_pages("key", since) is None
-    store.save_employer_pages("key", ())
-    assert store.saved_employer_pages("key", since) == ()
+    store.save_employer_pages("fresh", ())
+    employer.expire_pages()
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT page_key FROM rolewatch_index.employer_pages").fetchall() == [{"page_key": "fresh"}]
+    assert store.saved_employer_pages("fresh", since) == ()
 
 
 def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(disposable_database):
