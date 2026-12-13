@@ -23,6 +23,7 @@ MATCH_GRACE = timedelta(hours=1)
 
 STOPS = {
     "provider_billing": "A provider refused paid calls for billing",
+    "ai_route_gateway_fallback": "OpenAI has no credit, so calls run through the AI Gateway",
     "paid_limit_reached": "A spending or call limit was reached",
     "provider_failed": "A provider refused requests",
     "source_discovery_paused": "Source discovery paused",
