@@ -385,9 +385,10 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-Leave pending batch holds in place, including batches without a provider ID.
-The worker resumes them on its normal restart. Leave any balance intact if
-you cannot separate an abandoned hold from a pending one.
+Leave pending batches for normal worker recovery. Their holds use workspace
+`00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
+`openai`, and budget `index_facts`. Leave a balance intact if you cannot
+separate its abandoned holds from pending ones.
 
 With writers still stopped, move only confirmed abandoned holds to unreported
 provider cost and any matching budget spend in one transaction. Both ledgers
