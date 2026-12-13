@@ -16,7 +16,7 @@ from openai import APIError
 from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 
-from . import (closure_audit, employer, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
+from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
                index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
 from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
@@ -26,10 +26,9 @@ from .invitation_email import email_configured, send_first_matches_email, send_i
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN, SCREENING_INPUT
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, claim_posting_facts, connection_pool, current_conninfo, db, drain_worker,
+                    check_run_cancelled, connection_pool, current_conninfo, db, drain_worker,
                     profile_data,
                     require_database_schema,
-                    save_employer_pages, saved_employer_pages,
                     refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, worker_draining)
 from .telemetry import context, event, failure_reason, stage
 
@@ -173,11 +172,6 @@ def process_assessment(task, graph, *, attempt):
         screening_runs.record_assessment_result(conn, task, output["result"], issues=output.get("screening_issues", ()))
 
 
-EMPLOYER_PAGES = employer.PageStore(
-    lambda key: saved_employer_pages(key, employer.EMPLOYER_PAGES_DAYS), save_employer_pages,
-    lambda key: claim_posting_facts("employer_pages", key))
-
-
 def assess(task, graph):
     if task["attempts"] < task["attempt"]:
         with db() as conn:
@@ -187,8 +181,7 @@ def assess(task, graph):
         partial(screening_runs.check_screening_call, task),
     )
     attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=read_reuse.SAVED_FACTS,
-                               research=partial(employer.research, pages=EMPLOYER_PAGES))
+                               saved_facts=read_reuse.SAVED_FACTS)
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
@@ -244,14 +237,14 @@ def maintenance_tick_period() -> int:
 
 
 def queue_refresh_match(refreshed_at) -> bool:
-    """Queue this account's search for the index refresh at `refreshed_at`, and pick its screening up again."""
+    """Queue this account's search for the index refresh at `refreshed_at`."""
     with db() as conn:
         # One locked workspace must not delay the other accounts' searches.
         conn.execute("SET LOCAL lock_timeout = '100ms'")
         run_id = screening_runs.queue_match(conn, refreshed_at=refreshed_at)
         if run_id is None:
             return False
-        screening_runs.resume_waiting_screening(conn)
+        screening_runs.retry_failed_rescreen(conn)
     event("run_queued", run_id=str(run_id), kind="search", outcome="index_refresh",
           queue_age_ms=round((datetime.now(UTC) - refreshed_at).total_seconds() * 1000))
     return True

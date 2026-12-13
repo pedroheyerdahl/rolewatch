@@ -5,13 +5,13 @@ import {
   mockBrowse,
   mockMatching,
   browseResponse,
-  emptyMetadata,
   pollingJob,
   matchingStatus,
+  mockMetadata,
 } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  await mockMetadata(page);
   await mockBrowse(page, () => []);
 });
 
@@ -224,7 +224,7 @@ test('a first search that ran out of time says when it tries again', async ({ pa
 });
 
 test('clears an empty inbox and accepts a new search without a route request', async ({ page }) => {
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await page.route(
     (url) => url.pathname === '/inbox' && !url.searchParams.has('q'),
     (route) => route.abort(),

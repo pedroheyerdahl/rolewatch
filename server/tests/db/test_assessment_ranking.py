@@ -32,15 +32,15 @@ def ranked_jobs(conn):
 
 def test_recommended_uses_assessment_verdicts_before_paginating(api_client, ranked_jobs):
     params = {"queue": "review", "q": "Assessment ranking fixture", "limit": 2}
-    first, second, third, final = [
-        api_client.get("/api/jobs/browse", params={**params, "offset": offset, "separate_counts": True}).json()
-        for offset in (0, 2, 4, 6)
+    first, second, third, final, empty = [
+        api_client.get("/api/jobs/browse", params={**params, "offset": offset}).json()
+        for offset in (0, 2, 4, 6, 8)
     ]
     assert first.keys() == {"jobs", "has_more", "inbox_revision"}
+    assert api_client.get("/api/jobs/browse", params={**params, "separate_counts": True}).json() == first
     assert all(page["inbox_revision"] == first["inbox_revision"] for page in (second, third, final))
     assert [page["has_more"] for page in (first, second, third, final)] == [True, True, True, False]
-    legacy = api_client.get("/api/jobs/browse", params=params).json()
-    assert legacy == {"total": 7, "jobs": first["jobs"]}
+    assert empty == {"jobs": [], "has_more": False, "inbox_revision": first["inbox_revision"]}
     metadata = api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()
     assert metadata["total"] == 7
     assert [job["id"] for page in (first, second, third, final) for job in page["jobs"]] == [
@@ -134,7 +134,7 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
     params = {"queue": "review", "limit": 1}
     first = api_client.get("/api/jobs/browse", params=params).json()
     page_two = api_client.get("/api/jobs/browse", params={**params, "offset": 1}).json()
-    assert first["total"] == 2
+    assert first["has_more"] and not page_two["has_more"]
     primary = first["jobs"][0]["id"]
     assert primary == ids[0]
     assert page_two["jobs"][0]["id"] == ids[2]
@@ -145,5 +145,6 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
     assert [card["id"] for card in newest["jobs"]] == [ids[0], ids[2]]
     assert api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()["total"] == 2
     assert api_client.patch(f"/api/jobs/{alternate['id']}/application", json={"status": "Submitted"}).status_code == 200
-    assert api_client.get("/api/jobs/browse", params=params).json()["total"] == 1
+    remaining = api_client.get("/api/jobs/browse", params=params).json()
+    assert [card["id"] for card in remaining["jobs"]] == [ids[2]]
     assert conn.execute("SELECT status FROM jobs WHERE id=%s", (primary,)).fetchone()["status"] == "Not applied yet"

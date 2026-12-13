@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from openai import APIStatusError
+from psycopg.errors import UntranslatableCharacter
 
 from rolewatch import (
     countries, description_facts, index_crawl, index_facts_batch, index_match, index_store, paid_usage, read_reuse,
@@ -268,10 +269,24 @@ def test_settling_a_batch_commits_only_under_the_lease_it_still_holds(boards, lo
     assert index_rows("SELECT id FROM rolewatch_index.description_batches")
     assert not index_rows("SELECT 1 FROM rolewatch_index.saved_facts")
 
-    # A settle that outlasts its lease with nobody replacing it commits and leaves a live lease for the next step.
+    # If PostgreSQL rejects a write on page two, the batch remains retryable.
     with store.db(control=True) as conn:
         index_store.release_description_facts(conn, taken)
         assert index_store.claim_description_facts(conn, mine)
+    retry_inputs = index_rows("SELECT * FROM rolewatch_index.read_input_tokens")
+    assert retry_inputs
+    invalid = {str(i): (PostingFacts(), {}) for i in range(500)}
+    invalid["bad"] = (PostingFacts(), {"quote": "\x00"})
+    with pytest.raises(UntranslatableCharacter):
+        index_facts_batch.finish(job, mine, invalid, Decimal(0), 0, 0)
+    assert not index_rows("SELECT 1 FROM rolewatch_index.saved_facts")
+    assert index_rows("SELECT * FROM rolewatch_index.description_batches") == [job]
+    assert index_rows("SELECT * FROM rolewatch_index.read_input_tokens") == retry_inputs
+    for ledger in ("daily_budgets", "provider_usage"):
+        holds = index_rows(f"SELECT sum(reserved_dollars) AS held FROM rolewatch_control.{ledger}")
+        assert holds == [{"held": job["hold_dollars"]}]
+
+    # Retrying with the same lease commits even if the lease clock expires during the write.
     save = store.save_posting_facts
 
     def save_slowly(*args, conn, **kwargs):

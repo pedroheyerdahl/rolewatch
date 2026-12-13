@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test';
 import {
   mockMatching,
   mockBrowse,
-  emptyMetadata,
   pollingJob,
   matchingStatus,
+  mockMetadata,
 } from './responses.mjs';
 
 test('refreshes beta eligibility on focus, navigation, and during a deferred search', async ({
@@ -44,7 +44,7 @@ test('refreshes beta eligibility on focus, navigation, and during a deferred sea
 test('the inbox takes over feedback after dismissal and keeps a collapsed draft', async ({
   page,
 }) => {
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   const banner = page.getByRole('complementary', { name: 'Public beta' });
   await page.goto('/inbox');
   await expect(page.locator('.beta-feedback-inbox')).toHaveCount(0);
@@ -121,8 +121,8 @@ test('duplicate profile skills show feedback beside the relevant input', async (
 test('failed job actions show the error in job details without a misleading refresh', async ({
   page,
 }) => {
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMetadata(page);
+  await mockMatching(page);
   await mockBrowse(page, () => [pollingJob]);
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
   await page.route(`**/api/jobs/${pollingJob.id}/skip`, (route) =>

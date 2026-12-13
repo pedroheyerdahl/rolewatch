@@ -762,7 +762,8 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         """, (first, first, duplicate)).fetchone()["slot"]
         screening = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='running',collection_started_at=now() WHERE id=%s", (collecting,))
-        screening_runs.save_run_step(conn, collecting, "done", "Finished board", payload={"saved": True})
+        conn.execute("""INSERT INTO run_steps(run_id,step_id,position,name,state,payload)
+            VALUES (%s,'done',1,'Finished board','ok','{"saved":true}')""", (collecting,))
         screening_runs.save_run_step(conn, collecting, "interrupted", "Provider call", state="running")
         profile = {"facts": [], "languages": []}
         for status in ("running", "exhausted", "complete", "review"):
@@ -852,7 +853,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
         steps = [
             {'id': 'board', 'name': 'Board', 'state': 'partial', 'seen': 3,
              'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_monthly',
-             'title_triage_sample': {'decisions': {'Engineer': False}}},
+             'stop': True, 'title_triage_sample': {'decisions': {'Engineer': False}}},
             {'id': 'hn:jobs', 'name': 'Hacker News Jobs', 'state': 'ok', 'items': [42]},
             {'id': 'jobgether:jobs', 'name': 'Jobgether', 'state': 'ok', 'offers': [{'title': 'Engineer'}]},
             {'id': 'agent:step:00', 'name': 'Discovery agent', 'state': 'ok', 'inspected': 2,
@@ -880,12 +881,15 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
     monkeypatch.setattr(worker.index_crawl, 'collect', lambda *_args, **_kw: [])
     with store.bind_workspace(alice):
         with store.db() as conn:
-            saved = conn.execute("""SELECT step_id,position,name,payload FROM run_steps
+            screening_runs.save_run_step(conn, run_id, 'board', 'Updated board', state='partial', seen=3,
+                                         error='Read failed', category='temporarily_unavailable')
+            saved = conn.execute("""SELECT step_id,position,name,payload,stop FROM run_steps
                 WHERE run_id=%s ORDER BY position""", (run_id,)).fetchall()
             assert [row['step_id'] for row in saved] == [step['id'] for step in steps] + ['agent:rechecks']
             assert [row['position'] for row in saved] == list(range(1, len(saved) + 1))
             assert [row['name'] for row in saved[6:-1]] == list(unnamed_steps)
             assert saved[0]['payload'] == {'title_triage_sample': steps[0]['title_triage_sample']}
+            assert saved[0]['name'] == 'Updated board' and saved[0]['stop'] and not saved[1]['stop']
             assert saved[1]['payload'] == {'items': [42]}
             assert saved[2]['payload'] == {'offers': steps[2]['offers']}
             assert saved[3]['payload'] == {key: steps[3][key] for key in (

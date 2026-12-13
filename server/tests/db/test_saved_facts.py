@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,7 +8,7 @@ import pytest
 from psycopg.errors import InsufficientPrivilege
 from psycopg.types.json import Jsonb
 
-from rolewatch import description_facts, graph, read_reuse, store
+from rolewatch import description_facts, employer, graph, read_reuse, store
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, unread_facts
@@ -52,16 +53,20 @@ def test_workspaces_cannot_reach_the_global_table(disposable_database):
 
 
 def test_saved_employer_pages_are_shared_until_they_are_older_than_the_limit(disposable_database):
+    since = datetime.now(UTC) - timedelta(days=30)
     pages = ({"url": "https://acme.com/contact", "text": "Headquarters"},)
-    assert store.saved_employer_pages("key", 30) is None
+    assert store.saved_employer_pages("key", since) is None
     store.save_employer_pages("key", pages)
-    assert store.saved_employer_pages("key", 30) == pages
-    assert store.saved_employer_pages("other", 30) is None
+    assert store.saved_employer_pages("key", since) == pages
+    assert store.saved_employer_pages("other", since) is None
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '31 days'")
-    assert store.saved_employer_pages("key", 30) is None
-    store.save_employer_pages("key", ())
-    assert store.saved_employer_pages("key", 30) == ()
+    assert store.saved_employer_pages("key", since) is None
+    store.save_employer_pages("fresh", ())
+    employer.expire_pages()
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT page_key FROM rolewatch_index.employer_pages").fetchall() == [{"page_key": "fresh"}]
+    assert store.saved_employer_pages("fresh", since) == ()
 
 
 def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(disposable_database):

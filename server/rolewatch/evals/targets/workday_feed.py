@@ -1,26 +1,23 @@
 """Judge a daily Workday dataset file before it feeds the index.
 
     python -m rolewatch.evals workday_feed --dataset data/evals/workday-feed/<panel>
-    python -m rolewatch.evals.targets.workday_feed --pin data/evals/workday-feed/<panel> 2026-12-09=path/to/file ...
 
-A panel is a directory with panel.json, which pins dated files by their hash, a cohort of Workday user finds, and the
-drop candidates our own reads checked. Pinning copies each file into the panel and reads the user finds from the
-index database. A reference counts only if a file row of its posting was seen within its found-time window, as
-index_coverage counts the index. The target makes no provider call.
+A panel pins dated files by hash, a fixed set of Workday references, and checked drops. A reference counts only
+when a file saw the posting within its found-time window. The target makes no provider call.
 """
 import argparse
 import json
 import shutil
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from functools import cache
 from pathlib import Path
 
-from ... import store
 from ...boards import ats_lead, posting_key, url_identity_key, workday
 from ...boards.common import opening_path, url_parts
 from ...content_hash import digest
-from ...index_coverage import FOUND_WINDOW, user_finds_references
+from ...index_coverage import FOUND_WINDOW
 from ...workday_feed import file_rows, file_sha256, row_site
 from ..recordings import write_json
 from ..scorecard import completed
@@ -47,6 +44,8 @@ def load(directory):
     """Each pinned file's rows by key, its sites, and its posting keys, checked against the panel's hashes."""
     directory = Path(directory)
     panel = json.loads((directory / "panel.json").read_text(encoding="utf-8"))
+    found_times = sorted(datetime.fromisoformat(ref["found_at"]) for ref in panel["references"])
+    overlaps = False
     files = []
     for pinned in sorted(panel["files"], key=lambda file: file["published"]):
         path = directory / pinned["path"]
@@ -58,6 +57,9 @@ def load(directory):
                 if (site := row_site(row)) is None:
                     continue
                 board, requisition, seen = site
+                if not overlaps and found_times:
+                    first = bisect_left(found_times, seen - FOUND_WINDOW)
+                    overlaps = first < len(found_times) and found_times[first] <= seen + FOUND_WINDOW
                 key = posting_key("workday", board["url"], requisition.lower())
                 sites[board["url"]].add(key)
                 postings.add(key)
@@ -66,27 +68,31 @@ def load(directory):
                     by_key[found_by].append(sighting)
         files.append({"published": pinned["published"], "sha256": pinned["sha256"], "by_key": by_key,
                       "sites": sites, "postings": postings})
-    return panel, files
+    if not found_times:
+        raise ValueError("Workday coverage is unavailable without pinned references.")
+    return panel, files, overlaps
 
 
 def cases(args):
     if args.dataset is None or not (args.dataset / "panel.json").is_file():
         raise ValueError("workday_feed requires --dataset: a panel directory with panel.json.")
     directory = str(args.dataset.resolve())
-    panel, files = load(directory)
+    panel, files, _ = load(directory)
     pins = {"files": [{key: file[key] for key in ("published", "sha256")} for file in files],
             "references": panel["references"], "checked_drops": panel.get("checked_drops", [])}
     pins = {"version": files[-1]["published"] if files else None, "digest": digest(pins)}
     for ref in panel["references"]:
         yield {"id": digest(ref["url"])[:16], "group": ref["employer"].casefold(), "split": "test",
-               "panel": pins, "input": {"directory": directory, **ref}, "expected": {}, "steps": (), "providers": ()}
+               "panel": pins, "input": {**ref, "directory": directory}, "expected": {}, "steps": (), "providers": ()}
 
 
 def run(case):
     ref = case["input"]
     found_at = datetime.fromisoformat(ref["found_at"])
     keys = _keys(ref["url"])
-    _, files = load(ref["directory"])
+    _, files, overlaps = load(ref["directory"])
+    if not overlaps:
+        return {"member": None}
     for file in files:
         sightings = [sighting for key in keys for sighting in file["by_key"].get(key, ())
                      if abs(sighting["seen"] - found_at) <= FOUND_WINDOW]
@@ -130,12 +136,13 @@ def summary(rows):
     members = [row for row in valid if row["member"]]
     boards = {row["board"] for row in valid}
     directories = {row["directory"] for row in valid}
-    panel, files = load(next(iter(directories))) if len(directories) == 1 else ({}, [])
+    panel, files, overlaps = load(next(iter(directories))) if len(directories) == 1 else ({}, [], False)
     covered = {url for file in files for url in file["sites"]}
-    return {"primary_errors": len(valid) - len(members), "secondary_errors": 0,
-            "primary_denominator": len(valid), "secondary_denominator": 0,
+    return {"primary_errors": len(valid) - len(members) if overlaps else None, "secondary_errors": 0,
+            "primary_denominator": len(valid) if overlaps else 0, "secondary_denominator": 0,
             "membership": {"found": len(members), "references": len(valid),
-                           "outside_window": sum(row.get("reason") == "outside_window" for row in valid)},
+                           "outside_window": sum(row.get("reason") == "outside_window" for row in valid)}
+            if overlaps else None,
             "described": {"rows": sum(row["described"] for row in members), "members": len(members)},
             "boards": {"references": len(boards), "covered": len(boards & covered),
                        "per_file": {file["published"]: len(file["sites"]) for file in files}},
@@ -145,11 +152,15 @@ def summary(rows):
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     member, boards = quality["membership"], quality["boards"]
-    lines = ["", f"In a file within the found-time window: {member['found']}/{member['references']} "
-                 f"({member['outside_window']} only outside it)",
-             f"With a description: {quality['described']['rows']}/{quality['described']['members']}",
-             f"Reference boards covered: {boards['covered']}/{boards['references']}",
-             "", "| From | To | Added | Dropped | Dropped on listed sites |", "| --- | --- | ---: | ---: | ---: |"]
+    lines = [""]
+    if member is None:
+        lines.append("Membership unavailable. No file observation overlaps a reference window.")
+    else:
+        lines.extend([f"In a file within the found-time window: {member['found']}/{member['references']} "
+                      f"({member['outside_window']} only outside it)",
+                      f"With a description: {quality['described']['rows']}/{quality['described']['members']}"])
+    lines.extend([f"Reference boards covered: {boards['covered']}/{boards['references']}",
+             "", "| From | To | Added | Dropped | Dropped on listed sites |", "| --- | --- | ---: | ---: | ---: |"])
     lines.extend(f"| {pair['from']} | {pair['to']} | {pair['added']} | {pair['dropped']} | "
                  f"{pair['dropped_on_listed_sites']} |" for pair in quality["churn"])
     if checks := quality["checked_drops"]:
@@ -159,29 +170,32 @@ def markdown_details(report, _amount, _whole):
     return lines
 
 
-def pin(directory, files, checked=None):
-    """Copy dated files into a panel with their hashes, and pin the Workday user finds the index database holds."""
-    directory.mkdir(parents=True, exist_ok=True)
-    pinned = []
-    for published, path in sorted(files.items()):
-        target = directory / f"{published}.parquet"
-        if path.resolve() != target.resolve():
+def pin(directory, files, references, checked=None):
+    if not references:
+        raise ValueError("Workday coverage is unavailable without pinned references.")
+    directory.mkdir(parents=True)
+    manifest = directory / "panel.json"
+    try:
+        pinned = []
+        for published, path in sorted(files.items()):
+            target = directory / f"{published}.parquet"
             shutil.copyfile(path, target)
-        pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
-    with store.db(control=True) as conn:
-        references = [{key: ref[key] for key in ("url", "employer", "title", "found_at")}
-                      for ref in user_finds_references(conn) if ref["source_kind"] == "workday" and ref["found_at"]]
-    panel = {"files": pinned, "references": references,
-             "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
-    write_json(directory / "panel.json", panel)
+            pinned.append({"published": published, "path": target.name, "sha256": file_sha256(target)})
+        panel = {"files": pinned, "references": references,
+                 "checked_drops": json.loads(checked.read_text(encoding="utf-8")) if checked else []}
+        write_json(manifest, panel)
+    except BaseException:
+        if not manifest.exists():
+            shutil.rmtree(directory)
+        raise
     return {"files": pinned, "references": len(references), "checked_drops": len(panel["checked_drops"])}
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Pin dated Workday dataset files and the Workday user finds into a "
-                                                 "workday_feed panel.")
-    parser.add_argument("--pin", type=Path, required=True, metavar="DIR")
+    parser = argparse.ArgumentParser(description="Pin dated Workday files against a fixed reference panel.")
+    parser.add_argument("--pin", type=Path, required=True, metavar="NEW_DIR", help="Create a new panel directory.")
     parser.add_argument("files", nargs="+", metavar="DATE=PATH", help="A file and the date it was published.")
+    parser.add_argument("--references-from", type=Path, required=True, help="Panel JSON with pinned Workday references.")
     parser.add_argument("--checked", type=Path, help='JSON list of {"url", "outcome"} drop checks.')
     args = parser.parse_args(argv)
     try:
@@ -189,7 +203,8 @@ def main(argv=None):
         for name in args.files:
             published, _, path = name.partition("=")
             files[date.fromisoformat(published).isoformat()] = Path(path)
-        print(json.dumps(pin(args.pin, files, args.checked), indent=2))
+        references = json.loads(args.references_from.read_text(encoding="utf-8")).get("references")
+        print(json.dumps(pin(args.pin, files, references, args.checked), indent=2))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

@@ -4,14 +4,13 @@ import {
   mockMatching,
   mockBrowse,
   browseResponse,
-  emptyMetadata,
   pollingJob,
   matchingStatus,
+  mockMetadata,
+  filteredMetadata,
 } from './responses.mjs';
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-});
+test.beforeEach(({ page }) => mockMetadata(page));
 
 test.describe('application dates in the Persian calendar', () => {
   test.use({ locale: 'fa-IR', timezoneId: 'Asia/Tehran' });
@@ -148,16 +147,8 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   await expect(detail.getByText('Role · Unclear', { exact: true })).toBeVisible();
 
   application = { ...submitted, posting_status: 'Closed' };
-  await page.route('**/api/jobs/metadata?*', (route) =>
-    route.fulfill({
-      json: {
-        ...emptyMetadata,
-        facets: {
-          ...emptyMetadata.facets,
-          status: [{ value: 'Closed', count: 1 }],
-        },
-      },
-    }),
+  await page.route('**/api/jobs/metadata?scope=filtered&*', (route) =>
+    route.fulfill({ json: filteredMetadata(1, { status: [{ value: 'Closed', count: 1 }] }) }),
   );
   await page.reload();
   await expect(card.getByText('Closed', { exact: true })).toBeVisible();
@@ -216,7 +207,7 @@ test('records an interview in Applications and keeps the stage when declined', a
     closed_at_stage: string | null;
     application_event_id: number | null;
   } = { ...pollingJob, closed_at_stage: null, application_event_id: null };
-  await mockMatching(page, () => matchingStatus(false));
+  await mockMatching(page);
   await page.route('**/api/jobs/browse?*', (route) => {
     const inInbox = new URL(route.request().url()).searchParams.get('queue') === 'review';
     return route.fulfill({

@@ -19,7 +19,32 @@ export const browseResponse = (jobs, hasMore = false, inboxRevision = '0') => ({
   has_more: hasMore,
   inbox_revision: inboxRevision,
 });
-export const emptyMetadata = { total: 0, facets: { title: [], place: [], status: [] } };
+/** @param {Partial<import('../lib/types').JobMetadata['facets']>} [facets] */
+export const filteredMetadata = (total = 0, facets = {}) => ({
+  total,
+  facets: { title: [], place: [], status: [], ...facets },
+});
+
+/** @param {import('../lib/types').JobCounts} [totals] */
+export const queueMetadata = (totals = {}, inboxRevision = '0') => ({
+  totals: { review: 0, applications: 0, skipped: 0, screened_out: 0, ...totals },
+  inbox_revision: inboxRevision,
+});
+
+/** @param {import('@playwright/test').Page | import('@playwright/test').BrowserContext} target
+ * @param {(params: URLSearchParams) => unknown} [response]
+ */
+export const mockMetadata = (
+  target,
+  response = (params) => (params.get('scope') === 'queues' ? queueMetadata() : filteredMetadata()),
+) =>
+  target.route(
+    ({ pathname, searchParams }) =>
+      pathname === '/api/jobs/metadata' &&
+      ['queues', 'filtered'].includes(searchParams.get('scope') ?? ''),
+    async (route) =>
+      route.fulfill({ json: await response(new URL(route.request().url()).searchParams) }),
+  );
 
 /** The inbox's matching status, busy while a pass checks jobs.
  * @param {boolean} busy
@@ -53,5 +78,5 @@ export const mockBrowse = (target, jobs, revision = () => '0') =>
 /** @param {import('@playwright/test').Page | import('@playwright/test').BrowserContext} target
  * @param {() => unknown} status
  */
-export const mockMatching = (target, status) =>
+export const mockMatching = (target, status = () => matchingStatus(false)) =>
   target.route('**/api/matching', (route) => route.fulfill({ json: status() }));

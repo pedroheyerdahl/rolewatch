@@ -367,17 +367,18 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
 
 
 def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, token, hosted_worker_email, monkeypatch):
-    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_next_send", 0.0), ("_unsent", {})):
+    for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_retries", {})):
         monkeypatch.setattr(stops, state, value)
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     alice = store.workspace_id_for_subject("user_alice")
-    sent, keys = [], []
+    sent, keys, tick = [], [], 0.0
+    monkeypatch.setattr(stops, "monotonic", lambda: tick)
 
     def send(request, **kwargs):
         keys.append(request.get_header("Idempotency-key"))
-        if len(keys) == 1:  # Resend may accept a send whose response is lost.
+        if len(keys) in {1, 4}:  # Resend may accept a send whose response is lost.
             raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
         sent.append(json.loads(request.data))
         return BytesIO(b'{"id":"stop_alert_test"}')
@@ -389,11 +390,13 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
             event("stage_completed", level="error", reason="exa_billing")
             with store.bind_workspace(alice):
                 PaidUsageLimit("This workspace reached its daily exa call limit.", None, reason="account_exa")
-            # A label no reader places is the reader's gap, whichever account's screening met it.
             event("location_unread", level="warn", reason="JTC Summit")
+        event("location_unread", level="warn", reason="JTC Summit")
+        event("location_unread", level="warn", reason="Harbour Campus")
         event("stage_completed", level="error", reason="exa_billing")
         event("provider_failed", level="warn", provider="workday", reason="rate_limited")
         event("stage_completed", level="error", reason="parsing_failed")
+    stops.record("location_unread", "JTC Summit", day=datetime.now(UTC).date() - timedelta(days=1))
     with store.db(control=True) as conn:
         # Bob's email has waited two hours, though its last failed attempt set a retry.
         conn.execute("""INSERT INTO rolewatch_control.workspaces
@@ -433,7 +436,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
     stops.deliver_alerts("user_alice", now=before_digest)
     # A stop arriving while the send waits to retry leaves the retried email, and its key, as they were.
-    monkeypatch.setattr(stops, "_next_send", 0.0)
+    tick += stops.RETRY_SECONDS
     with stops.recording():
         event("index_crawl_failed", level="warn", reason="database_error")
     stops.deliver_alerts("user_alice", now=before_digest)
@@ -447,15 +450,26 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
-    assert "(inference_backlog_ended)" in urgent["text"] and "(JTC Summit)" in urgent["text"]
+    assert "(inference_backlog_ended)" in urgent["text"]
+    assert "JTC Summit" not in urgent["text"] and "Harbour Campus" not in urgent["text"]
     assert "account_exa" not in urgent["text"] and "rate_limited" not in urgent["text"]
 
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_control.stops SET first_at=first_at-interval '1 day'")
     stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=0))
-    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=9))
-    [_, _, summary] = sent
-    assert summary["subject"] == "Rolewatch stops summary: 2 since the last one"
+    stops.record("worker_pass_failed", "synthetic_failure")
+    stops.deliver_alerts("user_alice", now=before_digest.replace(hour=8, minute=1))
+    assert "(synthetic_failure)" in sent[-1]["text"] and len(keys) == 5
+    tick += stops.RETRY_SECONDS
+    next_day = before_digest + timedelta(days=1)
+    stops.record("location_unread", "New campus")
+    stops.deliver_alerts("user_alice", now=next_day)
+    assert len(keys) == 5
+    stops.deliver_alerts("user_alice", now=next_day.replace(hour=8, minute=0))
+    [_, _, _, summary] = sent
+    assert keys[3] == keys[5] != keys[4]
+    assert summary["subject"] == "Rolewatch stops summary: 5 since the last one"
+    assert "(JTC Summit): 2x" in summary["text"] and "(Harbour Campus): 1x" in summary["text"]
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
     # Urgent stops are emailed right away and never listed in the summary.
@@ -711,7 +725,7 @@ def test_openai_honors_completion_limit_under_a_named_index_budget(disposable_da
         assert invoke_openai(SimpleNamespace(invoke=invoke), "Read facts.", "A posting", step="description_facts") == "facts"
 
 
-def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database, monkeypatch, exa_transport, capsys):
+def test_local_provider_usage_is_metered_without_monthly_cap(conn, monkeypatch, exa_transport, capsys):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     model = FakeMessagesListChatModel(responses=[
         AIMessage(content="Example", response_metadata={"model_name": "gpt-6-luna"},
@@ -721,17 +735,16 @@ def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database,
     assert exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")["results"] == []
     assert exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")["results"] == []
     invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    with store.db() as conn:
-        usage = conn.execute("""
-            SELECT provider, calls, estimated_dollars, input_tokens, output_tokens, reserved_dollars
-            FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider
-        """, (LOCAL_WORKSPACE_ID,)).fetchall()
-        assert usage == [
-            {"provider": "exa", "calls": 2, "estimated_dollars": Decimal("6"), "input_tokens": 0,
-             "output_tokens": 0, "reserved_dollars": 0},
-            {"provider": "openai", "calls": 1, "estimated_dollars": Decimal("0.0002"), "input_tokens": 1000,
-             "output_tokens": 200, "reserved_dollars": 0},
-        ]
+    usage = conn.execute("""
+        SELECT provider, calls, estimated_dollars, input_tokens, output_tokens, reserved_dollars
+        FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider
+    """, (LOCAL_WORKSPACE_ID,)).fetchall()
+    assert usage == [
+        {"provider": "exa", "calls": 2, "estimated_dollars": Decimal("6"), "input_tokens": 0,
+         "output_tokens": 0, "reserved_dollars": 0},
+        {"provider": "openai", "calls": 1, "estimated_dollars": Decimal("0.0002"), "input_tokens": 1000,
+         "output_tokens": 200, "reserved_dollars": 0},
+    ]
     assert "private job search" not in capsys.readouterr().out
 
     monkeypatch.setenv("INFERENCE_DAILY_USD", "6.001")  # Today's $6.0002 leaves no room for a $0.007 search.
@@ -741,27 +754,25 @@ def test_local_provider_usage_is_metered_without_monthly_cap(workspace_database,
     assert len(exa_transport.requests) == 2
 
 
-def test_an_exa_refusal_releases_its_budget_reservation(workspace_database, monkeypatch, exa_transport):
+def test_an_exa_refusal_releases_its_budget_reservation(conn, monkeypatch, exa_transport):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Payment Required", {}, None)
     with daily_budget("source_discovery", Decimal("1")), pytest.raises(exa_client.ExaError):
         exa_client.post("search", {"query": "private job search"}, step="source_discovery_search")
-    with store.db() as conn:
-        budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
-            WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
-        assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
+    budget, = conn.execute("""SELECT reserved_dollars, spent_dollars FROM rolewatch_control.daily_budgets
+        WHERE workspace_id=%s""", (LOCAL_WORKSPACE_ID,)).fetchall()
+    assert (budget["reserved_dollars"], budget["spent_dollars"]) == (0, 0)
 
 
-def test_an_openai_error_response_settles_at_nothing(workspace_database):
+def test_an_openai_error_response_settles_at_nothing(conn):
     # OpenAI bills no error response, so an outage's retries leave the shared ceiling as it was.
     response = httpx.Response(500, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
     model = SimpleNamespace(invoke=Mock(side_effect=APIStatusError("Server error", response=response, body=None)))
     with pytest.raises(APIStatusError):
         invoke_openai(model, "Test prompt", "test", step="screening_assessment")
-    with store.db() as conn:
-        assert conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
-            FROM rolewatch_control.provider_usage""").fetchone() == {
-            "reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": 0}
+    assert conn.execute("""SELECT reserved_dollars,unreported_dollars,estimated_dollars
+        FROM rolewatch_control.provider_usage""").fetchone() == {
+        "reserved_dollars": 0, "unreported_dollars": 0, "estimated_dollars": 0}
 
 
 def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(

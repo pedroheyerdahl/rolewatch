@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from . import graph, index_match, index_store, screening_runs, store, title_triage
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit
-from .telemetry import event, failure_reason
+from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
 
 SAVE_BATCH_SIZE = 25
 
@@ -48,7 +48,7 @@ def _triage(titles, brief):
         return None
     with store.db() as conn:
         saved = conn.execute("SELECT cache FROM index_match_title_triage").fetchone()
-    result = title_triage.Triage(title_triage.ordered_brief(brief), saved["cache"] if saved else None).select(titles)
+    result = title_triage.select_titles(titles, title_triage.ordered_brief(brief), saved["cache"] if saved else None)
     with store.db() as conn:
         conn.execute("""INSERT INTO index_match_title_triage(cache) VALUES (%s)
                         ON CONFLICT (workspace_id) DO UPDATE SET cache=EXCLUDED.cache""",
@@ -74,17 +74,20 @@ def _reusable_assessments(candidates, snapshot):
         """, (ids, versions))}
 
 
+def _rank_candidates(workspace_id, criteria, settings):
+    try:
+        return index_match.match(workspace_id, criteria, settings, limit=candidate_limit()), None
+    except (APIError, PaidUsageLimit, TimeoutError) as error:
+        reason = failure_reason(error)
+        if not isinstance(error, PaidUsageLimit):
+            event("provider_failed", level="warn", provider="openai", reason=reason)
+        return [], reason
+
+
 def live_run(run, *, collection_failed=False):
     profile, settings = workspace_settings()
     criteria = store.criteria_from(profile)
-    rank_error = None
-    try:
-        candidates = index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit())
-    except (APIError, PaidUsageLimit, TimeoutError) as error:
-        candidates = []
-        rank_error = failure_reason(error)
-        if not isinstance(error, PaidUsageLimit):
-            event("provider_failed", level="warn", provider="openai", reason=rank_error)
+    candidates, rank_error = _rank_candidates(run["workspace_id"], criteria, settings)
     ranked = {row["id"] for row in candidates}
     with store.db() as conn:
         subscribed, watched, reposts = index_store.watched_ads(conn)
@@ -128,7 +131,6 @@ def live_run(run, *, collection_failed=False):
                 # A previously linked identity can be counted as seen without refreshing the job.
                 if (known and known["job_id"] not in repaired and known["linked"]
                         and set(row["identity_keys"]).issubset(known["identity_keys"] or ())):
-                    store.record_run_posting(conn, run["id"], known["job_id"], "reused")
                     if opening_id in ranked and not known["ranked"]:
                         links.append((known["job_id"], opening_id, True))
                     matched_jobs.append(known["job_id"])
@@ -160,6 +162,9 @@ def live_run(run, *, collection_failed=False):
     state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
+        # Cancellation locks the run before changing the inbox revision.
+        if OPENAI_QUOTA_ERROR not in (rank_error, issue):
+            screening_runs.resume_billing_screening(conn)
         if subscribed and index_store.retire_watched_sightings(conn):
             screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,

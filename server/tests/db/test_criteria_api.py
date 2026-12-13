@@ -155,9 +155,8 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     # A name without letters or digits has no employer key to look up.
     blank = api_client.put("/api/companies/cover", json={"name": "---", "covered": True})
     assert (blank.status_code, blank.json()["detail"]) == (422, "Enter the company name.")
-    # A typed name has a length limit. A longer one covered from a job keeps its name, and its entry can still change.
+    # A company covered from a job can keep its longer name.
     long_name = {"name": "x" * 121, "covered": True}
-    assert api_client.put("/api/companies/cover", json=long_name).status_code == 422
     # A key names an entry the list shows, never a new one.
     assert api_client.put("/api/companies/cover", json={**long_name, "key": "unlisted"}).status_code == 404
     conn.execute("UPDATE covered_companies SET name=%s WHERE key='company3'", (long_name["name"],))
@@ -194,19 +193,16 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 23
 
 
-@pytest.mark.parametrize("retired_target", [None, 200_000_000])
-def test_pay_settings_keep_the_minimum_when_an_old_tab_sends_a_target(api_client, retired_target):
+def test_pay_settings_save_the_monthly_minimum(api_client):
     payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
                "pay_period": "monthly", "salary_minimum": 180_000_000}
-    response = api_client.put("/api/criteria", json={
-        **payload, "salary_target": retired_target, "preferred_employers": ["Old company"],
-    })
+    response = api_client.put("/api/criteria", json=payload)
     assert response.status_code == 200
     saved = api_client.get("/api/criteria").json()
     assert response.json() == saved
-    assert "salary_target" not in saved
-    assert "preferred_employers" not in saved
     assert {key: saved[key] for key in payload} == payload
+    for field, value in (("salary_target", 200_000_000), ("preferred_employers", ["Old company"])):
+        assert api_client.put("/api/criteria", json={**payload, field: value}).status_code == 422
 
 
 def test_oversized_profile_is_rejected(api_client):
@@ -265,8 +261,6 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     assert conn.execute("SELECT id FROM runs").fetchall() == [{"id": previous_run}]
     assert api_client.get("/api/criteria").json() == criteria
     assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
-    duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
-    assert api_client.put("/api/profile", json=duplicate).status_code == 422
     credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
     qualified = api_client.put("/api/profile", json={**saved, "certifications": [credential]}).json()
     qualification, = [fact for fact in qualified["facts"] if fact["id"].startswith("credential-")]

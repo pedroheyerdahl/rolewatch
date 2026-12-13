@@ -75,7 +75,8 @@ API_POOL_SIZE = 8
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
 # processes wait for one this long instead of crashing, which a deploy would count as a failed release.
 CONNECT_RETRY_SECONDS = 60
-APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
+INTERVIEW_STAGES = ("Interviewing", "Technical interview", "Final interview")
+APPLICATION_STAGES = ("Submitted", "Recruiter screen", *INTERVIEW_STAGES, "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
@@ -280,7 +281,7 @@ def claim_posting_facts(step_digest: str, read_digest: str):
     with db(control=True) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"{step_digest}:{read_digest}",
                                                                                  FACT_READ_LOCK))
-        yield
+        yield conn
 
 
 ON_CONFLICT = {
@@ -318,20 +319,21 @@ def save_reply(step_digest: str, input_digest: str, reply: dict) -> None:
                         DO UPDATE SET reply=EXCLUDED.reply, used_at=now()""", (step_digest, input_digest, Jsonb(reply)))
 
 
-def saved_employer_pages(page_key: str, days: int) -> tuple[dict, ...] | None:
-    """The pages an employer search saved in the last `days` days, or None when there are none."""
-    with db(control=True) as conn:
+def saved_employer_pages(page_key: str, since: datetime, *, conn=None) -> tuple[dict, ...] | None:
+    """The pages an employer search saved since the freshness cutoff."""
+    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         row = conn.execute("""SELECT pages FROM rolewatch_index.employer_pages
-                               WHERE page_key=%s AND saved_at > now() - make_interval(days => %s)""",
-                           (page_key, days)).fetchone()
+                               WHERE page_key=%s AND saved_at >= %s""",
+                           (page_key, since)).fetchone()
     return None if row is None else tuple(row["pages"])
 
 
-def save_employer_pages(page_key: str, pages: tuple[dict, ...]) -> None:
+def save_employer_pages(page_key: str, pages: tuple[dict, ...], *, conn=None) -> None:
     """Save the pages for every workspace. A later save replaces the earlier one."""
-    with db(control=True) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key, pages) VALUES (%s,%s)
-                        ON CONFLICT (page_key) DO UPDATE SET pages=EXCLUDED.pages, saved_at=now()""",
+    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key, pages, saved_at)
+                        VALUES (%s,%s,clock_timestamp())
+                        ON CONFLICT (page_key) DO UPDATE SET pages=EXCLUDED.pages, saved_at=EXCLUDED.saved_at""",
                      (page_key, Jsonb(list(pages))))
 
 
@@ -920,19 +922,12 @@ def screening_profile(profile: dict) -> dict:
 
 
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
-    # A second sighting on another source must not overwrite an assessment queued by this run.
-    # Rediscovering an assessment still queued in an earlier run is not a reused result.
+    """Record the first queueing decision for a job in a run."""
     conn.execute(
-        """INSERT INTO run_postings (run_id, job_id, disposition)
-           SELECT %(run_id)s, %(job_id)s, %(disposition)s
-           WHERE %(disposition)s <> 'reused' OR EXISTS (
-               SELECT FROM jobs j
-               JOIN assessments a ON a.version = j.current_version
-               WHERE j.id = %(job_id)s AND a.state IN ('complete', 'review')
-           )
-           ON CONFLICT (workspace_id,run_id, job_id) DO UPDATE SET disposition = excluded.disposition
-           WHERE run_postings.disposition = 'reused' AND excluded.disposition <> 'reused'""",
-        {"run_id": run_id, "job_id": job_id, "disposition": disposition},
+        """INSERT INTO run_postings (run_id, job_id, disposition) VALUES (%s, %s, %s)
+           ON CONFLICT (workspace_id, run_id, job_id) DO UPDATE SET disposition = excluded.disposition
+           WHERE run_postings.disposition = 'reused'""",
+        (run_id, job_id, disposition),
     )
 
 
@@ -1095,7 +1090,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
         if existing:
             retry = existing["state"] in RETRYABLE_ASSESSMENT_STATES and queue_assessment(conn, version, job_id, run_id, envelope)
-            record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
+            if retry:
+                record_run_posting(conn, run_id, job_id, "updated")
             return retry
     if current:
         current_version = current["current_version"]
@@ -1134,7 +1130,6 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                                     WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
                                  (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
                                   fingerprint))
-                    record_run_posting(conn, run_id, job_id, "reused")
                     return False
     conn.execute(
         """INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,review_fingerprint)
@@ -1154,8 +1149,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
          Jsonb(posting), fingerprint),
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
-    disposition = ("updated" if current else "new") if inserted else "reused"
-    record_run_posting(conn, run_id, job_id, disposition)
+    if inserted:
+        record_run_posting(conn, run_id, job_id, "updated" if current else "new")
     return inserted
 
 
@@ -1197,10 +1192,7 @@ def ingest_posting(conn, opening, profile, run_id, *, reposts=(), allow_new=True
         job_id = match["id"]
         if not repost or match["status"] in APPLICATION_STAGES:
             remember_identities(conn, job_id, keys)
-        if match["status"] != "Not applied yet":
-            return job_id, False
-        if active_board:
-            record_run_posting(conn, run_id, job_id, "reused")
+        if match["status"] != "Not applied yet" or active_board:
             return job_id, False
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
         return job_id, queued

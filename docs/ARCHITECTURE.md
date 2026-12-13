@@ -145,8 +145,8 @@ status says when deferred assessments resume, and the admin panel shows each
 pass's wait reasons. If the main assessment uses the last call, optional pay or
 eligibility evidence can remain unconfirmed. Users don't start, pause or cancel
 matching; the admin can cancel a stuck pass, and the next index refresh matches
-the account again. A run paused for provider billing, and a failed preferences
-update, resume at the next refresh.
+the account again. A match pass that ends without a billing refusal resumes
+billing-paused screening. The next refresh retries a failed preferences update.
 [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries
@@ -202,8 +202,7 @@ rechecks.
 Every five seconds, maintenance reads the latest index refresh and opens a
 workspace transaction for each active account it has not matched yet. A locked
 workspace waits for the next pass instead of delaying the others, and queuing a
-refresh search also resumes screening that waited on billing and retries a
-failed preference update. A rescreen yields between batches when maintenance
+refresh search also retries a failed preference update. A rescreen yields between batches when maintenance
 has queued a refresh search. The same pass recovers expired work. Input retirement
 and heartbeat counts run per workspace. A worker claims each invite request
 alert before calling Resend, and retries reuse the request's idempotency key.

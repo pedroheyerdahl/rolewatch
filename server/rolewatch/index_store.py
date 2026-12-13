@@ -1755,6 +1755,9 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_
 
 def coverage_rows(conn, step_digest):
     """Stream each open current version's source kind and its saved read at the step, None when unread."""
+    check_worker_stopping()
+    # The report consumes the entire cursor, so let PostgreSQL plan for the full scan.
+    conn.execute("SET LOCAL cursor_tuple_fraction = 1.0")
     with conn.cursor("coverage_rows") as cursor:
         cursor.execute("""
             SELECT s.kind,f.facts
