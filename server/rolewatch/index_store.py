@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_name,
                      is_jobgether_repost_board, posting_key,
-                     validate_source, with_greenhouse_pay)
+                     stored_inputs, validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
 from . import content_hash, description_facts, employer_names, index_version
@@ -42,15 +42,6 @@ DEDUP_PAIRS_PER_OPENING = 20
 DEDUP_RECENT_OPENINGS = 200
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_REFRESH_LOCK = 111943
-# Description sections already in the normalized body, aliases of normalized fields, and unused
-# referral and compliance metadata. Keep the rest of the payload for future board-facts reads.
-_REDUNDANT_POSTING_RAW = {
-    "personio": ("descriptions",),
-    "recruitee": ("requirements",),
-    "workday": ("title", "url", "applyUrl"),
-    "smartrecruiters": ("title", "url", "referralUrl"),
-    "greenhouse": ("data_compliance",),
-}
 CRAWL_SLOTS = ("05:00", "17:00")
 # Each slot queues a run per scope. Boards run to their end, so the index settles and is scored every slot. Sites that
 # read every posting's page, often minutes to half an hour each, roll in a run of their own that hands over to the next
@@ -559,9 +550,7 @@ def _matching_openings(conn, source_id, posting, keys, feed):
 
 def _stored_posting(posting, kind):
     raw = posting.get("raw")
-    if (drop := _REDUNDANT_POSTING_RAW.get(kind)) and isinstance(raw, dict) and raw.keys() & drop:
-        return {**posting, "raw": {key: value for key, value in raw.items() if key not in drop}}
-    return posting
+    return {**posting, "raw": stored_inputs(kind, raw)} if isinstance(raw, dict) else posting
 
 
 def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):

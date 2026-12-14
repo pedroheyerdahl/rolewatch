@@ -18,7 +18,7 @@ from rolewatch import (api, closure_audit, description_facts, employer, employer
                        index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
                        screening_runs, source_http, store)
 from rolewatch.ai_steps import digests
-from rolewatch.boards import ats_lead
+from rolewatch.boards import ats_lead, stored_inputs
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
@@ -452,8 +452,8 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
     indexed, = index_rows("""SELECT v.posting,v.version,b.facts AS board_facts FROM rolewatch_index.posting_versions v
                              JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              WHERE v.posting->>'key'=%s""", watched["key"])
-    expected = json.loads(json.dumps(watched))
-    expected["raw"].pop(body_field)
+    expected = {**json.loads(json.dumps(watched)), "raw": stored_inputs(kind, watched["raw"])}
+    assert body_field not in expected["raw"]
     assert indexed["posting"] == expected
     assert indexed["version"] == index_version.posting_version(kind, watched) == index_version.posting_version(kind, expected)
     assert indexed["board_facts"] == index_version.read_board_facts(kind, expected)

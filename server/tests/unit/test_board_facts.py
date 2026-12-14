@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import index_version
-from rolewatch.boards import ADAPTERS
+from rolewatch import index_store, index_version
+from rolewatch.boards import ADAPTERS, posting_employment, posting_location, stored_shape
 from rolewatch.boards.facts import MAPPINGS, board_facts, board_inputs
+from rolewatch.employer_names import stated_name
 from rolewatch.eligibility import Settings, check
 from rolewatch.countries import REGIONS
 from tests.citations import quotes_cited_fields, text_at
@@ -773,7 +774,7 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "8566e843fef9400d88b3b0e8079a5121dd1c0549281df49a8da9fddf17bcac85"
+READER_DIGEST = "8f3525fe23117b509ac53571743b844f113f985d6fb31f77c73aa32839536a78"
 
 
 def test_reader_edits_decide_the_board_facts_revision():
@@ -783,3 +784,67 @@ def test_reader_edits_decide_the_board_facts_revision():
         f"The board-facts reader changed. If its output changed, set index_version.BOARD_FACTS_REVISION to a new "
         f"value (the worker then rewrites the board facts of every version). Either way, set READER_DIGEST to "
         f"{digest}.")
+
+
+
+class Recorded(dict):
+    """A payload that records each field path a reader looks up, present or not; `*` marks a whole object read."""
+    def __init__(self, value, path=(), reads=None):
+        super().__init__(value)
+        self.path, self.reads = path, set() if reads is None else reads
+
+    def _at(self, key, value):
+        path = (*self.path, key)
+        if isinstance(value, dict):
+            return Recorded(value, path, self.reads)
+        self.reads.add(path)
+        # A list's objects share its path, as the stored projection reads them.
+        return [Recorded(item, path, self.reads) if isinstance(item, dict) else item for item in value] \
+            if isinstance(value, list) else value
+
+    def __getitem__(self, key):
+        return self._at(key, super().__getitem__(key))
+
+    def get(self, key, default=None):
+        return self._at(key, super().__getitem__(key)) if key in self else self._at(key, default)
+
+    def __contains__(self, key):
+        self.reads.add((*self.path, key))
+        return super().__contains__(key)
+
+    def __iter__(self):
+        self.reads.add((*self.path, "*"))
+        return super().__iter__()
+
+    def items(self):
+        self.reads.add((*self.path, "*"))
+        return super().items()
+
+
+def stored(shape, path):
+    """Whether the stored projection keeps what a lookup at `path` reads."""
+    for key in path:
+        if shape is None:
+            return True
+        if key == "*" or key not in shape:
+            return False
+        shape = shape[key]
+    return True
+
+
+@pytest.mark.parametrize("kind", FULL)
+def test_the_index_stores_every_payload_field_its_readers_use(monkeypatch, kind):
+    payloads = [FULL[kind][0], *(posting["raw"] for case in ATS_FEEDS if case["kind"] == kind
+                                 for posting in saved_feed(monkeypatch, case))]
+    for payload in payloads:
+        raw = Recorded(payload)
+        posting = {"title": "Data Engineer - Remote", "company": "Acme", "url": "https://example.com/job", "raw": raw}
+        index_version.read_board_facts(kind, posting)
+        index_version.posting_version(kind, posting)
+        posting_location(kind, raw)
+        posting_employment(raw)
+        stated_name(raw)
+        index_store._published_at(raw)
+        if kind in ADAPTERS:
+            ADAPTERS[kind].expired(raw)
+        assert not {path for path in raw.reads if not stored(stored_shape(kind), path)}
