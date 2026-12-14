@@ -234,6 +234,18 @@ def test_a_remote_label_waits_for_the_form_of_a_remote_only_search(monkeypatch, 
     assert model.calls == []
 
 
+@pytest.mark.parametrize(("area", "outcome", "scope"), [
+    ("BR", "needs_review", "unknown"), ("US", "excluded", "excluded"),
+])
+def test_missing_detail_flags_a_match_but_keeps_an_explicit_conflict(model, reads, area, outcome, scope):
+    reads["facts"] = PostingFacts.model_validate({"work_options": claim(
+        {"mode": "remote", "hiring_area": [area]}, f"Remote within {area}.")})
+    result = screen(opening({"workplaceType": "remote"}, detail_unavailable=True))["result"]
+    assert (result["outcome"], result["location_scope"]) == (outcome, scope)
+    if outcome == "needs_review":
+        assert any("employer" in item for item in result["uncertainties"])
+
+
 def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     reads["facts"] = PostingFacts.model_validate({"role_level": claim("senior", "Senior hands-on role.")})
     output = screen(opening({"workplaceType": "remote"}, description=f"{DUTY}\nSenior hands-on role."))
@@ -241,7 +253,7 @@ def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     assert (result["outcome"], result["screening_stage"], result["location_scope"]) == ("strong", "fit", "unknown")
     assert result["role_level"] == {"level": "senior", "quote": "Senior hands-on role."}
     assert {(unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]} >= {
-        ("residence", "no_reader")}
+        ("residence", None)}
     assert (result["model_calls"], reads["description"]) == (3, 2)
     step, payload = model.calls[0]
     # The fit step judges the work and the profile. Settings `check` decides never reach it.
@@ -250,7 +262,7 @@ def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     assert "residence" not in json.dumps(payload)
 
 
-@pytest.mark.parametrize("found", [True, False, "partly"])
+@pytest.mark.parametrize("found", [True, False])
 def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkeypatch, model, reads, found):
     page = {"url": "https://northstar.example/about", "text": "Northstar AI is headquartered in Lisbon, Portugal."}
     asked = []
@@ -259,8 +271,7 @@ def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkey
         asked.append(needs)
         if not found:
             raise OSError("search unavailable")
-        # A partial result: the headquarters search failed, and another search found a page that does not state it.
-        return (page,), "employer_research_unavailable" if found == "partly" else None
+        return (page,), None
 
     monkeypatch.setattr(employer, "research_facts", lambda _posting, _sources: PostingFacts.model_validate(
         {"employer_hq_country": claim("PT", "headquartered in Lisbon, Portugal", "research")}
@@ -269,15 +280,14 @@ def test_research_runs_for_what_it_can_supply_and_its_failure_is_optional(monkey
     output = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}), profile,
                     research=research)
     result = output["result"]
-    assert asked == [{"need_employer": True, "need_hiring_area": False}]
+    assert asked == [{}]
     if found is True:
         assert (result["outcome"], result["screening_criterion"], result["screening_stage"]) == (
             "excluded", "employer_locations", "research_facts")
         assert result["employer_hq_country"] == "PT"
     else:
         assert result["outcome"] == "strong"
-        assert output["screening_issues"] == [
-            "employer_research_unavailable" if found else "research_facts_unavailable"]
+        assert output["screening_issues"] == ["research_facts_unavailable"]
         assert ("employer_locations", "read_failed") in {
             (unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]}
 

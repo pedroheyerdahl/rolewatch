@@ -134,15 +134,18 @@ def _drop_embeddings(conn, apply, totals, _bench):
 
 
 def _unshared_facts(conn, args):
-    """The saved description reads of the batch's families that no kept posting shares: a saved read is shared by
-    every posting with the same text."""
+    """Keep both kinds of read while another opening still references the input."""
     return conn.execute(f"""{FAMILY}, digests AS (
-            SELECT DISTINCT v.read_digest FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            SELECT DISTINCT unnest(ARRAY[v.read_digest,b.location_digest]) AS read_digest
+            FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id {index_version.BOARD_FACTS_JOIN}
             WHERE {UNLABELED})
         SELECT count(*) AS rows,coalesce(sum(pg_column_size(s.*)),0) AS bytes,
                array_agg(s.step_digest) AS steps,array_agg(s.read_digest) AS reads
         FROM digests d JOIN rolewatch_index.saved_facts s ON s.read_digest=d.read_digest
         WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.version_board_facts b
+            WHERE b.location_digest=d.read_digest AND b.opening_id<>ALL(%(roots)s))
+        AND NOT EXISTS (
             SELECT FROM rolewatch_index.posting_versions v
             JOIN rolewatch_index.openings o ON o.id=v.opening_id
             WHERE v.read_digest=d.read_digest AND o.id<>ALL(%(roots)s)
@@ -254,9 +257,10 @@ def trim(check_stopping, *, apply):
     # the next hour (one that never builds shows as index_retention_overdue).
     index_match.ensure_search_indexes()
     with db(control=True) as conn:
-        if not conn.execute("""SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
-                               WHERE c.relname='posting_versions_read_digest' AND i.indisvalid""").fetchone():
-            raise IndexNotReady("The posting_versions_read_digest index is not built yet.")
+        for name in ("posting_versions_read_digest", "board_location_digest"):
+            if not conn.execute("""SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+                                   WHERE c.relname=%s AND i.indisvalid""", (name,)).fetchone():
+                raise IndexNotReady(f"The {name} index is not built yet.")
     started = monotonic()
     with db(control=True) as conn:
         conn.execute("SET statement_timeout = '5min'")

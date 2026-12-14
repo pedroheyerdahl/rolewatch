@@ -24,6 +24,8 @@ MODE_WORDS = {
     "onsite": ("onsite", "on-site", "on site", "in-office", "in office", "in the office", "in person", "in-person",
                "presencial", "at our office", "from the office", "på plats", "på kontoret", "på arbetsplatsen"),
 }
+RESIDENCY_WORDS = ("reside", "resident", "residents", "residing", "residence", "live in", "living in", "based in",
+                  "located in")
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
 FactState = Literal["stated", "unstated", "unread"]
@@ -47,7 +49,13 @@ class PayRange(BaseModel):
 class WorkOption(BaseModel):
     # None when the board names a location without saying how it is worked.
     mode: WorkArrangement | None = None
+    # An unfamiliar arrangement can include remote work, even for a known office.
+    mode_unread: bool = Field(default=False, exclude_if=lambda value: not value)
+    # A site inferred from a larger label needs the reader to check for another work option.
+    inferred_site: bool = Field(default=False, exclude_if=lambda value: not value)
     hiring_area: list[Country] | Literal["anywhere"] | None = None
+    # A partial list names places without closing the boundary. A form cannot complete it.
+    area_basis: Literal["hiring", "worksite", "partial"] | None = Field(default=None, exclude_if=lambda v: v is None)
     worksites: list[str] = Field(default_factory=list)
     # The countries the worksites are in, when every worksite states its own; None when any does not.
     worksite_countries: list[Country] | None = None

@@ -122,7 +122,16 @@ least $1 and over twice its median settled spend for the prior seven UTC days.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
-submits a location batch when the background share has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the share has room for their holds; a failed or expired batch waits for the next hourly check. A batch holds each read at its counted input and an expected 256 output tokens at the batch rate, because reads average under 110 output tokens; it settles to the reported cost. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+submits location batches for search-selected postings first. The index charges
+these to `index_facts`, capped at $3 per UTC day inside the existing background
+share. Leave the optional backlog allowance unset for this rollout. Detail
+reads count separately as `index_details` within the same background share.
+Each location read holds its counted input at the highest input rate and
+the full output limit (8,192 tokens) at the Batch rate. The $3 slice fits at
+most 1,464 simultaneous reads before input costs. The worker polls every minute, settles
+to reported usage and reuses released capacity after a successful completion,
+with up to 12 batches in flight. A failed or expired batch waits for the next
+hourly check. Exhausting the slice logs `index_facts_idle` with `reason=budget_spent` and `scope=index_facts`. Idle outcomes log a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
 
 #### Index location backlog
 
@@ -132,8 +141,13 @@ With a zero ceiling, the command reports prospective reuse without saving facts,
 refreshing keys or calling the provider. Worker polls process up to 500 demanded
 versions for free, even when new paid reads are disabled or every batch slot is
 full. Demanded versions still waiting for a read can be checked again after an
-hour. Remote hiring-area details still use the paid selection even when another
-opening has already supplied a location read for the same text.
+hour. Location reads share a key across postings with the same title, board
+labels, clipped description and placement status. A placed option has a clear
+hiring area or worksite countries. Uncertain offers, unread modes and inferred
+sites still require the reader. Detail reads use just the
+title and description.
+The coverage report separates Workday listings that need the employer page
+(`on_demand`) and computes `unread_share` over the remaining openings.
 
 ```sh
 INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog
@@ -334,14 +348,26 @@ redeploy the API.
 
 On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
-replica from the outgoing release before starting either service on the target
-release. Deploy the API and worker from the same commit. Check API health and
+replica from the outgoing release. Stop any standalone backlog commands.
+
+Migration 68 adds the Workday requisition queue and a nullable location digest to the board facts table. The existing
+board refresh fills it, starting with open postings. Screening can read the frozen
+payload immediately. Background selection waits for the matching board revision.
+
+The new worker collects outstanding description-only batches at the original provider,
+including reservations interrupted before submission. It stores those answers
+under the original description keys and settles the original holds. Those answers
+lack board labels and cannot satisfy the new reader. If a worker encounters an
+unknown reply format, the reservation stays pending. Use a compatible build on
+the current schema to resume collection. A schema 67 worker cannot start on 68.
+
+Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
 
 The worker upgrades actionable queued assessments before any model call. It
-keeps the saved posting and profile, and preserves the last visible result while
-screening is pending. Facts saved for a posting version stay valid across a policy
-change, because each is keyed by the digest of the step that read it. Requests
+keeps the saved posting, profile and last result while screening is pending.
+A previous result with unknown location waits outside the inbox while the new
+check is queued or running. A manual restore or cancellation keeps it visible. A policy-only change reuses saved facts. The combined location reader requires a new read for unresolved postings because earlier description-only answers lack the board evidence. Requests
 deferred for budget or in paused runs wait until they can be claimed. The same sequence
 applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback
@@ -352,8 +378,7 @@ that shows a result decided under an earlier policy. The rescreen decides each
 open job again from the reads and replies already saved, with every paid call
 refused, and publishes the new result at once. Only jobs whose new rules need a
 read or reply nobody saved wait in the queue, behind first screenings, and pay
-for it there. The current result stays visible until then. Saved application
-decisions stay. Search the worker logs for `replay_released` to see checks a
+for it there. Saved application decisions stay. Search the worker logs for `replay_released` to see checks a
 replay sent back for a reason other than a paid call.
 
 ### Recover provider reservations after a forced stop
@@ -370,7 +395,7 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-Leave pending batches for normal worker recovery. Their holds use workspace
+Leave pending batches for automatic recovery by the worker. Their holds use workspace
 `00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
 `openai`, and budget `index_facts`. Leave a balance intact if you cannot
 separate its abandoned holds from pending ones.
@@ -629,6 +654,7 @@ apply to the documented target schema and release.
 | 64 → 65 | Retired discovery data. Apply only after the posting hand-over of the release before it ran on production (`python -m rolewatch.pilot hand-over-postings --apply`, twice, outside crawl windows). Drops `discovery_leads` and `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. The drops are metadata-only, but each takes a brief ACCESS EXCLUSIVE lock, including on `posting_versions`, so deploy outside the 02:00 and 14:00 São Paulo crawl slots and handle `LockNotAvailable` as in the 63 → 64 row. |
 | 65 → 66 | Resume the JobTech and Rippling sources that failures paused before their fixes (the JobTech snapshot download, Rippling through the egress proxy). Their next crawl reads them; JobTech's first read is the full snapshot (about 215 MB). No lock beyond a row update. |
 | 66 → 67 | Resume the boards a large drop paused for review (about 320 on production, December 14). Their next complete reads hold the drop and then confirm it, as watched boards already did. Drain the old worker and any running `python -m rolewatch.index_crawl` before the API applies it, since old code can still pause a board for review and nothing resumes that pause afterwards. A row update. |
+| 67 → 68 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
 
 
 ## Backups and recovery
@@ -900,6 +926,24 @@ ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scor
 ```
 
 ### Workday daily file
+
+When a selected listing lacks a reliable hiring area, the Workday crawl checks
+its exact public page. Only the Workday scope drains `rolewatch_index.workday_details`.
+It handles up to eight requests at the start of a rolling crawl, between sites
+at most once a minute, and on idle ticks. It honors per-IP cooldowns. A check
+leases a version for two minutes and releases its database connection before
+HTTP. A mismatch or failed read retries after 15 minutes, up to three attempts.
+A refused request counts as an attempt. Waiting for an existing cooldown
+does not. After three failures, screening uses the original feed evidence.
+Surviving matches show as `needs_review` with a reminder to check the opening
+and its hiring area. A successful page serves every account for 15 days or
+until the board reader changes.
+
+While waiting, an assessment checks again after five minutes without using an
+attempt. Identify pending rows by `due_at IS NOT NULL` and fallbacks by
+`failures >= 3`. Check the worker's Workday scope and
+`workday_detail_failed` events before retrying. Pausing the Workday scope
+also pauses collection of these pages.
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in

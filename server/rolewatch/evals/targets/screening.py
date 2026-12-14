@@ -8,18 +8,19 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from ... import application_facts, description_facts, employer, graph
+from ... import application_facts, description_facts, eligibility, employer, graph, index_match
 from ...boards.application import Form
 from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
+from ...posting_facts import Fact, PostingFacts
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
-from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
-from ..decision_set import LOCATION_REASONS, decision_rows
+from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
+from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
-from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, measured
+from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, impact_verdict, measured
 from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
@@ -32,10 +33,10 @@ EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requ
 MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
-LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
+LOCATION_METRICS = {*graph.LOCATION_CRITERIA, "employer_locations", "exclude_local_payroll"}
 # The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
 # judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
-SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
+SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_METRICS
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"CASE WHEN {SKIPPED} THEN 'skip' WHEN {APPLICATIONS} THEN 'consider' END"
 
@@ -82,11 +83,25 @@ def flagged(row):
     card = row.get("result") or {}
     if row.get("current") == "excluded":
         criterion = card.get("screening_criterion")
-        if criterion in LOCATION_CRITERIA:
+        if criterion in LOCATION_METRICS:
             return row.get("reason") in LOCATION_REASONS
         return criterion in SETTING_CRITERIA
     return row.get("current") in VISIBLE_OUTCOMES and (
         card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
+
+
+def application_coverage(rows):
+    """Count each confirmed application once. It must survive every repeat to count as kept."""
+    jobs = {}
+    for row in rows:
+        if row.get("application_stage"):
+            jobs.setdefault(row["version"], []).append(row)
+    checked = [runs for runs in jobs.values()
+               if all(completed(row) and isinstance(row.get("index_location_excluded"), bool) for row in runs)]
+    passed = [runs for runs in checked if not any(row["index_location_excluded"] for row in runs)]
+    return {"total": len(jobs), "employers": len({runs[0]["group"] for runs in jobs.values()}),
+            "checked": len(checked), "before_ranking": len(passed),
+            "kept": sum(all(row["current"] in VISIBLE_OUTCOMES for row in runs) for runs in passed)}
 
 
 def replay_summary(rows):
@@ -96,7 +111,9 @@ def replay_summary(rows):
     flags = [row for row in comparable if row["label"] == "flag"]
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
-    return {"labeled_consider": total_consider, "comparable_consider": len(considered),
+    index = [row for row in considered if "index_location_excluded" in row]
+    return {"applied": application_coverage(rows), "labeled_consider": total_consider, "comparable_consider": len(considered),
+            "index_good_checked": len(index), "index_good_lost": sum(row["index_location_excluded"] for row in index),
             "original_screened_out": sum(row["original_queue"] == "excluded" for row in considered),
             "current_screened_out": sum(row["current"] == "excluded" for row in considered),
             "good_roles_recovered": sum(row["original_queue"] == "excluded" and row["current"] in VISIBLE_OUTCOMES for row in considered),
@@ -278,6 +295,10 @@ def cases(args):  # noqa: C901
     if decisions:
         if args.workspace is not None or args.current_brief:
             raise ValueError("The decision set uses its saved profile. Omit --workspace and --current-brief.")
+        if args.baseline_report and any(completed(row) and not isinstance(row.get("index_location_excluded"), bool)
+                                        for row in args.baseline_report["items"]):
+            raise ValueError("Missing pre-ranking location measurements. Rerun the baseline with this evaluator "
+                             "on the frozen decision set (docs/DEVELOPMENT.md).")
         panel, profile, rows = None, None, decision_rows(args.dataset)
     elif sample:
         if args.current_brief:
@@ -309,7 +330,7 @@ def cases(args):  # noqa: C901
     # A fixture holds its form and first-party pages. Saved traffic reads them again.
     steps, providers = (*FACT_STEPS, *FIT_STEPS), ("openai",)
     if panel is None:
-        steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form")
+        steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form", "workday")
         if exa_configured():
             providers = (*providers, "exa")
     compiled = graph.build_graph()
@@ -324,6 +345,7 @@ def cases(args):  # noqa: C901
                "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
+               "decisions": decisions,
                "report_fields": report_fields(row), **({"pairing_input": frozen(envelope)} if envelope else {})}
 
 
@@ -362,13 +384,29 @@ def run(case):
         attempt = graph.ScreeningAttempt(read_form=saved_form(posting["application"]))
     else:
         attempt = graph.ScreeningAttempt()
-    return case["compiled"].invoke({"input": envelope}, context=attempt)
+    output = case["compiled"].invoke({"input": envelope}, context=attempt)
+    if case.get("decisions") and not output.get("screening_issues"):
+        # Only the facts available before ranking count. An early exclusion can skip the reads
+        # that the index still performs. Reuse screening's answers whenever it ran those reads.
+        board = output["stages"]["board_facts"]
+        description = output["stages"].get("description_facts")
+        location = (PostingFacts(work_options=description.work_options) if description is not None
+                    else description_facts.read(posting, description_facts.LOCATION_STEP)[0])
+        detail = None
+        if (description_facts.open_remote_hiring_area(board, location)
+                and description_facts.needs_detail_read(posting["description"])):
+            detail = (description.model_copy(update={"work_options": Fact()}) if description is not None
+                      else description_facts.read(posting, description_facts.STEP)[0])
+        output["index_facts"] = index_match.index_facts(board, location, detail)
+    return output
 
 
 def report_fields(case):
     traffic = case.get("traffic", False)
     original = decision_evidence(case.get("original_result"), include_profile_question=traffic)
     fields = {"version": case["version"], "original_result": original, "current": "unavailable"}
+    if case.get("application_stage") in APPLIED_STATUSES:
+        fields["application_stage"] = case["application_stage"]
     if traffic:
         return {**fields, "traffic": True, "replayable": case["replayable"]}
     return {**fields, "label": case["label"], "original_queue": case["stratum"], "reason": case.get("reason")}
@@ -392,12 +430,62 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
+    if case.get("decisions") and status == "ok":
+        keys, _ = eligibility.location_keys(output["index_facts"])
+        search = eligibility.search_keys(graph.settings(case["input"]))
+        item["index_location_excluded"] = keys is not None and set(keys).isdisjoint(search)
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item
 
 
+def compare(comparison, baseline, candidate):
+    """Block individual regressions even if another opening offsets one in the totals."""
+    # Application status belongs to the frozen decision. Use that same cohort for
+    # paired baselines recorded before reports included the stage.
+    paired = comparison["summary"]
+    if paired.get("candidate", {}).get("applied", {}).get("total"):
+        keys = (pair["version"] for pair in comparison["items"] if pair["status"] == "comparable")
+        paired["baseline"]["applied"] = application_coverage(
+            dict(baseline[key], application_stage=candidate[key].get("application_stage")) for key in keys)
+    regressions = {}
+    for pair in comparison["changed_cases"]:
+        if pair["status"] != "comparable":
+            continue
+        key = pair["version"]
+        before, after = baseline[key], candidate[key]
+        if after.get("expected") is not None or after.get("traffic"):
+            continue
+        label = after.get("label")
+        if label == GOOD and before["current"] in VISIBLE_OUTCOMES and after["current"] == "excluded":
+            regressions[key] = "good job lost"
+        elif label == GOOD and before.get("index_location_excluded") is False and after.get("index_location_excluded"):
+            regressions[key] = "good job lost before ranking"
+        elif label == BAD and before["current"] == "excluded" and after["current"] in VISIBLE_OUTCOMES:
+            regressions[key] = "declined job admitted"
+        elif label == FLAG and flagged(before) and not flagged(after):
+            regressions[key] = "flag lost"
+    if regressions:
+        comparison["regressions"] = regressions
+
+
 def summary(rows):
+    quality = screening_quality(rows)
+    if any(row.get("repeat", 1) > 1 for row in rows):
+        # The runner appends #N to each case ID. Ignore wording changes and compare the decisions.
+        runs = {}
+        for row in rows:
+            if completed(row):
+                card = row.get("result") or {}
+                decision = (row["current"], row.get("index_location_excluded"),
+                            card.get("location_scope"), card.get("screening_criterion"),
+                            flagged(row) if row.get("label") == FLAG else None)
+                runs.setdefault(row["id"].rsplit("#", 1)[0], set()).add(decision)
+        quality["unstable_decisions"] = sorted(key for key, values in runs.items() if len(values) > 1)
+    return quality
+
+
+def screening_quality(rows):
     if rows and rows[0].get("traffic"):
         quality = [row for row in rows if row["quality"]]
         return {"quality_cases": len(quality), "quality_employers": len({row["group"] for row in quality}),
@@ -441,6 +529,11 @@ def preserved_unknowns(row):
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     lines = []
+    if unstable := quality.get("unstable_decisions"):
+        lines.extend(["", "Decisions changed across runs for " + ", ".join(unstable)])
+    if regressions := report.get("comparison", {}).get("regressions"):
+        lines.extend(["", "### Decision regressions", ""])
+        lines.extend(f"- {key} — {reason}" for key, reason in regressions.items())
     if "quality_cases" in quality:
         lines.extend(["", f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed across "
                       f"{quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}"])
@@ -450,10 +543,16 @@ def markdown_details(report, _amount, _whole):
         lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
                       f"bad removed {removed} of {quality['labeled_skip']}** · "
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
+        if checked := quality.get("index_good_checked"):
+            lines.append(f"Location filter before ranking kept {checked - quality['index_good_lost']} of {checked} good jobs.")
+        if (applied := quality.get("applied")) and applied["total"]:
+            lines.append(f"**Applied jobs** · {applied['total']} across {applied['employers']} employers · "
+                         f"{applied['checked']} checked · {applied['before_ranking']} passed the location filter · "
+                         f"{applied['kept']} passed both the filter and screening.")
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
             settled = [row for row in flag if row["current"] == "excluded" and flagged(row)]
-            located = sum((row.get("result") or {}).get("screening_criterion") in LOCATION_CRITERIA for row in settled)
+            located = sum((row.get("result") or {}).get("screening_criterion") in LOCATION_METRICS for row in settled)
             hidden = sum(row["current"] == "excluded" for row in flag) - len(settled)
             right = sum(map(flagged, flag))
             unavailable = sum(row["current"] == "unavailable" for row in flag)
@@ -521,6 +620,8 @@ def promotion_verdict(evidence, thresholds, challenge_failure):
 
 def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
                  challenge_failure, review_workspace):
+    if report["comparison"].get("regressions"):
+        return {"verdict": "reject", "component_verdict": "reject", "reason": "decision_regression"}
     header = report["header"]
     previous_header = saved.get("header", {})
     summary = report["comparison"]["summary"]

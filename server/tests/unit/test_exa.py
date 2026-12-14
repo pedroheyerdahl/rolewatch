@@ -51,31 +51,30 @@ def test_employer_research_observes_a_failed_query_and_the_configured_limit(monk
     posting = {"key": "ashby:api.ashbyhq.com:research-fixture:123", "company": company,
                "title": "Engineer", "url": url}
     headquarters = "https://researchfixture.com/contact"
-    remote = "https://researchfixture.com/careers"
     calls = []
     limits = []
 
     def search(endpoint, payload, *, step):
         assert endpoint == "search"
-        about_employer = "headquarters" in payload["query"]
-        calls.append(about_employer)
+        assert "headquarters" in payload["query"]
+        calls.append(payload["query"])
         limits.append(payload["numResults"])
         if len(calls) == 1:
             raise employer.exa_client.ExaError("Rate limited", stop=True)
-        return {"results": [{"url": headquarters if about_employer else remote, "text": "Evidence"}]}
+        return {"results": [{"url": headquarters, "text": "Evidence"}]}
 
     monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(employer.exa_client, "post", search)
 
     def find_sources():
-        sources, unavailable = employer.research(posting, need_hiring_area=True, need_employer=True)
+        sources, unavailable = employer.research(posting)
         return [source["url"] for source in sources], unavailable
 
     with record_provider_replies():
-        assert find_sources() == ([remote], "employer_research_unavailable")
+        assert find_sources() == ([], "employer_research_unavailable")
         monkeypatch.setattr(employer, "RESEARCH_RESULT_LIMIT", 1)
-        assert find_sources() == ([headquarters, remote], None)
-    assert limits == [8, 8, 1, 1]
+        assert find_sources() == ([headquarters], None)
+    assert limits == [8, 1]
 
 
 @pytest.mark.parametrize(("text", "country", "expected"), [
@@ -86,32 +85,12 @@ def test_employer_research_observes_a_failed_query_and_the_configured_limit(monk
 ])
 def test_research_keeps_a_headquarters_only_where_a_page_states_a_home_base(monkeypatch, text, country, expected):
     reading = employer.ResearchReading(
-        headquarters={"country": country, "quote": text, "source": 0}, work_options=[])
+        headquarters={"country": country, "quote": text, "source": 0})
     monkeypatch.setattr(employer, "structured_model", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(employer, "invoke_openai", lambda *_args, **_kwargs: reading)
     posting = {"title": "Engineer", "company": "Northstar", "description": ""}
     facts = employer.research_facts(posting, [{"url": "https://northstar.example/terms", "text": text}])
     assert [claim.value for claim in facts.employer_hq_country.claims] == ([expected] if expected else [])
-
-
-REMOTE_PAGE = "Northstar hires engineers remotely from anywhere in Portugal."
-
-
-@pytest.mark.parametrize(("quote", "source", "areas"), [
-    ("hires engineers remotely from anywhere in Portugal", 0, [["PT"]]),
-    # A quote its page does not hold, or a page index out of range, states nothing.
-    ("hires engineers remotely from anywhere in Spain", 0, []),
-    ("hires engineers remotely from anywhere in Portugal", 1, []),
-])
-def test_research_keeps_a_work_option_only_where_its_own_page_holds_the_quote(monkeypatch, quote, source, areas):
-    reading = employer.ResearchReading(headquarters=None, work_options=[{
-        "mode": "remote", "hiring_area": ["Portugal"], "worksites": [], "attendance": None, "zone_words": None,
-        "quote": quote, "source": source}])
-    monkeypatch.setattr(employer, "structured_model", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(employer, "invoke_openai", lambda *_args, **_kwargs: reading)
-    posting = {"title": "Engineer", "company": "Northstar", "description": ""}
-    facts = employer.research_facts(posting, [{"url": "https://northstar.example/careers", "text": REMOTE_PAGE}])
-    assert [claim.value.hiring_area for claim in facts.work_options.claims] == areas
 
 
 @pytest.mark.parametrize(("text", "kept"), [
@@ -142,7 +121,7 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
     monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(employer.exa_client, "post", search)
     with record_provider_replies():
-        sources, unavailable = employer.research(posting, need_hiring_area=False, need_employer=True)
+        sources, unavailable = employer.research(posting)
     assert not unavailable
     assert [source["url"] for source in sources] == [official]
 

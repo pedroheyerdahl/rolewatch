@@ -6,10 +6,11 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import description_facts
 from rolewatch.evals import index_budget_evidence
-from rolewatch.index_version import embedding_key
+from rolewatch.index_version import embedding_key, posting_version
 
 
-def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_database, monkeypatch):
+def test_demand_counts_distinct_location_inputs_across_scopes(rollback_database, monkeypatch):
+    location = description_facts.LOCATION_STEP
     start = index_budget_evidence.utc_day("2026-12-10")
     end = start + timedelta(days=2)
     step = "a" * 64
@@ -37,16 +38,20 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
                 VALUES (%s,%s,%s,%s,%s,1000,%s)
             """, (run, source_id, state, len(postings), step_end or written or at, error))
             for posting in postings:
+                version = posting_version("web", posting)
                 opening = conn.execute("""
                     INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
-                    VALUES ('{}',%s,'1') RETURNING id
-                """, (posting["title"],)).fetchone()["id"]
+                    VALUES ('{}',%s,%s) RETURNING id
+                """, (posting["title"], version)).fetchone()["id"]
                 conn.execute("""
                     INSERT INTO rolewatch_index.posting_versions
                         (opening_id,version,posting,source_id,seen_at,embedding_key,read_digest)
-                    VALUES (%s,'1',%s,%s,%s,%s,%s)
-                """, (opening, Jsonb(posting), source_id, written or at, embedding_key(posting),
+                    VALUES (%s,%s,%s,%s,%s,%s,%s)
+                """, (opening, version, Jsonb(posting), source_id, written or at, embedding_key(posting),
                       description_facts.read_key(posting)))
+                conn.execute("""INSERT INTO rolewatch_index.version_board_facts
+                                (opening_id,version,revision,facts,location_digest) VALUES (%s,%s,'test','{}',%s)""",
+                             (opening, version, description_facts.read_key(posting, location)))
 
         workday = source("workday", "workspace", start - timedelta(days=2))
         boards = source("ashby", "discovery", start)
@@ -71,7 +76,18 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
         conn.execute("""
             INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_at)
             VALUES (%s,%s,'{}',%s)
-        """, (step, description_facts.read_key(cached), start))
+        """, (step, description_facts.read_key(cached, location), start))
+
+        # An old reader keyed by text and a newer one keyed by location evidence can cover the same opening.
+        previous = "b" * 64
+        for key in (description_facts.read_key(recurring), description_facts.read_key(discovered),
+                    description_facts.read_key(discovered, location)):
+            conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,'{}')",
+                         (previous, key))
+        counts, = index_budget_evidence.backlog(step, previous)
+        assert counts["saved_at_active_step"] == 1
+        assert counts["unread_old_step_rereads"] == 2
+        assert counts["unread_other"] == counts["distinct_open"] - 3
 
         rows = index_budget_evidence.demand(step, start, end)
         by_kind = {row["kind"]: row for row in rows}

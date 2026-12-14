@@ -61,3 +61,18 @@ def parallel_batches(conn, _version):
 def batch_provider(conn, _version):
     # A batch lives at the provider that accepted it, so each is collected there. The fallback may start one at the gateway.
     conn.execute("ALTER TABLE rolewatch_index.description_batches ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'openai'")
+
+
+def location_digest(conn, _version):
+    # The normal board refresh fills the key alongside the evidence that determines it.
+    conn.execute("""
+        ALTER TABLE rolewatch_index.version_board_facts ADD COLUMN IF NOT EXISTS location_digest text;
+        CREATE TABLE IF NOT EXISTS rolewatch_index.workday_details (
+            version text PRIMARY KEY,
+            due_at timestamptz DEFAULT now(),
+            failures integer NOT NULL DEFAULT 0,
+            page jsonb,
+            expires_at timestamptz NOT NULL DEFAULT now() + interval '15 days'
+        );
+        CREATE INDEX IF NOT EXISTS workday_details_due ON rolewatch_index.workday_details(due_at) WHERE due_at IS NOT NULL;
+    """)

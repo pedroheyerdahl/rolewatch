@@ -13,7 +13,7 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from .. import description_facts, source_http, store
+from .. import index_version, source_http, store
 from ..boards import ADAPTERS
 from ..collector import DetailHistory, PartialBoardRead, collect, collect_changes
 
@@ -93,7 +93,7 @@ class Sampler:
                 raise SampleStopped("Detail limit deferred postings")
             if datetime.now(UTC) >= deadline:
                 raise SampleStopped("Hourly deadline elapsed")
-            snapshot = {store.posting_id(posting): description_facts.read_key(posting) for posting in postings.values()}
+            snapshot = {store.posting_id(posting): index_version.posting_version(kind, posting) for posting in postings.values()}
         except PartialBoardRead as exc:
             known.update((posting["key"], posting) for posting in exc.postings)
             error = str(exc.__cause__) if isinstance(exc.__cause__, SampleStopped) else type(exc).__name__

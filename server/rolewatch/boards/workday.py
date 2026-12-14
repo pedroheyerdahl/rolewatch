@@ -12,7 +12,7 @@ from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
 from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, opening_path, pages, plain
-from .facts import workday_requisition_country
+from .facts import mode_term, workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
@@ -60,6 +60,7 @@ def _lane(lane_id):
 
 class WorkdayRateLimited(HTTPError):
     def __init__(self, url, remaining, *, attempted):
+        self.remaining = remaining
         self.attempted = attempted  # Whether this request drew a 429, rather than finding its lane already resting.
         super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
 
@@ -254,6 +255,14 @@ def _workday_targets(source, exact, *, exact_only, saved=()):
     return sorted(targets)
 
 
+def needs_detail(posting, facts):
+    """An unplaced Workday listing needs the requisition before its location can be read."""
+    if not posting.get("key", "").startswith("workday:"):
+        return False
+    options = facts.get("work_options", {}).get("claims", ())
+    return not any(c["value"].get("hiring_area") and not c["value"].get("uncertain") for c in options)
+
+
 def location_fields(info):
     primary = info.get("location")
     _, code, descriptor = workday_requisition_country(info)
@@ -269,9 +278,8 @@ def location_fields(info):
         if isinstance(label, str) and label.strip():
             places.append(plain(label))
     remote_type = info.get("remoteType")
-    workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
-                 "remote": "Remote", "fully remote": "Remote"}.get(str(remote_type).casefold())
-    return places, workplace if len(places) <= 1 else None
+    workplace = mode_term(remote_type) if isinstance(remote_type, str) and len(places) <= 1 else None
+    return places, workplace
 
 
 def detail_row(info, url, company=None):

@@ -32,17 +32,22 @@ def sql(query):
 def backlog(step, previous):
     return sql(f"""
         WITH keys AS MATERIALIZED (
-            SELECT DISTINCT v.read_digest AS read_digest
+            SELECT DISTINCT b.location_digest, v.read_digest
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-            WHERE o.state='open'
+            JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
+            WHERE o.state='open' AND b.location_digest IS NOT NULL
+        ), reads AS (
+            SELECT a.read_digest IS NOT NULL AS saved,
+                   EXISTS (SELECT FROM rolewatch_index.saved_facts b WHERE b.step_digest='{previous}'
+                           AND b.read_digest IN (keys.location_digest,keys.read_digest)) AS previous
+            FROM keys LEFT JOIN rolewatch_index.saved_facts a
+              ON a.read_digest=keys.location_digest AND a.step_digest='{step}'
         )
-        SELECT now() AS measured_at, count(*) AS distinct_open, count(a.read_digest) AS saved_at_active_step,
-               count(*) FILTER (WHERE a.read_digest IS NULL AND b.read_digest IS NOT NULL) AS unread_old_step_rereads,
-               count(*) FILTER (WHERE a.read_digest IS NULL AND b.read_digest IS NULL) AS unread_other
-        FROM keys
-        LEFT JOIN rolewatch_index.saved_facts a ON a.read_digest=keys.read_digest AND a.step_digest='{step}'
-        LEFT JOIN rolewatch_index.saved_facts b ON b.read_digest=keys.read_digest AND b.step_digest='{previous}'
+        SELECT now() AS measured_at, count(*) AS distinct_open, count(*) FILTER (WHERE saved) AS saved_at_active_step,
+               count(*) FILTER (WHERE NOT saved AND previous) AS unread_old_step_rereads,
+               count(*) FILTER (WHERE NOT saved AND NOT previous) AS unread_other
+        FROM reads
     """)
 
 
@@ -77,7 +82,7 @@ def demand(step, start, end):
             WHERE state='complete' AND error IS NULL
             GROUP BY source_id
         ), inputs AS MATERIALIZED (
-            SELECT v.read_digest AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,
+            SELECT b.location_digest AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,
                    CASE WHEN first_complete < r.started_at THEN 'known_source'
                    WHEN first_complete IS NULL AND r.kind='jobtech' THEN 'incomplete_change_feed'
                    WHEN first_complete IS NULL THEN 'never_completed_source'
@@ -89,11 +94,14 @@ def demand(step, start, end):
             LEFT JOIN first_complete_reads f ON f.source_id=r.source_id
             JOIN rolewatch_index.posting_versions v
               ON v.source_id=r.source_id AND v.seen_at BETWEEN r.started_at AND r.finished_at
+            JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
+            WHERE b.location_digest IS NOT NULL
         ), first_in_sample AS (
             SELECT DISTINCT ON (read_digest) * FROM inputs ORDER BY read_digest,seen_at,source_id
         ), earlier_keys AS MATERIALIZED (
-            SELECT DISTINCT v.read_digest AS read_digest
+            SELECT DISTINCT b.location_digest AS read_digest
             FROM rolewatch_index.posting_versions v
+            JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
             WHERE v.seen_at < '{start}'
         )
         SELECT (i.slot AT TIME ZONE 'UTC')::date AS day,i.scope,i.kind,i.cohort,

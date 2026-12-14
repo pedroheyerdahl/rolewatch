@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import graph, index_match, read_reuse, resume, screening_runs
+from . import graph, index_match, index_store, read_reuse, resume, screening_runs
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
 from .criteria import MinimumPay, PayCurrency, PayPeriod, SearchCriteria, Term, WorkStatement, criteria_from
@@ -125,7 +125,10 @@ def _screen(envelope):
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
-        return SCREENING_GRAPH.invoke({"input": envelope}, context=attempt)["result"]
+        posting = index_store.collected_posting(envelope["posting"])
+        if posting is None:
+            return None
+        return SCREENING_GRAPH.invoke({"input": {**envelope, "posting": posting}}, context=attempt)["result"]
     except PaidUsageLimit:
         raise
     except Exception as error:

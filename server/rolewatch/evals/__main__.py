@@ -423,8 +423,12 @@ def main(argv=None):  # noqa: C901
         if args.markdown:
             markdown = scorecard.markdown(report, target)
             write_atomic(args.markdown, lambda file: file.write(markdown))
+        if args.rewrite_report and rewrite_report(destination, args.baseline_report, baseline, report):
+            return 2
+        if report.get("gate", {}).get("reason") in ("unstable_decisions", "decision_regression"):
+            return 2
         if args.rewrite_report:
-            return rewrite_report(destination, args.baseline_report, baseline, report)
+            return 0
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if scorecard.insufficient_coverage(report) or (

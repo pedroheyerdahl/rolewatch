@@ -25,7 +25,7 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
+from .eligibility import LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -110,8 +110,7 @@ STAGES = {
     "board_facts": Stage(BOARD_FIELDS),
     "application_facts": Stage(("application_requirements",)),
     "description_facts": Stage(tuple(field for fields in description_facts.STEP_FIELDS.values() for field in fields)),
-    # Research looks for what the posting leaves unstated about where the role hires and where the employer is.
-    "research_facts": Stage(("employer_hq_country", "work_options"), rules=("residence", "employer_locations")),
+    "research_facts": Stage(("employer_hq_country",), rules=("employer_locations",)),
 }
 STAGE_ORDER = tuple(STAGES)
 # Description facts run before the fit step so that exclusions waiting on the description settle first, and the card
@@ -123,7 +122,6 @@ DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_I
 # The stage that reads each kind of source, which names where an exclusion's evidence came from.
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
                  "description": "description_facts", "research": "research_facts"}
-LOCATION_RULES = ("work_arrangements", "residence", "authorized")
 UNPLACED_REASON = "Rolewatch could not read where this job is worked, so it is held out of your inbox."
 EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
@@ -167,7 +165,7 @@ def facts_of(state) -> PostingFacts:
 def unplaced(result: Check):
     """The location rules a worksite no place rule reads left undecided: a failed read, never an uncertain posting."""
     return [unknown for unknown in result.unknowns
-            if unknown.criterion in LOCATION_RULES and unknown.unread_cause == "unplaced"]
+            if unknown.criterion in LOCATION_CRITERIA and unknown.unread_cause == "unplaced"]
 
 
 def next_stage(state, result: Check):
@@ -269,7 +267,7 @@ def saved_read(runtime, step, read_digest, read, posting=None):
 
 
 def board_stage(state: State) -> Command[Literal["check"]]:
-    """The board's own fields, saved with the posting when it was collected, and the language code detects."""
+    """Read the board fields already collected and detect the posting language."""
     posting = state["input"]["posting"]
     facts = PostingFacts.model_validate(posting["board_facts"])
     description = posting["description"]
@@ -298,25 +296,20 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
-    key = description_facts.read_key(posting)
 
     def read(step):
         if step == description_facts.LOCATION_STEP and description_facts.location_silent(posting):
-            # No model reads a description that names no work mode, so it takes no call or saved read.
-            return description_facts.silent_location_facts(), 0, []
-        return *saved_read(runtime, step, key, lambda: description_facts.extract(posting, step), posting), []
+            return PostingFacts(), 0, []
+        return *saved_read(runtime, step, description_facts.read_key(posting, step),
+                           lambda: description_facts.extract(posting, step), posting), []
 
     return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()))
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
-    needs = state["check"].needs
-    wanted = {fact for rule in STAGES["research_facts"].rules for fact in needs.get(rule, ())}
-
     def read(_step):
-        sources, problem = attempt_of(runtime).research(posting, need_employer="employer_hq_country" in wanted,
-                                                        need_hiring_area="work_options" in wanted)
+        sources, problem = attempt_of(runtime).research(posting)
         if sources is None:
             return unread("research_facts", "no_reader"), 0, []
         issues = [problem] if problem else []
@@ -325,10 +318,6 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
             return (unread("research_facts", "read_failed") if problem else PostingFacts()), 0, issues
         facts, calls = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
                                   lambda: (employer.research_facts(posting, sources), None))
-        if problem:
-            # One search failed, so a needed fact the other search's pages leave unstated stays unread with that cause.
-            facts = facts.model_copy(update={name: Fact(unread_cause="read_failed") for name in wanted
-                                             if not getattr(facts, name).claims})
         return facts, calls, issues
 
     return read_stage(state, runtime, "research_facts", read)
@@ -679,24 +668,6 @@ def cited(claims, posting):
     return list(found.values())
 
 
-def work_location(claims, rules: Settings, posting):
-    """The option the inbox shows, from the options screening counted."""
-    options = [claim for claim in claims if claim.value.mode in allowed_modes(rules)] or claims
-    if not options:
-        return None
-
-    def rank(claim):
-        # An option open to the residence first, then one that states where it hires.
-        area = claim.value.hiring_area or []
-        return area == "anywhere" or rules.residence in area, bool(area)
-
-    claim = max(options, key=rank)
-    area = claim.value.hiring_area
-    places = (["Anywhere"] if area == "anywhere" else [COUNTRIES["names"][code] for code in area] if area
-              else claim.value.worksites)
-    return {"arrangement": claim.value.mode, "places": places, "evidence": cited([claim], posting)[0]}
-
-
 def card(state, work) -> dict:
     """The decision: the exclusion `check` made, or the fit step's card, with the facts the inbox shows."""
     envelope, result_of_check = state["input"], state["check"]
@@ -719,17 +690,28 @@ def card(state, work) -> dict:
         decision = {**work, "screening_stage": "fit"}
     # An exclusion on another setting ends `check` before every location rule has run.
     location = (
-        "excluded" if criterion in LOCATION_RULES
+        "excluded" if criterion in LOCATION_CRITERIA
         else "unread" if held
         else "unknown" if (not rules.residence or result_of_check.outcome == "excluded"
-                           or any(unknown.criterion in LOCATION_RULES for unknown in result_of_check.unknowns))
+                           or any(unknown.criterion in LOCATION_CRITERIA for unknown in result_of_check.unknowns))
         else "eligible")
+    if posting.get("detail_unavailable") and decision["outcome"] != "excluded":
+        location = "unknown"
+        decision["outcome"] = "needs_review"
+        notice = "We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location."
+        decision["uncertainties"] = [notice, *decision.get("uncertainties", [])]
     decision["location_scope"] = location
     if location == "excluded":
         decision["remote_evidence"] = decision["evidence"][0]
     # An explicit null tells the API that screening discarded the posting's options.
     if facts.work_options.claims:
-        decision["work_location"] = work_location(result_of_check.work_options, rules, posting)
+        decision["work_location"] = None
+        if selected := result_of_check.work_location(rules):
+            mode, claim = selected
+            area = claim.value.hiring_area
+            places = (["Anywhere"] if area == "anywhere" else [COUNTRIES["names"][code] for code in area] if area
+                      else claim.value.worksites)
+            decision["work_location"] = {"arrangement": mode, "places": places, "evidence": cited([claim], posting)[0]}
     if headquarters := facts.employer_hq_country.claims:
         decision.update(employer_hq_country=headquarters[0].value,
                         employer_evidence=cited(headquarters[:1], posting)[0])

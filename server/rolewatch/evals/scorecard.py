@@ -17,7 +17,7 @@ VISIBLE_OUTCOMES = ("strong", "plausible", "needs_review")
 
 MEASUREMENT_FIELDS = {
     "id", "group", "split", "repeat", "version", "input_digest", "expected", "calls", "elapsed_ms",
-    "latency_ms", "query_latency_ms", "usage", "cost_usd", "original_result", "original_queue",
+    "latency_ms", "query_latency_ms", "usage", "cost_usd", "original_result", "original_queue", "application_stage",
 }
 
 
@@ -312,6 +312,9 @@ def build_report(header, panel, rows, recorder, target, saved, baseline, evidenc
                                      target=target, review_workspace=review_workspace)
         if evidence is not None:
             report["gate"]["promotion_evidence"] = evidence
+    if quality.get("unstable_decisions"):
+        report.setdefault("gate", {}).update(verdict="reject", component_verdict="reject",
+                                              reason="unstable_decisions")
     return report
 
 

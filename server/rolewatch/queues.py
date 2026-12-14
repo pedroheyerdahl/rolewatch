@@ -1,6 +1,7 @@
 """Shared predicates for jobs and assessment queues."""
 
 from .boards import CASE_INSENSITIVE_KINDS
+from .eligibility import LOCATION_CRITERIA
 
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 _CASELESS_BOARDS = ",".join(f"'{kind}'" for kind in CASE_INSENSITIVE_KINDS)
@@ -79,7 +80,12 @@ INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN {INBOX_OUTCOMES}))"""
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
-TO_REVIEW = f"{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)"
+# A cancelled recheck or a manual restore keeps the previous result.
+SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT IN ('queued','running')
+    OR COALESCE({LOCATION_SCOPE}='eligible', NOT EXISTS (
+        SELECT FROM jsonb_array_elements(a.result->'unknowns') u
+        WHERE u->>'criterion' IN {LOCATION_CRITERIA})))"""
+TO_REVIEW = f"{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}) OR j.restore_override IS NOT NULL)"
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"

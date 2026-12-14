@@ -20,7 +20,7 @@ from rolewatch.store import (
 )
 
 
-@pytest.mark.parametrize(("headers", "attempt", "delay"), [
+@pytest.mark.parametrize(("failure", "attempt", "delay"), [
     (None, 1, 15),
     (None, 2, 60),
     ({"Retry-After": "120"}, 1, 120),
@@ -31,7 +31,7 @@ from rolewatch.store import (
     ({}, 1, 15),
     ({"Retry-After-Ms": "0"}, 1, 0),
 ])
-def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, profile, headers, attempt, delay):
+def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, profile, failure, attempt, delay):
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "retry-test", [posting_id(POSTING)])
@@ -40,9 +40,11 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     first, = claim_test_assessments(conn)
 
     def fail(*_, **_options):
-        if headers is None:
+        if isinstance(failure, Exception):
+            raise failure
+        if failure is None:
             raise ValueError("Invalid model response")
-        response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
+        response = httpx.Response(429, headers=failure, request=httpx.Request("POST", "https://model.example"))
         raise RateLimitError("Provider rate limit", response=response, body=None)
 
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
@@ -630,8 +632,8 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
     first = screen("earlier-policy", profile)
     again = screen("later-policy", profile)
     assert calls == ["screening_fit"]
-    # The first screening reads the description and asks the fit step; the re-screen pays for neither.
-    assert (first["outcome"], first["model_calls"]) == ("strong", 2)
+    # The first screening reads location, details and fit; the re-screen pays for neither.
+    assert (first["outcome"], first["model_calls"]) == ("strong", 3)
     assert again == {**first, "model_calls": 0}
     screen("later-policy", {**profile, "facts": [fact, {"id": "more", "text": "Led a data platform team."}]})
     assert calls == ["screening_fit"] * 2

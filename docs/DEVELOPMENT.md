@@ -79,6 +79,61 @@ The same target runs the challenge set (`tests/fixtures/screening_challenge.json
 and the incident set (`tests/fixtures/posting_facts_eval.json`). `eligibility_check`
 scores `check` alone on the incident set's expected facts, with no provider call.
 
+For a location change, start with the paired [location cases](../server/tests/fixtures/screening_location.json).
+They include the raw board fields, a search from Brazil, and examples that must stay visible.
+CI replays one saved reply per distinct provider request. The location request includes the board labels. Neither the posting nor its board needs to be live. Use a separate
+per-case recording for independent repeats.
+
+```sh
+cd server
+python -m rolewatch.evals screening --dataset tests/fixtures/screening_location.json \
+  --replay tests/fixtures/recordings/screening_location \
+  --baseline tests/fixtures/recordings/screening_location/report.json --out ../data/evals/location-replay.json
+```
+
+For a policy change, also run the [private decision set](AI_WORKFLOWS.md#74-datasets-and-references)
+on both revisions with the same frozen snapshot and shared reply cache. The report measures
+the location filter before ranking after the shared location reads settle.
+A screening that exits early still pays for any missing description read needed to measure the index.
+The benchmark includes detail facts for remote roles where matching requests application restrictions. Later screening
+can see more evidence, including form answers, employer research and fit. Check `comparison.regressions` for individual
+losses even if aggregate counts are unchanged. The index check does not simulate the ranking cut.
+Repeat borderline cases with independent provider reads before promotion. Screening rejects
+a repeated case when its outcome, location verdict, pre-ranking decision, exclusion
+criterion or handling of a required flag changes across successful reads. The report lists the IDs in
+`quality.unstable_decisions`. An incomplete run cannot establish agreement.
+
+A decision baseline must include the location check before ranking. For an older revision
+that lacks this measurement, use the evaluator compatible with its location key format.
+The example uses the evaluator from `381b6bd8a` with the pre-change runtime. From the candidate checkout, with a frozen snapshot at
+`data/evals/screening-decisions` and its shared reply cache at `data/evals/replies`,
+run the following offline comparison. Missing replies make the result incomplete.
+
+```sh
+base=$(git rev-parse origin/main)
+arm=$(mktemp -d "$PWD/data/evals/base.XXXXXXXX")
+python="$PWD/server/.venv/bin/python"
+git archive "$base" server/rolewatch | tar -x -C "$arm"
+git archive 381b6bd8a server/rolewatch/evals | tar -x -C "$arm"
+mkdir -p "$arm/data/evals"
+cp -R data/evals/screening-decisions data/evals/replies "$arm/data/evals/"
+(
+  cd "$arm/server" || exit 1
+  GITHUB_SHA="$base" "$python" -m rolewatch.evals screening \
+    --dataset ../data/evals/screening-decisions --replay ../data/evals/replies \
+    --out ../data/evals/baseline.json
+) && (
+  cd server || exit 1
+  "$python" -m rolewatch.evals screening --dataset ../data/evals/screening-decisions \
+    --replay ../data/evals/replies --baseline "$arm/data/evals/baseline.json" \
+    --out ../data/evals/candidate.json --markdown ../data/evals/candidate.md
+)
+```
+
+A replay exits with status 2 for changed cases as well as incomplete coverage.
+The screening CLI also exits with status 2 for decision regressions or inconsistent repeats.
+Check coverage first, then review the individual changes and the gate verdict.
+
 `description_facts` also runs the location benchmark: 259 production and enriched
 postings with corrected work-option labels, read by the location step alone. The
 labels are committed (`tests/fixtures/location_bench_labels.json`). Use

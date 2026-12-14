@@ -12,11 +12,12 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from rolewatch import config, content_hash, description_facts, graph, paid_usage, store
+from rolewatch.boards.facts import board_facts
 from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening, source_discovery
 from rolewatch.evals.targets.screening import replay_summary
-from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
+from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
 from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -62,14 +63,19 @@ def observed_reply(reply):
 
 def test_replay_summary_compares_same_labeled_items():
     rows = [
-        {"label": "consider", "original_queue": "excluded", "current": "strong"},
+        {"label": "consider", "original_queue": "excluded", "current": "strong",
+         "version": "one", "application_stage": "Rejected", "group": "Acme", "index_location_excluded": True},
         {"label": "consider", "original_queue": "inbox", "current": "needs_review"},
-        {"label": "consider", "original_queue": "excluded", "current": "unavailable"},
+        {"label": "consider", "original_queue": "excluded", "current": "unavailable",
+         "version": "two", "application_stage": "Submitted", "group": "Acme"},
         {"label": "skip", "original_queue": "excluded", "current": "excluded"},
         {"label": "skip", "original_queue": "inbox", "current": "unavailable"},
     ]
     summary = replay_summary(rows)
     assert summary["labeled_consider"] == 3
+    assert summary["applied"] == {"total": 2, "employers": 1, "checked": 1,
+                                  "before_ranking": 0, "kept": 0}
+    assert screening.application_coverage([*rows, dict(rows[0], index_location_excluded=False)]) == summary["applied"]
     assert summary["comparable_consider"] == 2
     assert summary["original_screened_out"] == 1
     assert summary["current_screened_out"] == 0
@@ -163,7 +169,7 @@ def test_decision_set_follows_decisions(tmp_path, monkeypatch):
 
     # An import with no text is recovered from the job index. One found nowhere is counted.
     first = decision_set.refresh(tmp_path, workspace)
-    assert first["missing_text"] == 1
+    assert first["missing_text"] == first["missing_applied"] == 1
     # A declined job stays visible with a flag when the rules only flag its reason or its location was unclear.
     assert {case["id"]: case["label"] for case in first["cases"] if case["id"] in ("unclear", "clear", "skills")} == {
         "unclear": "flag", "clear": "skip", "skills": "flag"}
@@ -190,7 +196,10 @@ def test_decision_set_follows_decisions(tmp_path, monkeypatch):
     assert [(case["id"], case["label"], case["posting"]) for case in data["cases"]] == [
         ("applied", "skip", posting), ("declined", "skip", posting)]
 
+    data["cases"][0]["posting"]["index_board_version"] = "frozen-index-version"
+    (tmp_path / "decisions.json").write_text(json.dumps(data))
     posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
+    assert "index_board_version" not in posting
     assert "board_facts" in posting and "raw" not in posting and posting["application"]["state"] == "read"
 
 
@@ -204,9 +213,15 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
 
     # A sample keeps each label's share, and pairs only with a baseline of the same sample on the same copy.
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}})
+    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}, "index_facts": PostingFacts()})
     run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0", "--sample", "1"]
     assert cli.main([*run, "--out", str(tmp_path / "reports" / "full.json")]) == 0
+    # The earlier evaluator saved the same inputs but did not report the application stage.
+    baseline = tmp_path / "reports" / "full.json"
+    earlier = json.loads(baseline.read_text())
+    for item in earlier["items"]:
+        item.pop("application_stage", None)
+    baseline.write_text(json.dumps(earlier))
     assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
                      "--out", str(tmp_path / "reports" / "part.json")]) == 0
     sample = json.loads((tmp_path / "reports" / "part.json").read_text())
@@ -216,6 +231,19 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
         cli.main([*run[:-2], "--baseline", str(tmp_path / "reports" / "full.json"),
                   "--out", str(tmp_path / "reports" / "other.json")])
     assert "another sample" in capsys.readouterr().err
+    # Older reports have final decisions but no pre-ranking measurements. Reject them before any live calls.
+    assert sample["quality"]["index_good_checked"] == 1
+    assert sample["quality"]["applied"] == {"total": 1, "employers": 1, "checked": 1,
+                                            "before_ranking": 1, "kept": 1}
+    assert sample["comparison"]["summary"]["baseline"]["applied"] == sample["quality"]["applied"]
+    assert not sample["comparison"]["changed_cases"]
+    legacy = tmp_path / "reports" / "legacy.json"
+    next(row for row in sample["items"] if row["label"] == "consider").pop("index_location_excluded")
+    legacy.write_text(json.dumps(sample))
+    monkeypatch.setattr(screening, "run", lambda _: pytest.fail("Unmeasured baseline dispatched a screening"))
+    with pytest.raises(SystemExit):
+        cli.main([*run, "--baseline", str(legacy), "--out", str(tmp_path / "reports" / "other.json")])
+    assert "pre-ranking" in capsys.readouterr().err
     # A baseline from another copy of the set, even one with only a new profile, is refused instead of pairing only
     # the cases that happen to agree.
     answers[decision_set.PROFILE] = [{"data": {**DEMO_PROFILE, "headline": "Changed"}}]
@@ -223,6 +251,64 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
     with pytest.raises(SystemExit):
         cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"), "--out", str(tmp_path / "reports" / "other.json")])
     assert "another copy of this dataset" in capsys.readouterr().err
+
+
+def test_equal_totals_cannot_mask_a_lost_opening_or_a_new_false_positive():
+    def arm(hidden, index=False):
+        return {key: {"label": label, "current": "excluded" if key in hidden else "strong",
+                      "index_location_excluded": key == "index" and index, "input_digest": key}
+                for key, label in (("kept", "consider"), ("lost", "consider"), ("index", "consider"),
+                                   ("admitted", "skip"), ("removed", "skip"))}
+
+    before, after = arm({"kept", "admitted"}), arm({"lost", "removed"}, index=True)
+    comparison = scorecard.compare_replays(before, after)
+    screening.compare(comparison, before, after)
+    assert comparison["regressions"] == {"lost": "good job lost", "admitted": "declined job admitted",
+                                         "index": "good job lost before ranking"}
+    verdict = screening.gate_verdict("pass", saved={}, report={"comparison": comparison}, baseline=before,
+                                     evidence=None, before={}, after={}, case_count=5, challenge_failure=False,
+                                     review_workspace=None)
+    assert verdict["verdict"] == "reject"
+
+
+def test_repeated_flag_cases_must_agree_on_whether_to_flag():
+    rows = [{"id": f"opening#{i}", "repeat": i, "label": "flag", "current": "plausible",
+             "result": {"outcome": "plausible", "requirements_fit": fit}}
+            for i, fit in enumerate(("met", "gaps", "met"), 1)]
+    assert screening.summary(rows)["unstable_decisions"] == ["opening"]
+
+
+@pytest.mark.parametrize("area, excluded", [(None, True), (["BR"], False)])
+def test_pre_ranking_uses_details_only_for_unplaced_remote_work(area, excluded):
+    text = "Applicants must reside in the United States."
+    board = board_facts("greenhouse", {"location": {"name": "Remote"}}, {})
+    read = board.model_copy(deep=True)
+    read.work_options.claims[0].value.hiring_area = area
+    read.application_requirements = Fact(claims=[Claim(value=ApplicationRequirement(kind="residency", country="US"),
+                                                     source="description", ref="description", quote=text)])
+    stages = {"board_facts": board, "description_facts": read}
+    case = {"decisions": True, "input": {"posting": {"description": text}, "profile": DEMO_PROFILE},
+            "compiled": SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "plausible"}, "stages": stages})}
+    assert screening.score(case, screening.run(case))["index_location_excluded"] is excluded
+
+
+def test_repeated_screening_rejects_a_single_divergent_decision(tmp_path, monkeypatch):
+    panel = write_panel(tmp_path / "fixture.json", {"id": "opening"})
+    report = tmp_path / "report.json"
+    outcomes = iter(["strong", "excluded", "strong"])
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setattr(screening, "run", lambda _: {"result": {"outcome": next(outcomes)}})
+    assert cli.main(["screening", "--dataset", str(panel), "--repeat", "3", "--workers", "1",
+                     "--out", str(report)]) == 2
+    saved = json.loads(report.read_text())
+    assert saved["quality"]["unstable_decisions"] == ["opening"]
+    assert saved["gate"]["verdict"] == "reject"
+
+    saved["quality"] = {}
+    report.write_text(json.dumps(saved))
+    outcomes = iter(["strong", "excluded", "strong"])
+    assert cli.main(["screening", "--replay", str(tmp_path), "--workers", "1", "--rewrite-report"]) == 2
+    assert json.loads(report.read_text())["quality"]["unstable_decisions"] == ["opening"]
 
 
 def test_comparison_counts_only_pairs_with_two_results():
@@ -297,10 +383,11 @@ def test_cli_rejects_an_unusable_baseline_before_replay(monkeypatch, capsys, ite
     assert "No usable baseline cases" in capsys.readouterr().err
 
 
-def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
+@pytest.mark.parametrize("decisions", [False, True])
+def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch, decisions):
     posting = next(posting for posting in screening_postings() if posting["key"] == "lowpay")
-    posting = on_board(posting, "lever", {})
-    row = {"version": "v1", "label": "consider", "stratum": "excluded",
+    posting = on_board({**posting, "description": DUTY}, "greenhouse", {"location": {"name": "Remote - US"}})
+    row = {"version": "v1", "label": "consider", "stratum": "excluded", "decisions": decisions,
            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "blocked_employers": [posting["company"]]}}}
     original_digest = content_hash.digest(row["input"])
     baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
@@ -314,6 +401,7 @@ def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
     assert item["current"] == "excluded"
     assert (item["result"]["screening_criterion"], item["result"]["screening_stage"]) == (
         "blocked_employers", "board_facts")
+    assert item.get("index_location_excluded") is (True if decisions else None)
     assert item["input_digest"] == content_hash.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0
@@ -792,8 +880,9 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     workspace = uuid4()
     posting = on_board({"title": "Data Engineer", "company": "Example", "url": "https://example.test/jobs/1",
                         "description": DUTY})
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["BR"]}}
     row = {"version": "history-item", "label": "consider", "stratum": "inbox",
-           "input": {"posting": posting, "profile": DEMO_PROFILE}}
+           "input": {"posting": posting, "profile": profile}}
     conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [row]))
     monkeypatch.setattr(screening, "replay_workspace_id", lambda value: workspace)
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))

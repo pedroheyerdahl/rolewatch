@@ -4,26 +4,19 @@ can change.
 A read keeps the model's reading beside the facts code grounded from it. When only the grounding refs change, such as a
 new country name, the reading digest stays the same and the saved readings are grounded again for free. A change to
 what the model replies (its prompt, reply schema, model, or settings) names in KEPT the postings it reads differently,
-and every other posting keeps its earlier read. Reads saved before readings were kept carry their facts as saved,
-across changes that name the places they could ground differently."""
+and every other posting keeps its earlier read. A legacy read without a reply can only carry its saved facts."""
 import re
 from typing import Any, NamedTuple
 
 from . import ai_steps, description_facts, index_store, index_version, store
-from .countries import COUNTRIES, folded, spellings
 from .graph import FactStore
 from .posting_facts import PostingFacts
 
 
 class Kept(NamedTuple):
-    """Reads saved under `step_digest` stay valid under the digest that replaced it, except for the postings the change
-    reads differently. `text` names a reply change's postings, matched in the title and description. `places` names
-    the places a grounding change maps differently, which only a read saved without its reading needs: it is matched
-    in each option's quote, with any separate area passage it cites, and, for a remote option with no hiring area, in the whole description, where a separate
-    passage may state its area. A change without `places` grounds as before."""
+    """A compatible earlier step, except for postings whose title or description matches text."""
     step_digest: str
     text: re.Pattern | None = None
-    places: re.Pattern | None = None
 
 
 class Saved(NamedTuple):
@@ -39,51 +32,15 @@ class Carried(NamedTuple):
     reading: dict | None
 
 
-QUALIFIERS = f"{description_facts.PLACE_QUALIFIERS}|{description_facts.PART_QUALIFIERS}"
-
-
-def _names(names, codes=()):
-    """Whole names in any case, with or without accents, and codes in capitals as written, alone or joined by a hyphen
-    to a word grounding strips from a place, as in "NY-based" or "NY-only"."""
-    alternatives = "|".join(sorted({re.escape(spelled) for name in names for spelled in (name, folded(name))},
-                                   key=len, reverse=True))
-    pattern = rf"(?<!\w)(?i:{alternatives})(?!\w)"
-    if codes:
-        pattern += rf"|(?<![\w-])(?:{'|'.join(sorted(map(re.escape, codes), key=len, reverse=True))})(?:(?![\w-])|(?=-\s*(?i:{QUALIFIERS})))"
-    return re.compile(pattern)
-
-
-# PR 444 (2026-12-10) mapped official and former country names, names others write with `and` or `Saint`, the UAE, and
-# US states and Canadian provinces by name or code. A place written any other way grounded the same before it.
-_SUBDIVISIONS = [subdivision for subdivisions in COUNTRIES["subdivisions"].values()
-                 for subdivision in subdivisions.items()]
-PR_444_PLACES = _names(
-    [*COUNTRIES["aliases"], "UAE", *(name for _, name in _SUBDIVISIONS),
-     *(spelled for name in COUNTRIES["names"].values() for spelled in spellings(name) if spelled != name)],
-    [code for code, _ in _SUBDIVISIONS])
-# Each step's earlier digests whose reads stay valid, oldest first. An entry covers the change from its digest to the
-# next entry's digest, or to the current one after the last entry, so a change appends the digest it replaces, and a
-# change that every read must face again empties its step's entries.
-# The passage reader (2026-12-11) sends the location read only the description's opening and the passages around its mode and
-# place words, which kept every fact on the benchmark, so reads of the whole text stay valid. It also added Swedish
-# mode words, which give the descriptions that name them new passages and new options.
-SWEDISH_MODES = _names(["distans", "på distans", "distansarbete", "fjärrarbete", "arbeta hemifrån", "jobba hemifrån",
-                       "hybridarbete", "hybridmodell", "på plats", "på kontoret", "på arbetsplatsen"])
-# The European Union as a hiring area (2026-12-11) grounds to its member states, where it left the area unknown. The
-# same change told the location read that "hybrid" describing a role's mix of duties states no mode; reads saved before
-# it keep their reply, by Pedro's call, as it changed about 0.2% of hybrid reads.
-EUROPEAN_UNION = _names(["European Union"], ["EU"])
+# Only detail replies predate the joint location reader. The Swedish terms changed which
+# postings the detail step could recognize as requiring attendance.
+SWEDISH_MODES = re.compile(
+    r"\b(?:distans|distansarbete|fj[äa]rrarbete|arbeta hemifr[åa]n|jobba hemifr[åa]n|"
+    r"hybridarbete|hybridmodell|p[åa] plats|p[åa] kontoret|p[åa] arbetsplatsen)\b", re.I)
 KEPT = {
-    description_facts.LOCATION_STEP: (
-        Kept("21d945e81a7d3bfb58daf173eb31e5536366733f7a522d85dc6653d36137922b", places=PR_444_PLACES),
-        Kept("93d15d85cdfbf7a3808d4687d8932122566b49196505f8da64585622430069a5", text=SWEDISH_MODES),
-        Kept("342bcce47c91e4132ba2b7ed07e6cadffe1fec821b951d790532d05d1ed0920f", places=EUROPEAN_UNION),
-    ),
-    # The Swedish onsite words also ground the detail step's onsite attendance requirement. Saved readings ground again;
-    # a read saved without its reading is read again only where the text names one.
     description_facts.STEP: (
         Kept("407c99d631bcc8c9ed4db58a1349c84d1dcbcd181ae0e771051b4b35c2144db3", text=SWEDISH_MODES),
-        Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3", places=EUROPEAN_UNION),
+        Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3"),
         # The slim detail read (PR 554) dropped the duty, skill, language and primary-work groups and kept the other
         # questions. Its paired benchmark read the kept fields the same, so every earlier reading carries, cut to them.
         Kept("a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"),
@@ -100,26 +57,6 @@ def lookup(step):
     return [kept.step_digest for kept in KEPT.get(step, ())], ai_steps.reading_digests([step])[step]
 
 
-def regrounded(step, reading, description):
-    return description_facts.ground(description_facts.saved_reading(step, reading, description), description)[0]
-
-
-def names(places, text):
-    """Whether the text names one of the places, with or without its accents, as the country reader folds them."""
-    return places.search(text) is not None or places.search(folded(text)) is not None
-
-
-def touched(facts, description, places):
-    """Whether a grounding change that maps `places` differently could change these saved facts."""
-    for claim in facts.work_options.claims:
-        # The stored quote holds the option's own passage and any separate passage it took its hiring area from.
-        if names(places, claim.quote):
-            return True
-        if claim.value.mode == "remote" and claim.value.hiring_area is None and names(places, description):
-            return True
-    return False
-
-
 def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None:
     """The facts the step's current digest takes from an earlier saved read of this posting, or None to read it."""
     _, reading_digest = lookup(step)
@@ -129,7 +66,9 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
         # A reply change can drop fields, so the reading keeps only the ones the current reply asks for.
         fields = description_facts.READINGS[step].model_fields
         reading = {field: value for field, value in row.reading.items() if field in fields}
-        return Carried(regrounded(step, reading, description), reading_digest, reading)
+        reply = description_facts.saved_reading(step, reading, description)
+        facts, _ = description_facts.ground(reply, description, description_facts.labels(posting))
+        return Carried(facts, reading_digest, reading)
 
     for row in saved:
         if row.reading is not None and row.reading_digest == reading_digest:
@@ -148,8 +87,6 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
         if row.reading is not None:
             # No later change reads this posting differently, so the reading is the current reply.
             return carry_reply(row)
-        if any(change.places and touched(row.facts, description, change.places) for change in later):
-            return None
         return Carried(row.facts, None, None)
     return None
 
@@ -219,6 +156,6 @@ def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str
                   for row in conn.execute(f"SELECT DISTINCT read_digest {EARLIER}", earlier(step, refs))}
     if not candidates:
         return {}
-    postings = index_store.postings_for_facts(conn, candidates.values(), active=True)
+    postings = index_store.postings_for_facts(conn, candidates.values(), active=True, board=step == description_facts.LOCATION_STEP)
     return carry(conn, step, {key: postings[ref] for key, ref in candidates.items()
-                              if ref in postings and description_facts.read_key(postings[ref]) == key}, save=save)
+                              if ref in postings and description_facts.read_key(postings[ref], step) == key}, save=save)

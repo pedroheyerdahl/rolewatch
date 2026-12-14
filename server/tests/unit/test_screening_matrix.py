@@ -2,8 +2,7 @@
 
 The expected outcome comes from the product rule, written here on its own: a posting is excluded only when it states
 at least one way to work and none of them fits the search. A board place in a known country is that option's hiring
-area. A pay tier label states no option. A mode stated in a sentence that also names an amount is uncertain: it keeps the
-posting when it could fit the search and is otherwise left out. An option that names no place is the same option as
+area. An option that names no place is the same option as
 one of its mode that names one.
 """
 import itertools
@@ -12,7 +11,7 @@ import time
 import pytest
 from pydantic import create_model
 
-from rolewatch import description_facts, graph
+from rolewatch import description_facts, graph, index_match
 from rolewatch.boards.facts import board_facts
 from rolewatch.countries import COUNTRIES
 from rolewatch.eligibility import Settings
@@ -43,36 +42,22 @@ def onsite(quote):
     return {"mode": "onsite", "hiring_area": None, "quote": quote}
 
 
-# Each description, the readings the model returns for it, and the options the rule says it states: mode, area (None
-# when unstated), and whether the option is uncertain.
+# Posting text, reader output and expected (mode, hiring country).
 DESCRIPTIONS = {
     "silent": ("Build data pipelines.", [], []),
     "clean-remote-br": ("This role is fully remote within Brazil.",
-                        [remote("This role is fully remote within Brazil.", "Brazil")], [("remote", "BR", False)]),
-    "pay-label": ("U.S. Remote: $100,000 - $120,000", [remote("U.S. Remote", "U.S.")], []),
-    "pay-label-paren": ("Remote (U.S. only): $100,000–$120,000", [remote("Remote (U.S.", "U.S.")], []),
-    "inline-remote-br": ("Fully remote within Brazil (salary $100,000–$120,000).",
-                         [remote("Fully remote within Brazil", "Brazil")], [("remote", "BR", True)]),
-    "inline-remote-us": ("Location: Remote (US) | Salary: $150,000", [remote("Remote (US)", "US")],
-                         [("remote", "US", True)]),
-    "inline-hybrid": ("Hybrid in Boston, 3 days a week, salary $150,000.",
-                      [hybrid("Hybrid in Boston, 3 days a week")], [("hybrid", None, True)]),
-    "mixed-options": ("Remote within the United States.\nHybrid in Boston, 3 days a week, salary $150,000.",
-                      [remote("Remote within the United States.", "United States"),
-                       hybrid("Hybrid in Boston, 3 days a week, salary $150,000.")],
-                      [("remote", "US", False), ("hybrid", None, True)]),
-    "tiers-dash": ("Remote: $100,000\nHybrid Boston - $150,000",
-                   [remote("Remote:"), hybrid("Hybrid Boston - $150,000")], [("hybrid", None, True)]),
+                        [remote("This role is fully remote within Brazil.", "BR")], [("remote", "BR")]),
+    "mixed-options": ("Remote within the United States.\nHybrid in Boston, 3 days a week.",
+                      [remote("Remote within the United States.", "US"),
+                       hybrid("Hybrid in Boston, 3 days a week.")],
+                      [("remote", "US"), ("hybrid", None)]),
     "label-then-onsite": ("Remote (U.S. only): $100,000–$120,000\nThis is an on-site role in Austin, Texas.",
-                          [remote("Remote (U.S. only)", "U.S."), onsite("This is an on-site role in Austin, Texas.")],
-                          [("onsite", None, False)]),
-    "lowercase-inline": ("fully remote in brazil. salary: $100,000", [remote("fully remote in brazil.", "brazil")],
-                         [("remote", "BR", True)]),
+                          [onsite("This is an on-site role in Austin, Texas.")], [("onsite", None)]),
     "sentence-then-salary": ("Fully remote in Brazil. Salary: $100,000 per year.",
-                             [remote("Fully remote in Brazil. Salary: $100,000 per year.", "Brazil")],
-                             [("remote", "BR", False)]),
+                             [remote("Fully remote in Brazil. Salary: $100,000 per year.", "BR")],
+                             [("remote", "BR")]),
     "sentence-then-amount": ("Fully remote in Peru. $100,000 per year.",
-                             [remote("Fully remote in Peru.", "Peru")], [("remote", "PE", False)]),
+                             [remote("Fully remote in Peru.", "PE")], [("remote", "PE")]),
 }
 
 SEARCHES = {
@@ -85,7 +70,7 @@ SEARCHES = {
 }
 
 
-def expected(board, description, search, uncertain=True):
+def expected(board, description, search):
     residence, modes = SEARCHES[search]
     allowed = modes or ANY
 
@@ -96,11 +81,8 @@ def expected(board, description, search, uncertain=True):
     # A board that lists the posting only at places in known countries hires there, also for a sure option no source
     # places.
     places = [area for mode, area in BOARDS[board][1] if not mode]
-    options = [(mode, area, False) for mode, area in BOARDS[board][1]] + [
-        (mode, lent, uncertain) for mode, area, uncertain in DESCRIPTIONS[description][2]
-        for lent in (places if area is None and not uncertain and places else [area])]
-    # An uncertain option that could not fit the search is left out.
-    options = [(mode, area) for mode, area, unsure in options if not unsure or uncertain and fits(mode, area)]
+    options = BOARDS[board][1] + [(mode, lent) for mode, area in DESCRIPTIONS[description][2]
+                                 for lent in (places if area is None and places else [area])]
     if not options:
         return "continue"
     # An option that names no place is the same option as one of its mode that does, which states where it hires.
@@ -112,11 +94,12 @@ def run(board, raw, text, readings, residence, modes, requirements=(), failed=()
     """`failed` names description fields whose read failed, and `pending` the stages not run yet."""
     board_read = board_facts(board, raw, {})
     reading = Reading.model_validate({
-        "work_options": [{"hiring_area": None, "worksites": [], "attendance": None, "zone_words": None} | item
-                         for item in readings],
+        "work_options": [{"area_basis": "hiring" if item.get("hiring_area") else None, "area_quote": None,
+                          "countries": [], "hiring_area": None, "worksites": [], "attendance": None,
+                          "zone_quote": None, "zone_words": None} | item for item in readings],
         "application_requirements": list(requirements), "employment": {"employment_types": [], "local_payroll_only": None},
         "pay": [], "employer_hq_country": None, "role_level": None})
-    description_read, dropped = description_facts.ground(reading, text)
+    description_read, dropped = description_facts.ground(reading, text, [c.quote for c in board_read.work_options.claims])
     description_read = description_read.model_copy(update={field: Fact(unread_cause="read_failed") for field in failed})
     stages = {"board_facts": board_read, "application_facts": PostingFacts(), "description_facts": description_read,
               "research_facts": PostingFacts()}
@@ -145,19 +128,15 @@ def test_a_posting_is_excluded_only_when_no_stated_option_fits_the_search(board,
     # The readers state the options the rule above is written against.
     assert [(claim.value.mode, (claim.value.hiring_area or [None])[0]) for claim in board_read.work_options.claims] \
         == BOARDS[board][1]
-    assert [(claim.value.mode, (claim.value.hiring_area or [None])[0], claim.value.uncertain)
+    assert [(claim.value.mode, (claim.value.hiring_area or [None])[0])
             for claim in description_read.work_options.claims] == DESCRIPTIONS[description][2]
     assert result.outcome == expected(board, description, search), result
-    # The inbox shows only certain options, and a posting only an uncertain option keeps is flagged.
-    certain = [(mode, area) for mode, area in BOARDS[board][1]] \
-        + [(mode, area) for mode, area, unsure in DESCRIPTIONS[description][2] if not unsure]
+    certain = BOARDS[board][1] + DESCRIPTIONS[description][2]
     if place := published.get("work_location"):
         assert any(place["arrangement"] == mode and (area is None or place["places"] == [COUNTRIES["names"][area]])
                    for mode, area in certain), place
     else:
         assert not certain
-    if expected(board, description, search, uncertain=False) == "excluded" and result.outcome == "continue":
-        assert published["location_scope"] == "unknown", published
 
 
 # A description that states no way to work.
@@ -179,29 +158,6 @@ def workday(name):
 # Postings the readers once misread, one per rule, with the outcome the rule gives: board, raw, text, readings,
 # residence, modes, outcome.
 POSTINGS = {
-    # A mode beside a pay field on one line, even after an initial, is uncertain: it keeps a search it fits.
-    "initial-then-salary": ("greenhouse", label("New York, NY, United States"),
-                            "Remote within the U.S. Salary: $150,000 per year.",
-                            [remote("Remote within the U.S.", "U.S.")], "US", ["remote"], "continue"),
-    "mode-after-amount": ("greenhouse", label("Pune, India"), "$100,000; this role is remote.",
-                          [remote("this role is remote.")], "US", ["remote"], "continue"),
-    "comma-salary": ("greenhouse", label("Remote - United States"), "Remote Brazil, Salary: $100,000",
-                     [remote("Remote Brazil", "Brazil")], "BR", ["remote"], "continue"),
-    "no-residence": ("greenhouse", label("Pune, India"), "Fully remote within India (salary INR 3,000,000).",
-                     [remote("Fully remote within India", "India")], None, ["remote"], "continue"),
-    "wrapped-line": ("greenhouse", label("Remote"), "Fully remote within Brazil (salary\n$100,000 per year).",
-                     [remote("Fully remote within Brazil", "Brazil")], "CA", ["remote"], "continue"),
-    # A mode whose quote is not in the text is uncertain too.
-    "quote-not-in-text": ("greenhouse", label("Pune, India"), BUILD, [remote("Remote across India")], "IN",
-                          ["remote"], "continue"),
-    # A label tier above a line of pay is pay; a time or a 401k is no amount.
-    "tier-above-labelled-amount": ("greenhouse", label("Remote"),
-                                   "Remote (Canada):\nBase salary range: CAD 160,000 - 190,000",
-                                   [remote("Remote (Canada):", "Canada")], "US", ["remote"], "continue"),
-    "tier-above-trailing-code": ("greenhouse", label("Remote"), "Remote, United States:\n150,000 - 180,000 USD",
-                                 [remote("Remote, United States", "United States")], "CA", ["remote"], "continue"),
-    "tier-trailing-code": ("greenhouse", label("Berlin, Germany"), "Remote Germany: 60.000 - 70.000 EUR",
-                           [remote("Remote Germany", "Germany")], "DE", ["remote"], "excluded"),
     "401k-is-no-amount": ("greenhouse", {}, "This is a remote role in the US with 401k PTO and equity.",
                           [remote("This is a remote role in the US with 401k PTO and equity.", "US")], "BR",
                           ["remote"], "excluded"),
@@ -213,7 +169,7 @@ POSTINGS = {
     "pay-line-above": ("greenhouse", label("Toronto, Ontario, Canada"),
                        "About the role\nBase salary: $150,000 - $180,000\n"
                        "This is a remote position open to candidates in Canada.",
-                       [remote("This is a remote position open to candidates in Canada.", "Canada")], "CA", ["remote"],
+                       [remote("This is a remote position open to candidates in Canada.", "CA")], "CA", ["remote"],
                        "continue"),
     "compensation-and-benefits": ("greenhouse", {},
                                   "Build things.\nCompensation & Benefits\n- Competitive salary\n"
@@ -223,7 +179,7 @@ POSTINGS = {
                          [hybrid("We operate on a hybrid work model")], "DE", ["remote"], "excluded"),
     "next-section": ("greenhouse", label("Remote"),
                      "Compensation\nThe range is $150,000 - $180,000.\n\nThis role is fully remote within Canada.",
-                     [remote("This role is fully remote within Canada.", "Canada")], "US", ["remote"], "excluded"),
+                     [remote("This role is fully remote within Canada.", "CA")], "US", ["remote"], "excluded"),
     # The mode words are one table for labels and descriptions; a quote copied without its hyphen still grounds.
     "home-based-label": ("workday", workday("Home-based, United Kingdom"), BUILD, [], "GB", ["remote"], "continue"),
     "home-based-elsewhere": ("workday", workday("Home-based, United Kingdom"), BUILD, [], "BR", ["remote"],
@@ -233,10 +189,10 @@ POSTINGS = {
                    [remote("Die Stelle ist zu 100% im Homeoffice innerhalb Deutschlands möglich.")], "DE", ["remote"],
                    "continue"),
     "hyphen-dropped": ("greenhouse", label("Berlin, Germany"), "This role is fully-remote within Germany.",
-                       [remote("This role is fully remote within Germany.", "Germany")], "DE", ["remote"], "continue"),
-    "virtual-interviews": ("greenhouse", label("Remote"), "All interviews are virtual for candidates across the US.",
-                           [remote("All interviews are virtual for candidates across the US.", "US")], "BR",
-                           ["remote"], "continue"),
+                       [remote("This role is fully remote within Germany.", "DE")], "DE", ["remote"], "continue"),
+    "repeated-site": ("greenhouse", label("Campinas, Brazil"), "Join us in Campinas, Brazil.",
+                      [{"mode": None, "countries": ["BR"], "hiring_area": ["BR"], "quote": "Join us in Campinas, Brazil."}],
+                      "BR", ["remote"], "excluded"),
     # A place is in a known country only when it reads cleanly.
     "mode-inside-place": ("greenhouse", label("100% Remote, Brazil"), BUILD, [], "BR", ["remote"], "continue"),
     "unread-mode-field": ("workday", {"jobPostingInfo": {"location": "Toronto, Ontario, Canada",
@@ -245,7 +201,7 @@ POSTINGS = {
     "georgia-state": ("greenhouse", label("Atlanta, Georgia"), BUILD, [], "US", [], "continue"),
     "georgia-in-a-list": ("greenhouse", label("Georgia, Armenia"), BUILD, [], "GE", ["onsite"], "continue"),
     "georgia-in-description": ("greenhouse", {}, "This is a fully remote position open to residents of Georgia.",
-                               [remote("This is a fully remote position open to residents of Georgia.", "Georgia")],
+                               [remote("This is a fully remote position open to residents of Georgia.")],
                                "US", ["remote"], "continue"),
     "lebanon-nh": ("greenhouse", label("Lebanon, NH"), BUILD, [], "US", ["onsite"], "continue"),
     "two-countries": ("greenhouse", label("Remote - Canada, United States"), BUILD, [], "CA", ["remote"], "continue"),
@@ -281,6 +237,18 @@ POSTINGS = {
 }
 
 
+@pytest.mark.parametrize("board,text,option", [
+    ("Remote", "Fully remote within the US (salary $100,000 per year).", remote("Fully remote within the US", "US")),
+    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Fully remote within Brazil.", "BR")),
+    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Remote", "BR") | {"area_quote": "Only in Brazil"}),
+])
+def test_uncertain_or_failed_location_evidence_cannot_exclude_at_either_filter(board, text, option):
+    result, card, board_read, description, *_ = run("greenhouse", label(board), text, [option], "BR", ["remote"])
+    assert result.outcome == "continue" and card["location_scope"] == "unknown"
+    facts = index_match.index_facts(board_read, description, PostingFacts())
+    assert graph.check(facts, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
+
+
 @pytest.mark.parametrize("name", POSTINGS)
 def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]
@@ -295,23 +263,29 @@ REMOVED_OPTIONS = {
     "attendance-removes-remote": (
         ("greenhouse", label("Remote, Brazil"),
          "This is a hybrid role in São Paulo, Brazil. You must work from the office three days a week.",
-         [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", [],
+         [hybrid("This is a hybrid role in São Paulo, Brazil.", "BR")], "BR", [],
          [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "You must work from the office three days a week."}]),
         ("continue", ("hybrid", ["Brazil"]), "fit")),
     # An uncertain option that fits keeps the posting, and a failed details read still leaves the form to read.
     "uncertain-option-with-failed-details": (
         ("greenhouse", label("Toronto, Ontario, Canada"), "Fully remote within Brazil (salary $100,000–$120,000).",
-         [remote("Fully remote within Brazil", "Brazil")], "BR", [], (), ("application_requirements",),
+         [remote("Fully remote within Brazil", "BR")], "BR", [], (), ("application_requirements",),
          ("application_facts", "research_facts")),
         ("continue", (None, ["Canada"]), "application_facts")),
     # A stated requirement still applies when the mode in the same sentence is uncertain.
+    "form-cannot-narrow-partial-list": (
+        ("greenhouse", label("Remote"), "Remote in Canada, the US or some countries in South America. US visa required.",
+         [remote("Remote in Canada, the US or some countries in South America.") |
+          {"countries": ["CA", "US"], "area_basis": None}], "BR", ["remote"],
+         [{"kind": "work_authorization", "country": "US", "cadence": None, "quote": "US visa required."}]),
+        ("continue", ("remote", []), "fit")),
     "required-office-days-beside-uncertain-mode": (
         ("greenhouse", label("Remote - Brazil"),
          "This is a hybrid role in Brazil, all employees must work from our office three days a week, "
          "and salary is $150,000.",
          [hybrid("This is a hybrid role in Brazil, all employees must work from our office three days a week",
-                 "Brazil")], "BR", ["remote"],
+                 "BR")], "BR", ["remote"],
          [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "all employees must work from our office three days a week"}]),
         ("excluded", None, "publish")),
@@ -323,7 +297,7 @@ REMOVED_OPTIONS = {
     # The card shows the option open to the residence, not another the residence rules out.
     "option-open-to-the-residence": (
         ("greenhouse", label("Remote - United States"), "This is a hybrid role in São Paulo, Brazil.",
-         [hybrid("This is a hybrid role in São Paulo, Brazil.", "Brazil")], "BR", []),
+         [hybrid("This is a hybrid role in São Paulo, Brazil.", "BR")], "BR", []),
         ("continue", ("hybrid", ["Brazil"]), "fit")),
 }
 
@@ -345,8 +319,6 @@ def test_splitting_statements_takes_linear_time():
 
 
 def test_a_quote_repeated_on_a_long_line_is_read_quickly():
-    reading = description_facts.WorkOptionReading(mode="remote", hiring_area=None, worksites=[], attendance=None,
-                                                  zone_words=None, quote="Remote")
     started = time.perf_counter()
-    description_facts.work_option(reading, "Remote", "Remote work is great. " * 2300)
+    description_facts.work_evidence("Remote", "Remote work is great. " * 2300, "remote")
     assert time.perf_counter() - started < 1

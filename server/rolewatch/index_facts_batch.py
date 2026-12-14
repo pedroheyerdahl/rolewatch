@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from itertools import batched, islice
@@ -9,13 +10,17 @@ from time import monotonic
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from . import ai_route, ai_steps, description_facts, index_store, paid_usage, store
 from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
 BUDGET = "index_facts"
+DAILY_USD = Decimal("3")  # Within the background share, including active batch holds.
+# Pending batches from schema 67 cite only description text. Retire this decoder
+# when the last outgoing batch has settled, including pre-dispatch reservations.
+DESCRIPTION_ONLY = "eafa08a345cca1d5bbcd92459ad8c1d204bf87f89a8592a769251355e385109e"
 TERMINAL = {"completed", "failed", "expired", "cancelled"}
 EXPIRY = {"anchor": "created_at", "seconds": 7 * 86400}
 MAX_REQUESTS = 50_000
@@ -30,11 +35,6 @@ MAX_BATCHES = 12
 # batch took about 20 minutes to prepare, which capped the backlog near 40k reads an hour.
 COUNT_CONCURRENCY = 48
 RENEW_SECONDS = 60
-# A read ends in 70 to 110 output tokens on average (production, 10-11 Dec 2026, about 600k reads), far under the
-# 1,280-token cap. A batch of thousands of reads averages out, so each read holds its counted input at the highest input
-# rate plus about twice the mean output, and the batch settles at what it really cost. Holding every read at the cap
-# held seven times the real cost and kept most of the day's background dollars idle.
-EXPECTED_OUTPUT_TOKENS = 256
 
 
 def pending(conn):
@@ -70,18 +70,22 @@ def read_body(posting, provider):
 
 
 def request(key, posting, input_tokens, provider):
-    """One batch line and its hold at the highest input rate and the expected output."""
+    """One batch line and its hold at the highest input rate and maximum output."""
     body = read_body(posting, provider)
-    cost = paid_usage.response_cost(body, input_tokens, EXPECTED_OUTPUT_TOKENS) * paid_usage.OPENAI_BATCH_RATE
+    cost = paid_usage.response_maximum_cost(body, input_tokens) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
     return line, cost
 
 
+def remaining(conn):
+    return paid_usage.remaining_daily(conn, INDEX_WORKSPACE_ID, datetime.now(UTC).date(), BUDGET, DAILY_USD)
+
+
 def minimum_cost():
-    """The expected output alone is a lower bound on any hold."""
+    """The maximum output alone is a lower bound on any hold."""
     model = description_facts.LOCATION_MODEL.split(":", 1)[1]
-    return paid_usage.openai_batch_cost(model, 0, EXPECTED_OUTPUT_TOKENS)
+    return paid_usage.openai_batch_cost(model, 0, description_facts.LOCATION_OUTPUT_LIMIT)
 
 
 def create_options(provider, expiry_name, key):
@@ -99,8 +103,10 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     Each page's input counts are saved as they arrive, so a submit cut short by a deploy resumes where it stopped."""
     minimum = minimum_cost()
     with store.db(control=True) as conn:
-        dollars = paid_usage.remaining_background(conn)
+        slice_left = remaining(conn)
+        dollars = min(slice_left, paid_usage.remaining_background(conn))
         if dollars < minimum:
+            event("index_facts_idle", reason="budget_spent", scope=BUDGET if dollars == slice_left else "shared")
             return 0
         in_flight = {key for job in pending(conn) for key in job["items"]}
         # A count belongs to one step's request.
@@ -111,9 +117,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
     max_requests, max_bytes = ((GATEWAY_MAX_REQUESTS, GATEWAY_MAX_BYTES) if provider == ai_route.GATEWAY
                                else (MAX_REQUESTS, MAX_BYTES))
-    # One request reads a description for every posting in the batch that has it, as reposts under other titles do.
-    # Keyed by the description's digest, so the batch never holds a second copy of every text.
-    readers = {}
+    budget_limited = False
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
         while requests < max_requests and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
@@ -121,18 +125,12 @@ def submit(client, provider, step_digest, backlogs, claim_id):
             keys = [key for key, _ in page]
             with store.db(control=True) as conn:
                 index_store.renew_description_facts(conn, claim_id)
-                postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True)
+                postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True, board=True)
                 # The selection ran without the lease, so another process may have read some of these since.
                 read = index_store.saved_reads(conn, step_digest, keys)
                 counted = index_store.counted_input_tokens(conn, step_digest, keys)
             ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
-            # Only the first posting of a description not yet in the batch is counted. The others follow its read.
-            texts = {key: sha256(posting["description"].encode()).digest() for key, _, posting in ready}
-            firsts = {}
-            for key, _, posting in ready:
-                if texts[key] not in readers:
-                    firsts.setdefault(texts[key], (key, posting))
-            uncounted = [(key, posting) for key, posting in firsts.values() if key not in counted]
+            uncounted = [(key, posting) for key, _, posting in ready if key not in counted]
             if uncounted:
                 counts = dict(zip((key for key, _ in uncounted),
                                   counters.map(lambda item: count(client, provider, *item), uncounted), strict=True))
@@ -144,20 +142,17 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 counted |= counts
             full = False
             for key, ref, posting in ready:
-                if (reader := readers.get(texts[key])) is not None:
-                    items[key] = [*ref, "0", reader]
-                    continue
                 if counted.get(key) is None:
                     continue
                 line, cost = request(key, posting, counted[key], provider)
                 if maximum + cost > dollars or len(content) + len(line) > max_bytes:
                     # A smaller read later in the page may still fit. The rest wait for the next selection.
+                    budget_limited |= maximum + cost > dollars
                     full = True
                     continue
                 content.extend(line)
                 maximum += cost
                 items[key] = [*ref, str(cost)]
-                readers[texts[key]] = key
                 requests += 1
                 if requests == max_requests:
                     full = True
@@ -165,12 +160,17 @@ def submit(client, provider, step_digest, backlogs, claim_id):
             if full:
                 break
     if not items:
+        if budget_limited:
+            event("index_facts_idle", reason="budget_spent", scope=BUDGET if dollars == slice_left else "shared")
+        elif not in_flight:
+            event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
         return 0
     file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch",
                                   **create_options(provider, "expires_after", "rolewatch-file-" + sha256(content).hexdigest())).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
+        with paid_usage.daily_budget(BUDGET, DAILY_USD):
+            hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
         job = conn.execute("""INSERT INTO rolewatch_index.description_batches
                      (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint,provider)
                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
@@ -255,13 +255,47 @@ def holding_lease(lines, claim_id):
         yield line
 
 
-def reply_reading(body):
-    """The location reading in one batch reply, or None when it has none that validates."""
+class DescriptionOption(BaseModel):
+    mode: description_facts.WorkArrangement
+    hiring_area: description_facts.Places
+    worksites: list[str]
+    attendance: str | None
+    zone_words: str | None
+    quote: description_facts.Quote
+    area_quote: description_facts.Quote | None = None
+
+
+class DescriptionOnlyReading(BaseModel):
+    work_options: list[DescriptionOption]
+
+
+def reply_reading(body, *, schema):
+    """Decode with the submitting release's format, even across a worker restart."""
     text = paid_usage.response_text(body)
     try:
-        return description_facts.LocationReading.model_validate_json(text) if text else None
+        return schema.model_validate_json(text) if text else None
     except ValidationError:
         return None
+
+
+def batch_facts(posting, reading, key):
+    """Keep the original paid answer and key. An old answer has no board evidence
+    and must never satisfy the joint reader."""
+    legacy = isinstance(reading, DescriptionOnlyReading)
+    step = description_facts.STEP if legacy else description_facts.LOCATION_STEP
+    if description_facts.read_key(posting, step) != key:
+        raise RuntimeError("Location batch evidence changed. Keeping its pending reservation.")
+    if not legacy:
+        return description_facts.facts_to_save(posting, reading, step)
+    options = []
+    for item in reading.work_options:
+        area = description_facts.countries(item.hiring_area, parts=True)
+        options.append(description_facts.LocationOption(
+            **item.model_dump(exclude={"hiring_area"}), countries=[], area_basis=None,
+            hiring_area=["anywhere"] if area == "anywhere" else area, zone_quote=item.quote))
+    description = posting["description"]
+    facts, _ = description_facts.ground(description_facts.LocationReading(work_options=options), description)
+    return facts, description_facts.kept_reading(reading, description)
 
 
 def batch_cost(items, usage, status):
@@ -279,7 +313,26 @@ def batch_cost(items, usage, status):
     return total, assumed
 
 
+def batch_postings(conn, items, *, board):
+    """A merge can move a submitted version before the provider answers."""
+    refs = {tuple(ref[:2]) for ref in items.values()}
+    found = index_store.postings_for_facts(conn, refs, board=board)
+    if missing := refs - found.keys():
+        moved = {row["version"]: (row["opening_id"], row["version"]) for row in conn.execute(
+            "SELECT opening_id,version FROM rolewatch_index.version_board_facts WHERE version=ANY(%s)",
+            ([version for _, version in missing],))}
+        if moved:
+            postings = index_store.postings_for_facts(conn, moved.values(), board=board)
+            found.update({ref: postings[moved[ref[1]]] for ref in missing if ref[1] in moved})
+    return found
+
+
 def collect(client, job, claim_id):
+    step = description_facts.LOCATION_STEP
+    description_only = job["reading_digest"] in (None, DESCRIPTION_ONLY)
+    if not description_only and job["reading_digest"] != ai_steps.reading_digests([step])[step]:
+        raise RuntimeError("Unknown location batch format. Leaving the reservation pending for a compatible worker.")
+    schema = DescriptionOnlyReading if description_only else description_facts.LocationReading
     if job["batch_id"] is None:
         dispatch(client, job, claim_id)
         return False
@@ -289,13 +342,13 @@ def collect(client, job, claim_id):
 
     facts, usage = {}, {}
     items = job["items"]
-    # A posting that follows another's read of its description is grounded from that reply.
+    # Only the outgoing reader can have several saved keys for one request.
     followers = {}
     for key, ref in items.items():
         followers.setdefault(ref[3] if len(ref) > 3 else key, []).append(key)
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        postings = index_store.postings_for_facts(conn, (tuple(ref[:2]) for ref in items.values()))
+        postings = batch_postings(conn, items, board=not description_only)
     for file_id in (batch.output_file_id, batch.error_file_id):
         if not file_id:
             continue
@@ -312,13 +365,13 @@ def collect(client, job, claim_id):
             body = (row.get("response") or {}).get("body") or {}
             if result := result_usage(row):
                 usage[key] = result
-            if (reading := reply_reading(body)) is None:
+            if (reading := reply_reading(body, schema=schema)) is None:
                 continue
             for reader in followers.get(key, ()):
-                posting = postings.get(tuple(items[reader][:2]))
-                if posting is not None and description_facts.read_key(posting) == reader:
-                    facts[reader] = (description_facts.ground(reading, posting["description"])[0],
-                                     description_facts.kept_reading(reading, posting["description"]))
+                ref = tuple(items[reader][:2])
+                if ref not in postings:
+                    raise RuntimeError("Missing posting for a paid location read. Keeping its pending reservation.")
+                facts[reader] = batch_facts(postings[ref], reading, reader)
     total, assumed_reads = batch_cost(items, usage, batch.status)
     finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
            sum(item.output_tokens for item in usage.values()))
@@ -337,7 +390,7 @@ def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
             with conn.pipeline():
                 for key, (posting, reading) in page:
                     saved = (reading_digest, reading) if reading_digest else None
-                    store.save_posting_facts(step_digest, key, posting, saved, conn=conn)
+                    store.save_posting_facts(step_digest, key, posting, saved, conn=conn, replace=False)
         call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], (BUDGET, job["hold_dollars"])
         paid_usage.record_usage(call, estimated_dollars=cost, input_tokens=input_tokens, output_tokens=output_tokens,
                                 conn=conn)

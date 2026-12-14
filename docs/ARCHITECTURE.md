@@ -40,6 +40,17 @@ postings. Rolewatch’s rolling Workday crawl also covers tenants the file misse
 A posting the file drops three days in a row closes until a file lists it again, and
 Rolewatch checks a dropped posting directly with Workday when a workspace needs it.
 
+The daily file can omit the requisition country and parts of the description.
+When an indexed Workday listing has no reliable hiring area, the index defers
+location filtering and skips batch reads for that version. A request for the
+complete posting queues its version once in `rolewatch_index.workday_details`.
+The Workday crawler checks the exact requisition and shares its public fields
+for 15 days. Assessments wait outside the inbox and previews skip pending
+postings. If verification fails three times, screening uses the original listing
+and flags surviving matches for review. Later searches can use verified
+evidence until it expires.
+The feed vendor’s inferred country never becomes employer evidence.
+
 Each new version gets facts from the board’s fields and an embedding. An
 hourly batch reads location details from descriptions within a daily budget.
 All workspaces reuse those facts.
@@ -83,8 +94,8 @@ drops in search ranking preserve the last known state.
 
 The [LangGraph workflow](../server/rolewatch/graph.py) is a funnel. Fact stages run
 from the cheapest to the most open-ended: the job board's own fields, the public
-application form, the description, and, only when a setting still needs it, research
-on the employer's own pages. After each stage, `check` in `eligibility.py` compares
+application form, the description, and, only when the employer-location setting
+still needs it, headquarters research on the employer's own pages. After each stage, `check` in `eligibility.py` compares
 the facts read so far with the saved settings in code. A clear conflict publishes the
 exclusion at that stage. A conflict on a fact the description also reads (location,
 pay, employment type, payroll, headquarters) first waits for the description, which can

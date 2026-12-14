@@ -362,7 +362,7 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
 
     def search(posting, workspace):
         with store.bind_workspace(workspace):
-            return employer.research(posting, need_employer=True, need_hiring_area=True)
+            return employer.research(posting)
 
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = (b'{"results":[{"url":"https://fixture.com/contact","text":"Headquarters in Brazil"}],'
@@ -376,36 +376,33 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
         assert right.result(timeout=60) == (found, None)
     assert not issue
     assert [source["url"] for source in found] == ["https://fixture.com/contact"]
-    assert len(exa_transport.requests) == 2
+    assert len(exa_transport.requests) == 1
 
-    # Both searches name the company, not the posting, so another title reuses them until they are 15 days old.
+    # Different titles share the same employer search for 15 days.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '14 days'")
     assert search(posting | {"title": "Designer"}, second) == (found, None)
-    assert len(exa_transport.requests) == 2
+    assert len(exa_transport.requests) == 1
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at=now() - interval '16 days'")
     assert search(posting, second) == (found, None)
-    assert len(exa_transport.requests) == 4
+    assert len(exa_transport.requests) == 2
     other = posting | {"url": "https://jobs.lever.co/other-board/1"}
     assert search(other, second) == (found, None)
-    assert len(exa_transport.requests) == 6
+    assert len(exa_transport.requests) == 3
 
     third = posting | {"url": "https://jobs.lever.co/third-board/1"}
     with monkeypatch.context() as patch:
         post = Mock(side_effect=exa_client.ExaError("Temporary failure"))
         patch.setattr(exa_client, "post", post)
         assert search(third, second) == ((), "employer_research_unavailable")
-        assert post.call_count == 2
+        assert post.call_count == 1
     assert search(third, second) == (found, None)
     with monkeypatch.context() as patch:
         patch.setattr(store, "saved_employer_pages", Mock(side_effect=QueryCanceled()))
         assert search(posting, second) == ((), "employer_research_unavailable")
-    assert len(exa_transport.requests) == 8
-    # The writer's headquarters is saved, so only its hiring-area search runs below.
+    assert len(exa_transport.requests) == 4
     writer = posting | {"url": "https://jobs.lever.co/writer-board/1"}
-    with store.bind_workspace(second):
-        employer.research(writer, need_employer=True, need_hiring_area=False)
     claim = store.claim_posting_facts
 
     @contextmanager
@@ -465,7 +462,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
         worker.maintenance_tick()
         with store.db(control=True) as conn:
             replacements.extend(screening_runs.claim_assessments(conn, owner))
-        employer.research(posting, need_employer=True, need_hiring_area=True)
+        employer.research(posting)
         pytest.fail("The expired assessment started research")
 
     worker.assess(original, SimpleNamespace(invoke=resume_model))
@@ -525,7 +522,7 @@ EMPTY_READING = {"work_options": [], "application_requirements": [],
 
 
 def remote_option(quote, hiring_area):
-    return {"mode": "remote", "area_quote": None, "hiring_area": hiring_area, "worksites": [], "attendance": None,
+    return {"mode": "remote", "area_basis": "hiring", "area_quote": None, "zone_quote": None, "countries": [], "hiring_area": hiring_area, "worksites": [], "attendance": None,
             "zone_words": None, "quote": quote}
 
 
@@ -561,14 +558,15 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
                "description": description, "salary": "Not disclosed", "raw": raw}
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "rescreen")
-        assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
+        profile = HQ_PROFILE if path == "research" else DEMO_PROFILE
+        assert store.version_posting(conn, posting, profile, run_id)
         record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
     if path == "retain_cached_location":
         from rolewatch.ai_steps import digests
         step = description_facts.LOCATION_STEP
-        store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
+        store.save_posting_facts(digests((step,))[step], description_facts.read_key(store.screening_posting(posting), step), PostingFacts())
 
     limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason=INFERENCE_CEILING)
     seen = []
@@ -576,7 +574,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     def observe(provider, step, request, _maximum, _live_call):
         seen.append(step)
         if step == "description_location":
-            work_options = [remote_option(REMOTE_US, ["United States"])] if path == "description_location" else []
+            work_options = [remote_option(REMOTE_US, ["US"])] if path == "description_location" else []
             parsed = {"work_options": work_options}
         elif step == "description_facts":
             if path == "description_error" and seen.count(step) == 1:
@@ -584,10 +582,9 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
             parsed = EMPTY_READING
         elif step == "eligibility_research":
             assert provider == "exa"
-            parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Remote anywhere in Brazil."}]}
+            parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Headquartered in Brazil."}]}
         elif step == "research_facts":
-            parsed = {"headquarters": None,
-                      "work_options": [{**remote_option("Remote anywhere in Brazil.", ["Brazil"]), "source": 0}]}
+            parsed = {"headquarters": {"quote": "Headquartered in Brazil.", "country": "Brazil", "source": 0}}
         else:
             assert step == "screening_fit"
             if path == "daily_limit" and seen.count(step) == 1:
@@ -650,12 +647,12 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         # A pay exclusion ends `check` before the location rules run.
         assert result["location_scope"] == ("excluded" if expected[0] == "residence" else "unknown")
     if path == "research":
-        assert result["location_scope"] == "eligible"
-        assert result["work_location"]["evidence"]["source_url"] == "https://fixture.com/careers"
+        assert result["employer_hq_country"] == "BR"
+        assert result["location_scope"] == "unknown"
 
 
 @contextmanager
-def screening_replay(monkeypatch, postings, *, headers=None):
+def screening_replay(monkeypatch, postings, *, headers=None, profile=DEMO_PROFILE):
     def assess_fit(_envelope, _facts):
         card = graph.result("strong", "The role matches the search brief.")
         return {**card, "primary_work": "unclear"}, None, 0
@@ -670,7 +667,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
-            store.save_profile(conn, DEMO_PROFILE)
+            store.save_profile(conn, profile)
             url = "https://api.lever.co/v0/postings/example"
             index_store.watch_board(conn, "Example", "lever", url, url)
         worker.maintenance_tick()
@@ -790,7 +787,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
         step = description_facts.LOCATION_STEP
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                         (digests((step,))[step], description_facts.read_key(postings["reread"])))
+                         (digests((step,))[step], description_facts.read_key(store.screening_posting(postings["reread"]), step)))
         with store.db() as conn:
             conn.execute("""UPDATE jobs SET posting=posting||'{"company":"Fixture Labs"}' WHERE id=%s""", (ids["saved"],))
         calls.clear()
@@ -822,17 +819,19 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
         assert calls == [step]
 
 
+HQ_PROFILE = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["BR"]}}
+
+
 def test_interrupted_research_restarts_without_reading_the_description_again(workspace_database, monkeypatch):
     from rolewatch import employer
-    from rolewatch.posting_facts import Claim, Fact, WorkOption
+    from rolewatch.posting_facts import Claim, Fact
 
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
-    quote = "We hire remotely within Brazil."
-    source = {"url": "https://northstar.example/careers", "text": quote}
-    found = PostingFacts(work_options=Fact(claims=[Claim(value=WorkOption(mode="remote", hiring_area=["BR"]),
-                                                         source="research", ref=source["url"], quote=quote)]))
-    with screening_replay(monkeypatch, [posting]) as (client, pool):
+    quote = "Our headquarters are in Brazil."
+    source = {"url": "https://northstar.example/about", "text": quote}
+    found = PostingFacts(employer_hq_country=Fact(claims=[Claim(value="BR", source="research", ref=source["url"], quote=quote)]))
+    with screening_replay(monkeypatch, [posting], profile=HQ_PROFILE) as (client, pool):
         reads = Mock(side_effect=lambda _posting, _step: (PostingFacts(), {}))
         monkeypatch.setattr(description_facts, "extract", reads)
         fit = Mock(side_effect=graph.assess_fit)
@@ -859,8 +858,7 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
         with store.db() as conn:
             saved = conn.execute("SELECT state,attempts,result FROM assessments").fetchone()
         assert (saved["state"], saved["attempts"], saved["result"]["model_calls"]) == ("complete", 2, 1)
-        assert saved["result"]["location_scope"] == "eligible"
-        assert saved["result"]["work_location"]["evidence"]["quote"] == quote
+        assert saved["result"]["employer_hq_country"] == "BR"
 
 
 @pytest.mark.parametrize(("kind", "category"), [
@@ -871,7 +869,7 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
-    with screening_replay(monkeypatch, [posting]) as (client, pool):
+    with screening_replay(monkeypatch, [posting], profile=HQ_PROFILE) as (client, pool):
         resumes = datetime(2050, 2, 1, tzinfo=UTC)
         reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", datetime.now(UTC).date(),
                                                   reason=category, resumes=resumes))

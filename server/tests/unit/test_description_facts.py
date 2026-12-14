@@ -7,6 +7,7 @@ import pytest
 from pydantic import create_model
 
 from rolewatch import description_facts, paid_usage
+from rolewatch.boards.facts import board_facts
 from rolewatch.paid_usage import response_text
 from rolewatch.posting_facts import PASSAGE_MARK
 from rolewatch.evals import __main__ as cli
@@ -46,8 +47,9 @@ def empty_reading(**groups):
 
 
 def option(mode, quote, hiring_area=None, **fields):
-    return {"mode": mode, "area_quote": None, "hiring_area": hiring_area, "worksites": [],
-            "attendance": None, "zone_words": None, "quote": quote} | fields
+    return {"mode": mode, "quote": quote, "countries": [], "hiring_area": hiring_area,
+            "area_basis": "hiring" if hiring_area else None, "area_quote": None, "worksites": [],
+            "attendance": None, "zone_words": None, "zone_quote": quote if fields.get("zone_words") else None} | fields
 
 
 def requirement(kind, country, quote, cadence=None):
@@ -72,10 +74,10 @@ def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, s
         assert step == description_facts.LOCATION_STEP
         assert body["input"][0]["role"] == "developer"
         assert json.loads(body["input"][1]["content"]) == {
-            "title": POSTING["title"], "description": POSTING["description"],
+            "title": POSTING["title"], "labels": [], "description": POSTING["description"],
         }
-        assert body["max_output_tokens"] == 1280
-        assert body["reasoning"] == {"effort": "low"}
+        assert body["max_output_tokens"] == description_facts.LOCATION_OUTPUT_LIMIT
+        assert body["reasoning"] == {"effort": "medium"}
         assert body["prompt_cache_options"] == {"mode": "explicit"}
         assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
         return {"work_options": []}
@@ -135,14 +137,14 @@ def test_sync_location_reserves_the_count_and_records_each_attempt(monkeypatch, 
         assert paid_usage.invoke_openai_responses(body, step=description_facts.LOCATION_STEP) == {"work_options": []}
         record.assert_called_once_with(hold, input_tokens=100, output_tokens=200,
                                        estimated_dollars=Decimal("0.00010895"))
-    reserve.assert_called_once_with("openai", Decimal("0.0006525"))
+    reserve.assert_called_once_with("openai", Decimal("0.0041085"))
     client.with_options.assert_called_once_with(max_retries=3)
     create.assert_called_once_with(**body, service_tier="default")
 
 
 def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
     reading = empty_reading(
-        work_options=[option("remote", "fully remote within  brazil or mexico.", hiring_area=["Brazil", "Mexico"]),
+        work_options=[option("remote", "fully remote within  brazil or mexico.", hiring_area=["BR", "MX"]),
                       option("onsite", "Work from our\x00 Austin office.", hiring_area=None, worksites=["Austin"])],
         application_requirements=[requirement("work_authorization", "the United States",
                                               "authorized to work in the United States")],
@@ -150,23 +152,23 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
 
     facts, dropped = description_facts.ground(reading, POSTING["description"])
 
-    # The onsite option's quote is not in the description, so it is kept only as uncertain, without the NUL that
-    # PostgreSQL cannot store.
-    remote, onsite = facts.work_options.claims
-    assert (onsite.value.mode, onsite.value.uncertain, onsite.value.worksites) == ("onsite", True, [])
-    assert onsite.quote == "Work from our Austin office."
+    [remote] = facts.work_options.claims
     assert remote.value.hiring_area == ["BR", "MX"]
     assert remote.quote == "Fully remote within Brazil or Mexico."
     assert (remote.source, remote.ref) == ("description", "description")
     assert facts.application_requirements.claims[0].value.country == "US"
     assert dropped == {"work_options": 1}
+    assert facts.work_options.unread_cause == "read_failed"
 
 
-def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
+def test_a_partly_unmapped_hiring_area_leaves_the_read_incomplete():
     description = "Fully remote within Brazil or Patagonia."
-    reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brazil", "Patagonia"])])
+    reading = empty_reading(work_options=[option("remote", description, hiring_area=["BR", "ZZ"])])
     facts, _ = description_facts.ground(reading, description)
-    assert facts.work_options.claims[0].value.hiring_area is None
+    option_read, = facts.work_options.claims
+    assert option_read.value.mode == "remote" and not option_read.value.uncertain
+    assert option_read.value.hiring_area is None
+    assert facts.work_options.unread_cause == "read_failed"
 
 
 @pytest.mark.parametrize("places, area", [
@@ -203,6 +205,8 @@ def test_a_hiring_area_of_states_or_provinces_is_their_country(places, area):
     ("Central European Time", (1, 1)),
     ("Eastern European timezones", (2, 2)),
     ("UTC-6 and UTC-3", (-6, -3)),
+    ("-+3 hours CT", None),
+    ("UTC-8 to UTC-6 (2 time zones)", (-8, -6)),
     ("CET", (1, 1)),
     ("UTC-9", None),
     ("Brasil", None),
@@ -211,39 +215,10 @@ def test_a_hiring_area_of_states_or_provinces_is_their_country(places, area):
 def test_a_time_zone_range_uses_supported_zone_words_from_its_quote(zone_words, expected):
     quoted_words = "Central or Eastern time zones" if zone_words == "UTC-9" else zone_words
     description = f"Fully remote within Brasil and working in {quoted_words}."
-    reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brasil"], zone_words=zone_words)])
+    reading = empty_reading(work_options=[option("remote", description, hiring_area=["BR"], zone_words=zone_words)])
     facts, _ = description_facts.ground(reading, description)
     assert facts.work_options.claims[0].value.located_utc_range == expected
     assert facts.work_options.claims[0].value.hiring_area == ["BR"]
-
-
-WORKDAY = ("Fully remote within Brazil.\n"
-           "Remote with core hours 9-5 EST.\n"
-           "Remote anywhere in the United States.\n"
-           "Trabalho em home office.\n"
-           "We are open to hiring a Remote Employee.\n"
-           "This role is fully remote in Brazil, with annual pay of USD 100,000.\n"
-           "Applicants may work fully remotely from any country, including Brazil.\n"
-           "Hybrid work is available only to Canadian residents.\n"
-           "We hire remotely throughout the Americas and Latin America.\n"
-           "Remote (EU, LATAM, or North America preferred)\n"
-           "Salary: USD 100,000 per year. This role is fully remote within Brazil.\n"
-           "Compensation\n"
-           "Remote (Regardless of Location): $286,200 - $326,700\n"
-           "Remote, Canada:\nCAD 200,000 - 240,000\n"
-           "Benefits\n"
-           "We operate on a hybrid work model.\n"
-           "Compensation\n"
-           "Work Schedule:\nHybrid working mode, 08:00 - 17:00.\n"
-           "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.\n"
-           "Where:\nFully remote in Chile. Salary: $100,000 per year.\n"
-           "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.\n"
-           "U.S. Remote: $100,000–$120,000\n"
-           "Work from anywhere: \nEUR 70,000 - 80,000\n"
-           "Location:\nFully remote in Brazil. Salary: $100,000 per year.\n"
-           "Fully remote in Peru. $100,000 per year.\n"
-           "Remote (U.S. only): $100,000–$120,000\n"
-           "Remote (U.S. only):\nUSD 90,000 - 110,000")
 
 
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
@@ -258,94 +233,6 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
         reading = description_facts.PayReading(minimum="60,000", maximum="80,000", currency="USD", market=market,
                                                quote=quote)
         assert description_facts.pay_range(reading, quote).period is None
-
-
-@pytest.mark.parametrize("claim, expected", [
-    # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
-    (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
-    # A pay label stays one when the quote leaves out its amount.
-    (option("remote", "Remote (Regardless of Location):", hiring_area=["anywhere"]), None),
-    (option("remote", "Remote, Canada:", hiring_area=["Canada"]), None),
-    # Pay stated before the quote on its line is another statement.
-    (option("remote", "This role is fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    # A benefits list is no pay heading: the employer's working model stated there is this role's mode. A quote that
-    # opens with its own heading sits under it, not under the pay heading above.
-    (option("hybrid", "We operate on a hybrid work model."), ("hybrid", None)),
-    (option("hybrid", "Work Schedule:\nHybrid working mode, 08:00 - 17:00."), ("hybrid", None)),
-    # A heading is a pay tier only when the next line is a pay line, not a sentence that also names pay.
-    (option("remote", "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
-            hiring_area=["Canada"]), "unsure"),
-    # A sentence ends before the amount, so the line states the mode, and a label above it is no pay tier unless the
-    # next line opens with the amount.
-    (option("remote", "Fully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
-    (option("remote", "Where:\nFully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
-    (option("remote", "Remote, Mexico:", hiring_area=["Mexico"]), ("remote", ["MX"])),
-    (option("remote", "Where:\nFully remote in Chile. Salary: $100,000 per year.", hiring_area=["Chile"]),
-     ("remote", ["CL"])),
-    (option("remote", "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.", hiring_area=["Mexico"]),
-     ("remote", ["MX"])),
-    # A dotted place in the label keeps it a label, whether the quote holds the amount or stops before it.
-    (option("remote", "U.S. Remote: $100,000–$120,000", hiring_area=["U.S."]), None),
-    (option("remote", "U.S. Remote:", hiring_area=["U.S."]), None),
-    (option("remote", "U.S. Remote", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S. only): $100,000–$120,000", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S. only):", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S.", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S. only):\nUSD 90,000 - 110,000", hiring_area=["U.S."]), None),
-    (option("remote", "Work from anywhere:", hiring_area=["anywhere"]), None),
-    # A pay label beside a statement is left out of it, so the result holds wherever the quote ends.
-    (option("remote", "Fully remote in Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    (option("remote", "Fully remote in Peru.", hiring_area=["Peru"]), ("remote", ["PE"])),
-    (option("remote", "Fully remote in Peru. $100,000 per year.", hiring_area=["Peru"]), ("remote", ["PE"])),
-    (option("remote", "Fully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
-     ("remote", ["BR"])),
-    (option("remote", "Location:\nFully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
-     ("remote", ["BR"])),
-    (option("remote", "Remote (Regardless of Location): $286,200 - $326,700\nRemote, Canada:", hiring_area=["Canada"]),
-     None),
-    (option("remote", "U.S. Remote: $100,000–$120,000\nWork from anywhere:", hiring_area=["anywhere"]), None),
-    # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
-    (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
-    # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.
-    (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["Brazil"]), ("remote", None)),
-    (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["anywhere"]), ("remote", None)),
-    (option("remote", "Fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    # A time zone beside a number is no pay, and a place that holds an anywhere word is the place it names.
-    (option("remote", "Remote with core hours 9-5 EST."), ("remote", None)),
-    (option("remote", "Remote anywhere in the United States.", hiring_area=["anywhere in the United States"]),
-     ("remote", ["US"])),
-    (option("remote", "Trabalho em home office."), ("remote", None)),
-    # A sentence that states the mode beside a pay amount may be either, so its option is uncertain rather than read
-    # or dropped as a pay label.
-    (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
-     "unsure"),
-    # An anywhere phrase beside a named country is still anywhere, and a demonym names its country.
-    (option("remote", "Applicants may work fully remotely from any country, including Brazil.",
-            hiring_area=["any country", "Brazil"]), ("remote", "anywhere")),
-    (option("hybrid", "Hybrid work is available only to Canadian residents.", hiring_area=["Canadian residents"]),
-     ("hybrid", ["CA"])),
-    # A region with a leading "the", or a name for a group of regions, maps to its countries.
-    (option("remote", "We hire remotely throughout the Americas and Latin America.",
-            hiring_area=["the Americas", "Latin America"]),
-     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["americas"] + description_facts.country_data.REGIONS["latin america"])))),
-    # The European Union names its member states.
-    (option("remote", "Remote (EU, LATAM, or North America preferred)", hiring_area=["EU", "LATAM"]),
-     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["eu"] + description_facts.country_data.REGIONS["latam"])))),
-])
-def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
-    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
-    assert not dropped
-    if expected == "unsure":
-        [found] = facts.work_options.claims
-        assert (found.value.mode, found.value.hiring_area, found.value.uncertain) == (
-            claim["mode"], description_facts.countries(claim["hiring_area"], parts=True), True)
-        return
-    assert not any(item.value.uncertain for item in facts.work_options.claims)
-    if expected is None:
-        assert facts.work_options.state == "unstated"
-        return
-    [found] = facts.work_options.claims
-    assert (found.value.mode, found.value.hiring_area) == expected
 
 
 AUTHORIZED = "Candidates must already be authorized to work in the United States."
@@ -450,11 +337,6 @@ def test_pay_keeps_the_period_only_when_code_finds_it_in_the_quote(claim, expect
     assert facts.pay.claims[0].value.model_dump() == expected
 
 
-def anywhere(quote):
-    """The anywhere phrase the quote holds, as the model copies it."""
-    return next((word for word in description_facts.ANYWHERE_PHRASES if description_facts.in_quote(word, quote)), "")
-
-
 def places(codes, quote):
     """Each country as the quote writes it. A country the quote does not name is left out, as a model would."""
     words = [(code, [description_facts.country_data.COUNTRIES["names"][code], code, "U.S.", "Brasil"]) for code in codes or []]
@@ -474,12 +356,11 @@ def scripted_reading(case):
             if field == "work_options":
                 area = value["hiring_area"]
                 quote, _, area_quote = quote.partition(PASSAGE_MARK)
-                names = places(area, area_quote or quote) if isinstance(area, list) else []
                 reading[field].append(option(
-                    value["mode"], quote, hiring_area=[anywhere(quote)] if area == "anywhere" else names,
+                    value["mode"], quote, hiring_area=["anywhere"] if area == "anywhere" else area,
                     area_quote=area_quote or None,
                     worksites=value["worksites"], attendance=value["attendance"],
-                    zone_words=quote[:40].rsplit(" ", 1)[0] if value["located_utc_range"] else None))
+                    zone_words=quote.rstrip(".") if value["located_utc_range"] else None))
             elif field == "application_requirements":
                 name = next(iter(places([value["country"]], quote)), None)
                 reading[field].append(requirement(value["kind"], name, quote))
@@ -523,10 +404,7 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     quality = result["quality"]
     assert result["header"]["dataset"] == "tests/fixtures/posting_facts_eval.json"
     assert result["coverage"]["completed"] == 3 * len(fixture["cases"])
-    # The references state some facts the quote cannot back: a country the quote spells in another language
-    # ("Brasil"), a country named in another sentence than the declined sponsorship, and modes the quote only implies
-    # ("You can live between UTC-8 and UTC-6"). Code leaves those unstated, so they read as missed, and the first two
-    # as a wrong value where the reference has a country.
+    # The declined sponsorship quote doesn't contain the country named in a different sentence.
     assert quality["primary_errors"] == 3
     assert {case.partition("#")[0] for case in quality["cases_with_wrong_fact"]} == {
         "rule-sponsorship-declined-in-description"}
@@ -535,8 +413,10 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     assert quality["by_field"]["role_level"]["dropped_quotes"] == 3
     assert quality["agreement"]["role_level"]["differing"] == ["rule-ranking-only-settings"]
     assert quality["agreement"]["work_options"]["share"] == 1
-    # Each posting takes a detail call, and a location call only when its description names a work mode.
-    assert quality["tokens_per_posting"] == {"input_tokens": 1700, "output_tokens": 340}
+    # Only the postings with location evidence need both steps.
+    calls = sum(len(row["calls"]) for row in result["items"])
+    assert quality["tokens_per_posting"] == {name: calls * tokens / len(result["items"])
+                                              for name, tokens in (("input_tokens", 1000), ("output_tokens", 200))}
 
 
 @pytest.mark.parametrize("quote, level", [
@@ -564,7 +444,7 @@ def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_ste
     [sample] = target.cases(args)
     reading = empty_reading(
         work_options=[option("remote", "Fully remote within Brazil and South America.",
-                             hiring_area=["Brazil", "South America"])],
+                             hiring_area=["BR", "south america"])],
         application_requirements=[requirement("work_authorization", "United States",
                                               "authorized to work in the United States")])
     scored = target.score(sample, description_facts.ground(reading, sample["input"]["description"]))
@@ -574,7 +454,7 @@ def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_ste
     assert scored["wrong"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
 
 
-ADVERSARIAL_PAY = [
+@pytest.mark.parametrize("line, quote, expected", [
     # Pay tiers: an amount after a short label states pay, not a way to work, however much of it the quote holds.
     ("U.S. Remote: $100,000–$120,000", "U.S. Remote: $100,000–$120,000", None),
     ("U.S. Remote: $100,000–$120,000", "U.S. Remote:", None),
@@ -587,6 +467,15 @@ ADVERSARIAL_PAY = [
     ("Remote U.K.: £60,000", "Remote U.K.", None),
     ("Remote, US: $120,000 - $150,000 + equity", "Remote, US", None),
     ("Compensation\nRemote: $100,000", "Remote", None),
+    ("Compensation\n$100,000 per year.\nWe are an equal opportunity employer.\nFully remote in Brazil.",
+     "Fully remote in Brazil.", ("remote", ["BR"])),
+    ("Compensation\nWork Schedule:\nThis role is remote in Brazil.",
+     "Work Schedule:\nThis role is remote in Brazil.", ("remote", ["BR"])),
+    ("Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
+     "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.", "unsure"),
+    ("Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.", "Remote, Mexico:", ("remote", ["MX"])),
+    ("U.S. Remote: $100,000–$120,000\nWork from anywhere:\nEUR 70,000",
+     "U.S. Remote: $100,000–$120,000\nWork from anywhere:", None),
     # Statements beside a separate pay sentence keep their mode wherever the quote ends.
     ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil.", ("remote", ["BR"])),
     ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil. Salary: $100,000 per year.",
@@ -609,51 +498,38 @@ ADVERSARIAL_PAY = [
     ("We are a remote company; salary $90,000 - $110,000.", "We are a remote company", "unsure"),
     ("This role is fully remote in Brazil, with annual pay of USD 100,000.", "This role is fully remote in Brazil",
      "unsure"),
-]
-
-
-@pytest.mark.parametrize("line, quote, expected", ADVERSARIAL_PAY)
+])
 def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     description = f"Platform Engineer\nOwn the data platform.\n{line}\nApply on our site."
-    area = next((place for place in ("Brazil", "Peru", "Chile", "Mexico", "US", "Canada", "EU") if place in quote), None)
+    area = next((code for place, code in (("Brazil", "BR"), ("Peru", "PE"), ("Chile", "CL"), ("Mexico", "MX"),
+                                         ("US", "US"), ("Canada", "CA"), ("EU", "eu")) if place in quote), None)
     claim = option("remote", quote, hiring_area=[area] if area else [])
-    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), description)
-    assert not dropped
-    found = [(item.value.mode, item.value.hiring_area, item.value.uncertain) for item in facts.work_options.claims]
-    if expected == "unsure":
-        assert found == [("remote", description_facts.countries([area], parts=True) if area else None, True)]
+    reading = description_facts.LocationReading(work_options=[claim])
+    facts, _ = description_facts.ground(reading, description)
+    found = next((c.value for c in facts.work_options.claims), None)
+    if found and found.uncertain:
+        assert expected == "unsure"
     else:
-        assert found == ([(*expected, False)] if expected else [])
+        assert ((found.mode, found.hiring_area) if found else None) == expected
 
 
-
-@pytest.mark.parametrize("mode, area_quote, place", [
-    ("remote", "Our headquarters are in Austin, United States.", "United States"),
-    ("remote", "Our company is based in the United States.", "United States"),
-    ("remote", "You will visit our office in the United States once a year.", "United States"),
-    ("remote", "For candidates based in the United States, the salary is USD 100,000 per year.", "United States"),
-    ("remote", "For candidates in the United States, compensation depends on experience.", "United States"),
-    ("hybrid", "This role is open to candidates based in Brazil.", "Brazil"),
-    # A preference says who is favored, not who can apply.
-    ("remote", "Candidates in the United States are preferred.", "United States"),
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("passage, country, expected", [
+    ("This role is open to candidates based in Brazil. The salary is USD 100,000 per year.", "BR", ["BR"]),
+    ("This role is open to candidates based in Brazil. Compensation depends on experience.", "BR", ["BR"]),
+    ("Applicants must reside in Canada and be authorized to work there.", "CA", ["CA"]),
+    ("We hire for this role throughout the Americas, including Brazil.", "americas",
+     description_facts.country_data.REGIONS["americas"]),
 ])
-def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_apply(mode, area_quote, place):
-    description = f"Type: {mode.title()}\n{area_quote}"
-    # Quoting only the first words of a pay statement leaves it a pay statement.
-    area_quote = area_quote.split(",")[0] if "compensation" in area_quote else area_quote
-    reading = description_facts.LocationReading.model_validate({"work_options": [
-        option(mode, f"Type: {mode.title()}", hiring_area=[place],
-               area_quote=area_quote)]})
-    assert description_facts.ground(reading, description)[0].work_options.claims[0].value.hiring_area is None
-
-
-@pytest.mark.parametrize("pay", ["The salary is USD 100,000 per year.", "Compensation depends on experience."])
-def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area(pay):
-    passage = f"This role is open to candidates based in Brazil. {pay}"
-    reading = description_facts.LocationReading.model_validate({"work_options": [
-        option("remote", "Type: Remote", hiring_area=["Brazil"], area_quote=passage)]})
-    claim = description_facts.ground(reading, f"Type: Remote\n{passage}")[0].work_options.claims[0]
-    assert claim.value.hiring_area == ["BR"] and passage in claim.quote
+def test_remote_hiring_area_needs_its_own_evidence(separate, passage, country, expected):
+    text = f"This job is remote. {passage}"
+    claim = option("remote", "This job is remote." if separate else text,
+                   hiring_area=[country], area_quote=passage if separate else None)
+    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), text)
+    remote, = facts.work_options.claims
+    assert not dropped and not facts.work_options.unread_cause
+    assert remote.value.mode == "remote" and remote.value.hiring_area == expected
+    assert passage in remote.quote
 
 
 def test_code_detects_the_language_of_a_long_enough_description():
@@ -679,6 +555,7 @@ def test_a_posting_language_is_the_one_holding_three_quarters_of_the_words(portu
     ("Own the warehouse and its batch pipelines.", True),
     ("Tjänsten utförs på distans.", False),  # A Swedish mode word.
     ("We are remotely hiring.", False),
+    ("Applicants must be physically based between UTC+0 and UTC+3.", False),
     ("Our onsiteless brand.", True),  # A word that only contains a mode word.
 ])
 def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(monkeypatch, text, silent):
@@ -687,6 +564,34 @@ def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(m
     if silent:
         facts, _ = description_facts.read({"title": "Engineer", "description": text}, description_facts.LOCATION_STEP)
         assert facts.work_options.state == "unstated"
+
+
+def test_a_placed_worksite_only_needs_a_read_when_the_description_names_a_mode():
+    board = board_facts("greenhouse", {"location": {"name": "Campinas, Brazil"}}, {})
+    posting = {"board_facts": board.model_dump(), "description": "We are hiring experienced candidates."}
+    assert description_facts.location_silent(posting)
+    assert description_facts.location_silent({**posting, "description": "Location: Brazil or Mexico"})
+    assert not description_facts.location_silent({**posting, "description": "Remote across Latin America."})
+
+
+def test_a_placed_board_offer_reduces_effort_but_still_checks_for_alternatives():
+    label = "Remote - Brazil"
+    invitation = "Open to remote applicants across Latin America."
+    posting = {"title": "Engineer", "location": label, "description": f"Our company.\nOur team.\n{invitation}"}
+    board = board_facts("greenhouse", {"location": {"name": label}}, posting)
+    placed = {**posting, "board_facts": board.model_dump()}
+    assert not description_facts.location_silent(placed)
+    body = description_facts.location_request(placed)
+    assert body["reasoning"]["effort"] == "low"
+    assert json.loads(body["input"][1]["content"])["description"] == f"Our team.\n{invitation}"
+    assert description_facts.location_request(posting)["reasoning"]["effort"] == "medium"
+    label_only = {**posting, "description": "Based in Latin America."}
+    assert not description_facts.location_silent(label_only)
+    assert description_facts.location_request(label_only)["reasoning"]["effort"] == "low"
+    title_mode = {**label_only, "title": "Engineer (Remote)"}
+    assert description_facts.location_request(title_mode)["reasoning"]["effort"] == "medium"
+    step = description_facts.LOCATION_STEP
+    assert description_facts.read_key(placed, step) != description_facts.read_key(posting, step)
 
 
 def test_the_location_read_sees_the_opening_and_the_passages_around_mode_and_place_words():

@@ -12,14 +12,16 @@ from uuid import uuid4
 import httpx
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
-    api, description_facts, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
+    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
     screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
+from rolewatch.boards.application import Form
 from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, with_greenhouse_pay, workday
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
@@ -64,7 +66,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
         store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
-        store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
+        store.save_posting_facts(location, index_store.location_digest(posting, index_version.read_board_facts("greenhouse", posting)), PostingFacts(), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
     assert len(index_match.match(None, {}, settings)) == 1
 
@@ -100,7 +102,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
         conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
-                     (digests([step])[step], description_facts.read_key(excluded),
+                     (digests([step])[step], index_store.location_digest(excluded, index_version.read_board_facts("greenhouse", excluded)),
                       Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
 
     def without_embeddings(conn):
@@ -118,7 +120,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         demanded, *rest = index_facts.unread_backlogs(conn, location, 10)
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
-        store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
+        store.save_posting_facts(location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged)), PostingFacts(), conn=conn)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
     with monkeypatch.context() as one_demand:
@@ -129,7 +131,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                     (location, description_facts.read_key(tagged)))
+                     (location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged))))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
@@ -151,7 +153,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 3, raising=False)
     for claim_, kept in ((brazil, True), (quoted, False)):
         with store.db(control=True) as conn:
-            store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
+            store.save_posting_facts(digests([step])[step], index_store.location_digest(excluded, index_version.read_board_facts("greenhouse", excluded)),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
             assert excluded_id in without_embeddings(conn)
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
@@ -234,6 +236,60 @@ def match_search(boards, monkeypatch):
     return run, profile, screen
 
 
+def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_inbox(match_search, boards, monkeypatch):
+    run, profile, screen = match_search
+    profile["criteria"]["work_arrangements"] = ["remote"]
+    boards.rows[BOARD] = [listing(i, location={"name": f"{country} (Remote-First)"})
+                          for i, country in enumerate(("Poland", "Brazil"), 1)]
+    # An office address cannot override applicant geography supplied by the reader.
+    boards.rows[BOARD].append(listing(3, location={"name": "Multiple Locations"}, offices=[{"location": "Boston, MA"}],
+                                      content="Build data pipelines. São Paulo-based applicants only."))
+    # Identical text and different board labels must never share the same geography.
+    boards.rows[BOARD].extend(listing(i, title="Data Engineer", location={"name": f"Telecommuter {where}"})
+                              for i, where in enumerate(("FL", "Brazil"), 4))
+    # Finding a city in an address prompts a read. It does not promise remote work.
+    address = "Rua das Flores, 10, São Paulo"
+    boards.rows[BOARD].append(listing(6, location={"name": address}))
+    crawl(hours=24)
+    with store.db(control=True) as conn:
+        backlogs = index_facts.unread_backlogs(conn, index_match.fact_steps()[0], 10)
+    assert index_facts.settle_silent(backlogs) == 2
+    assert index_facts.refresh_location_keys()
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
+    monkeypatch.setattr(worker, "ScreeningAttempt", lambda **kw: graph.ScreeningAttempt(
+        **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
+    monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
+
+    def extract(posting, step):
+        if step == description_facts.STEP:
+            return PostingFacts(), {}
+        label, = description_facts.labels(posting)
+        mode, code, quote = {
+            "Boston, MA": (None, "BR", "São Paulo-based applicants only."),
+            address: (None, "BR", label),
+            "Telecommuter FL": ("remote", "US", label),
+            "Telecommuter Brazil": ("remote", "BR", label),
+        }[label]
+        reading = description_facts.LocationReading(work_options=[dict(
+            mode=mode, quote=quote, countries=[code], hiring_area=[code], area_quote=None, area_basis="hiring", zone_quote=None,
+            worksites=[], attendance=None, zone_words=None)])
+        return description_facts.facts_to_save(posting, reading, step)
+
+    monkeypatch.setattr(description_facts, "extract", extract)
+    run()
+    assert len(screen()) == 5
+    jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert sorted((job["title"], job["fit"]["location"]) for job in jobs) == [
+        ("Data Engineer", "eligible"), ("Engineer 2", "eligible"), ("Engineer 3", "unknown")]
+    assert next(job["location"] for job in jobs if job["title"] == "Engineer 2") == "Remote · Brazil"
+    # A new search reuses those reads before ranking, including keys computed before either read existed.
+    assert index_facts.refresh_location_keys()
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"]))
+    assert {row["posting"]["url"] for row in kept} == {f"{ACME_JOB}{i}" for i in (2, 3, 5)}
+
+
 def test_backtest_ranks_strong_positives_without_triage_or_screening(match_search, monkeypatch):
     _, profile, _ = match_search
     original_query = index_match.query_vectors
@@ -253,8 +309,9 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
             SELECT DISTINCT embedding_key,%s,%s::halfvec FROM rolewatch_index.posting_versions""",
             (index_match.embedding_model(), index_match.vector_text(vector)))
-    postings = index_rows("""SELECT o.id,v.version,v.posting FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                              ON (v.opening_id,v.version)=(o.id,o.current_version) ORDER BY o.id""")
+    postings = index_rows("""SELECT o.id,v.version,v.posting,b.location_digest FROM rolewatch_index.openings o
+                              JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                              JOIN rolewatch_index.version_board_facts b USING (opening_id,version) ORDER BY o.id""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
         found = store.enqueue_run(conn, "live")
@@ -272,7 +329,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     us_only = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description",
                     quote="US only")
     with store.db(control=True) as conn:
-        store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
+        store.save_posting_facts(index_match.fact_steps()[0], postings[1]["location_digest"],
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
     with store.db(control=True) as conn:
         index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
@@ -612,6 +669,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_index.sources DROP COLUMN last_read_complete")
         conn.execute("ALTER TABLE rolewatch_control.guest_previews DROP COLUMN match_lease_expires_at")
         conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
+        conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN location_digest")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
     assert store.migrate(provision_local=True) == len([step for step in store.MIGRATIONS if step[0] >= 60])
     assert store.migrate(provision_local=True) == 0

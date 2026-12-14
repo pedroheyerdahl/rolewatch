@@ -395,6 +395,14 @@ def claim_replays(conn, run, tried, limit):
     """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall()]
 
 
+def wait_for_collection(conn, task):
+    """A pending source read spends no assessment attempt, including during a saved-only replay."""
+    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                    attempts=%s,retry_at=now()+interval '5 minutes',error='Awaiting Workday requisition'
+                    WHERE version=%s AND claim_id=%s AND state='running'""",
+                 (task["attempt"] - 1, task["version"], task["claim_id"]))
+
+
 def release_replay(conn, task):
     """Return a check the saved answers could not decide to the queue, where it runs with paid calls."""
     conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL

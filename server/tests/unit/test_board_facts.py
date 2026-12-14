@@ -224,10 +224,10 @@ def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(
     url = f"https://acme.wd1.myworkdayjobs.com/careers/job/{location}/Engineer_R1"
     options_read = summary(board_facts("workday", raw, {**POSTING, "url": url}))["work_options"]
     assert options_read == options if isinstance(options, list) else [mode for mode, *_ in options_read] == [options]
-    # A remote type no term reads leaves the URL's city in no known country, as it does a location field's.
+    # An unfamiliar remote type preserves the country read from the URL.
     unread = {"jobPostingInfo": {**raw["jobPostingInfo"], "remoteType": "Hybrid/Remote"}}
     city = url.replace(f"/{location}/", "/Bengaluru/")
-    assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, None, ["Bengaluru"])]
+    assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, ["IN"], ["Bengaluru"])]
     # A URL with no location names none, nor does a job-shaped query string.
     assert board_facts("workday", raw, {**POSTING, "url": url.replace(f"/{location}", "")}).work_options.state == "unstated"
     queried = url.replace(f"/{location}", "") + "?from=/job/Paris/Engineer_R1"
@@ -242,7 +242,7 @@ def test_a_mode_field_value_names_the_one_mode_its_words_name(value, mode):
     raw = {"jobPostingInfo": {"title": "Engineer", "location": "Buffalo, NY", "remoteType": value,
                               "country": {"alpha2Code": "US", "descriptor": "United States of America"}}}
     options = summary(board_facts("workday", raw, POSTING))["work_options"]
-    assert options == ([(mode, ["US"], ["Buffalo, NY, US"])] if mode else [(None, None, ["Buffalo, NY, US"])])
+    assert options == [(mode, ["US"], ["Buffalo, NY, US"])]
 
 
 def test_a_workday_url_place_keeps_the_payload_country_and_a_region_after_a_mode_word():
@@ -478,6 +478,14 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("World Wide - Remote", [("remote", "anywhere", [])]),
     # Words a label uses for working from home are remote.
     ("Homeworker - UK", [("remote", ["GB"], [])]),
+    ("Boston (Onsite) Preferred, New York (Onsite), or Remote",
+     [("remote", None, ["Boston (Onsite) Preferred, New York (Onsite), or"])]),
+    ("USA - Virtual - Kansas | BRA - Virtual - Brazil", [("remote", ["US", "BR"], [])]),
+    # A conflicting country in the label prevents an exclusive US hiring area.
+    ("USA - Remote | Brazil", [("remote", ["US"], []), (None, ["BR"], [])]),
+    ("USA - Remote, Brazil", [(None, None, ["USA - Remote, Brazil"])]),
+    ("USA - Remote - Brazil", [(None, None, ["USA - Remote - Brazil"])]),
+    ("USA - Remote - Brazil (São Paulo)", [(None, None, ["USA - Remote - Brazil (São Paulo)"])]),
 ])
 def test_a_location_label_with_a_mode_states_the_option_it_describes(label, options):
     facts = board_facts("greenhouse", {"location": {"name": label}}, {})
@@ -737,6 +745,8 @@ def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_t
     # A remote option listed only there hires in the worksite's country.
     ({"workplaceType": "remote", "country": "US", "categories": {"location": "Georgia"}},
      [("remote", ["US"], ["Georgia, US"])]),
+    ({"workplaceType": "remote", "categories": {"allLocations": ["Poland", "Brazil", "Georgia"]}},
+     [("remote", ["PL", "BR"], ["Georgia"])]),
     # A remote option at a place in no known country states no hiring area.
     ({"workplaceType": "remote", "categories": {"location": "Moon Base"}}, [("remote", None, ["Moon Base"])]),
 ])
@@ -770,11 +780,26 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
     assert option.value.worksite_countries == countries
 
 
+@pytest.mark.parametrize("alternative, area", [
+    ("Remote - Greater São Paulo", None), ("Remote - São Paulo, Brazil", ["US", "BR"]),
+])
+def test_a_remote_alternative_can_extend_or_leave_open_the_hiring_area(alternative, area):
+    raw = {"jobPostingInfo": {"location": "USA - Virtual - Kansas", "additionalLocations": [alternative]}}
+    [claim] = board_facts("workday", raw, POSTING).work_options.claims
+    assert claim.value.hiring_area == area
+
+
+def test_offices_only_supply_missing_locations():
+    raw = {"offices": [{"location": "Boston, MA"}], "location": {"name": "Multiple Locations"}}
+    assert board_inputs("greenhouse", raw) == raw
+    remote = {"location": {"name": "Remote"}}
+    assert board_inputs("greenhouse", raw | remote) == remote
+
 
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
-READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
+READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "8f3525fe23117b509ac53571743b844f113f985d6fb31f77c73aa32839536a78"
+READER_DIGEST = "ad9ff46faf98e32a004fe5f355083896085aa75e58bcd791294034ac8ed46a4b"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

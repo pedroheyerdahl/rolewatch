@@ -8,7 +8,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
 from decimal import Decimal
-from itertools import batched, islice
+from itertools import batched
 from uuid import uuid4
 
 from openai import OpenAI
@@ -25,8 +25,8 @@ KEYS_PER_SCAN = 50_000
 # More scans than the open index can need, so a scan that keeps finding the same keys due ends with a stop.
 MAX_KEY_SCANS = 100
 BUSY = "Another process is processing index description facts."
-# Backlog projection from the isolated arm at Standard rates, priced at the Batch rate.
-DESCRIPTION_FACTS_COST = Decimal("0.0000903")
+# Measured Luna Batch usage weighted by the open index effort mix (2026-12-14).
+DESCRIPTION_FACTS_COST = Decimal("0.000167")
 RETRY = object()  # run_index_facts returns it when another process held the lease.
 SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
 DEMAND_PER_POLL = 500
@@ -50,7 +50,7 @@ def unread_backlogs(conn, step_digest, limit):
             target = undetermined
         else:
             target = board_tagged
-        target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+        target.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
     undetermined = {key: candidate for key, candidate in undetermined.items() if key not in demanded}
     return demanded, undetermined, {key: candidate for key, candidate in board_tagged.items()
                                     if key not in demanded and key not in undetermined}
@@ -82,68 +82,52 @@ DETAIL_CONCURRENCY = 8
 DETAIL_READS_PER_SELECTION = 200
 
 
-def settle_silent(backlogs, *, save=True, funded=False):
-    """Settle the backlogs' versions whose description names no work mode, a page at a time, with no model read, and
-    drop them from the backlogs. A board-remote one whose description states who may apply from where takes the detail
-    read first, which screening then reuses, and stays unread when that read fails or the budget is spent. Returns how
-    many settled."""
-    location, detail = index_match.fact_steps()
-    settled, details = 0, {}
-    if funded:
-        with db(control=True) as conn:
-            details = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
+def settle_silent(backlogs, *, save=True):
+    """Save clear locations without a model call."""
+    location, _ = index_match.fact_steps()
+    settled = 0
     for backlog in backlogs:
         for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
             with db(control=True) as conn:
                 postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
-                silent = {key: posting for key in keys if (posting := postings.get(backlog[key])) is not None
-                          and description_facts.location_silent(posting)}
-                needs_detail = {key: posting for key, posting in silent.items() if key not in details
-                                and description_facts.needs_detail_read(
-                                    PostingFacts.model_validate(posting["board_facts"]), posting["description"])}
-                if save and needs_detail:
-                    for key in index_store.saved_reads(conn, detail, list(needs_detail)):
-                        del needs_detail[key]
-            if funded:
-                details.update(islice(needs_detail.items(), DETAIL_READS_PER_SELECTION - len(details)))
-            settled_keys = [key for key in silent if key not in needs_detail and key not in details]
-            for key in settled_keys if save and not funded else silent:
+                settled_keys = [key for key in keys if (posting := postings.get(backlog[key])) is not None
+                                and description_facts.location_silent(posting)]
+            for key in settled_keys:
                 del backlog[key]
             if save and settled_keys:
-                facts = description_facts.silent_location_facts()
+                facts = PostingFacts()
                 with db(control=True) as conn, conn.pipeline():
                     for key in settled_keys:
                         store.save_posting_facts(location, key, facts, conn=conn, replace=False)
             settled += len(settled_keys)
-    if save and details:
-        settled += read_details(details)
-    if settled or details:
-        event("index_location_reads_settled", reads=settled, detail_due=len(details), saved=save)
+    if settled:
+        event("index_location_reads_settled", reads=settled, saved=save)
     return settled
 
 
-def read_details(postings):
-    """Read the detail facts of these silent board-remote postings at once, under the index budget, and settle their
-    location read beside each. Returns how many settled."""
-    location, detail = ai_steps.digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
+def read_details(detail, *, funded):
+    """Read requested application requirements under the index budget, once per shared text."""
+    if not funded:
+        return
+    with db(control=True) as conn:
+        postings = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
+    if not postings:
+        return
     reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
 
     def read(key, posting):
-        with store.bind_workspace(INDEX_WORKSPACE_ID):
+        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_details"):
             with store.claim_posting_facts(detail, key):  # A screening or another poll reading it meanwhile wins.
                 if store.saved_posting_facts(detail, key) is None:
                     facts, reading = description_facts.extract(posting, description_facts.STEP)
                     store.save_posting_facts(detail, key, facts, (reading_digest, reading))
-            store.save_posting_facts(location, key, description_facts.silent_location_facts(), replace=False)
 
-    settled = 0
     with ThreadPoolExecutor(max_workers=DETAIL_CONCURRENCY) as pool:
         futures = [pool.submit(copy_context().run, read, key, posting) for key, posting in postings.items()]
         for future in futures:
             try:
                 future.result()
-                settled += 1
             except paid_usage.PaidUsageLimit:
                 for pending in futures:
                     pending.cancel()
@@ -151,7 +135,6 @@ def read_details(postings):
                 pass
             except Exception as exc:  # The read waits for the next selection.
                 event("index_detail_read_failed", level="warn", reason=failure_reason(exc))
-    return settled
 
 
 def coverage_counts(conn, step_digest):
@@ -162,6 +145,9 @@ def coverage_counts(conn, step_digest):
             store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
+        if row["on_demand"]:
+            count["on_demand"] += 1
+            continue
         if row["facts"] is None:
             count["unread"] += 1
             continue
@@ -225,12 +211,12 @@ def process_free_demand(step, step_digest, detail_digest):
             return
         backlog = {}
         for row in page:
-            if row["read_digest"] and not (row["saved"] or row["detail_pending"]):
-                backlog.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+            if row["active"] and row["location_digest"] and not (row["saved"] or row["detail_pending"]):
+                backlog.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
         carry_reads(step, (backlog,))
         settle_silent((backlog,))
-        ready = {row["opening_id"] for row in page if row["read_digest"] and
-                 not row["detail_pending"] and row["read_digest"] not in backlog}
+        ready = {row["opening_id"] for row in page if row["active"] and
+                 not row["detail_pending"] and row["location_digest"] not in backlog}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
                 index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest,
@@ -243,12 +229,14 @@ def process_free_demand(step, step_digest, detail_digest):
 
 
 def description_coverage(counts):
-    read = counts["open"] - counts["unread"]
+    batchable = counts["open"] - counts["on_demand"]
+    read = batchable - counts["unread"]
     return {
         "open": counts["open"],
+        "on_demand": counts["on_demand"],
         "unread": counts["unread"],
         "silent": counts["silent"],
-        "unread_share": counts["unread"] / counts["open"] if counts["open"] else None,
+        "unread_share": counts["unread"] / batchable if batchable else None,
         "silent_share": counts["silent"] / read if read else None,
     }
 
@@ -292,7 +280,7 @@ def run_index_facts(*, announce=None, select=False):
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     if not announce:
         process_free_demand(step, step_digest, detail_digest)
-    with ProviderClients() as client_for, paid_usage.daily_budget(index_facts_batch.BUDGET):
+    with ProviderClients() as client_for:
         jobs, settled = [], []
         if configured:
             with description_facts_claim() as claim_id:
@@ -313,14 +301,15 @@ def run_index_facts(*, announce=None, select=False):
             capacity = in_flight < index_facts_batch.MAX_BATCHES
             funded = budget > 0 and configured and \
                 paid_usage.remaining_background(conn) >= index_facts_batch.minimum_cost()
+            location_room = funded and index_facts_batch.remaining(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
             # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
         room = capacity and funded
         report_due = crawl is not None and not crawl["reported"]
+        if capacity and budget > 0 and configured and not location_room:
+            event("index_facts_idle", reason="budget_spent", scope=index_facts_batch.BUDGET if funded else "shared")
         if not (room or any(settled) or announce or report_due):
-            if capacity and budget > 0 and configured:
-                event("index_facts_idle", reason="budget_spent")
             return
         # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
         failed = any(status not in (False, "completed") for status in settled)
@@ -331,7 +320,8 @@ def run_index_facts(*, announce=None, select=False):
         with db(control=True) as conn:
             details = read_reuse.uncarried(conn, description_facts.STEP)
         carry_reads(description_facts.STEP, [details], save=not (announce and budget <= 0))
-        if submit or announce:
+        submit_locations = submit and location_room
+        if submit_locations or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
                 # The backlog report counts them all.
@@ -340,10 +330,13 @@ def run_index_facts(*, announce=None, select=False):
             # Earlier reads that still hold cost nothing, so they carry before any read is bought. A zero-budget report
             # only counts them.
             carried = carry_reads(step, backlogs, save=not preview)
-            # A description with no mode word needs no model, so it settles before any read is bought.
-            silent = settle_silent(backlogs, save=not preview, funded=submit)
-        if submit and any(backlogs) and submit_reads(client_for, step_digest, backlogs, announce) is RETRY:
+            # Resolve clear postings before submitting any model requests.
+            silent = settle_silent(backlogs, save=not preview)
+        read_details(detail_digest, funded=submit)
+        if submit_locations and any(backlogs) and submit_reads(client_for, step_digest, backlogs, announce) is RETRY:
             return RETRY
+        if not (submit_locations or any(settled) or announce or report_due):
+            return
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
         report = {
@@ -360,9 +353,10 @@ def run_index_facts(*, announce=None, select=False):
         if announce:
             count = sum(map(len, backlogs))
             announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
-                     f"{silent:,} descriptions with no work mode {'settled' if budget > 0 else 'would settle'}. "
+                     f"{silent:,} clear locations {'settled' if budget > 0 else 'would settle'}. "
                      f"{count:,} location reads due. Estimated full cost "
-                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Background ceiling ${budget:,.2f} a day.")
+                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily location limit ${index_facts_batch.DAILY_USD:.2f} "
+                     f"subject to available background funds (ceiling ${budget:,.2f}).")
         return report
 
 
@@ -375,7 +369,6 @@ def submit_reads(client_for, step_digest, backlogs, announce):
                 announce(BUSY)
                 return None
             return RETRY
-        submitted_any = False
         while True:
             with db(control=True) as conn:
                 if len(index_facts_batch.pending(conn)) >= index_facts_batch.MAX_BATCHES:
@@ -387,15 +380,12 @@ def submit_reads(client_for, step_digest, backlogs, announce):
             try:
                 # OpenAI refusing for billing sends this and later batches to the gateway.
                 submitted = ai_route.run(attempt)
-            except paid_usage.PaidUsageLimit:
+            except paid_usage.PaidUsageLimit as exc:
                 # The reservation rechecks the dollar budget after sizing.
-                event("index_facts_idle", reason="budget_spent")
+                event("index_facts_idle", reason="budget_spent", cause=exc.reason)
                 return
             if submitted == 0:
-                if not submitted_any:
-                    event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
                 return
-            submitted_any = True
 
 
 def poll_index_facts(*, select):

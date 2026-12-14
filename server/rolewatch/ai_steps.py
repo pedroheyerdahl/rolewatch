@@ -38,12 +38,15 @@ STEPS = {
     ),
     "description_location": (
         "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
-        "description_facts.LOCATION_EFFORT", "description_facts.LOCATION_OUTPUT_LIMIT",
+        "description_facts.LOCATION_EFFORT", "description_facts.SHORT_LOCATION_EFFORT",
+        "description_facts.LOCATION_OUTPUT_LIMIT",
         "description_facts.LOCATION_ENDPOINT", "description_facts.LOCATION_CACHE_OPTIONS",
-        "description_facts.LOCATION_HEAD_CHARS", "description_facts.LOCATION_CONTEXT",
+        "description_facts.LOCATION_HEAD_CHARS", "description_facts.LOCATION_CONTEXT", "description_facts.SHORT_LOCATION_CONTEXT",
         "description_facts.LOCATION_PASSAGE_WORDS", "description_facts.AREA_WORDS",
-        "posting_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
-        "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+        "posting_facts.MODE_WORDS", "posting_facts.RESIDENCY_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
+        "description_facts.ZONE_TOKEN",
+        "description_facts.PAY_LINE", "description_facts.PAY_HEADINGS", "description_facts.PAY_HEADING_WORDS",
+        "description_facts.LABEL_WORDS", "description_facts.PART_QUALIFIERS", "description_facts.REQUIREMENT_WORDS",
         "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "description_facts": (
@@ -55,7 +58,7 @@ STEPS = {
         "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": (
-        "employer.HEADQUARTERS_QUERY", "employer.HIRING_AREA_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
+        "employer.HEADQUARTERS_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
         "employer.RESEARCH_SEARCH_TYPE",
     ),
     "research_facts": (
@@ -122,7 +125,9 @@ DIGESTED_AS = {
 # one: the location step sends only the passages around those words, and asks no model when the text has none.
 GROUNDING_REFS = frozenset({
     "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
-    "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+    "description_facts.ZONE_TOKEN",
+    "description_facts.PAY_LINE", "description_facts.PAY_HEADINGS", "description_facts.PAY_HEADING_WORDS",
+    "description_facts.LABEL_WORDS", "description_facts.PART_QUALIFIERS",
     "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
     "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
     "description_facts.HEADQUARTERS_WORDS",
