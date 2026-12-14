@@ -147,7 +147,8 @@ def ground(reading: LocationReading, posting) -> PostingFacts:
         else:
             continue
         if (value := option(item, quote)) is not None:
-            if source == "description" and option(item, outside_pay(quote, posting["description"])) != value:
+            kept = outside_pay(quote, posting["description"]) if source == "description" else quote
+            if not kept.strip() or option(item, kept) != value:
                 # What the quote says only in pay statements, as a pay tier's country, says where a pay applies, not
                 # how the role is worked: the option can keep a posting it fits, never exclude one.
                 value = value.model_copy(update={"uncertain": True})
