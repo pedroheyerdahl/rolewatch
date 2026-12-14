@@ -7,7 +7,6 @@ one model read of its location labels and description together, saved once for e
 place to its country, which it knows and a gazetteer does not. Code checks that every quote is in the posting and that
 every place it names is a word of its quote, and `eligibility.check` applies the settings to the result.
 """
-import json
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -166,6 +165,3 @@ def one_remote_option(claims):
                                       "quote": PASSAGE_MARK.join(claim.quote for claim in placed)})
     return [merged, *(claim for claim in claims if claim.value.mode != "remote")]
 
-
-def dumps(reading: LocationReading) -> str:
-    return json.dumps(reading.model_dump(mode="json"), ensure_ascii=False)
