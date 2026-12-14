@@ -164,11 +164,12 @@ def facts_of(state) -> PostingFacts:
     if (located := stages.get(LOCATION_STAGE)) and located.work_options.claims:
         researched = (stages.get("research_facts") or PostingFacts()).work_options.claims
         claims = located.work_options.claims
-        # A remote option the board states in a structured field is never lost to a read that missed it: where the read
-        # took no remote option from the labels, the board's stays beside the read's, so any disagreement still shows.
-        if not any(claim.source == "board_field" and claim.value.mode == "remote" for claim in claims):
-            claims = [*claims, *(claim for claim in facts.work_options.claims
-                                 if claim.source == "board_field" and claim.value.mode == "remote")]
+        # A remote option the board states in a structured field is never lost to a read that missed it, or missed part
+        # of its area: it stays beside the read's, so any disagreement still shows.
+        read_areas = [claim.value.hiring_area for claim in claims
+                      if claim.source == "board_field" and claim.value.mode == "remote"]
+        claims = [*claims, *(claim for claim in facts.work_options.claims if claim.source == "board_field"
+                             and claim.value.mode == "remote" and not covered(claim.value.hiring_area, read_areas))]
         # The location read states no time zones, so a range the description states stays with the option that states
         # it: one range joins the read's remote option from the description, and otherwise, with several ranges or no
         # such option, the description's ranged options stand beside the read's.
@@ -183,6 +184,13 @@ def facts_of(state) -> PostingFacts:
             claims = [*ranged, *claims]
         facts.work_options = Fact(claims=[*claims, *researched], unread_cause=facts.work_options.unread_cause)
     return facts
+
+
+def covered(area, read_areas):
+    """The read's remote areas from the labels hold every country of the board's remote area."""
+    if not read_areas or "anywhere" in read_areas:
+        return bool(read_areas)
+    return area is None or (area != "anywhere" and set(area) <= {code for codes in read_areas if codes for code in codes})
 
 
 def unplaced(state, result: Check):
