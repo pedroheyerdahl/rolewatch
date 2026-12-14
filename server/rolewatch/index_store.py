@@ -33,8 +33,9 @@ EXTRACTOR_QUEUE_BATCH = 30
 EXTRACTOR_SAMPLE_URLS = 5
 EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
-# A source paused for repeated failures is read again this long after its last failure, so a fixed reader or a board
-# that recovered resumes, and one still broken pauses again at once.
+# A source paused for repeated failures is read again a day after it paused, so a reader fixed since resumes, then
+# every week, so a board that recovered resumes. One still broken pauses again at once.
+PAUSED_FIRST_RETRY = timedelta(days=1)
 PAUSED_RETRY = timedelta(days=7)
 DEADLOCK_ATTEMPTS = 3
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
@@ -359,10 +360,6 @@ def claim_extractor_generation(conn, source_id, revision):
     """, (EXTRACTOR_RETRY, source_id, revision)).fetchone() is not None
 
 
-WATCH_RETRY = f"""i.state='paused' AND i.pending_closure=''
-    AND EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})"""
-
-
 def crawl_sources(conn, run, *, generate_extractors=False):
     """The run's active sources it has not finished, and the ones paused for repeated failures whose retry is due,
     the least recently read in full first. A scheduled run reads its
@@ -375,8 +372,8 @@ def crawl_sources(conn, run, *, generate_extractors=False):
             SELECT i.*, count(*) OVER (PARTITION BY substring(i.url FROM '^https://([^/?#:]+)')) AS host_sources
             FROM rolewatch_index.sources i
             WHERE i.state='active' OR (i.state='paused' AND i.kind<>'extracted' AND i.consecutive_failures>=%(failures)s
-                                       AND i.updated_at<now()-%(retry)s)
-                OR (%(ids)s::bigint[] IS NOT NULL AND {WATCH_RETRY})
+                                       AND i.updated_at<now()-CASE WHEN i.consecutive_failures=%(failures)s
+                                                                  THEN %(first)s ELSE %(retry)s END)
         )
         SELECT i.id, i.kind, i.url, i.employer AS name, i.aggregator, i.last_complete_read,
                EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD}) AS watched,
@@ -392,7 +389,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         ORDER BY CASE WHEN i.kind='extracted' THEN i.consecutive_failures END NULLS FIRST,
                  i.last_complete_read NULLS FIRST, i.id
     """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
-          "failures": SOURCE_FAILURE_LIMIT, "retry": PAUSED_RETRY,
+          "failures": SOURCE_FAILURE_LIMIT, "first": PAUSED_FIRST_RETRY, "retry": PAUSED_RETRY,
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
           "covered": feed_covers()}).fetchall()
 
@@ -401,10 +398,10 @@ def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=Non
     """Claim a new run for the active sources matching every given filter, or None when none matches.
 
     It runs beside a scheduled crawl rather than waiting for it."""
-    return conn.execute(f"""
+    return conn.execute("""
         WITH chosen AS (
             SELECT id FROM rolewatch_index.sources i
-            WHERE (i.state='active' OR (cardinality(%(ids)s::bigint[])>0 AND {WATCH_RETRY}))
+            WHERE i.state='active'
               AND (cardinality(%(kinds)s::text[])=0 OR kind=ANY(%(kinds)s))
               AND (cardinality(%(hosts)s::text[])=0 OR substring(url FROM '^https://([^/?#:]+)')=ANY(%(hosts)s))
               AND (cardinality(%(ids)s::bigint[])=0 OR id=ANY(%(ids)s))
@@ -638,11 +635,11 @@ def _listed_openings(conn, source_id, posting_keys):
 
 def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=(), complete_read=None):
     """Close the postings whose own page this read found gone, and, when listed_keys holds what the source listed
-    before a complete read, the ones the read no longer lists. Returns the count closed and whether the read was
-    held for review.
+    before a complete read, the ones the read no longer lists. Returns the count closed and whether the read's
+    closures were held.
 
-    A large drop needs confirmation. Watched boards get another complete read. Other boards pause for review.
-    Explicitly confirmed missing pages can close during either kind of hold."""
+    A large drop closes only when a later complete read of a board leaves out the same postings; a change feed's
+    snapshot pauses the feed for review instead. Explicitly confirmed missing pages close during the hold."""
     gone_keys = sorted(set(gone_keys) - set(read_keys))
     gone = _listed_openings(conn, source_id, gone_keys) - present_ids
     # Only openings the source listed before this read count, so new ones cannot dilute the closure share.
@@ -650,25 +647,17 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     absent = linked - present_ids
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     pending = None
-    retry = complete_read and complete_read["pending_closure"] == ""
-    watched = (held or retry) and complete_read and conn.execute(f"""
-        SELECT 1 FROM rolewatch_index.sources i JOIN sources w ON {SAME_BOARD}
-        WHERE i.id=%s AND w.watched LIMIT 1 FOR SHARE OF w
-    """, (source_id,)).fetchone()
-    if retry and not watched:
-        held, pending = True, ""
-    elif held and watched:
+    if held and complete_read is None:
+        # A change feed's whole snapshot: its stream moves on, so no later read can confirm the drop.
+        _pause(conn, source_id)
+    elif held:
         omitted = content_hash.digest(sorted(set(listed_keys) - set(read_keys) - set(gone_keys)))
         held = (omitted != complete_read["pending_closure"]
                 or complete_read["read_started_at"] < complete_read["last_complete_read"])
         if held:
             pending = omitted
-    elif held:
-        _pause(conn, source_id)
-        pending = ""  # A later watch may retry a large drop, starting confirmation from a fresh read.
-    if complete_read and (pending != complete_read["pending_closure"] or retry and watched):
-        conn.execute("""UPDATE rolewatch_index.sources SET pending_closure=%s,
-                        state=CASE WHEN %s THEN 'active' ELSE state END WHERE id=%s""", (pending, bool(retry and watched), source_id))
+    if complete_read and pending != complete_read["pending_closure"]:
+        conn.execute("UPDATE rolewatch_index.sources SET pending_closure=%s WHERE id=%s", (pending, source_id))
     closed = "present=false,feed_missing_since=NULL,feed_misses=0,check_due_at=NULL"
     if listed_keys and not held:
         conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
@@ -698,7 +687,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 
 def _pause(conn, source_id, reason="mass_closure_held"):
-    # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
+    # A pause for review clears the failure count, so the retry of failure-paused sources leaves it alone.
     kind = conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now()
                            WHERE id=%s RETURNING kind""", (source_id,)).fetchone()["kind"]
     event("index_source_paused", level="warn", reason=_paused_reason(reason, kind))
@@ -714,8 +703,8 @@ def _paused_reason(reason, kind, error=None):
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
     """Close the ads a change feed reports removed. Returns the count closed and whether the batch was held.
 
-    As for a board read, a batch that would close most of what the source lists is held: the source is paused and
-    closes nothing, since a feed reporting a mass removal is more likely broken than right."""
+    A batch that would close most of what the source lists is held: the source is paused for review and closes
+    nothing, since a feed reporting a mass removal is more likely broken than right, and no later read repeats it."""
     removed = sorted(set(removed_keys) - set(read_keys))
     # Only ads still present count, so a removal the overlapping window replays is not counted twice.
     gone = _listed_openings(conn, source_id, removed) - present_ids
@@ -1350,9 +1339,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             check_crawl_claim(conn, run, lock=True)
             return {**step, "held_for_review": held}
         if source.get("watched"):
-            conn.execute("""UPDATE rolewatch_index.sources SET last_watched_read=
-                         CASE WHEN %s AND state='paused' AND pending_closure='' THEN NULL ELSE clock_timestamp() END
-                         WHERE id=%s""", (complete, source["id"]))
+            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=clock_timestamp() WHERE id=%s",
+                         (source["id"],))
         _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
                      count_failure=not (extractor_drift or extractor_terminal))
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
@@ -1501,7 +1489,7 @@ def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
 def watched_refresh_state(conn, started):
     rows = conn.execute(f"""
         SELECT i.id,
-               (i.state='active' OR i.state='paused' AND i.pending_closure='') AND
+               i.state='active' AND
                    (i.last_watched_read IS NULL OR i.last_watched_read < LEAST(now()-interval '1 minute',%s)) AS due,
                i.state='paused' OR i.last_read_complete IS NOT TRUE AS failed
         FROM rolewatch_index.sources i WHERE EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD})

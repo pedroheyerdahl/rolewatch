@@ -344,7 +344,7 @@ On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
 replica from the outgoing release. Stop any standalone backlog commands.
 
-Migration 67 adds the Workday requisition queue and a nullable location digest to the board facts table. The existing
+Migration 68 adds the Workday requisition queue and a nullable location digest to the board facts table. The existing
 board refresh fills it, starting with open postings. Screening can read the frozen
 payload immediately. Background selection waits for the matching board revision.
 
@@ -353,7 +353,7 @@ including reservations interrupted before submission. It stores those answers
 under the original description keys and settles the original holds. Those answers
 lack board labels and cannot satisfy the new reader. If a worker encounters an
 unknown reply format, the reservation stays pending. Use a compatible build on
-the current schema to resume collection. A schema 66 worker cannot start on 67.
+the current schema to resume collection. A schema 67 worker cannot start on 68.
 
 Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
@@ -647,7 +647,8 @@ apply to the documented target schema and release.
 | 63 → 64 | Direct identity index writes. The migration turns off `fastupdate` on `openings_identity_keys` and flushes its pending list, under a brief ACCESS EXCLUSIVE lock on the index. Deploy outside the 02:00 and 14:00 São Paulo crawl slots. If the API's migration fails with `LockNotAvailable`, wait until the old worker shows REMOVED, end any session it left behind as described in [Schema upgrades and backfills](#schema-upgrades-and-backfills), then redeploy the API. Then check that a worker is running at schema 64: a new worker stops waiting for the schema after `SCHEMA_WAIT_SECONDS` (180 s), so redeploy the worker if it exited. |
 | 64 → 65 | Retired discovery data. Apply only after the posting hand-over of the release before it ran on production (`python -m rolewatch.pilot hand-over-postings --apply`, twice, outside crawl windows). Drops `discovery_leads` and `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. The drops are metadata-only, but each takes a brief ACCESS EXCLUSIVE lock, including on `posting_versions`, so deploy outside the 02:00 and 14:00 São Paulo crawl slots and handle `LockNotAvailable` as in the 63 → 64 row. |
 | 65 → 66 | Resume the JobTech and Rippling sources that failures paused before their fixes (the JobTech snapshot download, Rippling through the egress proxy). Their next crawl reads them; JobTech's first read is the full snapshot (about 215 MB). No lock beyond a row update. |
-| 66 → 67 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
+| 66 → 67 | Resume the boards a large drop paused for review (about 320 on production, December 14). Their next complete reads hold the drop and then confirm it, as watched boards already did. Drain the old worker and any running `python -m rolewatch.index_crawl` before the API applies it, since old code can still pause a board for review and nothing resumes that pause afterwards. A row update. |
+| 67 → 68 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
 
 
 ## Backups and recovery
@@ -795,12 +796,13 @@ read and a new page waits in `pages_without_posting` (retried next crawl when th
 detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
 page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
-a week after its last failure and resumes when that whole read completes; a change feed's windows move its cursor on
-the way. A pause for review, such as held closures, clears the failure count, so
-that source stays paused. To pause registered sources by adapter, stop new
+a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
+that whole read completes; a change feed's windows move its cursor on the way. A board read that would close more
+than half of what it listed closes nothing until a later complete read leaves out the same postings. A change feed
+batch that would do so pauses the feed for review, which clears the failure count, so that source stays paused. To pause registered sources by adapter, stop new
 searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear
 both `consecutive_failures` (to zero) and `pending_closure` (to NULL).
-This keeps the weekly and watched retries from resuming those sources. Keep
+This keeps the failure retries from resuming those sources. Keep
 workspace search admission stopped for a full adapter suspension because new
 subscriptions can register active sources. To roll back
 a registry harvest, retire the affected sources with origin `harvest`.

@@ -16,7 +16,7 @@ from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
 BUDGET = "index_facts"
-# Pending batches from schema 66 cite only description text. Retire this decoder
+# Pending batches from schema 67 cite only description text. Retire this decoder
 # when the last outgoing batch has settled, including pre-dispatch reservations.
 DESCRIPTION_ONLY = "eafa08a345cca1d5bbcd92459ad8c1d204bf87f89a8592a769251355e385109e"
 TERMINAL = {"completed", "failed", "expired", "cancelled"}

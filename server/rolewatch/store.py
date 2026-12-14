@@ -65,7 +65,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
               (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
-              (67, index_facts.location_digest))
+              (67, job_index.resume_held_boards), (68, index_facts.location_digest))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
