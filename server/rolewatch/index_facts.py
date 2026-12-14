@@ -25,8 +25,8 @@ KEYS_PER_SCAN = 50_000
 # More scans than the open index can need, so a scan that keeps finding the same keys due ends with a stop.
 MAX_KEY_SCANS = 100
 BUSY = "Another process is processing index description facts."
-# Batch estimate from the 544-decision replay weighted by the open index effort mix.
-DESCRIPTION_FACTS_COST = Decimal("0.000193")
+# Measured Luna Batch usage weighted by the open index effort mix (2026-12-14).
+DESCRIPTION_FACTS_COST = Decimal("0.000167")
 RETRY = object()  # run_index_facts returns it when another process held the lease.
 SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
 DEMAND_PER_POLL = 500
