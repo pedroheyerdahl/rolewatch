@@ -613,3 +613,7 @@ def test_a_board_remote_option_the_location_read_missed_stays():
     facts = graph.facts_of({"stages": {"board_facts": board, "location_facts": located}})
     assert [(claim.source, claim.value.mode) for claim in facts.work_options.claims] == [
         ("description", None), ("board_field", "remote")]
+    # A remote option the read took only from the description doesn't stand in for the board's.
+    located = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": ["CA"]}, "Canada")})
+    facts = graph.facts_of({"stages": {"board_facts": board, "location_facts": located}})
+    assert [claim.source for claim in facts.work_options.claims] == ["description", "board_field"]

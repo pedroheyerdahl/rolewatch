@@ -176,8 +176,9 @@ def facts_of(state) -> PostingFacts:
                       for claim in claims]
         elif zones:
             claims = [*ranged, *claims]
-        # A remote option the board states in a structured field is never lost to a read that missed it.
-        if not any(claim.value.mode == "remote" for claim in claims):
+        # A remote option the board states in a structured field is never lost to a read that missed it: where the read
+        # took no remote option from the labels, the board's stays beside the read's, so any disagreement still shows.
+        if not any(claim.source == "board_field" and claim.value.mode == "remote" for claim in claims):
             claims = [*claims, *(claim for claim in facts.work_options.claims
                                  if claim.source == "board_field" and claim.value.mode == "remote")]
         facts.work_options = Fact(claims=[*claims, *researched], unread_cause=facts.work_options.unread_cause)

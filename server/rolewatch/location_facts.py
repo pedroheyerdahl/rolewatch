@@ -170,8 +170,9 @@ def one_remote_option(claims):
     # office of another mode, so it is uncertain. It can keep a job a search could take there, never rule one out.
     kept = [claim if claim.value.mode else claim.model_copy(update={"value": claim.value.model_copy(
         update={"uncertain": True})}) for claim in claims if claim.value.mode != "remote"]
-    for source in dict.fromkeys(claim.source for claim in placed):
-        options = [claim for claim in placed if claim.source == source]
+    # A pay tier's area is uncertain, so it never joins a certain area that could clear the location flag.
+    for group in dict.fromkeys((claim.source, claim.value.uncertain) for claim in placed):
+        options = [claim for claim in placed if (claim.source, claim.value.uncertain) == group]
         areas = [claim.value.hiring_area for claim in options]
         area = "anywhere" if "anywhere" in areas else list(dict.fromkeys(code for codes in areas for code in codes))
         kept.append(options[0].model_copy(update={
