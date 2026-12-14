@@ -372,9 +372,10 @@ def boosted(conn, vectors, params, depth):
 
 def _pool_params(conn, settings, *, excluded=()):
     revision = location_keys_revision()
+    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {"steps": list(fact_steps()), "revision": revision})
     return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": revision,
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps(), revision)}
+            "search_keys": search_keys(settings), "stale": [row["opening_id"] for row in stale]}
 
 
 def ordered_candidates(conn, vectors, settings, limit, excluded=()):
@@ -516,22 +517,31 @@ def match(workspace, brief, settings, *, limit=None):
     steps = fact_steps()
     candidates, unread, detail_candidates = [], [], {}
     with db(control=True, read_snapshot=True) as conn:
-        order = ordered_candidates(conn, vectors, settings, limit, excluded)
-        openings = (opening for opening, _ in order)
+        cut = []
+
+        def until_cut(order):
+            # Ending the order, rather than raising through the page checks, still checks the page it was filling.
+            try:
+                for opening, _ in order:
+                    yield opening
+            except RankingCut:
+                cut.append(True)
+
         token = _deadline.set(monotonic() + MATCH_SECONDS)
         try:
             for ref, result, needs_location in checked_openings(
-                    conn, openings, settings, steps, limit=limit, detail_candidates=detail_candidates):
+                    conn, until_cut(ordered_candidates(conn, vectors, settings, limit, excluded)), settings, steps,
+                    limit=limit, detail_candidates=detail_candidates):
                 if needs_location:
                     unread.append(ref)
                 if result.outcome == "continue":
                     candidates.append(ref)
-        except RankingCut:
+        finally:
+            _deadline.reset(token)
+        if cut:
             # Screen what was found rather than hold the snapshot. The next search ranks again.
             event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=MATCH_SECONDS,
                   candidates=len(candidates), limit=limit)
-        finally:
-            _deadline.reset(token)
         postings = index_store.match_postings(conn, candidates)
     detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
                   and description_facts.needs_detail_read(detail_candidates[ref], row["posting"]["description"])]

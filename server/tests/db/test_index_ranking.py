@@ -286,10 +286,9 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
         conn.execute("INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding) VALUES (%s,%s,%s::halfvec)",
                      (first["embedding_key"], index_match.embedding_model(), index_match.vector_text(vector)))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [vector])
-    monkeypatch.setattr(index_match, "MATCH_PAGE", 1)
     monkeypatch.setattr(index_match, "MATCH_SECONDS", 1)
-    # The unembedded tail outlasts the deadline: its statement is cancelled, and the snapshot still returns the
-    # embedded candidate ranked before it.
+    # The unembedded tail outlasts the deadline: its statement is cancelled, and the snapshot still checks and returns
+    # the embedded candidate ranked before it, from the page that was still filling.
     monkeypatch.setattr(index_match, "UNEMBEDDED", "SELECT %(model)s::text AS model, pg_sleep(30) AS id")
     caplog.clear()
     started = datetime.now()
