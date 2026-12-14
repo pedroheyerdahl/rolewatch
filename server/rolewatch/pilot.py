@@ -8,8 +8,6 @@ from .auth import local_workspace_id
 from .boards import ats_identity_key, posting_key, url_identity_key
 from . import index_dedup, index_store
 from .config import INDEX_WORKSPACE_ID
-from .index_store import WORKSPACE_OPENINGS, _write_board_facts
-from .index_version import read_board_facts
 from .queues import (AUTOMATED, AWAITING_DECISION, CANONICAL_JOB, INBOX_CANDIDATE, INDEX_TRACKED, JOBS,
                      LOCATION_SCOPE, NOT_BLOCKED, OPEN, POSTING_CLOSED)
 from .screening_runs import mark_inbox_changed, rescreen_postings
@@ -108,7 +106,7 @@ def hand_over_postings(apply):
                         SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND {UNTRACKED_SIGHTING}))
                 )
                 SELECT j.id, j.shown, m.opening_id, {INDEX_TRACKED} AS linked FROM workspace_jobs j
-                LEFT JOIN ({WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""",
+                LEFT JOIN ({index_store.WORKSPACE_OPENINGS}) m ON (m.workspace_id,m.job_id)=(j.workspace_id,j.id)""",
                 {"stages": list(APPLICATION_STAGES)}).fetchall()
             # The report counts applications whose Closed label the hand-over adds or removes.
             closed_before = {row["id"] for row in conn.execute(
@@ -156,39 +154,6 @@ def hand_over_postings(apply):
             print(f"Examples, {reason.replace('_', ' ')}: {'; '.join(titles)}")
     if not apply:
         print("Nothing changed. Pass --apply to hand them over.")
-
-
-def fill_board_facts(apply):
-    """Parse board facts from the saved posting of each open current version that has none: the versions the
-    idx-4f rekey (migration 35) left unread. Their saved postings are the full detail reads a fresh fetch would
-    give the same version (same raw fields as versions read since), so a parse settles them now instead of at their
-    next detail refresh. Without --apply, only counts them."""
-    # One scan finds them; each batch then reads its postings by key, so the run never rescans the versions table.
-    with db(control=True) as conn:
-        openings = [row["id"] for row in conn.execute("""
-            SELECT o.id FROM rolewatch_index.openings o
-            WHERE o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.version_board_facts b
-                                                 WHERE (b.version,b.opening_id)=(o.current_version,o.id))
-            ORDER BY o.id""")]
-    if not apply:
-        print(f"Open versions without board facts: {len(openings)}. Nothing changed. Pass --apply to fill them.")
-        return
-    filled = 0
-    for start in range(0, len(openings), 1000):
-        with db(control=True) as conn:
-            rows = conn.execute("""
-                SELECT o.id AS opening_id,o.current_version AS version,v.posting,s.kind
-                FROM rolewatch_index.openings o
-                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-                JOIN rolewatch_index.sources s ON s.id=v.source_id
-                WHERE o.id=ANY(%s) AND o.state='open' AND NOT EXISTS (
-                    SELECT FROM rolewatch_index.version_board_facts b WHERE (b.version,b.opening_id)=(o.current_version,o.id))""",
-                (openings[start:start + 1000],)).fetchall()
-            if rows:
-                filled += len(_write_board_facts(conn, {
-                    (row["opening_id"], row["version"]): read_board_facts(row["kind"], row["posting"]) for row in rows
-                }, first_read=True))
-    print(f"Open versions without board facts: {len(openings)}. Filled: {filled}.")
 
 
 def recheck_merges(apply):
@@ -260,9 +225,6 @@ def main():
     handover = commands.add_parser("hand-over-postings",
                                    help="Report, or with --apply make, the index the owner of discovery jobs' posting state")
     handover.add_argument("--apply", action="store_true")
-    fill = commands.add_parser("fill-board-facts",
-                               help="Count, or with --apply fill, open versions' board facts from their saved postings")
-    fill.add_argument("--apply", action="store_true")
     recheck = commands.add_parser("recheck-merges",
                                   help="Count, or with --apply reverse, past dedup merges today's rules would not make")
     recheck.add_argument("--apply", action="store_true")
@@ -274,8 +236,6 @@ def main():
         rescreen_old_policy(args.apply)
     elif args.command == "hand-over-postings":
         hand_over_postings(args.apply)
-    elif args.command == "fill-board-facts":
-        fill_board_facts(args.apply)
     elif args.command == "recheck-merges":
         recheck_merges(args.apply)
     else:

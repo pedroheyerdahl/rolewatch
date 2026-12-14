@@ -2,7 +2,9 @@ import httpx
 import pytest
 from openai import APIStatusError
 
-from rolewatch import ai_route
+from rolewatch import ai_route, paid_usage, store
+from rolewatch.config import LOCAL_WORKSPACE_ID
+from rolewatch.telemetry import OPENAI_QUOTA_ERROR
 
 
 def refusal(status, code):
@@ -15,6 +17,7 @@ def refusal(status, code):
 def gateway(monkeypatch):
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "gateway-key")
     monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
+    monkeypatch.setattr(ai_route, "_paused_until", 0.0)
 
 
 def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch):
@@ -55,3 +58,47 @@ def test_other_errors_are_not_rerouted():
         ai_route.run(call)
     assert not ai_route.via_gateway()
 
+
+def test_a_billing_refusal_on_every_route_defers_later_calls_until_the_probe(monkeypatch):
+    def call():
+        raise refusal(402 if ai_route.via_gateway() else 429, "insufficient_quota")
+
+    with pytest.raises(APIStatusError):
+        ai_route.run(call)
+    # The next item of a backlog waits before it reserves, rather than sending another refused request.
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), pytest.raises(paid_usage.PaidUsageLimit) as paused:
+        paid_usage.reserve_call("openai", paid_usage.Decimal("0.01"))
+    assert paused.value.reason == OPENAI_QUOTA_ERROR and paused.value.work_deferred
+    clock = ai_route.monotonic() + ai_route.PROBE_SECONDS + 1
+    monkeypatch.setattr(ai_route, "monotonic", lambda: clock)
+    assert ai_route.paused_seconds() == 0
+
+
+def test_a_direct_refusal_after_another_call_opened_the_gateway_reruns_there_without_pausing(monkeypatch):
+    routes = []
+
+    def call():
+        routes.append(ai_route.client_options().get("base_url"))
+        if len(routes) == 1:
+            # Another call's refusal opens the gateway while this one waits on OpenAI direct.
+            monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+            raise refusal(429, "insufficient_quota")
+        return "ok"
+
+    assert ai_route.run(call) == "ok"
+    assert routes == [None, ai_route.GATEWAY_URL] and ai_route.paused_seconds() == 0
+
+
+def test_an_attempt_keeps_its_route_when_the_gateway_window_ends_mid_call(monkeypatch):
+    monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+    routes = []
+
+    def call():
+        monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
+        routes.append(ai_route.client_options().get("base_url"))
+        raise refusal(402, "insufficient_quota")
+
+    with pytest.raises(APIStatusError):
+        ai_route.run(call)
+    # The refusal came from the gateway it was sent to, the last route, so later calls pause.
+    assert routes == [ai_route.GATEWAY_URL] and ai_route.paused_seconds() > 0
