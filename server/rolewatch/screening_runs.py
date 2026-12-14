@@ -377,17 +377,10 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     return (jobs[-1]["id"] if jobs else after), len(jobs)
 
 
-def run_held(conn, run):
-    """Lock the run and say whether this claim still holds it."""
-    return conn.execute("SELECT 1 FROM runs WHERE id=%s AND state='running' AND claim_id=%s FOR UPDATE",
-                        (run["id"], run["claim_id"])).fetchone() is not None
-
-
 def claim_replays(conn, run, tried, limit):
     """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
     waits in the queue. `tried` lists the versions a replay already sent back."""
-    if not run_held(conn, run):
-        return []
+    check_run_cancelled(conn, run["id"], lock=True)
     return [{**task, "input": task.pop("screening_input")} for task in conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a

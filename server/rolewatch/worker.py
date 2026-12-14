@@ -97,9 +97,9 @@ def process_rescreen(run):
         replay_rechecks(run, tried)
         with db() as conn:
             if count < RESCREEN_BATCH_SIZE:
-                # A worker whose lease lapsed during the replay leaves the run to its next owner.
-                if screening_runs.run_held(conn, run):
-                    screening_runs.finish_rescreen(conn, run_id, seen)
+                # The replay ran outside the batch's transaction: a cancel, block or lost lease since then wins.
+                check_run_cancelled(conn, run_id, lock=True)
+                screening_runs.finish_rescreen(conn, run_id, seen)
                 return
             if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
                 AND collection_started_at IS NULL AND scheduled_for IS NOT NULL LIMIT 1""").fetchone():
@@ -224,8 +224,13 @@ def queue_policy_rechecks():
         workspaces = [row["id"] for row in conn.execute(
             "SELECT id FROM rolewatch_control.workspaces WHERE id<>%s", (INDEX_WORKSPACE_ID,))]
     for workspace_id in workspaces:
-        with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)), db() as conn:
-            screening_runs.queue_policy_recheck(conn)
+        try:
+            with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)), db() as conn:
+                # A save holding the profile lock must not hold up the worker's start. Its account waits for the next one.
+                conn.execute("SET LOCAL lock_timeout = '100ms'")
+                screening_runs.queue_policy_recheck(conn)
+        except LockNotAvailable:
+            event("policy_recheck_skipped", level="warn", workspace_id=str(workspace_id))
 
 
 def maintenance_tick_period() -> int:

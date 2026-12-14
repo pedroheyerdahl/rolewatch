@@ -126,6 +126,8 @@ def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspac
     assert resumed["collection_started_at"] == claim["collection_started_at"]
     with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
         screening_runs.mark_run_failed(conn, run_id)
+    with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
+        screening_runs.claim_replays(conn, claim, set(), 1)
 
 
 @contextmanager
