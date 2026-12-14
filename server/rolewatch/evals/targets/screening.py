@@ -17,7 +17,7 @@ from ...paid_usage import PaidUsageLimit
 from ...posting_facts import Fact, PostingFacts
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
-from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
+from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
 from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
 from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, impact_verdict, measured
@@ -90,6 +90,20 @@ def flagged(row):
         card.get("outcome") == "needs_review" or bool(card.get("unknowns")) or card.get("requirements_fit") == "gaps")
 
 
+def application_coverage(rows):
+    """Count each confirmed application once. It must survive every repeat to count as kept."""
+    jobs = {}
+    for row in rows:
+        if row.get("application_stage"):
+            jobs.setdefault(row["version"], []).append(row)
+    checked = [runs for runs in jobs.values()
+               if all(completed(row) and isinstance(row.get("index_location_excluded"), bool) for row in runs)]
+    passed = [runs for runs in checked if not any(row["index_location_excluded"] for row in runs)]
+    return {"total": len(jobs), "employers": len({runs[0]["group"] for runs in jobs.values()}),
+            "checked": len(checked), "before_ranking": len(passed),
+            "kept": sum(all(row["current"] in VISIBLE_OUTCOMES for row in runs) for runs in passed)}
+
+
 def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
@@ -98,7 +112,7 @@ def replay_summary(rows):
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
     index = [row for row in considered if "index_location_excluded" in row]
-    return {"labeled_consider": total_consider, "comparable_consider": len(considered),
+    return {"applied": application_coverage(rows), "labeled_consider": total_consider, "comparable_consider": len(considered),
             "index_good_checked": len(index), "index_good_lost": sum(row["index_location_excluded"] for row in index),
             "original_screened_out": sum(row["original_queue"] == "excluded" for row in considered),
             "current_screened_out": sum(row["current"] == "excluded" for row in considered),
@@ -391,6 +405,8 @@ def report_fields(case):
     traffic = case.get("traffic", False)
     original = decision_evidence(case.get("original_result"), include_profile_question=traffic)
     fields = {"version": case["version"], "original_result": original, "current": "unavailable"}
+    if case.get("application_stage") in APPLIED_STATUSES:
+        fields["application_stage"] = case["application_stage"]
     if traffic:
         return {**fields, "traffic": True, "replayable": case["replayable"]}
     return {**fields, "label": case["label"], "original_queue": case["stratum"], "reason": case.get("reason")}
@@ -425,6 +441,13 @@ def score(case, output):
 
 def compare(comparison, baseline, candidate):
     """Block individual regressions even if another opening offsets one in the totals."""
+    # Application status belongs to the frozen decision. Use that same cohort for
+    # paired baselines recorded before reports included the stage.
+    paired = comparison["summary"]
+    if paired.get("candidate", {}).get("applied", {}).get("total"):
+        keys = (pair["version"] for pair in comparison["items"] if pair["status"] == "comparable")
+        paired["baseline"]["applied"] = application_coverage(
+            dict(baseline[key], application_stage=candidate[key].get("application_stage")) for key in keys)
     regressions = {}
     for pair in comparison["changed_cases"]:
         if pair["status"] != "comparable":
@@ -522,6 +545,10 @@ def markdown_details(report, _amount, _whole):
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
         if checked := quality.get("index_good_checked"):
             lines.append(f"Location filter before ranking kept {checked - quality['index_good_lost']} of {checked} good jobs.")
+        if (applied := quality.get("applied")) and applied["total"]:
+            lines.append(f"**Applied jobs** · {applied['total']} across {applied['employers']} employers · "
+                         f"{applied['checked']} checked · {applied['before_ranking']} passed the location filter · "
+                         f"{applied['kept']} passed both the filter and screening.")
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
             settled = [row for row in flag if row["current"] == "excluded" and flagged(row)]

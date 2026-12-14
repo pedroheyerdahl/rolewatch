@@ -17,7 +17,7 @@ VISIBLE_OUTCOMES = ("strong", "plausible", "needs_review")
 
 MEASUREMENT_FIELDS = {
     "id", "group", "split", "repeat", "version", "input_digest", "expected", "calls", "elapsed_ms",
-    "latency_ms", "query_latency_ms", "usage", "cost_usd", "original_result", "original_queue",
+    "latency_ms", "query_latency_ms", "usage", "cost_usd", "original_result", "original_queue", "application_stage",
 }
 
 

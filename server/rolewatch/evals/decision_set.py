@@ -17,7 +17,7 @@ from uuid import UUID
 
 from .. import queues
 from ..index_store import WORKSPACE_OPENINGS
-from ..store import ASSESSMENT_POSTING_METADATA, PROFILE_DATA, screening_profile, with_board_facts
+from ..store import APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, PROFILE_DATA, screening_profile, with_board_facts
 from .posting_facts_sample import read_form
 from .recordings import private_path, write_json
 
@@ -103,7 +103,7 @@ def refresh(path, workspace):
     skips = {row["id"]: row for row in prod_rows(REASONS, workspace)}
     scopes = {row["id"]: row["scope"] for row in prod_rows(SCOPES, workspace)}
     indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
-    cases, missing_text = [], 0
+    cases, missing_text, missing_applied = [], 0, 0
     for job in jobs:
         skip = skips.get(job["id"], {})
         if job["status"] == "Decided not to apply" and skip.get("reason") == CLOSED_REASON:
@@ -113,6 +113,7 @@ def refresh(path, workspace):
             job["posting"] if (job["posting"].get("description") or "").strip() else indexed.get(job["id"]))
         if posting is None:
             missing_text += 1
+            missing_applied += job["status"] in APPLIED_STATUSES
             continue
         label, reason = labeled(job["status"], skip.get("reason"), scopes.get(job["id"]))
         decision = {"status": job["status"], "decision": skip.get("decision")}
@@ -129,7 +130,7 @@ def refresh(path, workspace):
             case["application"] = form
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
             "built_at": datetime.now(UTC).isoformat(), "missing_text": missing_text,
-            "profile": screening_profile(profile), "cases": cases}
+            "missing_applied": missing_applied, "profile": screening_profile(profile), "cases": cases}
     write_json(saved, data, rows=True)
     return data
 
@@ -149,6 +150,7 @@ def decision_rows(path):
             # Screening reads this saved form instead of the live one.
             posting["application"] = case["application"]
         rows.append({"version": case["id"], "label": case["label"], "reason": case["reason"], "stratum": None,
+                     "application_stage": case.get("status"),
                      "private": True, "group": posting.get("company") or case["id"],
                      "input": {"posting": posting, "profile": data["profile"]}})
     return rows
@@ -164,7 +166,9 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     counts = {label: sum(case["label"] == label for case in data["cases"]) for label in (GOOD, BAD, FLAG)}
-    print(json.dumps({"cases": len(data["cases"]), **counts, "without_text": data["missing_text"]}))
+    applied = sum(case["status"] in APPLIED_STATUSES for case in data["cases"])
+    print(json.dumps({"cases": len(data["cases"]), **counts, "without_text": data["missing_text"],
+                      "applied": applied, "applied_without_text": data["missing_applied"]}))
     return 0
 
 

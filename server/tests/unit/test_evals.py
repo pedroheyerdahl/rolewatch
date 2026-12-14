@@ -63,14 +63,19 @@ def observed_reply(reply):
 
 def test_replay_summary_compares_same_labeled_items():
     rows = [
-        {"label": "consider", "original_queue": "excluded", "current": "strong"},
+        {"label": "consider", "original_queue": "excluded", "current": "strong",
+         "version": "one", "application_stage": "Rejected", "group": "Acme", "index_location_excluded": True},
         {"label": "consider", "original_queue": "inbox", "current": "needs_review"},
-        {"label": "consider", "original_queue": "excluded", "current": "unavailable"},
+        {"label": "consider", "original_queue": "excluded", "current": "unavailable",
+         "version": "two", "application_stage": "Submitted", "group": "Acme"},
         {"label": "skip", "original_queue": "excluded", "current": "excluded"},
         {"label": "skip", "original_queue": "inbox", "current": "unavailable"},
     ]
     summary = replay_summary(rows)
     assert summary["labeled_consider"] == 3
+    assert summary["applied"] == {"total": 2, "employers": 1, "checked": 1,
+                                  "before_ranking": 0, "kept": 0}
+    assert screening.application_coverage([*rows, dict(rows[0], index_location_excluded=False)]) == summary["applied"]
     assert summary["comparable_consider"] == 2
     assert summary["original_screened_out"] == 1
     assert summary["current_screened_out"] == 0
@@ -164,7 +169,7 @@ def test_decision_set_follows_decisions(tmp_path, monkeypatch):
 
     # An import with no text is recovered from the job index. One found nowhere is counted.
     first = decision_set.refresh(tmp_path, workspace)
-    assert first["missing_text"] == 1
+    assert first["missing_text"] == first["missing_applied"] == 1
     # A declined job stays visible with a flag when the rules only flag its reason or its location was unclear.
     assert {case["id"]: case["label"] for case in first["cases"] if case["id"] in ("unclear", "clear", "skills")} == {
         "unclear": "flag", "clear": "skip", "skills": "flag"}
@@ -211,6 +216,12 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
     monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}, "index_facts": PostingFacts()})
     run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0", "--sample", "1"]
     assert cli.main([*run, "--out", str(tmp_path / "reports" / "full.json")]) == 0
+    # The earlier evaluator saved the same inputs but did not report the application stage.
+    baseline = tmp_path / "reports" / "full.json"
+    earlier = json.loads(baseline.read_text())
+    for item in earlier["items"]:
+        item.pop("application_stage", None)
+    baseline.write_text(json.dumps(earlier))
     assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
                      "--out", str(tmp_path / "reports" / "part.json")]) == 0
     sample = json.loads((tmp_path / "reports" / "part.json").read_text())
@@ -222,6 +233,10 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
     assert "another sample" in capsys.readouterr().err
     # Older reports have final decisions but no pre-ranking measurements. Reject them before any live calls.
     assert sample["quality"]["index_good_checked"] == 1
+    assert sample["quality"]["applied"] == {"total": 1, "employers": 1, "checked": 1,
+                                            "before_ranking": 1, "kept": 1}
+    assert sample["comparison"]["summary"]["baseline"]["applied"] == sample["quality"]["applied"]
+    assert not sample["comparison"]["changed_cases"]
     legacy = tmp_path / "reports" / "legacy.json"
     next(row for row in sample["items"] if row["label"] == "consider").pop("index_location_excluded")
     legacy.write_text(json.dumps(sample))
