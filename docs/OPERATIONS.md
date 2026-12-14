@@ -345,8 +345,10 @@ When the location reader or its saved key changes, **drain remote batches
 before switching releases**, including on rollback. A collector using a
 different key can settle the bill and discard paid answers. Keep the outgoing
 worker image and provider credentials available. Run the following in that
-image once per minute with new spending disabled. This collects existing
-batches and recovers interrupted submissions without starting a new batch.
+image once per minute with new reservations disabled. The drain can submit
+billable work against an existing hold if the worker stopped before dispatch.
+It can also retry a missing submission after the 25-hour recovery window.
+It cannot reserve additional work.
 
 ```sh
 INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= \

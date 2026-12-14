@@ -20,6 +20,7 @@ from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from . import countries as country_data
 from . import index_version, posting_facts
+from .boards.facts import place_country
 from .config import OPENAI_MODEL
 from .content_hash import digest
 from .countries import state_countries, subdivision_country
@@ -57,7 +58,7 @@ Places = list[str] | None
 RequirementKind = ApplicationRequirement.model_fields["kind"].annotation
 
 # The whole place the model copies must be one of these. "anywhere in the United States" is a place, not anywhere.
-ANYWHERE_PHRASES = ("anywhere", "anywhere in the world", "anywhere on earth", "worldwide", "globally",
+ANYWHERE_PHRASES = ("anywhere", "anywhere in the world", "anywhere on earth", "worldwide", "global", "globally",
                     "around the world", "all locations", "every location", "all countries", "every country",
                     "any country", "any location")
 HEADQUARTERS_WORDS = r"\b(?:headquarter(?:s|ed)?|HQ|based in|head office|home base|main office|home country)\b"
@@ -498,10 +499,10 @@ def facts_to_save(posting, reading, step):
     return facts, kept_reading(reading, posting["description"])
 
 
-def in_quote(words, quote):
+def in_quote(words, quote, *, flags=re.I):
     """The words are whole words of the quote."""
     word = (words or "").strip()
-    return bool(word) and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", quote, re.I) is not None
+    return bool(word) and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", quote, flags) is not None
 
 
 def states(row, quote):
@@ -540,7 +541,7 @@ PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|reside
                     r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
 # Words that name part of a place: "some countries in South America", "anywhere in the US", "within Germany". A hiring area reads the part as the whole
 # region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
-PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|anywhere|within|countries|country|nations)\b"
+PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|anywhere|within|throughout|countries|country|nations)\b"
 # A quote that limits its place to a part, such as "some countries in South America", names no whole pay market, even
 # when the market copied from it is the region alone.
 PARTIAL_PLACE = re.compile(r"\b(?:some|certain|select|several|most)\s+(?:of\s+)?(?:the\s+)?"
@@ -558,7 +559,7 @@ def place_countries(places, parts=False):
     leaves the whole area unknown, as does a code that may be a state or a country, such as `GA` alone."""
     found = []
     places = [place if country(place) or country_data.region(place) or subdivision_country(place)
-              else plain_place(place, parts) for place in map(bare, places)]
+              else bare(plain_place(place, parts)) for place in map(bare, places)]
     for place, state in zip(places, state_countries(places)):
         if state:
             found.append(state)
@@ -743,16 +744,31 @@ def zone_range(words, quote):
         return west, east
 
 
-def location_area(places):
-    """Map ISO country and subdivision codes before applying the ordinary place rules to names."""
-    codes = []
+def location_area(places, codes=()):
+    """Map all places or leave the area unresolved. Named examples do not narrow a region."""
+    found = []
     for place in places or ():
         code = place.partition("-")[0]
-        mapped = [code] if code in country_data.COUNTRIES["names"] else countries([place], parts=True)
+        names = re.split(r",?\s+including\s+", place, flags=re.I)
+        mapped = [code] if code in country_data.COUNTRIES["names"] else countries(names, parts=True)
+        if not mapped and codes:
+            # A city may have several namesakes. Accept the board mapper only with a matching reader country.
+            mapped = [c for c in place_country([p.strip() for p in place.split(",")]) if c in codes]
         if not mapped or mapped == "anywhere":
-            return mapped
-        codes.extend(mapped)
-    return list(dict.fromkeys(codes)) or None
+            return mapped or None
+        found.extend(mapped)
+    return list(dict.fromkeys(found)) or None
+
+
+def supported_area(places, area, passage, kept):
+    """When pay was removed, an unrelated sentence cannot vouch for its market."""
+    if not places or passage.split() == kept.split():
+        return True
+    # ISO codes are case-sensitive. "Join us" cannot corroborate a US salary market.
+    if all(in_quote(place, kept, flags=0) for place in places):
+        return True
+    supported = location_area(MARKET_NAME.findall(kept))
+    return isinstance(area, list) and bool(supported) and set(area).issubset(supported)
 
 
 def work_evidence(quote, description, mode=None):
@@ -790,21 +806,20 @@ def location_claim(item, description, board):
     if not quote:
         return None, True
     uncertain = False
+    kept = quote
     if source == "description":
         kept, uncertain = work_evidence(quote, description)
         if not kept:
             return None, False
-    area = location_area(item.hiring_area)
     area_quote = None
     if item.area_quote:
         area_quote = matching_posting_quote(item.area_quote, description)
         if area_quote:
             kept, mixed = work_evidence(area_quote, description)
-            uncertain |= mixed
-            if not kept:  # A pay tier says nothing about where a verified work option is available.
-                area = area_quote = None
+            if mixed:
+                kept = ""
         elif any(item.area_quote in label for label in board):
-            area_quote = item.area_quote
+            kept = area_quote = item.area_quote
         else:
             # Keep a verified mode, but do not let the unsupported restriction exclude an opening.
             if not item.mode:
@@ -814,6 +829,10 @@ def location_claim(item, description, board):
     codes = list(dict.fromkeys(item.countries))
     if not all(code in country_data.COUNTRIES["names"] for code in codes):
         codes = []
+    places = item.hiring_area
+    area = location_area(places, codes)
+    if not supported_area(places, area, area_quote or quote, kept or ""):
+        places = area = area_quote = None
     sites = [site for site in item.worksites if in_quote(site, quote)]
     if area_quote and area_quote not in quote:
         quote += PASSAGE_MARK + area_quote
@@ -821,13 +840,14 @@ def location_claim(item, description, board):
     if item.zone_words and not in_quote(item.zone_words, quote) and in_quote(item.zone_words, description):
         quote += PASSAGE_MARK + item.zone_words
     zone = zone_range(item.zone_words, quote)
+    failed = bool(places and not area and not zone)
     if not (item.mode or area or sites or zone):
-        return None, False
-    value = WorkOption(mode=item.mode, hiring_area=area, uncertain=uncertain, worksites=sites,
+        return None, failed
+    value = WorkOption(mode=item.mode, hiring_area=area, uncertain=uncertain or failed, worksites=sites,
                        worksite_countries=codes if sites and codes else None,
                        attendance=item.attendance if in_quote(item.attendance, quote) else None,
                        located_utc_range=zone)
-    return Claim(value=value, source=source, ref=ref, quote=quote), False
+    return Claim(value=value, source=source, ref=ref, quote=quote), failed
 
 
 def work_option(reading: WorkOptionReading, quote, description):

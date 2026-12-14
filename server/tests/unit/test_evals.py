@@ -304,6 +304,12 @@ def test_repeated_screening_rejects_a_single_divergent_decision(tmp_path, monkey
     assert saved["quality"]["unstable_decisions"] == ["opening"]
     assert saved["gate"]["verdict"] == "reject"
 
+    saved["quality"] = {}
+    report.write_text(json.dumps(saved))
+    outcomes = iter(["strong", "excluded", "strong"])
+    assert cli.main(["screening", "--replay", str(tmp_path), "--workers", "1", "--rewrite-report"]) == 2
+    assert json.loads(report.read_text())["quality"]["unstable_decisions"] == ["opening"]
+
 
 def test_comparison_counts_only_pairs_with_two_results():
     row = {"version": "paired", "label": "skip", "original_queue": "inbox", "input_digest": "same"}

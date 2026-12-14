@@ -160,11 +160,12 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
     assert facts.work_options.unread_cause == "read_failed"
 
 
-def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
+def test_a_partly_unmapped_hiring_area_leaves_the_read_incomplete():
     description = "Fully remote within Brazil or Patagonia."
     reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brazil", "Patagonia"])])
     facts, _ = description_facts.ground(reading, description)
     assert facts.work_options.claims[0].value.hiring_area is None
+    assert facts.work_options.unread_cause == "read_failed"
 
 
 @pytest.mark.parametrize("places, area", [
@@ -618,13 +619,24 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
         assert ((found.mode, found.hiring_area) if found else None) == expected
 
 
-@pytest.mark.parametrize("pay", ["The salary is USD 100,000 per year.", "Compensation depends on experience."])
-def test_an_eligibility_sentence_beside_a_pay_sentence_still_gives_the_area(pay):
-    passage = f"This role is open to candidates based in Brazil. {pay}"
-    reading = description_facts.LocationReading.model_validate({"work_options": [
-        option("remote", "Type: Remote", hiring_area=["Brazil"], area_quote=passage)]})
-    claim = description_facts.ground(reading, f"Type: Remote\n{passage}")[0].work_options.claims[0]
-    assert claim.value.hiring_area == ["BR"] and passage in claim.quote
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("passage, country, expected", [
+    ("This role is open to candidates based in Brazil. The salary is USD 100,000 per year.", "BR", ["BR"]),
+    ("This role is open to candidates based in Brazil. Compensation depends on experience.", "Brazil", ["BR"]),
+    ("Applicants in the United States earn $100,000 per year. Join us for great benefits.", "US", None),
+    ("We employ people throughout the Americas, including Brazil.", "throughout the Americas, including Brazil",
+     description_facts.country_data.REGIONS["americas"]),
+])
+def test_only_the_non_pay_passage_can_bind_an_area_to_verified_remote_work(separate, passage, country, expected):
+    text = f"This job is remote. {passage}"
+    claim = option("remote", "This job is remote." if separate else text,
+                   hiring_area=[country], area_quote=passage if separate else None)
+    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), text)
+    remote, = facts.work_options.claims
+    assert not dropped and not facts.work_options.unread_cause
+    assert remote.value.mode == "remote" and remote.value.hiring_area == expected
+    if expected:
+        assert passage in remote.quote
 
 
 def test_code_detects_the_language_of_a_long_enough_description():

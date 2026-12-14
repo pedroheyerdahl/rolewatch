@@ -45,7 +45,7 @@ STEPS = {
         "posting_facts.MODE_WORDS", "posting_facts.RESIDENCY_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
         "description_facts.ZONE_TOKEN",
         "description_facts.PAY_LINE", "description_facts.PAY_HEADINGS", "description_facts.PAY_HEADING_WORDS",
-        "description_facts.LABEL_WORDS",
+        "description_facts.LABEL_WORDS", "description_facts.PART_QUALIFIERS",
         "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "description_facts": (
@@ -126,7 +126,7 @@ GROUNDING_REFS = frozenset({
     "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
     "description_facts.ZONE_TOKEN",
     "description_facts.PAY_LINE", "description_facts.PAY_HEADINGS", "description_facts.PAY_HEADING_WORDS",
-    "description_facts.LABEL_WORDS",
+    "description_facts.LABEL_WORDS", "description_facts.PART_QUALIFIERS",
     "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
     "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
     "description_facts.HEADQUARTERS_WORDS",
