@@ -635,8 +635,8 @@ def _listed_openings(conn, source_id, posting_keys):
 
 def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=(), complete_read=None):
     """Close the postings whose own page this read found gone, and, when listed_keys holds what the source listed
-    before a complete read, the ones the read no longer lists. Returns the count closed and whether the read was
-    held for review.
+    before a complete read, the ones the read no longer lists. Returns the count closed and whether the read's
+    closures were held.
 
     A large drop closes only when a later complete read leaves out the same postings. Explicitly confirmed missing pages
     close during the hold."""
