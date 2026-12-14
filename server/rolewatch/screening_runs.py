@@ -372,18 +372,24 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     queue_postings(conn, [job["posting"] for job in jobs], profile, run_id)
     if jobs:
         mark_inbox_changed(conn)
-    return (jobs[-1]["id"] if jobs else after), [job["id"] for job in jobs]
+    return (jobs[-1]["id"] if jobs else after), len(jobs)
 
 
-def claim_replays(conn, worker_id, run_id, job_ids):
-    """Claim the run's queued checks of these jobs, to decide each from saved answers before it waits in the queue."""
+def claim_replays(conn, worker_id, run_id, tried, limit):
+    """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
+    waits in the queue. `tried` lists the versions a replay already sent back."""
     return [{**task, "input": task.pop("screening_input")} for task in conn.execute(f"""
+        WITH due AS (
+            SELECT a.workspace_id,a.version FROM assessments a
+            JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
+            WHERE a.run_id=%s AND a.state='queued' AND {RECHECK} AND NOT a.version=ANY(%s)
+            ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
+        )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
             lease_expires_at=clock_timestamp()+%s
-        FROM jobs j WHERE (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-          AND a.run_id=%s AND a.job_id=ANY(%s) AND a.state='queued'
+        FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,a.attempts+1 AS attempt
-    """, (worker_id, LEASE_DURATION, run_id, job_ids)).fetchall()]
+    """, (run_id, list(tried), limit, worker_id, LEASE_DURATION)).fetchall()]
 
 
 def release_replay(conn, task):

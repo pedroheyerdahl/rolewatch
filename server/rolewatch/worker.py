@@ -68,6 +68,19 @@ RESCREEN_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
 
 
+def replay_rechecks(run, tried):
+    """Decide the run's queued re-checks from saved answers at once. One that needs a paid read or reply waits in the
+    queue, behind first screenings, and its version joins `tried`."""
+    while True:
+        with db() as conn:
+            tasks = screening_runs.claim_replays(conn, run["worker_id"], run["id"], tried, RESCREEN_BATCH_SIZE)
+        if not tasks:
+            return
+        for task in tasks:
+            tried.add(task["version"])
+            assess(task, SCREENING_GRAPH, replay=True)
+
+
 def process_rescreen(run):
     run_id = run["id"]
     # A save may have seen this run as queued just before it was claimed.
@@ -76,18 +89,14 @@ def process_rescreen(run):
         profile = profile_data(conn, lock=True)
     after = ""
     seen = 0
+    tried = set()
     while True:
         with db() as conn:
-            after, job_ids = screening_runs.prepare_rescreen_batch(conn, run_id, profile, after, RESCREEN_BATCH_SIZE)
-            seen += len(job_ids)
-        # Each check this batch queued is decided from saved answers at once. One that needs a paid read or reply
-        # waits in the queue, behind first screenings.
+            after, count = screening_runs.prepare_rescreen_batch(conn, run_id, profile, after, RESCREEN_BATCH_SIZE)
+            seen += count
+        replay_rechecks(run, tried)
         with db() as conn:
-            replays = screening_runs.claim_replays(conn, run["worker_id"], run_id, job_ids)
-        for task in replays:
-            assess(task, SCREENING_GRAPH, replay=True)
-        with db() as conn:
-            if len(job_ids) < RESCREEN_BATCH_SIZE:
+            if count < RESCREEN_BATCH_SIZE:
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
             if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
@@ -136,6 +145,7 @@ def process_run(run, submit_watch=None):
         for batch in batched(job_ids, RESCREEN_BATCH_SIZE):
             with db() as conn:
                 screening_runs.prepare_search_rechecks(conn, run, list(batch))
+        replay_rechecks(run, set())
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
