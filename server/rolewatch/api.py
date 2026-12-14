@@ -794,12 +794,8 @@ RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
     CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
-    SELECT s.name,issue.error,issue.category,s.stage
+    SELECT s.name,s.error,s.category,s.stage
     FROM run_steps s
-    CROSS JOIN LATERAL (
-        SELECT s.error,s.category
-        UNION ALL SELECT NULL,s.triage_issue WHERE s.triage_issue IS NOT NULL
-    ) issue(error,category)
     WHERE s.workspace_id=r.workspace_id AND s.run_id=r.id AND s.state IN ('error','partial')
 ) failures)"""
 
