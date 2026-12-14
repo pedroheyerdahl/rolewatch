@@ -866,9 +866,14 @@ worker's environment. It prints a scorecard and saves nothing.
 
 ### Index retention
 
-New employer posting versions save a smaller raw payload. Existing versions continue to work with their original
-payload. An unchanged sighting keeps its version and does not rewrite the row. Use normal retention to reclaim closed
-history. Review new-version counts and board-facts coverage in the first crawls after deploying the change.
+A board read keeps only the raw payload fields some reader uses (`boards.stored_shape`, applied in `collector._normalize`): its board's fact
+mapping, the fields read after storage (`boards.STORED_FIELDS`: employer names, publish dates, pay, locations,
+employment terms, department and team) and any its adapter's own readers add (`Adapter.stored_fields`). The rest
+repeats the description or goes unread, about 400 bytes per version once compressed. A field a mapping starts reading
+reaches a stored posting when its board is read again; detail boards re-read known postings at their refresh age.
+`test_the_index_stores_every_payload_field_its_readers_use` records each reader's lookups and fails on a field the
+projection drops. Versions stored earlier keep their whole payload; there is no backfill, as rewriting every version
+would write about 9 GB to reclaim about 1 GB. A later table reload applies it.
 
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
