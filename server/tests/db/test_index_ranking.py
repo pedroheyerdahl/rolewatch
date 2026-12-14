@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from openai import OpenAIError
 from psycopg import sql
 
-from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, index_version,
+from rolewatch import (api, index_crawl, index_facts, index_match, index_store, index_version,
                        paid_usage, store)
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, search_keys
@@ -306,9 +306,8 @@ def test_location_keys_catch_up_on_every_selection_even_when_the_paid_reads_fail
     crawl()
     step = index_match.fact_steps()[0]
     with store.db(control=True) as conn:
-        for row in conn.execute("""SELECT v.posting FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                                   ON (v.opening_id,v.version)=(o.id,o.current_version)""").fetchall():
-            store.save_posting_facts(step, description_facts.read_key(row["posting"]), PostingFacts(), conn=conn)
+        for row in conn.execute("SELECT location_digest FROM rolewatch_index.version_board_facts").fetchall():
+            store.save_posting_facts(step, row["location_digest"], PostingFacts(), conn=conn)
 
     def refused(**_):
         raise RuntimeError("The batch upload was refused")

@@ -190,6 +190,7 @@ def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
     monkeypatch.setattr(location_batch, "submit", submit)
     # The gateway refuses uploads over 4 MiB, so a gateway batch holds only the reads that fit: here one of two.
     monkeypatch.setattr(index_facts_batch, "GATEWAY_MAX_BYTES", 9000)
+    monkeypatch.setattr(index_facts_batch, "MAX_BATCHES", 1)  # The fake provider stores one upload at a time.
     boards.rows[BOARD] = [listing(1), listing(2)]
     crawl_with_facts()
     assert [options.get("base_url") for options in opened] == [None, ai_route.GATEWAY_URL]
@@ -200,6 +201,9 @@ def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
     assert len(location_batch.requests) == 1
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == [{"provider": "gateway"}]
     location_batch.terminal = True
+    index_facts.run_index_facts()
+    # Different titles require separate reads even when the description matches.
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 1
     index_facts.run_index_facts()
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == []
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
