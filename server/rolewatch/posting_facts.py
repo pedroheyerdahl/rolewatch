@@ -47,6 +47,8 @@ class PayRange(BaseModel):
 class WorkOption(BaseModel):
     # None when the board names a location without saying how it is worked.
     mode: WorkArrangement | None = None
+    # An unfamiliar arrangement can include remote work, even for a known office.
+    mode_unread: bool = Field(default=False, exclude_if=lambda value: not value)
     hiring_area: list[Country] | Literal["anywhere"] | None = None
     worksites: list[str] = Field(default_factory=list)
     # The countries the worksites are in, when every worksite states its own; None when any does not.

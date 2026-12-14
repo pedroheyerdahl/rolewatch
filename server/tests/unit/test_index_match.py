@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch import index_store
-from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, confirmed_keys, location_keys,
+from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, location_keys,
                                   search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
@@ -58,7 +58,7 @@ def option(**value):
 def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
     facts = PostingFacts(work_options=Fact(claims=options),
                          application_requirements=Fact(unread_cause="deferred"))
-    keys, confirmed = location_keys(facts), confirmed_keys(facts)
+    keys, confirmed = location_keys(facts)
     # Confirmed keys judge the facts as if the form were read: the index never reads forms.
     form_read = facts.model_copy(update={"application_requirements": Fact()})
     for modes in MODE_SETS:

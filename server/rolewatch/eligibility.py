@@ -93,7 +93,6 @@ def without_uncertain(facts, settings):
 
     def fits(option):
         area = option.hiring_area
-        # An option whose mode no source reads, as under Workday's `Flexible`, may be any mode the search allows.
         return (option.mode is None or option.mode in allowed) and (area in (None, "anywhere") or not settings.residence
                                            or settings.residence in area)
 
@@ -208,7 +207,7 @@ def described_options(facts):
     # option hires, which `locations` decides. An uncertain option may be no option at all, so it gives no mode.
     stated = {claim.value.mode for claim in options if claim.value.mode and not claim.value.uncertain}
     if len(stated) == 1 and "remote" not in stated:
-        options = [claim if claim.value.mode else claim.model_copy(
+        options = [claim if claim.value.mode or claim.value.mode_unread else claim.model_copy(
             update={"value": claim.value.model_copy(update={"mode": next(iter(stated))})}) for claim in options]
     return options, attendance
 
@@ -247,7 +246,8 @@ def work_arrangements(facts, settings):
     # A posting that names worksites and never offers remote work has no remote option, wherever the worksites are,
     # even where no place rule reads them. A bare country says where, not how, and an area beside a site, as in
     # `Worldwide | London`, may be remote, so those keep the option open.
-    open_ = [claim for claim in unmoded if not (site_bound(claim.value) or unplaced_site(claim.value))]
+    open_ = [claim for claim in unmoded
+             if claim.value.mode_unread or not (site_bound(claim.value) or unplaced_site(claim.value))]
     if len(open_) < len(options) or remote_only and attendance:
         return options + (attendance if "remote" in allowed else []), []
     if open_:
@@ -288,6 +288,28 @@ def inside(country, utc_range):
     return offsets is None or any(utc_range[0] <= offset <= utc_range[1] for offset in offsets)
 
 
+def supporting_places(group, options):
+    """An unplaced mode inherits a complete set of posting locations. An office mentioned in prose
+    alongside remote work is not a separate remote hiring area. A board's remote label with its own
+    site, a time-zone boundary or an uncertain option from a pay passage stays independent."""
+    if any(claim.value.located_utc_range
+           or claim.value.worksites and (claim.value.mode != "remote" or claim.source == "board_field")
+           or claim.value.uncertain and claim.source != "board_field" for claim in group):
+        return []
+    places = []
+    for claim in options:
+        option = claim.value
+        if not option.mode:
+            if option.worksite_countries and not option.hiring_area:
+                continue
+            places.append(claim)
+        elif claim.source != "board_field" or not option.worksites:
+            continue
+        if not (option.worksite_countries if option.worksites else option.hiring_area):
+            return []
+    return places
+
+
 def locations(facts, settings) -> list[Location]:
     """One entry per allowed mode the posting describes. With none, one for the locations whose mode no source
     states, such as a bare `Singapore`: where the role can be worked from is the same whatever its mode."""
@@ -313,27 +335,18 @@ def locations(facts, settings) -> list[Location]:
     # A location whose source states no mode can dispute the hiring area another source states for an option, as a
     # board's `Latin America` does beside a description's "USA Contractor / 100% Remote".
     disputing = [claim for claim in unmoded if claim.value.hiring_area]
-    # A board that lists the posting only at places in known countries hires only there, so an option no source
-    # places, such as a description's "Fully remote" beside a board's `Latvia` or a bare Remote beside
-    # `Burlington, MA, US`, takes those countries. A worksite whose country no source states leaves it open, whatever
-    # mode the board gives it and whatever country is listed beside it, and a place the board gives another mode, as
-    # in `Santiago, Chile (Hybrid) | Remote`, stays with that mode.
     board = [claim for claim in unmoded if claim.source == "board_field"]
-    listed = [claim for claim in options
-              if claim.source == "board_field" and (not claim.value.mode or claim.value.worksites)]
-    board_places = board if all(claim.value.worksite_countries if claim.value.worksites else claim.value.hiring_area
-                                for claim in listed) else []
     home, permitted = settings.residence, {settings.residence, *settings.authorized}
     result = []
     for group in groups.values() or [unmoded]:
-        placed = any(claim.value.hiring_area for claim in group)
-        # An option at a worksite no country places, as `Remote - Greater London` is, keeps its own place.
-        # So does one that states the time zones it hires in, as "timezone restrictions (UK, Europe, or ET) but no
-        # location restrictions" does. An uncertain option read beside pay may be no option at all, so it takes no
-        # board places either. One the board's own title states, as `Analyst (Remote)`, does.
-        sited = any(claim.value.worksites or claim.value.located_utc_range
-                    or claim.value.uncertain and claim.source != "board_field" for claim in group)
-        group = unique([*group, *(disputing if placed else [] if sited else board_places)])
+        if any(claim.value.hiring_area for claim in group):
+            # Another site on the same board cannot contradict its explicit offer to work from home.
+            named_here = any(claim.source == "board_field" and isinstance(claim.value.hiring_area, list)
+                             and home in claim.value.hiring_area for claim in group)
+            supporting = [claim for claim in disputing if not named_here or claim.source != "board_field"]
+        else:
+            supporting = supporting_places(group, options)
+        group = unique([*group, *supporting])
         areas = [(claim, area) for claim in group
                  if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
@@ -366,6 +379,10 @@ def office_countries(option, options):
     every worksite reads in a known country. A site whose later parts name a country, state or province, as "Wrocław,
     Poland" or "Santa Clara, CA" do, reads by the board's place rules. A bare city reads only as the board places the same
     city, since the most populous city of a name, as Cuba's Santa Clara, is often the wrong one."""
+    # An employer's list of offices can place an otherwise unqualified posting. It cannot
+    # restrict a separately stated remote option.
+    if option.mode is None and option.worksite_countries and not option.hiring_area:
+        return option.worksite_countries
     if option.mode not in ("hybrid", "onsite") or not option.worksites:
         return None
     countries = []
@@ -501,8 +518,8 @@ def search_keys(settings):
     return [_key(modes, settings.residence), _key(modes, OTHER_RESIDENCE)]
 
 
-def _decided_keys(facts, passes):
-    """Per set of allowed modes: the modes, whether a search without a residence passes, and the residences that pass.
+def _residences(facts):
+    """The named countries and a representative of the remaining countries.
 
     The rules compare a residence only with the countries the facts name (offices included) and with stated UTC ranges, so one country
     the facts never name and no range holds decides for every such country."""
@@ -518,45 +535,35 @@ def _decided_keys(facts, passes):
         named |= {country for country in COUNTRIES["names"]
                   if country not in UTC_OFFSETS or any(inside(country, utc_range) for utc_range in ranges)}
     other = next((country for country in COUNTRIES["names"] if country not in named), None)
-    for modes in MODE_SETS:
-        if other is not None and passes(modes, other):
-            # A search from any country the facts never name matches this key, so the named ones need none.
-            countries = [OTHER_RESIDENCE]
-        else:
-            countries = [country for country in sorted(named) if passes(modes, country)]
-        yield modes, passes(modes, None), countries, len(countries) == len(named) and other is None
+    return sorted(named), other
 
 
-def location_keys(facts: PostingFacts) -> list[str] | None:
-    """The searches the location rules keep a posting for, by running `check` for every set of allowed modes and
-    every residence that can decide differently. None when it is kept for every search.
-
-    Other settings never turn a location exclusion into a pass, so keys that leave out a search are evidence `check`
-    excludes it too."""
-    def kept(modes, residence):
-        result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
-        return result.outcome == "continue" or result.criterion not in LOCATION_RULES
-
-    keys, everywhere = [], True
-    for modes, anywhere, countries, all_named in _decided_keys(facts, kept):
-        everywhere &= anywhere and (countries == [OTHER_RESIDENCE] or all_named)
-        keys += [_key(modes, place) for place in [NO_RESIDENCE] * anywhere + countries]
-    return None if everywhere else keys
-
-
-def confirmed_keys(facts: PostingFacts) -> list[str]:
-    """The searches the posting's facts confirm: the location rules pass for them with nothing left unknown. Matching
-    ranks these postings ahead of those whose location is still open, never in place of them.
-
-    An application form no stage has read yet is left out: the index never reads forms, and screening still checks
-    the form of every candidate it reads."""
+def location_keys(facts: PostingFacts) -> tuple[list[str] | None, list[str]]:
+    """Derive both index filters from one check per search. Unknowns pass without the ranking boost.
+    The index cannot read the form. Ignore its pending state, keeping any requirements already read.
+    A wildcard means that the same decision also holds for every unnamed country."""
     if facts.application_requirements.unread_cause in FORM_UNREAD:
-        facts = facts.model_copy(update={"application_requirements": Fact()})
+        requirements = facts.application_requirements.model_copy(update={"unread_cause": None})
+        facts = facts.model_copy(update={"application_requirements": requirements})
 
-    def confirmed(modes, residence):
+    def decide(modes, residence):
         result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
-        return result.outcome == "continue" and not any(unknown.criterion in LOCATION_RULES
-                                                        for unknown in result.unknowns)
+        kept = result.outcome == "continue" or result.criterion not in LOCATION_RULES
+        certain = result.outcome == "continue" and not any(u.criterion in LOCATION_RULES for u in result.unknowns)
+        return kept, certain
 
-    return [_key(modes, place) for modes, anywhere, countries, _ in _decided_keys(facts, confirmed)
-            for place in [NO_RESIDENCE] * anywhere + countries]
+    named, other = _residences(facts)
+    kept, confirmed, everywhere = [], [], True
+    for modes in MODE_SETS:
+        base = decide(modes, None)
+        wildcard = decide(modes, other) if other else (False, False)
+        countries = [] if all(wildcard) else [(country, decide(modes, country)) for country in named]
+        everywhere &= base[0] and (wildcard[0] or not other and all(flags[0] for _, flags in countries))
+        for index, keys in enumerate((kept, confirmed)):
+            if base[index]:
+                keys.append(_key(modes, NO_RESIDENCE))
+            if wildcard[index]:
+                keys.append(_key(modes, OTHER_RESIDENCE))
+            else:
+                keys.extend(_key(modes, country) for country, flags in countries if flags[index])
+    return (None if everywhere else kept), confirmed

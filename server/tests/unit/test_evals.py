@@ -190,7 +190,10 @@ def test_decision_set_follows_decisions(tmp_path, monkeypatch):
     assert [(case["id"], case["label"], case["posting"]) for case in data["cases"]] == [
         ("applied", "skip", posting), ("declined", "skip", posting)]
 
+    data["cases"][0]["posting"]["index_board_version"] = "frozen-index-version"
+    (tmp_path / "decisions.json").write_text(json.dumps(data))
     posting = decision_set.decision_rows(tmp_path)[0]["input"]["posting"]
+    assert "index_board_version" not in posting
     assert "board_facts" in posting and "raw" not in posting and posting["application"]["state"] == "read"
 
 
@@ -223,6 +226,25 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
     with pytest.raises(SystemExit):
         cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"), "--out", str(tmp_path / "reports" / "other.json")])
     assert "another copy of this dataset" in capsys.readouterr().err
+
+
+def test_equal_totals_cannot_mask_a_lost_opening_or_a_new_false_positive():
+    def arm(good, bad, index):
+        return {key: {"label": label, "current": "excluded" if excluded else "strong",
+                      "index_location_excluded": key == "index" and index, "input_digest": key}
+                for label, key, excluded in [("consider", "kept", good), ("consider", "lost", not good),
+                                             ("consider", "index", False),
+                                             ("skip", "admitted", bad), ("skip", "removed", not bad)]}
+
+    before, after = arm(True, True, False), arm(False, False, True)
+    comparison = scorecard.compare_replays(before, after)
+    screening.compare(comparison, before, after)
+    assert comparison["regressions"] == {"lost": "good job lost", "admitted": "declined job admitted",
+                                         "index": "good job lost before ranking"}
+    verdict = screening.gate_verdict("pass", saved={}, report={"comparison": comparison}, baseline=before,
+                                     evidence=None, before={}, after={}, case_count=5, challenge_failure=False,
+                                     review_workspace=None)
+    assert verdict["verdict"] == "reject"
 
 
 def test_comparison_counts_only_pairs_with_two_results():

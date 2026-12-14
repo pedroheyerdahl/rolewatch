@@ -223,10 +223,10 @@ def test_a_workday_job_whose_fields_name_no_place_reads_the_place_its_url_names(
     url = f"https://acme.wd1.myworkdayjobs.com/careers/job/{location}/Engineer_R1"
     options_read = summary(board_facts("workday", raw, {**POSTING, "url": url}))["work_options"]
     assert options_read == options if isinstance(options, list) else [mode for mode, *_ in options_read] == [options]
-    # A remote type no term reads leaves the URL's city in no known country, as it does a location field's.
+    # An unfamiliar remote type preserves the country read from the URL.
     unread = {"jobPostingInfo": {**raw["jobPostingInfo"], "remoteType": "Hybrid/Remote"}}
     city = url.replace(f"/{location}/", "/Bengaluru/")
-    assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, None, ["Bengaluru"])]
+    assert summary(board_facts("workday", unread, {**POSTING, "url": city}))["work_options"] == [(None, ["IN"], ["Bengaluru"])]
     # A URL with no location names none, nor does a job-shaped query string.
     assert board_facts("workday", raw, {**POSTING, "url": url.replace(f"/{location}", "")}).work_options.state == "unstated"
     queried = url.replace(f"/{location}", "") + "?from=/job/Paris/Engineer_R1"
@@ -241,7 +241,15 @@ def test_a_mode_field_value_names_the_one_mode_its_words_name(value, mode):
     raw = {"jobPostingInfo": {"title": "Engineer", "location": "Buffalo, NY", "remoteType": value,
                               "country": {"alpha2Code": "US", "descriptor": "United States of America"}}}
     options = summary(board_facts("workday", raw, POSTING))["work_options"]
-    assert options == ([(mode, ["US"], ["Buffalo, NY, US"])] if mode else [(None, None, ["Buffalo, NY, US"])])
+    assert options == [(mode, ["US"], ["Buffalo, NY, US"])]
+
+
+@pytest.mark.parametrize("label", ["USA - Remote - Brazil", "USA - Remote | Brazil", "USA - Remote, Brazil"])
+def test_a_country_prefix_does_not_swallow_a_competing_place(label):
+    raw = {"jobPostingInfo": {"location": label}}
+    facts = board_facts("workday", raw, POSTING)
+    result = check(facts, Settings(residence="BR", work_arrangements=["remote"]))
+    assert result.outcome == "continue" and any(u.criterion == "residence" for u in result.unknowns)
 
 
 def test_a_workday_url_place_keeps_the_payload_country_and_a_region_after_a_mode_word():
@@ -770,10 +778,37 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
 
 
 
+def test_office_addresses_never_narrow_a_separate_remote_offer():
+    raw = {"location": {"name": "Multiple Locations"}, "offices": [{"location": "Boston, MA"}]}
+    posting = {**POSTING, "title": "Developer"}
+    facts = board_facts("greenhouse", raw, posting)
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    assert check(facts, settings).criterion == "residence"
+    facts.work_options.claims.extend(board_facts("greenhouse", {"location": {"name": "Remote"}}, posting)
+                                      .work_options.claims)
+    result = check(facts, settings)
+    assert result.outcome == "continue" and any(u.criterion == "residence" for u in result.unknowns)
+    # Irrelevant office edits must not create new versions of remote postings.
+    remote = {"location": {"name": "Remote"}}
+    assert board_inputs("greenhouse", raw | remote) == remote
+
+
+@pytest.mark.parametrize("field, excluded", [
+    ("Location: Israel", True), ("Location: Brazil", False), ("Location: Israel\nLocation: Brazil", False),
+    ("Location: Israel\nLocation: To be determined", False), ("Our location: Israel", False),
+])
+def test_a_structured_country_field_can_place_a_bare_remote_option(field, excluded):
+    facts = board_facts("greenhouse", {"location": {"name": "Remote"}}, {"description": field})
+    result = check(facts, Settings(residence="BR", work_arrangements=["remote"]))
+    assert (result.criterion == "residence") is excluded
+    if excluded:
+        assert result.evidence[0].quote == field
+
+
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "8566e843fef9400d88b3b0e8079a5121dd1c0549281df49a8da9fddf17bcac85"
+READER_DIGEST = "4ceb931868b55ccce51ba062cc008fff69ac1604dac06eab07d5629b5b0e0fda"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

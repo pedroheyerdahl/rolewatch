@@ -16,10 +16,11 @@ from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
-    api, description_facts, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
+    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
     screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
+from rolewatch.boards.application import Form
 from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, with_greenhouse_pay, workday
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
@@ -232,6 +233,30 @@ def match_search(boards, monkeypatch):
         return tasks
 
     return run, profile, screen
+
+
+def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_inbox(match_search, boards, monkeypatch):
+    run, profile, screen = match_search
+    profile["criteria"]["work_arrangements"] = ["remote"]
+    boards.rows[BOARD] = [listing(i, location={"name": f"{country} (Remote-First)"})
+                          for i, country in enumerate(("Poland", "Brazil"), 1)]
+    crawl(hours=24)
+    with store.db(control=True) as conn:
+        for row in conn.execute("SELECT read_digest FROM rolewatch_index.posting_versions"):
+            store.save_posting_facts(index_match.fact_steps()[0], row["read_digest"], PostingFacts(), conn=conn)
+    with store.db(control=True) as conn:
+        assert index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
+    monkeypatch.setattr(worker, "ScreeningAttempt", lambda **kw: graph.ScreeningAttempt(
+        **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
+    monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), {}))
+    monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
+    run()
+    assert len(screen()) == 1
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        rows = conn.execute(f"SELECT j.title,work_location.location {api.JOBS} {api.WORK_LOCATION_JOIN} "
+                            f"{api.REVIEW_AD_JOIN} WHERE {api.INBOX_FILTER}").fetchall()
+    assert rows == [{"title": "Engineer 2", "location": "Remote · Brazil"}]
 
 
 def test_backtest_ranks_strong_positives_without_triage_or_screening(match_search, monkeypatch):

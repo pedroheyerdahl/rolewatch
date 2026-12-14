@@ -79,6 +79,24 @@ The same target runs the challenge set (`tests/fixtures/screening_challenge.json
 and the incident set (`tests/fixtures/posting_facts_eval.json`). `eligibility_check`
 scores `check` alone on the incident set's expected facts, with no provider call.
 
+For a location change, start with the paired [location cases](../server/tests/fixtures/screening_location.json).
+They include the raw board fields, a search from Brazil, and examples that must stay visible.
+CI replays the committed provider replies. Neither the posting nor its board needs to be live.
+
+```sh
+cd server
+python -m rolewatch.evals screening --dataset tests/fixtures/screening_location.json \
+  --replay tests/fixtures/recordings/screening_location \
+  --baseline tests/fixtures/recordings/screening_location/report.json --out ../data/evals/location-replay.json
+```
+
+For a policy change, also run the [private decision set](AI_WORKFLOWS.md#74-datasets-and-references)
+on both revisions with the same frozen snapshot and shared reply cache. The report measures
+the location filter before ranking using the board and description facts. It scores the graph
+separately including the form, research and fit. Check `comparison.regressions` for individual
+losses even if aggregate counts are unchanged. The index check does not simulate the ranking cut.
+Repeat borderline cases with independent provider reads before promotion.
+
 `description_facts` also runs the location benchmark: 259 production and enriched
 postings with corrected work-option labels, read by the location step alone. The
 labels are committed (`tests/fixtures/location_bench_labels.json`). Use

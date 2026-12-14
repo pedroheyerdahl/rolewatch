@@ -8,16 +8,17 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from ... import application_facts, description_facts, employer, graph
+from ... import application_facts, description_facts, eligibility, employer, graph
 from ...boards.application import Form
 from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
+from ...posting_facts import merge
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
 from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
-from ..decision_set import LOCATION_REASONS, decision_rows
+from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
 from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, measured
 from ..screening_sample import sample_rows, write_sample
@@ -96,7 +97,9 @@ def replay_summary(rows):
     flags = [row for row in comparable if row["label"] == "flag"]
     total_consider = sum(row["label"] == "consider" for row in rows)
     total_skip = sum(row["label"] == "skip" for row in rows)
+    index = [row for row in considered if "index_location_excluded" in row]
     return {"labeled_consider": total_consider, "comparable_consider": len(considered),
+            "index_good_checked": len(index), "index_good_lost": sum(row["index_location_excluded"] for row in index),
             "original_screened_out": sum(row["original_queue"] == "excluded" for row in considered),
             "current_screened_out": sum(row["current"] == "excluded" for row in considered),
             "good_roles_recovered": sum(row["original_queue"] == "excluded" and row["current"] in VISIBLE_OUTCOMES for row in considered),
@@ -324,6 +327,7 @@ def cases(args):  # noqa: C901
                "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
+               "decisions": decisions,
                "report_fields": report_fields(row), **({"pairing_input": frozen(envelope)} if envelope else {})}
 
 
@@ -392,9 +396,40 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
+    # Unlike the graph, the index has no form answers or employer research. Check that earlier
+    # boundary on the same frozen reads, before a later stage could rescue a lost opening.
+    if case.get("decisions") and "stages" in output:
+        stages = output["stages"]
+        facts = merge(*(stages[name] for name in ("board_facts", "description_facts") if name in stages))
+        keys, _ = eligibility.location_keys(facts)
+        search = eligibility.search_keys(graph.settings(case["input"]))
+        item["index_location_excluded"] = keys is not None and set(keys).isdisjoint(search)
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item
+
+
+def compare(comparison, baseline, candidate):
+    """Block individual regressions even if another opening offsets one in the totals."""
+    regressions = {}
+    for pair in comparison["changed_cases"]:
+        if pair["status"] != "comparable":
+            continue
+        key = pair["version"]
+        before, after = baseline[key], candidate[key]
+        if after.get("expected") is not None or after.get("traffic"):
+            continue
+        label = after.get("label")
+        if label == GOOD and before["current"] in VISIBLE_OUTCOMES and after["current"] == "excluded":
+            regressions[key] = "good job lost"
+        elif label == GOOD and before.get("index_location_excluded") is False and after.get("index_location_excluded"):
+            regressions[key] = "good job lost before ranking"
+        elif label == BAD and before["current"] == "excluded" and after["current"] in VISIBLE_OUTCOMES:
+            regressions[key] = "declined job admitted"
+        elif label == FLAG and flagged(before) and not flagged(after):
+            regressions[key] = "flag lost"
+    if regressions:
+        comparison["regressions"] = regressions
 
 
 def summary(rows):
@@ -441,6 +476,9 @@ def preserved_unknowns(row):
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     lines = []
+    if regressions := report.get("comparison", {}).get("regressions"):
+        lines.extend(["", "### Decision regressions", ""])
+        lines.extend(f"- {key} — {reason}" for key, reason in regressions.items())
     if "quality_cases" in quality:
         lines.extend(["", f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed across "
                       f"{quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}"])
@@ -450,6 +488,8 @@ def markdown_details(report, _amount, _whole):
         lines.extend(["", f"**Good kept {kept} of {quality['labeled_consider']} · "
                       f"bad removed {removed} of {quality['labeled_skip']}** · "
                       f"unavailable {quality['unavailable_consider']} good, {quality['unavailable_skip']} bad"])
+        if checked := quality.get("index_good_checked"):
+            lines.append(f"Location filter before ranking kept {checked - quality['index_good_lost']} of {checked} good jobs.")
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
             settled = [row for row in flag if row["current"] == "excluded" and flagged(row)]
@@ -521,6 +561,8 @@ def promotion_verdict(evidence, thresholds, challenge_failure):
 
 def gate_verdict(component, *, saved, report, baseline, evidence, before, after, case_count,
                  challenge_failure, review_workspace):
+    if report["comparison"].get("regressions"):
+        return {"verdict": "reject", "component_verdict": "reject", "reason": "decision_regression"}
     header = report["header"]
     previous_header = saved.get("header", {})
     summary = report["comparison"]["summary"]

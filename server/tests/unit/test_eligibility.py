@@ -258,7 +258,7 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
 def test_a_board_place_under_an_unread_mode_field_keeps_another_sources_exclusion_open():
     """Workday's `Flexible` names no mode, so the São Paulo office may be how the job is worked from Brazil."""
     result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]}, work_options=fact(
-        option(None, worksites=["São Paulo, Brazil"], uncertain=True),
+        option(None, worksites=["São Paulo, Brazil"], hiring_area=["BR"], mode_unread=True),
         option("onsite", "description", "Onsite in the US.", hiring_area=["US"])))
     assert result.outcome == "continue"
 

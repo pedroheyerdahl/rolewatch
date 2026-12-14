@@ -17,7 +17,7 @@ from uuid import UUID
 
 from .. import queues
 from ..index_store import WORKSPACE_OPENINGS
-from ..store import PROFILE_DATA, screening_profile, with_board_facts
+from ..store import ASSESSMENT_POSTING_METADATA, PROFILE_DATA, screening_profile, with_board_facts
 from .posting_facts_sample import read_form
 from .recordings import private_path, write_json
 
@@ -140,8 +140,11 @@ def decision_rows(path):
         raise ValueError("Unsupported decision set version.")
     rows = []
     for case in data["cases"]:
-        # As versioning saves a posting: current code reads the facts its board payload states.
-        posting = with_board_facts({key: value for key, value in case["posting"].items() if key != "raw"}, case["posting"])
+        # Read the frozen payload on both arms. A live index pointer would fetch today's facts
+        # and make a comparison depend on the production database.
+        material = {key: value for key, value in case["posting"].items()
+                    if key not in ASSESSMENT_POSTING_METADATA and key not in ("raw", "board_facts")}
+        posting = with_board_facts(material, case["posting"])
         if case.get("application") is not None:
             # Screening reads this saved form instead of the live one.
             posting["application"] = case["application"]

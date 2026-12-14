@@ -25,7 +25,7 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
+from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit, supporting_places
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -683,10 +683,15 @@ def work_location(claims, rules: Settings, posting):
         return area == "anywhere" or rules.residence in area, bool(area)
 
     claim = max(options, key=rank)
+    arrangement = claim.value.mode
+    if arrangement == "remote" and not claim.value.hiring_area:
+        remote = [option for option in options if option.value.mode == arrangement]
+        if locations := supporting_places(remote, claims):
+            claim = max(locations, key=rank)
     area = claim.value.hiring_area
     places = (["Anywhere"] if area == "anywhere" else [COUNTRIES["names"][code] for code in area] if area
               else claim.value.worksites)
-    return {"arrangement": claim.value.mode, "places": places, "evidence": cited([claim], posting)[0]}
+    return {"arrangement": arrangement, "places": places, "evidence": cited([claim], posting)[0]}
 
 
 def card(state, work) -> dict:
