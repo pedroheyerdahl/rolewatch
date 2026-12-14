@@ -22,7 +22,7 @@ from .posting_facts import PASSAGE_MARK, Claim, Fact, PostingFacts, WorkOption, 
 
 STEP = "location_facts"
 MODEL = OPENAI_MODEL
-EFFORT = "low"
+EFFORT = "medium"
 LABEL = "location_label"
 PROMPT = """Report every way this job can be worked and where, from its location labels and its description.
 The payload holds the title, the board's location labels, and the description's opening and location passages.
