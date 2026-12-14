@@ -249,6 +249,14 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
         assert "SubPlan" in str(plan)
     with store.db(control=True) as conn:
         assert ranked_scores(conn, vectors, Settings()) == exact
+    # A five-job preview should start screening after the first pass when the top five all qualify.
+    with monkeypatch.context() as preview:
+        nearest = Mock(wraps=index_match.nearest)
+        preview.setattr(index_match, "nearest", nearest)
+        preview.setattr(index_match, "query_vectors", lambda _: vectors)
+        matches = index_match.match(None, {}, Settings(), limit=5)
+        assert [row["id"] for row in matches] == [opening for opening, _ in exact[:5]]
+        assert nearest.call_count == len(vectors)
     # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.
     scan = index_match.nearest
     monkeypatch.setattr(index_match, "nearest", lambda conn, vector, params, depth, exact=False: (
@@ -274,6 +282,19 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
                      (f"rolewatch_index.{index_match.ann_index_name(model)}",))
     assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]
+
+
+def test_a_new_location_revision_looks_up_saved_reads_by_digest(disposable_database):
+    # Just after a reader change there are few current keys but a backlog of saved reads.
+    with store.db(control=True) as conn:
+        steps = list(index_match.fact_steps())
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
+                        SELECT %s,md5(n::text),'{}' FROM generate_series(1,50000) n""", (steps[0],))
+        conn.execute("ANALYZE rolewatch_index.saved_facts")
+        conn.execute("ANALYZE rolewatch_index.location_keys")
+        plan = conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
+                            {"steps": steps, "revision": index_match.location_keys_revision()}).fetchall()
+        assert "saved_facts_pkey" in str(plan)
 
 
 def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monkeypatch, caplog):
