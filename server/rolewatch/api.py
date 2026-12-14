@@ -1086,7 +1086,7 @@ ADMIN_MATCH_RUNS = f"""
     WHERE (r.workspace_id, r.id) IN (
         -- Every open pass stays listed so it can be cancelled; finished ones are recent history.
         SELECT workspace_id, id FROM runs
-        WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening','paused')
+        WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening')
         UNION (SELECT workspace_id, id FROM runs
                WHERE kind IN ('search','live','rescreen') AND created_at>now()-interval '2 days'
                ORDER BY created_at DESC, id DESC LIMIT %s)
@@ -1166,22 +1166,18 @@ MATCHING_STATUS = f"""
         -- A cancelled pass checked nothing, so the status follows the pass before it.
         SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live') AND state<>'cancelled'
         ORDER BY created_at DESC, id DESC LIMIT 1
-    ), paused AS (
-        SELECT id,error FROM runs WHERE state='paused'
     ), pending AS (
         SELECT count(*) AS total,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()) AS resumes_at,
                min(retry_at) FILTER (WHERE budget_deferred AND retry_at>now()
                                            AND error='{MONTHLY_BUDGET_ERROR}') AS monthly_resumes_at,
                bool_or(budget_deferred AND retry_at>now() AND error='{OPENAI_QUOTA_ERROR}') AS billing_waits,
-               -- Checks that can run now; a paused run's checks wait for its billing to recover.
-               count(*) FILTER (WHERE (state='running' OR retry_at IS NULL OR retry_at<=now())
-                                  AND run_id NOT IN (SELECT id FROM paused)) AS ready
+               -- Checks that can run now.
+               count(*) FILTER (WHERE state='running' OR retry_at IS NULL OR retry_at<=now()) AS ready
         FROM assessments WHERE state IN ('queued','running') AND retry_at IS DISTINCT FROM 'infinity'::timestamptz
     )
     SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
-           EXISTS (SELECT FROM paused WHERE error='{OPENAI_QUOTA_ERROR}')
-               OR COALESCE(pending.billing_waits, false) AS billing_blocked,
+           COALESCE(pending.billing_waits, false) AS billing_blocked,
            pending.total AS checking, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
                        'total',count(a.version),

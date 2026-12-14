@@ -36,7 +36,7 @@ type MatchRun = {
   email: string | null;
   kind: 'search' | 'live' | 'rescreen';
   state:
-    'queued' | 'running' | 'screening' | 'paused' | 'complete' | 'partial' | 'error' | 'cancelled';
+    'queued' | 'running' | 'screening' | 'complete' | 'partial' | 'error' | 'cancelled';
   error: string | null;
   created_at: string;
   finished_at: string | null;
@@ -60,13 +60,12 @@ const RUN_STATES = {
   queued: 'Queued',
   running: 'Collecting',
   screening: 'Screening',
-  paused: 'Paused for billing',
   complete: 'Complete',
   partial: 'Partial',
   error: 'Failed',
   cancelled: 'Cancelled',
 } as const;
-const ACTIVE_RUN_STATES: MatchRun['state'][] = ['queued', 'running', 'screening', 'paused'];
+const ACTIVE_RUN_STATES: MatchRun['state'][] = ['queued', 'running', 'screening'];
 
 /** Formatting and the expandable details row shared by the crawl and matching-pass tables. */
 function usePipelineTable() {

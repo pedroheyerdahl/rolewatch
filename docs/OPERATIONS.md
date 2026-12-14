@@ -9,7 +9,7 @@ Run hosted application commands inside the Railway environment.
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
-| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses, embedding calls and new Batch submissions run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop is emailed). A batch is collected at the provider that accepted it, so one in flight at OpenAI stays there. Gateway Batch reads cost the same and reserve their input at a byte bound, since the gateway cannot count tokens. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
+| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses, embedding calls and new Batch submissions run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop is emailed). A batch is collected at the provider that accepted it, so one in flight at OpenAI stays there. Gateway Batch reads cost the same and reserve their input at a byte bound, since the gateway cannot count tokens. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: each screening check that hits the pause waits it out in the queue while its run goes on, and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
@@ -259,8 +259,9 @@ A daily limit holds the assessment until the next UTC day, and the monthly limit
 until the 1st of the next month. A
 stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
-confirm. When billing pauses a run, restore credit. The next matching pass
-that finishes without a billing refusal resumes it.
+confirm. A billing refusal requeues only its check for the 10-minute billing
+pause (event `ai_route_billing_pause` names the refusal); the rest of the run
+goes on. If refusals repeat, restore credit.
 
 ### Long-tail index sources
 
@@ -342,7 +343,7 @@ The worker upgrades actionable queued assessments before any model call. It
 keeps the saved posting and profile, and preserves the last visible result while
 screening is pending. Facts saved for a posting version stay valid across a policy
 change, because each is keyed by the digest of the step that read it. Requests
-deferred for budget or in paused runs wait until they can be claimed. The same sequence
+deferred for budget or billing wait until they can be claimed. The same sequence
 applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback
 image available predates the guard.

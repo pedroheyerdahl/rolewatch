@@ -90,6 +90,9 @@ def _pause_on_billing(error, *, last_route):
     billing = classify_failure(error) == OPENAI_QUOTA_ERROR
     if billing and last_route:
         _paused_until = monotonic() + PROBE_SECONDS
+        # Name the route and the provider's words, so a pause can be traced to the refusal that started it.
+        event("ai_route_billing_pause", level="warn", route=current_provider(), status=error.status_code,
+              code=getattr(error, "code", None), detail=str(error)[:300])
     if not billing or last_route:
         raise error
 

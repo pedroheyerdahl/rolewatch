@@ -6,7 +6,7 @@ from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from . import store
+from . import ai_route, store
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
@@ -47,9 +47,9 @@ def cancel_run(conn, run_id):
     state = _lock_search_run_state(conn, run_id)
     if state == "cancelled":
         return
-    if state not in ("queued", "running", "screening", "paused"):
+    if state not in ("queued", "running", "screening"):
         raise RunControlError("conflict", "This run has already finished.")
-    conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
+    conn.execute("""UPDATE runs SET cancelled_after_collection=(state='screening'),
                     state='cancelled',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
     conn.execute("UPDATE run_steps SET state='cancelled' WHERE run_id=%s AND state='running'", (run_id,))
     cancelled = conn.execute("""UPDATE assessments SET state='cancelled',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,retry_at=NULL,budget_deferred=false,error=NULL
@@ -138,7 +138,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
             WHERE a.state='queued' AND a.attempts<%(max_attempts)s AND w.blocked_at IS NULL
-              AND (a.run_id IS NULL OR r.state NOT IN ('queued','running','paused'))
+              AND (a.run_id IS NULL OR r.state NOT IN ('queued','running'))
               AND (a.retry_at IS NULL OR a.retry_at<=now())
         ), ranked AS (
             SELECT *,row_number() OVER priority AS turn,first_value(recheck) OVER priority AS first_recheck
@@ -440,12 +440,6 @@ def requeue_claimed_run(conn, run):
     """, (run["id"], run["claim_id"]))
 
 
-def resume_billing_screening(conn):
-    """Resume billing-paused screening after a match pass without a billing refusal."""
-    for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
-        settle_run(conn, run["id"])
-
-
 def retry_failed_rescreen(conn):
     # A rescreen run always sweeps every job when it runs again, so the latest failed one stands in for the failed
     # update even when a narrower rescreen (an answered question) came after it. One already waiting covers it.
@@ -467,13 +461,11 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
+    if not row or row["state"] == "cancelled" or not (collected or row["state"] == "screening"):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
-    if pending and row["state"] == "paused":
-        return
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
@@ -554,13 +546,10 @@ def _defer_if_needed(conn, task, exc):
     retry_at = None
     if isinstance(exc, WorkspaceBlocked):
         reason = str(exc)
-    elif (task["run_id"] and failure_reason(exc) == OPENAI_QUOTA_ERROR
-          and conn.execute("""UPDATE runs SET state='paused',error=%s
-                              WHERE id=%s AND state IN ('screening','paused')""",
-                           (OPENAI_QUOTA_ERROR, task["run_id"])).rowcount):
-        # A billing refusal, or the pause that follows one, holds the whole run until a match pass gets through.
-        # This assessment is still running under its claim, so the run has pending work.
-        reason = None
+    elif failure_reason(exc) == OPENAI_QUOTA_ERROR:
+        # A billing refusal pauses OpenAI calls for a while. The check waits that long; the rest of its run goes on.
+        reason = OPENAI_QUOTA_ERROR
+        retry_at = datetime.now(UTC) + timedelta(seconds=ai_route.paused_seconds() or ai_route.PROBE_SECONDS)
     elif isinstance(exc, PaidUsageLimit) and exc.work_deferred:
         reason, retry_at = exc.reason, exc.retry_at
     else:

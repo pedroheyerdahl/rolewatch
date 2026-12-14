@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from . import graph, index_match, index_store, screening_runs, stops, store, title_triage
 from .criteria import stage_brief
 from .paid_usage import PaidUsageLimit
-from .telemetry import OPENAI_QUOTA_ERROR, failure_reason
+from .telemetry import failure_reason
 
 SAVE_BATCH_SIZE = 25
 
@@ -163,8 +163,6 @@ def live_run(run, *, collection_failed=False):
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
         # Cancellation locks the run before changing the inbox revision.
-        if OPENAI_QUOTA_ERROR not in (rank_error, issue):
-            screening_runs.resume_billing_screening(conn)
         if subscribed and index_store.retire_watched_sightings(conn):
             screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,

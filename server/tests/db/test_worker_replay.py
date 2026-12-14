@@ -1134,13 +1134,10 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         waiting = detail("ambiguous")
         assert waiting["review_pending"] and waiting["review_question"]
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
-        with store.db() as conn:  # As when provider billing pauses screening.
-            conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
         response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
             "decision": "accept", "version": waiting["version"],
         })
         assert response.status_code == 200
-        assert not process_next(pool)
         cancel_search(run_id)
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
