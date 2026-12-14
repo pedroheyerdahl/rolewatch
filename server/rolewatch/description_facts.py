@@ -37,6 +37,7 @@ DETAIL_EFFORT = "low"
 LOCATION_STEP = "description_location"
 LOCATION_MODEL = "openai:gpt-6-luna"
 LOCATION_EFFORT = "medium"
+SHORT_LOCATION_EFFORT = "low"
 # Reasoning and quotations both count. A single label can still cover a long list of sites.
 LOCATION_OUTPUT_LIMIT = 8192
 LOCATION_ENDPOINT = "/v1/responses"
@@ -47,6 +48,7 @@ LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
 # description. On the location benchmark this kept every fact at 38% less cost per read (2026-12-11).
 LOCATION_HEAD_CHARS = 800
 LOCATION_CONTEXT = 2
+SHORT_LOCATION_CONTEXT = 1
 LOCATION_PASSAGE_WORDS = ("time zone", "timezone", "time zones", "UTC", "GMT", "located", "location", "locations", "based in",
                           "based out", "anywhere", "worldwide", "globally", "countries", "country", "region",
                           "relocate", "relocation")
@@ -365,14 +367,28 @@ def labels(posting):
     return list(dict.fromkeys(quotes))
 
 
-def location_silent(posting):
-    """Skip a read only when no label needs interpretation and the description adds no location evidence."""
-    text = posting["description"]
+def placed_options(posting) -> list[WorkOption] | None:
+    """The board's offers, or None when a label still needs interpretation."""
     options = (posting.get("board_facts") or {}).get("work_options", {})
     offers = [WorkOption.model_validate(c["value"]) for c in options.get("claims", ())]
     if options.get("unread_cause") or (not offers and labels(posting)):
-        return False
+        return None
     if any(not o.hiring_area or o.uncertain or o.mode_unread or o.inferred_site for o in offers):
+        return None
+    return offers
+
+
+def board_placed(posting) -> bool:
+    """A fully placed offer still needs the description checked for alternatives."""
+    offers = placed_options(posting)
+    return bool(offers and all(o.mode for o in offers))
+
+
+def location_silent(posting):
+    """Skip a read only when no label needs interpretation and the description adds no location evidence."""
+    text = posting["description"]
+    offers = placed_options(posting)
+    if offers is None:
         return False
     sites_only = offers and all(o.worksite_countries and o.mode != "remote" for o in offers)
     places = _LOCATION_TEXT if sites_only else _PLACE_TEXT
@@ -407,16 +423,18 @@ def _segments(text):
     return segments
 
 
-def location_passages(description):
+def location_passages(description, *, short=False):
     """The description as the location read sees it: the opening, through the end of the line or sentence that crosses
     LOCATION_HEAD_CHARS, then the passages around its mode and place words, each run of adjacent lines kept whole and
-    the runs separated by a blank line. A place line keeps the line after it, which may finish it ("reside in:")."""
+    the runs separated by a blank line. A place line keeps the line after it, which may finish it ("reside in:").
+    The short read keeps the passages without adding the general introduction."""
     every = _segments(description)
-    head_end = next((end for start, end in every if end >= LOCATION_HEAD_CHARS), len(description))
+    context = SHORT_LOCATION_CONTEXT if short else LOCATION_CONTEXT
+    head_end = 0 if short else next((end for _, end in every if end >= LOCATION_HEAD_CHARS), len(description))
     segments, kept = [(start, end) for start, end in every if start >= head_end], set()
     for index, (start, end) in enumerate(segments):
         if MODE_TEXT.search(description[start:end]):
-            kept.update(range(index - LOCATION_CONTEXT, index + LOCATION_CONTEXT + 1))
+            kept.update(range(index - context, index + context + 1))
             kept.update(next(([above] for above in range(index - 1, max(-1, index - 25), -1)
                               if description[segments[above][0]:segments[above][1]].strip()
                               and _HEADING.match(description[segments[above][0]:segments[above][1]])), []))
@@ -431,12 +449,19 @@ def location_passages(description):
             else:
                 runs.append([start, end])
             last = index
-    return "\n\n".join([description[:head_end], *(description[start:end] for start, end in runs)])
+    if head_end:
+        runs.insert(0, [0, head_end])
+    return "\n\n".join(description[start:end] for start, end in runs)
 
 
 def location_request(posting):
     """The Responses request of the location step, whose prompt the provider caches across postings."""
     board = labels(posting)
+    # Without a label, keep the introduction. An unresolved label needs the full context
+    # when a work mode elsewhere in the posting may change how to read it.
+    short = board_placed(posting) or bool(board and not MODE_TEXT.search(posting["title"])
+                                          and not MODE_TEXT.search(posting["description"]))
+    passages = location_passages(posting["description"], short=short)
     return {
         "model": LOCATION_MODEL.split(":", 1)[1],
         "input": [
@@ -444,11 +469,11 @@ def location_request(posting):
                 "type": "input_text", "text": LOCATION_PROMPT, "prompt_cache_breakpoint": {"mode": "explicit"},
             }]},
             {"role": "user", "content": json.dumps({"title": posting["title"], "labels": board,
-                                                    "description": location_passages(posting["description"])},
+                                                    "description": passages},
                                                    ensure_ascii=False)},
         ],
         "text": location_format(),
-        "reasoning": {"effort": LOCATION_EFFORT},
+        "reasoning": {"effort": SHORT_LOCATION_EFFORT if short else LOCATION_EFFORT},
         "max_output_tokens": LOCATION_OUTPUT_LIMIT,
         "store": False,
         "truncation": "disabled",
@@ -480,7 +505,7 @@ def read(posting, step) -> tuple[PostingFacts, Counter]:
 def read_key(posting, step=STEP):
     """One saved read for identical public evidence, regardless of where it was collected."""
     if step == LOCATION_STEP:
-        return digest([posting["title"], labels(posting), posting["description"]])
+        return digest([posting["title"], labels(posting), posting["description"], board_placed(posting)])
     return digest([posting["title"], posting["description"]])
 
 

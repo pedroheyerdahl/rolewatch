@@ -139,7 +139,9 @@ refreshing keys or calling the provider. Worker polls process up to 500 demanded
 versions for free, even when new paid reads are disabled or every batch slot is
 full. Demanded versions still waiting for a read can be checked again after an
 hour. Location reads share a key across postings with the same title, board
-labels and clipped description. Detail reads use just the title and description.
+labels, clipped description and placement status. The board fully places a job
+when it gives each offer a clear mode and hiring area. Detail reads use just the
+title and description.
 The coverage report separates Workday listings that need the employer page
 (`on_demand`) and computes `unread_share` over the remaining openings.
 

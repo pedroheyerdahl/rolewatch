@@ -573,6 +573,26 @@ def test_generic_recruiting_language_does_not_reopen_a_placed_worksite():
     assert not description_facts.location_silent({**posting, "description": "Location: Brazil or Mexico"})
 
 
+def test_a_placed_board_offer_reduces_effort_but_still_checks_for_alternatives():
+    label = "Remote - Brazil"
+    invitation = "Open to remote applicants across Latin America."
+    posting = {"title": "Engineer", "location": label, "description": f"Our company.\nOur team.\n{invitation}"}
+    board = board_facts("greenhouse", {"location": {"name": label}}, posting)
+    placed = {**posting, "board_facts": board.model_dump()}
+    assert not description_facts.location_silent(placed)
+    body = description_facts.location_request(placed)
+    assert body["reasoning"]["effort"] == "low"
+    assert json.loads(body["input"][1]["content"])["description"] == f"Our team.\n{invitation}"
+    assert description_facts.location_request(posting)["reasoning"]["effort"] == "medium"
+    label_only = {**posting, "description": "Based in Latin America."}
+    assert not description_facts.location_silent(label_only)
+    assert description_facts.location_request(label_only)["reasoning"]["effort"] == "low"
+    title_mode = {**label_only, "title": "Engineer (Remote)"}
+    assert description_facts.location_request(title_mode)["reasoning"]["effort"] == "medium"
+    step = description_facts.LOCATION_STEP
+    assert description_facts.read_key(placed, step) != description_facts.read_key(posting, step)
+
+
 def test_the_location_read_sees_the_opening_and_the_passages_around_mode_and_place_words():
     filler = [f"Duty {number}: keep the pipelines that feed the warehouse healthy." for number in range(40)]
     description = "\n".join([
