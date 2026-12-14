@@ -1,6 +1,7 @@
 """Shared predicates for jobs and assessment queues."""
 
 from .boards import CASE_INSENSITIVE_KINDS
+from .eligibility import LOCATION_CRITERIA
 
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 _CASELESS_BOARDS = ",".join(f"'{kind}'" for kind in CASE_INSENSITIVE_KINDS)
@@ -81,7 +82,6 @@ INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
 # While a job's newer check waits, the inbox keeps its earlier result only where that result confirmed the location:
 # the newer rules may exclude an unconfirmed one, and a queue can take a day to reach it.
-LOCATION_CRITERIA = ("work_arrangements", "residence", "authorized")
 SHOWN_RESULT = f"""(a.version=j.current_version OR NOT EXISTS (
     SELECT FROM jsonb_array_elements(COALESCE(a.result->'unknowns','[]'::jsonb)) unknown
     WHERE unknown->>'criterion' IN {LOCATION_CRITERIA}))"""

@@ -25,10 +25,9 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
+from .eligibility import LOCATION_CRITERIA, RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
-from .queues import LOCATION_CRITERIA
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
 from .resume import experience_fact_id, profile_facts

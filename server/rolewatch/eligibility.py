@@ -486,6 +486,9 @@ MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
                   for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
 NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
 LOCATION_RULES = (work_arrangements.__name__, residence.__name__)
+# Every rule that decides whether a job can be worked from where the person is: an unknown in one leaves the location
+# unconfirmed.
+LOCATION_CRITERIA = (*LOCATION_RULES, authorized.__name__)
 
 
 def _key(modes, residence):
