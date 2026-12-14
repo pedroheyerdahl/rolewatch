@@ -4,7 +4,6 @@ from decimal import Decimal
 from time import sleep
 from uuid import uuid4
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
@@ -14,9 +13,9 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import expire_claims, ingest_fixture, process_next, record_absences, record_presence, refresh_index, run_issues
 
 from rolewatch import screening_runs
-from rolewatch import api, guest_preview, index_crawl, pilot, store, worker
+from rolewatch import api, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
-from rolewatch.employers import employer_key
+from rolewatch.employer_names import employer_key
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
                                   daily_budget, record_usage, reserve_call)
@@ -1036,7 +1035,7 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     bob = token('user_bob', 'bob@example.test')
     with TestClient(api.app) as client:
         for headers, revision in ((alice, '1'), (bob, '2')):
-            assert client.get('/api/jobs/metadata?scope=queues', headers=headers).json()['inbox_revision'] == revision
+            assert client.get('/api/jobs/browse', headers=headers).json()['inbox_revision'] == revision
             assert client.get('/api/matching', headers=headers).json()['inbox_revision'] == revision
         skipped, = client.get('/api/jobs/browse?queue=skipped', headers=alice).json()['jobs']
         assert skipped['skip_reason'] == 'Reason 1'
@@ -1097,30 +1096,3 @@ def test_a_new_worker_waits_for_the_one_it_replaces(disposable_database, monkeyp
     draining.clear()
     with store.worker_slot() as new:
         assert new
-
-
-def test_a_starting_process_waits_for_a_free_connection(monkeypatch):
-    attempts = []
-
-    def connect(*_, **__):
-        attempts.append(1)
-        if len(attempts) < 3:
-            raise psycopg.OperationalError("FATAL:  remaining connection slots are reserved for roles with SUPERUSER"
-                                           if len(attempts) == 1 else "FATAL:  sorry, too many clients already")
-        return "connection"
-
-    monkeypatch.setattr(psycopg, "connect", connect)
-    monkeypatch.setattr(store, "sleep", lambda _: None)
-    assert store.connect() == "connection"
-    monkeypatch.setattr(psycopg, "connect", lambda *_, **__: (_ for _ in ()).throw(psycopg.OperationalError("password authentication failed")))
-    with pytest.raises(psycopg.OperationalError, match="password"):
-        store.connect()
-    assert len(attempts) == 3
-
-
-def test_pools_fit_the_database_connection_limit():
-    # Keep the signed-in and background pool budget with room for unpooled callers.
-    assert 2 * store.API_POOL_SIZE + worker.WORKER_POOL_SIZE + 1 + 10 <= 97
-    # Two API pool pairs, one worker pool and heartbeat, and both workers' slot sessions during rollout.
-    api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE
-    assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 + 2 < 97

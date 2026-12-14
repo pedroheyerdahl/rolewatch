@@ -4,7 +4,7 @@ Openings start unsigned, so the next dedup step signs the whole index in batches
 and workspace jobs take the registry key, so every spelling of a blocked employer is blocked."""
 from psycopg.types.json import Jsonb
 
-from ..employers import employer_key
+from ..employer_names import employer_key
 
 
 def migrate(conn, _version):

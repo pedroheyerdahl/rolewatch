@@ -453,7 +453,7 @@ test('retrying a feedback refresh loads the latest messages', async ({ page }) =
 test('a direct visit to Admin can retry the workspace queue counts', async ({ page }) => {
   await signIn(page);
   let unavailable = true;
-  await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
+  await page.route('**/api/jobs/metadata?scope=queues', (route) =>
     unavailable
       ? route.fulfill({ status: 502, json: { detail: 'Rolewatch API is unavailable' } })
       : route.fulfill({ json: { totals: { review: 12 } } }),
@@ -1264,7 +1264,7 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
     matches: 3,
     waiting: 28,
     resumes_at: '2026-12-12T00:00:00Z',
-    wait_reasons: ['account_screening'],
+    wait_reasons: ['shared_inference'],
     issues: [],
   };
   let cancelled = 0;

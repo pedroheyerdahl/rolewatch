@@ -15,7 +15,7 @@ from .boards.facts import PLACE_PIECE, located, names_mode
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
-from .employers import employer_key
+from .employer_names import employer_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
 UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())

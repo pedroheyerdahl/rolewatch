@@ -62,17 +62,12 @@ def revision():
 def overrides_for(options, refs, stack, recorded):
     aliases = {old: ref for ref, old in ai_steps.DIGESTED_AS.items() if ref in refs and old not in refs}
 
-    # Reports and CLI commands from before the judge moved into evals use jev.MODEL and jev.TIMEOUT.
-    def current_ref(ref):
-        ref = aliases.get(ref, ref)
-        return f"evals.{ref}" if ref.startswith("jev.") else ref
-
-    planned = {current_ref(ref): value for ref, value in recorded.get("overrides", {}).items()}
+    planned = {aliases.get(ref, ref): value for ref, value in recorded.get("overrides", {}).items()}
     for option in options:
         ref, separator, value = option.partition("=")
         if not separator:
             raise ValueError("Use --set module.CONSTANT=value.")
-        ref = current_ref(ref)
+        ref = aliases.get(ref, ref)
         try:
             planned[ref] = json.loads(value)
         except json.JSONDecodeError:

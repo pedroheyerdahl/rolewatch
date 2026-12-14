@@ -1,7 +1,7 @@
 """Where OpenAI-model calls go: OpenAI direct first, the Vercel AI Gateway while direct has no credit.
 
 The gateway serves the same models at the same prices. After a billing refusal from OpenAI, calls use the gateway for
-PROBE_SECONDS, then direct is tried again. Batch stays on OpenAI direct, since the gateway's Batch API differs. Set
+PROBE_SECONDS, then direct is tried again. A Batch is collected at the provider that accepted it. Set
 ROLEWATCH_AI_FALLBACK=off, or leave AI_GATEWAY_API_KEY unset, to keep every call direct.
 
 When every route refuses for billing, OpenAI-model calls pause for PROBE_SECONDS: paid_usage defers them before they
@@ -17,6 +17,7 @@ from .telemetry import OPENAI_QUOTA_ERROR, classify_failure, event
 
 GATEWAY_URL = "https://ai-gateway.vercel.sh/v1"
 PROBE_SECONDS = 600
+OPENAI, GATEWAY = "openai", "gateway"
 
 _gateway_until = 0.0
 _paused_until = 0.0
@@ -33,6 +34,15 @@ def via_gateway() -> bool:
     return monotonic() < _gateway_until if route is None else route
 
 
+def current_provider() -> str:
+    return GATEWAY if via_gateway() else OPENAI
+
+
+def provider_options(provider) -> dict:
+    """OpenAI client arguments for one provider. Batches name theirs, since one in flight keeps its own."""
+    return gateway_options() if provider == GATEWAY else {}
+
+
 def gateway_options() -> dict:
     return {"base_url": GATEWAY_URL, "api_key": os.environ["AI_GATEWAY_API_KEY"].strip()}
 
@@ -44,7 +54,7 @@ def paused_seconds() -> float:
 
 def client_options() -> dict:
     """OpenAI client arguments for the current route. Empty means OpenAI direct."""
-    return gateway_options() if via_gateway() else {}
+    return provider_options(current_provider())
 
 
 def run(call):
@@ -82,3 +92,4 @@ def _pause_on_billing(error, *, last_route):
         _paused_until = monotonic() + PROBE_SECONDS
     if not billing or last_route:
         raise error
+

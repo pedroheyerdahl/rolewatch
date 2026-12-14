@@ -17,9 +17,6 @@ model_calls
 # The AI step digest resolves application_facts.ENGINE by name.
 ENGINE
 
-# Documented operator repair for reversing a merge.
-unmerge_opening
-
 # urllib dispatches to these handlers and supplies the redirect arguments.
 _.redirect_request
 fp

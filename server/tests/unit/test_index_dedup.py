@@ -1,7 +1,7 @@
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 
-from rolewatch import employers, index_dedup, index_version, store
+from rolewatch import employer_names, index_dedup, index_version, store
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
@@ -168,7 +168,7 @@ def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
     ("AB", "ab"), ("  ", ""),
 ], ids=["legal suffix", "comma suffix", "spaces", "slug", "only a legal form", "blank"])
 def test_every_spelling_of_an_employer_shares_one_key(name, key):
-    assert employers.employer_key(name) == key
+    assert employer_names.employer_key(name) == key
 
 
 def test_descriptions_that_differ_only_by_a_language_sign_are_different_text():
@@ -195,7 +195,7 @@ def test_a_registry_name_for_the_same_employer_is_no_new_screening_content():
 ], ids=["a board's own label keeps the slug's key", "stated object without company",
         "spelled in description", "slug", "split by a slash", "company differs from account", "undisclosed"])
 def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, claim):
-    assert employers.name_claim(fields, board) == claim
+    assert employer_names.name_claim(fields, board) == claim
 
 
 def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):

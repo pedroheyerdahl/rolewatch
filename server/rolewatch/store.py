@@ -34,7 +34,7 @@ from .migrations import (companies_to_cover, consolidate, continuous_matching, c
                          slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
 from .queues import PROFILE_DIGEST, SCREENING_INPUT
-from .employers import employer_key
+from .employer_names import employer_key
 from .text import text_key
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -62,7 +62,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (55, companies_to_cover.migrate), (56, inference_ceiling.migrate),
               (57, jsonld_sites.compact_leads), (58, index_match.incremental_location_keys),
               (59, index_board_facts.split), (60, watched_index.migrate),
-              (61, guest_preview.match_lease), (62, stops.pending_ranking_stops))
+              (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
+              (63, index_facts.batch_provider))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -471,21 +472,6 @@ def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
 
 def current_workspace_id() -> UUID | None:
     return _workspace.get()
-
-
-def replay_workspace_id(workspace_id: UUID | None) -> UUID:
-    with db(control=True) as conn:
-        if workspace_id is not None:
-            if conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s", (workspace_id,)).fetchone():
-                return workspace_id
-            raise ValueError("Workspace not found")
-        rows = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE id<>%s LIMIT 2",
-                            (INDEX_WORKSPACE_ID,)).fetchall()
-    if not rows:
-        raise ValueError("No workspace exists")
-    if len(rows) > 1:
-        raise ValueError("Multiple workspaces exist. Select one with --workspace.")
-    return rows[0]["id"]
 
 
 def record_workspace_activity(workspace_id: UUID, email: str | None, locale: str | None = None):
@@ -957,22 +943,6 @@ def queue_assessment(conn, version, job_id, run_id, envelope):
     ).fetchone() is not None
 
 
-def profile_independent_exclusion(result):
-    if not result or result.get("outcome") != "excluded" or result.get("reviewed_by_user"):
-        return False
-    if "exclusion_basis" in result:
-        return result["exclusion_basis"] == "criteria"
-    # Older results can still establish the basis from their evidence.
-    evidence = result.get("evidence") or []
-    return bool(evidence) and (
-        (result.get("primary_work") == "other" and not any(item.get("fact_ids") for item in evidence))
-        or result.get("screening_stage") == "eligibility"
-        or result.get("pay_fit") == "below_minimum"
-        or (result.get("location_scope") == "excluded" and evidence == [result.get("remote_evidence")])
-        or evidence == [result.get("employer_evidence")]
-    )
-
-
 def board_kind(posting, lead):
     return lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
 
@@ -1121,7 +1091,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                 reusable = old_profile == profile or (
                     previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
                     and previous["state"] == "complete"
-                    and profile_independent_exclusion(previous["result"])
+                    and previous_result.get("outcome") == "excluded"
+                    and previous_result.get("exclusion_basis") == "criteria"
+                    and not previous_result.get("reviewed_by_user")
                 )
                 if (reuse and previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))

@@ -84,11 +84,11 @@ def name_claim(posting, board_name):
     return key, company, STATED
 
 
-def to_spell(conn, claims, per_key=3):
-    """A few of the slug-named claims, by opening ID, whose key the registry has no better name for yet."""
+def to_spell(conn, claims):
+    """Up to three slug-named claims per employer, by opening ID, whose key the registry has no better name for yet."""
     slugs = {}
     for opening_id, claim in claims.items():
-        if claim and claim[2] == SLUG and len(slugs.setdefault(claim[0], [])) < per_key:
+        if claim and claim[2] == SLUG and len(slugs.setdefault(claim[0], [])) < 3:
             slugs[claim[0]].append(opening_id)
     if not slugs:
         return []

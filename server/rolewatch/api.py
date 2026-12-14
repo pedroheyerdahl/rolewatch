@@ -25,7 +25,7 @@ from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, mo
                      pilot_enabled, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .content_hash import digest
-from .employers import employer_key
+from .employer_names import employer_key
 from .criteria import SearchCriteria, Term, search_setup_error
 from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
 from .invitation_email import send_invitation_email
@@ -475,11 +475,7 @@ def jobs_metadata(scope: Literal["filtered", "queues"],
                   params: dict = Depends(job_filters)):
     with db() as conn:
         if scope == "queues":
-            return conn.execute(f"""
-                SELECT to_jsonb(queue_counts) AS totals,
-                       (SELECT revision::text FROM inbox_revision) AS inbox_revision
-                FROM ({JOB_QUEUE_COUNTS}) queue_counts
-            """).fetchone()
+            return {"totals": conn.execute(JOB_QUEUE_COUNTS).fetchone()}
 
         rows = conn.execute(f"""
         WITH {job_choices(params)}, counts AS (
@@ -1570,9 +1566,6 @@ async def _resume_text(request: Request):
             except UnicodeDecodeError as exc:
                 raise ValueError("Save the TXT file with UTF-8 encoding and upload it again.") from exc
             default = "Résumé.txt"
-    except RuntimeError as exc:
-        request.state.reason = "resume_dependency_unavailable"
-        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         request.state.reason = "resume_parse_invalid"
         raise HTTPException(422, str(exc)) from exc
@@ -1584,9 +1577,9 @@ async def _read_resume(request: Request, read, *args):
     try:
         with stage("resume_preview"):
             return await run_in_threadpool(read, text, filename, *args)
-    except RuntimeError as exc:
+    except resume.ExtractionFailed as exc:
         request.state.reason = "resume_dependency_unavailable"
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(503, "Could not prepare a résumé draft. Try again or add your experience manually in Profile.") from exc
     except ValueError as exc:
         request.state.reason = "resume_invalid"
         raise HTTPException(422, str(exc)) from exc
@@ -1594,9 +1587,7 @@ async def _read_resume(request: Request, read, *args):
 
 @app.post("/api/profile/resume/preview")
 async def create_resume_preview(request: Request):
-    draft = await _read_resume(request, preview_resume)
-    # Remove this field after pilot users have refreshed or closed their pre-#134 tabs.
-    return {**draft, "unassigned_candidates": []}
+    return await _read_resume(request, preview_resume)
 
 
 @app.post("/internal/guest-preview/resume")

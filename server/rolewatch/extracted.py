@@ -1,5 +1,6 @@
 """Interpret one employer's declarative extractor over public listings and detail pages."""
 import json
+import re
 from typing import Annotated, Literal
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
@@ -10,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from . import source_http
 from .boards import ats_lead
 from .boards.career import job_postings_from_html
-from .boards.common import employer_brand, headline_names, host_of, plain, public_url
+from .boards.common import employer_brand, host_of, plain, public_url
 from .config import OPENAI_MODEL
 from .paid_usage import invoke_openai, structured_model
 from .store import check_worker_stopping
@@ -203,13 +204,17 @@ def html_document(page):
     return document
 
 
+def _contains_name(text, name):
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I)
+
+
 def _page_names_employer(document, html, employer):
     brand = employer_brand(employer)
     if not brand:
         return False
 
     def matches(text):
-        return headline_names(text, employer) or employer_brand(text) == brand
+        return _contains_name(text, employer) or employer_brand(text) == brand
 
     if html is not None:
         site_name = html.find("meta", property="og:site_name")
@@ -217,7 +222,7 @@ def _page_names_employer(document, html, employer):
             return True
         if html.title is not None and matches(html.title.get_text(" ", strip=True)):
             return True
-        if headline_names(html.get_text(" ", strip=True), employer):
+        if _contains_name(html.get_text(" ", strip=True), employer):
             return True
         if document is html:
             return False
@@ -242,8 +247,8 @@ def _detail(page, fields, title, employer):
     headline = read("title")
     description = plain(read("description"))
     headings = document.select("title, h1, h2, h3, [role=heading]") if fields.format == "html" else None
-    if not (title and headline_names(headline, title)
-            and (headings is None or any(headline_names(node.get_text(" ", strip=True), title) for node in headings))
+    if not (title and _contains_name(headline, title)
+            and (headings is None or any(_contains_name(node.get_text(" ", strip=True), title) for node in headings))
             and description and _page_names_employer(document, html, employer)):
         return None
     application_url = link_url(page.url, _field(document, fields.apply, fields, link=True))

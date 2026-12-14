@@ -264,7 +264,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE job_id=%s""", (weak,))
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
-        labels = index_store.matching_labels(conn)
+        labels, _ = match_target.matching_labels(conn)
     assert labels["positive"] == {row["id"] for row in postings[:2]}
 
     # A read limits the restored positive to the US, and the location keys leave it out before ranking. It still
@@ -323,7 +323,12 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     ]
 
     monkeypatch.setattr(index_match, "query_vectors", unexpected)
-    result = backtest({}, query_replies=None)
+    panel = {"version": match_target.DECISIONS_VERSION, "workspace": str(LOCAL_WORKSPACE_ID),
+             "cases": [{"id": applied, "posting": postings[0]["posting"], "label": "consider"},
+                       {"id": weak, "posting": postings[2]["posting"], "label": "skip"}]}
+    result = backtest({}, decision_set=panel, query_replies=None)
+    assert result["decisions"]["labeled_cases"] == 2
+    assert result["decisions"]["strong_positives"] == result["decisions"]["dismissed_labels"] == 1
     assert result["ranking"] == {"query_recording_missing": 1}
     assert result["strong_positives"] == result["positives_checked"] == 2
     assert result["cuts"]["1000"]["recall"]["recall"] is None
@@ -686,7 +691,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_control.guest_previews DROP COLUMN match_lease_expires_at")
         conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
-    assert store.migrate(provision_local=True) == 3
+    assert store.migrate(provision_local=True) == 4
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
         conn.execute(LINK_EXISTING_POSTINGS)

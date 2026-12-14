@@ -85,19 +85,19 @@ def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
     assert result.cache["titles"] == {"A": True, "B": False}
 
 
-def test_local_allowance_defers_only_unread_titles_and_counts_no_call(monkeypatch):
+def test_inference_ceiling_defers_only_unread_titles_and_counts_no_call(monkeypatch):
     monkeypatch.setattr(title_step, "TITLE_TRIAGE_BATCH", 1)
 
     def triage(batch, _brief):
         if batch == ("A",):
             raise TimeoutError
         assert batch == ("B",)
-        raise paid_usage.PaidUsageLimit("Local allowance reached", None, reason="account_screening")
+        raise paid_usage.PaidUsageLimit("Daily inference ceiling reached", None, reason=paid_usage.INFERENCE_CEILING)
 
     monkeypatch.setattr(title_step, "read_batch", triage)
     result = title_step.select_titles("ABC", BRIEF)
     assert result.skipped == {"B", "C"}
-    assert result.issue == "account_screening"
+    assert result.issue == paid_usage.INFERENCE_CEILING
     assert result.usage["model_calls"] == 1
 
 

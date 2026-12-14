@@ -1,7 +1,9 @@
 """Create the shared job index and the ledger identity for global work."""
+from contextlib import suppress
+
 from psycopg import sql
 
-from ..boards import ADAPTERS
+from ..boards import CASE_INSENSITIVE_KINDS, board_name, is_jobgether_repost_board, validate_source
 from ..config import INDEX_SUBJECT, INDEX_WORKSPACE_ID
 
 
@@ -86,14 +88,24 @@ def migrate(conn, _version):
     """)
     conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
                  (INDEX_WORKSPACE_ID, INDEX_SUBJECT))
-    from ..index_store import seed_from_workspaces  # index_store imports store, which imports this module.
-    seed_from_workspaces(conn)
+    register_found_boards(conn, _version)
 
 
 def register_found_boards(conn, _version):
-    """Register the boards of per-user finds made before discovery registered them when it verifies a find."""
-    from ..index_store import seed_from_workspaces
-    seed_from_workspaces(conn)
+    """Seed the index from saved boards at creation and again after per-user discovery."""
+    boards = conn.execute("""
+        SELECT kind, url FROM sources
+        UNION SELECT board->>'kind', board->>'url' FROM discovery_leads
+        WHERE board->>'kind' IS NOT NULL AND board->>'url' IS NOT NULL
+    """).fetchall()
+    for board in boards:
+        if is_jobgether_repost_board(board["url"]):
+            continue
+        with suppress(ValueError):  # An invalid saved board stays out of the index.
+            kind, url = board["kind"], board["url"]
+            conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                            VALUES (%s,%s,%s,'workspace') ON CONFLICT DO NOTHING""",
+                         (kind, validate_source(kind, url), board_name(kind, url)))
 
 
 def merge_case_twins(conn, _version):
@@ -110,7 +122,6 @@ def merge_case_twins(conn, _version):
     import the previous release runs meanwhile is not fenced, so deploy this between imports."""
     from ..index_store import _refresh_openings
 
-    kinds = sorted(kind for kind, adapter in ADAPTERS.items() if adapter.case_insensitive)
     # The worker keeps saving these boards during the deploy, so wait out a save's row locks, not only the usual 5 s.
     conn.execute("SET LOCAL lock_timeout = '45s'")
     # The joins below read ~530k sightings and their versions, up to ~25 s each on production; the deploy's 60 s
@@ -125,7 +136,7 @@ def merge_case_twins(conn, _version):
                              ORDER BY state='active' DESC, feed_read_at DESC NULLS LAST,
                                       last_complete_read DESC NULLS LAST, id)
         ) ranked WHERE rank>1
-    """, {"kinds": kinds})
+    """, {"kinds": CASE_INSENSITIVE_KINDS})
     # Without statistics the planner guesses thousands of twins and scans every posting version (16 GB) for one join.
     conn.execute("ANALYZE board_twins")
     # A read the previous release saves after this commits is refused too: it only saves a read newer than the
@@ -171,5 +182,5 @@ def merge_case_twins(conn, _version):
         (sorted(set(settled)),))])
     conn.execute(sql.SQL("""CREATE UNIQUE INDEX sources_board_key ON rolewatch_index.sources (lower(url))
                             WHERE kind IN ({}) AND state<>'retired'""").format(
-        sql.SQL(",").join(map(sql.Literal, kinds))))
+        sql.SQL(",").join(map(sql.Literal, CASE_INSENSITIVE_KINDS))))
     conn.execute("SET LOCAL statement_timeout = '60s'")  # Later migrations keep the deploy's limit.

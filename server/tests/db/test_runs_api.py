@@ -500,7 +500,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert filtered["total"] == 1
     totals = {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
     assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {
-        "totals": totals, "inbox_revision": "0",
+        "totals": totals,
     }
     assert filtered["facets"]["status"] == [
         {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},

@@ -773,7 +773,7 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "298fdec83e3810a0e5adb8cf7bb08190ccb0946c8102b2deefb3ec2f6bd46069"
+READER_DIGEST = "8566e843fef9400d88b3b0e8079a5121dd1c0549281df49a8da9fddf17bcac85"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

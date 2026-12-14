@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, closure_audit, description_facts, employer, employers, graph, guest_preview, index_crawl,
+from rolewatch import (api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
                        index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
                        screening_runs, source_http, store)
 from rolewatch.ai_steps import digests
@@ -22,6 +22,7 @@ from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
+from rolewatch.evals.targets import screening
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.index_fixtures import (
@@ -498,7 +499,7 @@ def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_databa
         assert not store._pilot_at_capacity(conn, 1)
     # Replay and local mode see a database with only the index workspace as empty.
     with pytest.raises(ValueError, match="No workspace exists"):
-        store.replay_workspace_id(None)
+        screening.replay_workspace_id(None)
 
 
 def test_index_migration_registers_each_workspace_board_once(unmigrated_database, monkeypatch):
@@ -693,7 +694,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
         row, board, saved = next(index_store.match_facts(conn, [opening], [location]))
         version = row["version"]
         assert version != "current" and location in saved
-        # A version saved before board facts existed is read from its payload until the fill saves its facts.
+        # A version saved before board facts existed is read from its payload until the next fresh crawl saves its facts.
         assert board.work_options.state == "stated"
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
         assert ranked_scores(conn, [[1, 0]], Settings()) == [(opening, 1.0)]
@@ -705,15 +706,14 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
             archive_ref: archived, duplicate_ref: batch_display,
         }
 
-    # The one-off fill parses the saved posting at once; the next fetched read keeps the same version and facts.
-    pilot.fill_board_facts(apply=False)
     assert index_rows("SELECT 1 FROM rolewatch_index.version_board_facts") == []
-    pilot.fill_board_facts(apply=True)
-    with store.db(control=True) as conn:
-        assert next(index_store.match_facts(conn, [opening], [location]))[1].work_options.state == "stated"
     read(24, [posting], fetched={posting["key"]})
     with store.db(control=True) as conn:
         row, board, _ = next(index_store.match_facts(conn, [opening], [location]))
+        assert conn.execute(
+            "SELECT 1 FROM rolewatch_index.version_board_facts WHERE (opening_id,version)=(%s,%s)",
+            (opening, version),
+        ).fetchone() is not None
         assert row["version"] == version and board.work_options.state == "stated"
         assert conn.execute("SELECT count(*) AS count FROM rolewatch_index.posting_versions").fetchone()["count"] == 3
 
@@ -1140,7 +1140,7 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
                      "WHERE id>(SELECT min(id) FROM rolewatch_index.openings)")
     index_dedup.sign_openings(lambda: None, Counter())
     assert index_rows("SELECT key,name,quality FROM rolewatch_index.employers") == [
-        {"key": "acmehealth", "name": "ACME Health", "quality": employers.SPELLED}]
+        {"key": "acmehealth", "name": "ACME Health", "quality": employer_names.SPELLED}]
     with store.db(control=True) as conn:
         posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
             "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])

@@ -26,9 +26,8 @@ export const filteredMetadata = (total = 0, facets = {}) => ({
 });
 
 /** @param {import('../lib/types').JobCounts} [totals] */
-export const queueMetadata = (totals = {}, inboxRevision = '0') => ({
+export const queueMetadata = (totals = {}) => ({
   totals: { review: 0, applications: 0, skipped: 0, screened_out: 0, ...totals },
-  inbox_revision: inboxRevision,
 });
 
 /** @param {import('@playwright/test').Page | import('@playwright/test').BrowserContext} target
