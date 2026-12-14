@@ -46,17 +46,27 @@ def client_options() -> dict:
 def run(call):
     """Run `call`, which reads client_options() each time. If OpenAI refuses it for billing, run it again through the
     gateway and keep later calls there until the next probe. A billing refusal on the last route pauses later calls."""
-    global _gateway_until, _paused_until
+    global _gateway_until
+    # The route this call goes out on: another call may open the gateway while this one waits on OpenAI direct.
+    last_route = via_gateway() or not fallback_enabled()
     try:
-        try:
-            return call()
-        except APIStatusError as error:
-            if via_gateway() or not fallback_enabled() or classify_failure(error) != OPENAI_QUOTA_ERROR:
-                raise
-        _gateway_until = monotonic() + PROBE_SECONDS
-        event("ai_route_gateway_fallback", level="warn", provider="openai", reason=OPENAI_QUOTA_ERROR)
         return call()
     except APIStatusError as error:
-        if classify_failure(error) == OPENAI_QUOTA_ERROR:
-            _paused_until = monotonic() + PROBE_SECONDS
-        raise
+        _pause_on_billing(error, last_route)
+    if not via_gateway():
+        _gateway_until = monotonic() + PROBE_SECONDS
+        event("ai_route_gateway_fallback", level="warn", provider="openai", reason=OPENAI_QUOTA_ERROR)
+    try:
+        return call()
+    except APIStatusError as error:
+        _pause_on_billing(error, True)
+
+
+def _pause_on_billing(error, last_route):
+    """Re-raise anything but a billing refusal on OpenAI direct with the gateway still to try."""
+    global _paused_until
+    billing = classify_failure(error) == OPENAI_QUOTA_ERROR
+    if billing and last_route:
+        _paused_until = monotonic() + PROBE_SECONDS
+    if not billing or last_route:
+        raise error

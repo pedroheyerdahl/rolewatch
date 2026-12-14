@@ -72,3 +72,18 @@ def test_a_billing_refusal_on_every_route_defers_later_calls_until_the_probe(mon
     clock = ai_route.monotonic() + ai_route.PROBE_SECONDS + 1
     monkeypatch.setattr(ai_route, "monotonic", lambda: clock)
     assert ai_route.paused_seconds() == 0
+
+
+def test_a_direct_refusal_after_another_call_opened_the_gateway_reruns_there_without_pausing(monkeypatch):
+    routes = []
+
+    def call():
+        routes.append(ai_route.client_options().get("base_url"))
+        if len(routes) == 1:
+            # Another call's refusal opens the gateway while this one waits on OpenAI direct.
+            monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+            raise refusal(429, "insufficient_quota")
+        return "ok"
+
+    assert ai_route.run(call) == "ok"
+    assert routes == [None, ai_route.GATEWAY_URL] and ai_route.paused_seconds() == 0
