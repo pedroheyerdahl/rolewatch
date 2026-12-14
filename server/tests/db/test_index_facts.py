@@ -12,7 +12,7 @@ from openai import APIStatusError
 from psycopg.errors import UntranslatableCharacter
 
 from rolewatch import (
-    countries, description_facts, index_crawl, index_facts_batch, index_match, index_store, paid_usage, read_reuse,
+    ai_route, countries, description_facts, index_crawl, index_facts_batch, index_match, index_store, paid_usage, read_reuse,
     store,
 )
 from rolewatch import index_facts
@@ -88,8 +88,9 @@ def location_batch(monkeypatch):
             assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
             return SimpleNamespace(input_tokens=100)
 
-        def upload(self, *, file, purpose, expires_after):
+        def upload(self, *, file, purpose, **options):
             assert purpose == "batch"
+            self.upload_options = options
             self.requests = [json.loads(line) for line in file[1].splitlines()]
             return SimpleNamespace(id="file-input")
 
@@ -165,6 +166,34 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards
     crawl_with_facts(36)
     index_facts.run_index_facts()
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 3
+
+
+def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(boards, location_batch, monkeypatch):
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "gateway-key")
+    monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
+    opened, created, attempts = [], location_batch.submit, []
+    monkeypatch.setattr(index_facts, "OpenAI", lambda **options: (opened.append(options), location_batch)[1])
+
+    def submit(**options):
+        attempts.append(options)
+        if len(attempts) == 1:
+            response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/batches"))
+            raise APIStatusError("You have no credits remaining.", response=response, body={"code": "insufficient_quota"})
+        return created(**options)
+
+    monkeypatch.setattr(location_batch, "submit", submit)
+    boards.rows[BOARD] = [listing(1)]
+    crawl_with_facts()
+    assert [options.get("base_url") for options in opened] == [None, ai_route.GATEWAY_URL]
+    assert "expires_after" not in location_batch.upload_options and location_batch.upload_options["extra_headers"]
+    assert not any(name.startswith("prompt_cache_") for line in location_batch.requests for name in line["body"])
+    assert "prompt_cache_breakpoint" not in json.dumps(location_batch.requests)
+    assert "output_expires_after" not in attempts[1] and attempts[1]["extra_headers"]
+    assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == [{"provider": "gateway"}]
+    location_batch.terminal = True
+    index_facts.run_index_facts()
+    assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == []
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 1
 
 
 def reading_digest():

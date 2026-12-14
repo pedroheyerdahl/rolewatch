@@ -564,10 +564,14 @@ def response_maximum_cost(body, input_tokens):
     return response_cost(body, input_tokens, body["max_output_tokens"])
 
 
+def response_input_bound(body):
+    """The gateway cannot count tokens, so its reservation holds the byte bound, which no token count exceeds."""
+    return len(json.dumps(body, ensure_ascii=False).encode()) + 1024
+
+
 def _sync_input_tokens(client, body):
-    # The gateway cannot count, so its reservation uses the byte bound.
     if ai_route.via_gateway():
-        return len(json.dumps(body, ensure_ascii=False).encode()) + 1024
+        return response_input_bound(body)
     return count_response_input(client, body)
 
 
