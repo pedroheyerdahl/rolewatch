@@ -484,27 +484,6 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
-### Hand discovery jobs over to the index
-
-After upgrading a restore, preview the hand-over if the backup predates it
-and contains applications or posting sightings from per-user discovery. This
-includes backups from before the shared index cutover at schema 46. The
-command links matching jobs to the shared index and clears sightings from
-boards and pages Rolewatch no longer checks.
-
-```sh
-python -m rolewatch.pilot hand-over-postings
-```
-
-The report shows how many inbox jobs stay open or leave the inbox and how
-many applications gain or lose their Closed label, with reasons and examples.
-The preview rolls back all changes, including the copy of verified requisitions
-from discovery history to application identity keys. With the owner's approval,
-rerun with `--apply` outside crawl windows. Repeat after the next boards crawl and its Workday and
-slow-site runs publish so newly indexed openings can link. The command keeps
-existing links and checks that confirmed a page was gone. Repeating it is safe.
-The applied changes persist across release rollbacks.
-
 ### Cut over watched boards to the shared index
 
 Drain the old worker before applying migration 60. The migration links
@@ -630,7 +609,7 @@ apply to the documented target schema and release.
 | 32 → 33 | [Scoped crawl slots](https://github.com/pedroheyerdahl/rolewatch/blob/a434ef3c9703e4ee6d0cd9a1926424784dfb31b5/docs/OPERATIONS.md#schema-upgrades-and-backfills). A worker from before migration 33 can exit when it next tries to queue a crawl. |
 | 34 → 35 | [Versioned index board facts](https://github.com/pedroheyerdahl/rolewatch/blob/40012ec59b6696f15e8e44175692e12c57107c1c/docs/OPERATIONS.md#versioned-index-board-facts). Rehearse the history rekey on a restore and run with index writers stopped. |
 | 36 → 37 | [Stored index read digests](https://github.com/pedroheyerdahl/rolewatch/blob/5c2e04ff150333b1812b91b4efa1d38df4bd522c/docs/OPERATIONS.md#hosted-setup). On production the backfill took a few minutes and blocked crawl writes to posting versions until it finished. |
-| 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). After an eligible restore, [preview the posting hand-over](#hand-discovery-jobs-over-to-the-index). |
+| 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). |
 | 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
 | 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
 | 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
@@ -641,12 +620,8 @@ apply to the documented target schema and release.
 | 60 → 61 | Guest preview match lease. The API coordinates duplicate matches and worker cleanup respects active leases. |
 | 61 → 62 | Store pending ranking alerts on matching runs. The worker saves provider failures before watched-board fallback, and maintenance publishes them to the existing stops table. No backfill. |
 | 63 → 64 | Direct identity index writes. The migration turns off `fastupdate` on `openings_identity_keys` and flushes its pending list, under a brief ACCESS EXCLUSIVE lock on the index. Deploy outside the 02:00 and 14:00 São Paulo crawl slots. If the API's migration fails with `LockNotAvailable`, wait until the old worker shows REMOVED, end any session it left behind as described in [Schema upgrades and backfills](#schema-upgrades-and-backfills), then redeploy the API. Then check that a worker is running at schema 64: a new worker stops waiting for the schema after `SCHEMA_WAIT_SECONDS` (180 s), so redeploy the worker if it exited. |
+| 64 → 65 | Retired discovery data. Apply only after the posting hand-over of the release before it ran on production (`python -m rolewatch.pilot hand-over-postings --apply`, twice, outside crawl windows). Drops `discovery_leads` and `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. The drops are metadata-only, but each takes a brief ACCESS EXCLUSIVE lock, including on `posting_versions`, so deploy outside the 02:00 and 14:00 São Paulo crawl slots and handle `LockNotAvailable` as in the 63 → 64 row. |
 
-The pre-cutover rollback build documented for schema 46 works only on that
-schema. Rehearse any cutover rollback on a restore of the deployed schema.
-Verify that both services start and that a search completes. Keep
-`discovery_leads` until the owner releases the rollback requirement. Export
-the table before dropping it if the owner needs its history.
 
 ## Backups and recovery
 

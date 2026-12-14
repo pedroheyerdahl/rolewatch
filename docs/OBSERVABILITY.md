@@ -1,7 +1,7 @@
 # Observability
 
 - **Browser request.** In Railway’s Log Explorer, find `proxy_completed`, then filter by `@request_id:<id>` to see the API route, status, duration, and failure reason when available.
-- **Search run.** Take the `run_id` from `run_queued` and filter by `@run_id:<id>` to follow collection, discovery, screening, and provider calls.
+- **Search run.** Take the `run_id` from `run_queued` and filter by `@run_id:<id>` to follow matching, screening, and provider calls.
 
 | Filter | Shows |
 | --- | --- |

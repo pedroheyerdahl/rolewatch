@@ -1,8 +1,7 @@
 """Index coverage: how much of every posted job the shared index holds, scored against independent references.
 
 The worker scores the keyed audit panel weekly. The index_coverage eval target builds and scores the same samples by
-hand, plus the finds per-user search made before the index replaced it (read from discovery history until that table
-is dropped)."""
+hand, and scores pinned samples of the finds per-user search made before the index replaced it."""
 from collections import defaultdict
 from datetime import datetime, timedelta, UTC
 from itertools import combinations

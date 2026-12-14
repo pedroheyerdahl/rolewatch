@@ -802,9 +802,8 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
                             ).fetchall() == previous
         assert not conn.execute("SELECT 1 FROM assessments WHERE input ? 'profile'").fetchone()
         assert conn.execute("SELECT id,job_id,status FROM application_events").fetchall() == applications
-        assert conn.execute("SELECT step_id,state,payload FROM run_steps ORDER BY position").fetchall() == [
-            {"step_id": "done", "state": "ok", "payload": {"saved": True}},
-            {"step_id": "interrupted", "state": "error", "payload": {}},
+        assert conn.execute("SELECT step_id,state FROM run_steps ORDER BY position").fetchall() == [
+            {"step_id": "done", "state": "ok"}, {"step_id": "interrupted", "state": "error"},
         ]
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (collecting,)).fetchone() == {"state": "queued"}
         assert conn.execute("SELECT state,scheduled_for FROM runs WHERE id=%s", (queued,)).fetchone() == {
@@ -851,8 +850,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
         alice, bob = (new_workspace(f'user_{name}') for name in ('alice', 'bob'))
         steps = [
             {'id': 'board', 'name': 'Board', 'state': 'partial', 'seen': 3,
-             'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_monthly',
-             'stop': True, 'title_triage_sample': {'decisions': {'Engineer': False}}},
+             'error': 'Read failed', 'category': 'temporarily_unavailable'},
             {'id': 'hn:jobs', 'name': 'Hacker News Jobs', 'state': 'ok', 'items': [42]},
             {'id': 'jobgether:jobs', 'name': 'Jobgether', 'state': 'ok', 'offers': [{'title': 'Engineer'}]},
             {'id': 'agent:step:00', 'name': 'Discovery agent', 'state': 'ok', 'inspected': 2,
@@ -882,18 +880,12 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
         with store.db() as conn:
             screening_runs.save_run_step(conn, run_id, 'board', 'Updated board', state='partial', seen=3,
                                          error='Read failed', category='temporarily_unavailable')
-            saved = conn.execute("""SELECT step_id,position,name,payload,stop FROM run_steps
+            saved = conn.execute("""SELECT step_id,position,name FROM run_steps
                 WHERE run_id=%s ORDER BY position""", (run_id,)).fetchall()
             assert [row['step_id'] for row in saved] == [step['id'] for step in steps] + ['agent:rechecks']
             assert [row['position'] for row in saved] == list(range(1, len(saved) + 1))
             assert [row['name'] for row in saved[6:-1]] == list(unnamed_steps)
-            assert saved[0]['payload'] == {'title_triage_sample': steps[0]['title_triage_sample']}
-            assert saved[0]['name'] == 'Updated board' and saved[0]['stop'] and not saved[1]['stop']
-            assert saved[1]['payload'] == {'items': [42]}
-            assert saved[2]['payload'] == {'offers': steps[2]['offers']}
-            assert saved[3]['payload'] == {key: steps[3][key] for key in (
-                'inspected', 'searches', 'decision_examples', 'feedback_exhausted')}
-            assert saved[4]['payload'] == {'inspected': 3, 'ats_redirects': steps[4]['ats_redirects']}
+            assert saved[0]['name'] == 'Updated board'
             expire_claims(conn)
         assert process_next(None)
         with store.db() as conn:
@@ -902,7 +894,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
                     VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
     with store.bind_workspace(alice), store.db() as conn:
         assert conn.execute("SELECT state,seen FROM runs WHERE id=%s", (run_id,)).fetchone() == {'state': 'partial', 'seen': 5}
-        assert {issue['category'] for issue in run_issues(conn, run_id)} == {'temporarily_unavailable', 'account_monthly'}
+        assert {issue['category'] for issue in run_issues(conn, run_id)} == {'temporarily_unavailable'}
     with store.bind_workspace(bob), store.db() as conn:
         assert run_issues(conn, run_id) == []
 
@@ -964,8 +956,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     review_version = 'b' * 64
     run_id = uuid4()
     url = 'https://example.test/job?tracking=' + Random(22).randbytes(2100).hex()
-    random = Random(3)
-    lead_url = 'https://careers.example.com/jobs/' + ''.join(chr(random.randrange(0x4e00, 0x9fa0)) for _ in range(878))
     messages = (
         'Daily screening limit reached. Screening resumes at 00:00 UTC.',
         'This workspace reached its daily openai call limit. Try again after midnight UTC.',
@@ -1005,8 +995,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
                     ('v2','applied',%s,'queued','{}',NULL,%s,true,now()+interval '1h')
             """, (review_version, run_id, run_id, message))
             conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('waiting','web')")
-            conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-                VALUES (%s,%s,'Engineer','','fixture','unverified')""", (run_id, lead_url))
             conn.execute("""INSERT INTO rolewatch_control.provider_usage
                 (workspace_id,day,provider,estimated_dollars,openai_estimated_dollars,reserved_dollars)
                 VALUES (%s,current_date,'openai',0.5,0.25,0.1)""", (workspace,))
@@ -1050,9 +1038,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
         assert client.get('/api/matching', headers=bob).json()['inbox_revision'] == '2'
     with store.bind_workspace(old_workspaces['user_alice']), store.db() as conn:
         assert conn.execute("SELECT max(id) AS id FROM decision_feedback").fetchone()['id'] > 7
-        assert conn.execute("SELECT url,state FROM discovery_leads").fetchall() == [
-            {'url': lead_url, 'state': 'unverified'},
-        ]
     with store.bind_workspace(old_workspaces['user_bob']), store.db() as conn:
         assert conn.execute("SELECT state FROM assessments WHERE version=%s", (review_version,)).fetchone()['state'] == 'review'
 
