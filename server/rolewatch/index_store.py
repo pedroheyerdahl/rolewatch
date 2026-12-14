@@ -638,8 +638,8 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     before a complete read, the ones the read no longer lists. Returns the count closed and whether the read's
     closures were held.
 
-    A large drop closes only when a later complete read leaves out the same postings. Explicitly confirmed missing pages
-    close during the hold."""
+    A large drop closes only when a later complete read of a board leaves out the same postings; a change feed's
+    snapshot pauses the feed for review instead. Explicitly confirmed missing pages close during the hold."""
     gone_keys = sorted(set(gone_keys) - set(read_keys))
     gone = _listed_openings(conn, source_id, gone_keys) - present_ids
     # Only openings the source listed before this read count, so new ones cannot dilute the closure share.
@@ -647,7 +647,10 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     absent = linked - present_ids
     held = bool(absent) and len(absent) > MAX_CLOSURE_SHARE * len(linked)
     pending = None
-    if held:  # Only a complete read lists what the source listed before it.
+    if held and complete_read is None:
+        # A change feed's whole snapshot: its stream moves on, so no later read can confirm the drop.
+        _pause(conn, source_id)
+    elif held:
         omitted = content_hash.digest(sorted(set(listed_keys) - set(read_keys) - set(gone_keys)))
         held = (omitted != complete_read["pending_closure"]
                 or complete_read["read_started_at"] < complete_read["last_complete_read"])

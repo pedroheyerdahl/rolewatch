@@ -953,6 +953,18 @@ def test_a_change_window_removing_most_of_the_feed_is_held(jobstream):
     assert feed_source() == {**before, "state": "paused"}
 
 
+def test_a_whole_snapshot_leaving_out_most_of_the_feed_pauses_it(jobstream, monkeypatch):
+    from rolewatch.boards import jobtech
+
+    monkeypatch.setattr(jobtech, "SNAPSHOT_BATCH", 1)
+    jobstream.snapshot = jobstream.snapshot[:-1]  # A cut snapshot saves its ads but sets no cursor.
+    crawl()
+    jobstream.snapshot = json.dumps([jobstream.linked]).encode()
+    crawl(12)
+    assert set(openings().values()) == {"open"}
+    assert feed_source()["state"] == "paused" and feed_source()["last_complete_read"] is None
+
+
 def test_a_failed_change_window_keeps_the_feeds_place_and_its_openings(jobstream):
     crawl()
     jobstream.window = []
