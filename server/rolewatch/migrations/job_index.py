@@ -198,3 +198,11 @@ def resume_fixed_readers(conn, _version):
     Rippling's egress, which Railway's shared IP had refused."""
     conn.execute("""UPDATE rolewatch_index.sources SET state='active',consecutive_failures=0,updated_at=now()
                     WHERE kind IN ('jobtech','rippling') AND state='paused' AND consecutive_failures>0""")
+
+
+def resume_held_boards(conn, _version):
+    """Resume the boards a large drop paused for a review nothing ran. A drop now closes when a later complete read
+    confirms it, so their next reads hold and confirm it. A change feed's held removals and extractor sites stay
+    paused."""
+    conn.execute("""UPDATE rolewatch_index.sources SET state='active',pending_closure=NULL,updated_at=now()
+                    WHERE state='paused' AND consecutive_failures<5 AND kind NOT IN ('extracted','jobtech','forem')""")

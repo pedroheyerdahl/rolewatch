@@ -209,74 +209,25 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert "data_compliance" not in reopened["posting"]["raw"]
 
 
-def test_a_read_that_would_close_most_openings_closes_none_and_pauses_the_source(boards):
-    boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
-    crawl()
-    # Two new openings in the same read must not dilute the guard.
-    boards.rows[BOARD] = [listing(1), listing(4), listing(5)]
-    crawl(12)
-    assert set(openings().values()) == {"open"}
-    paused, = index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD)
-    assert paused["state"] == "paused"
-    crawl(24)
-    # A held source waits for review, however long ago it paused.
-    age_source(index_store.PAUSED_RETRY + timedelta(days=1))
-    crawl(36)
-    assert boards.reads.count(BOARD) == 2
-
-
-@pytest.mark.parametrize("unwatch", [False, True])
-def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boards, monkeypatch, unwatch):
-    store.migrate(provision_local=True)
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        watch = store.add_source(conn, "Acme", "greenhouse", BOARD)
+def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards):
     boards.rows[BOARD] = [listing(n) for n in (1, 2, 3)]
     crawl()
 
     known = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")[0]["posting"]
     partial = PartialBoardRead([known], TimeoutError("board unavailable"))
-    for hours, result in ((12, []), (24, [listing(1)]), (36, []), (48, partial)):
+    # Two new openings in the first drop must not dilute the guard.
+    for hours, result in ((12, [listing(1), listing(4), listing(5)]), (24, [listing(1)]), (36, []), (48, partial)):
         boards.rows[BOARD] = result
         crawl(hours)
         assert set(openings().values()) == {"open"}
         assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "active"}]
 
-    save = index_store.record_source_read
-
-    def save_after_unwatch(run, source, postings, **kwargs):
-        if source["url"] == BOARD:
-            assert source["watched"]
-            with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-                store.remove_watched_board(conn, watch["id"])
-        return save(run, source, postings, **kwargs)
-
-    if unwatch:
-        monkeypatch.setattr(index_store, "record_source_read", save_after_unwatch)
     boards.rows[BOARD] = []
     crawl(60)
-    assert set(openings().values()) == ({"open"} if unwatch else {"closed"})
+    assert set(openings().values()) == {"closed"}
     assert index_rows("SELECT state,pending_closure FROM rolewatch_index.sources WHERE url=%s", BOARD) == [
-        {"state": "paused" if unwatch else "active", "pending_closure": "" if unwatch else None},
+        {"state": "active", "pending_closure": None},
     ]
-    if unwatch:
-        monkeypatch.setattr(index_store, "record_source_read", save)
-        boards.rows[BOARD] = TimeoutError("Retry unavailable")
-        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-            index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
-            store.enqueue_run(conn, "live")
-        with store.db(control=True) as conn:
-            run = screening_runs.claim_run(conn, uuid4())
-        with store.bind_workspace(LOCAL_WORKSPACE_ID):
-            reads = boards.reads.count(BOARD)
-            assert index_crawl.refresh_watched(run)
-            assert index_crawl.refresh_watched(run)
-            assert boards.reads.count(BOARD) == reads + 1
-        boards.rows[BOARD] = [listing(n) for n in (1, 2, 3, 4)]
-        with store.db(control=True) as conn:
-            conn.execute("UPDATE rolewatch_index.sources SET last_watched_read=NULL WHERE url=%s", (BOARD,))
-        with store.bind_workspace(LOCAL_WORKSPACE_ID):
-            assert not index_crawl.refresh_watched(run)
-        assert openings()["Engineer 4"] == "open"
 
 
 def test_five_failed_reads_pause_a_source(boards):
@@ -292,10 +243,17 @@ def test_five_failed_reads_pause_a_source(boards):
     reads = boards.reads.count(BOARD)
     crawl(60)
     assert boards.reads.count(BOARD) == reads
-    # A week after its last failure it is read again, and a complete read resumes it.
+    # A day after it paused it is read again, and once more it fails, then a week after that.
+    age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+    crawl(72)
+    assert boards.reads.count(BOARD) == reads + 1
+    age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+    crawl(84)
+    assert boards.reads.count(BOARD) == reads + 1
+    # A complete read resumes it.
     boards.rows[BOARD] = [listing(1)]
     age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
-    crawl(72)
+    crawl(96)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
 
