@@ -4,7 +4,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import ContextVar, copy_context
 from functools import cache
 from hashlib import sha256
-from itertools import batched
+from itertools import batched, islice
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -372,7 +372,11 @@ def boosted(conn, vectors, params, depth):
 
 def _pool_params(conn, settings, *, excluded=()):
     revision = location_keys_revision()
-    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {"steps": list(fact_steps()), "revision": revision})
+    # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
+    scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
+    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {
+        "steps": list(fact_steps()), "revision": revision, "horizon": scan[0]["snapshot_xmin"],
+    }) if scan else []
     return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": revision,
             "search_keys": search_keys(settings), "stale": [row["opening_id"] for row in stale]}
@@ -488,7 +492,14 @@ def fact_steps():
 def checked_openings(conn, openings, settings, steps, *, limit=None, detail_candidates=None):
     """Check pages in order, stopping once enough openings pass when a cut is set."""
     location, detail = steps
-    for page in batched(openings, MATCH_PAGE):
+    # Check the first ranking pass before asking for more. Grow with the number checked so a
+    # selective preview reaches full pages without paying for a deep search up front.
+    order = iter(openings)
+    page_size = min(MATCH_PAGE, FIRST_DEPTH * limit) if limit is not None else MATCH_PAGE
+    checked = 0
+    while page := tuple(islice(order, page_size)):
+        checked += len(page)
+        page_size = min(MATCH_PAGE, checked)
         for row, board, saved in index_store.match_facts(conn, page, steps):
             result = check(index_facts(board, saved, location, detail), settings)
             ref = row["id"], row["version"]
