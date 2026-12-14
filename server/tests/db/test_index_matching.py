@@ -749,7 +749,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN location_digest")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
-    assert store.migrate(provision_local=True) == 5
+    assert store.migrate(provision_local=True) == len([step for step in store.MIGRATIONS if step[0] >= 60])
     assert store.migrate(provision_local=True) == 0
     with store.db(control=True) as conn:
         conn.execute(LINK_EXISTING_POSTINGS)

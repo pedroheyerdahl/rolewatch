@@ -108,6 +108,13 @@ def register_found_boards(conn, _version):
                          (kind, validate_source(kind, url), board_name(kind, url)))
 
 
+def direct_identity_index(conn, _version):
+    """Write identity keys straight into their index. Buffered (GIN fastupdate), every lookup also reads the up to 4 MB
+    pending list, about 500 pages per key, which made the crawl's identity lookups and retention's pinning slow."""
+    conn.execute("ALTER INDEX rolewatch_index.openings_identity_keys SET (fastupdate = off)")
+    conn.execute("SELECT gin_clean_pending_list('rolewatch_index.openings_identity_keys')")
+
+
 def merge_case_twins(conn, _version):
     """Merge boards registered twice in different letter case on a provider that ignores case ("SIXT" and "sixt"),
     which read every such board twice, and keep one source per board from now on.
