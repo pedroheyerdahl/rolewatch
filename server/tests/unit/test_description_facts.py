@@ -235,46 +235,6 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
         assert description_facts.pay_range(reading, quote).period is None
 
 
-@pytest.mark.parametrize("claim, expected", [
-    (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
-    (option("hybrid", "We operate on a hybrid work model."), ("hybrid", None)),
-    # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
-    (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
-    # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.
-    (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["Brazil"]), ("remote", None)),
-    (option("remote", "We are open to hiring a Remote Employee.", hiring_area=["anywhere"]), ("remote", None)),
-    (option("remote", "Fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    # A time zone beside a number is no pay, and a place that holds an anywhere word is the place it names.
-    (option("remote", "Remote with core hours 9-5 EST."), ("remote", None)),
-    (option("remote", "Remote anywhere in the United States.", hiring_area=["anywhere in the United States"]),
-     ("remote", ["US"])),
-    (option("remote", "Trabalho em home office."), ("remote", None)),
-    # A sentence that states the mode beside a pay amount may be either, so its option is uncertain rather than read
-    # or dropped as a pay label.
-    (option("remote", "This role is fully remote in Brazil, with annual pay of USD 100,000.", hiring_area=["Brazil"]),
-     "unsure"),
-    # An anywhere phrase beside a named country is still anywhere, and a demonym names its country.
-    (option("remote", "Applicants may work fully remotely from any country, including Brazil.",
-            hiring_area=["any country", "Brazil"]), ("remote", "anywhere")),
-    (option("hybrid", "Hybrid work is available only to Canadian residents.", hiring_area=["Canadian residents"]),
-     ("hybrid", ["CA"])),
-    # A region with a leading "the", or a name for a group of regions, maps to its countries.
-    (option("remote", "We hire remotely throughout the Americas and Latin America.",
-            hiring_area=["the Americas", "Latin America"]),
-     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["americas"] + description_facts.country_data.REGIONS["latin america"])))),
-    # The European Union names its member states.
-    (option("remote", "Remote (EU, LATAM, or North America preferred)", hiring_area=["EU", "LATAM"]),
-     ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["eu"] + description_facts.country_data.REGIONS["latam"])))),
-])
-def test_employer_research_requires_the_quoted_mode_and_place(claim, expected):
-    reading = description_facts.WorkOptionReading(**claim)
-    found = description_facts.work_option(reading, reading.quote, reading.quote)
-    if expected == "unsure":
-        assert found.uncertain
-    else:
-        assert ((found.mode, found.hiring_area) if found else None) == expected
-
-
 AUTHORIZED = "Candidates must already be authorized to work in the United States."
 
 

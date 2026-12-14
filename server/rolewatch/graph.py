@@ -110,8 +110,7 @@ STAGES = {
     "board_facts": Stage(BOARD_FIELDS),
     "application_facts": Stage(("application_requirements",)),
     "description_facts": Stage(tuple(field for fields in description_facts.STEP_FIELDS.values() for field in fields)),
-    # Research looks for what the posting leaves unstated about where the role hires and where the employer is.
-    "research_facts": Stage(("employer_hq_country", "work_options"), rules=("residence", "employer_locations")),
+    "research_facts": Stage(("employer_hq_country",), rules=("employer_locations",)),
 }
 STAGE_ORDER = tuple(STAGES)
 # Description facts run before the fit step so that exclusions waiting on the description settle first, and the card
@@ -268,8 +267,8 @@ def saved_read(runtime, step, read_digest, read, posting=None):
 
 
 def board_stage(state: State) -> Command[Literal["check"]]:
-    """Use the same public posting for the board fields and every subsequent read."""
-    posting = employer.verified_posting(state["input"]["posting"])
+    """Read the board fields already collected and detect the posting language."""
+    posting = state["input"]["posting"]
     facts = PostingFacts.model_validate(posting["board_facts"])
     description = posting["description"]
     # The text decides when code can tell its language: a board's label can be a form setting, as on a Portuguese
@@ -277,8 +276,7 @@ def board_stage(state: State) -> Command[Literal["check"]]:
     if language := description_facts.posting_language(description):
         facts.language = Fact(claims=[Claim(value=language, source="description", ref="description",
                                             quote=description[:500].strip())])
-    return Command(update={"input": {**state["input"], "posting": posting},
-                           "stages": {"board_facts": facts}, "model_calls": 0}, goto="check")
+    return Command(update={"stages": {"board_facts": facts}, "model_calls": 0}, goto="check")
 
 
 def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
@@ -310,12 +308,8 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
-    needs = state["check"].needs
-    wanted = {fact for rule in STAGES["research_facts"].rules for fact in needs.get(rule, ())}
-
     def read(_step):
-        sources, problem = attempt_of(runtime).research(posting, need_employer="employer_hq_country" in wanted,
-                                                        need_hiring_area="work_options" in wanted)
+        sources, problem = attempt_of(runtime).research(posting)
         if sources is None:
             return unread("research_facts", "no_reader"), 0, []
         issues = [problem] if problem else []
@@ -324,10 +318,6 @@ def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
             return (unread("research_facts", "read_failed") if problem else PostingFacts()), 0, issues
         facts, calls = saved_read(runtime, employer.STEP, employer.read_key(posting, sources),
                                   lambda: (employer.research_facts(posting, sources), None))
-        if problem:
-            # One search failed, so a needed fact the other search's pages leave unstated stays unread with that cause.
-            facts = facts.model_copy(update={name: Fact(unread_cause="read_failed") for name in wanted
-                                             if not getattr(facts, name).claims})
         return facts, calls, issues
 
     return read_stage(state, runtime, "research_facts", read)

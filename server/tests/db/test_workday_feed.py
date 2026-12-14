@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
-from rolewatch import (api, description_facts, graph, index_crawl, index_facts, index_match, index_store, paid_usage, store,
+from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, store,
                        workday_feed)
 from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
@@ -31,7 +31,7 @@ def write_feed(path, rows):
     return path
 
 
-def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_evidence(disposable_database, monkeypatch):
+def test_only_the_crawl_verifies_an_unplaced_listing_and_search_reuses_the_evidence(disposable_database, monkeypatch):
     row = feed_row("JR1", "Engineer", SLOT)
     row["raw"] = "{}"
     row["locations"] = json.dumps([{"label": "Remote Nationwide", "country_iso": "CA"}])
@@ -44,7 +44,8 @@ def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_e
     settings = Settings(residence="BR", work_arrangements=["remote"])
     match, = index_match.match(None, {}, settings)
     posting = store.screening_posting(match["posting"])
-    state = {"input": {"posting": posting}}
+    assert index_store.collected_posting(posting) is None
+    assert index_store.collected_posting(posting) is None
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     assert description_facts.labels(posting) == ["Remote Nationwide"]
 
@@ -52,16 +53,18 @@ def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_e
     info = {"jobReqId": "JR2", "location": "Remote Nationwide", "title": "Engineer",
             "jobDescription": description, "jobRequisitionLocation": {"country": {"alpha2Code": "US"}}}
     monkeypatch.setattr(workday, "fetch_json", lambda _: {"jobPostingInfo": info})
-    with paid_usage.saved_answers_only(), pytest.raises(paid_usage.PaidCallNeeded):
-        graph.board_stage(state)
-    with pytest.raises(ValueError, match="verify this requisition"):
-        graph.board_stage(state)
+    request = index_store.claim_workday_detail()
+    assert index_store.claim_workday_detail() is None
+    index_store.finish_workday_detail(request, throttled=0)
+    index_crawl.collect_workday_details(lambda: None, lambda: False)
+    assert index_store.collected_posting(posting) is None
+    with store.db(control=True) as conn:
+        assert conn.execute("UPDATE rolewatch_index.workday_details SET due_at=now() WHERE failures=1").rowcount == 1
     info["jobReqId"] = "JR1"
-    verified = graph.board_stage(state).update["input"]["posting"]
+    index_crawl.collect_workday_details(lambda: None, lambda: False)
+    verified = index_store.collected_posting(posting)
     assert description_facts.labels(verified) == ["Remote Nationwide\nUS"]
     assert verified["description"] == description
-    with paid_usage.saved_answers_only():
-        assert graph.board_stage(state).update["input"]["posting"] == verified
 
     # A later search can apply the worker's answer only for the lifetime of the verified page.
     location, _ = index_match.fact_steps()
@@ -77,7 +80,7 @@ def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_e
     assert not index_match.match(None, {}, settings)
     assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at='epoch'")
+        conn.execute("UPDATE rolewatch_index.workday_details SET expires_at='epoch'")
     # Even an existing answer for the incomplete feed cannot stand in for the expired page.
     store.save_posting_facts(location, description_facts.read_key(posting, description_facts.LOCATION_STEP), facts)
     assert index_match.match(None, {}, settings)

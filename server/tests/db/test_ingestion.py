@@ -13,7 +13,6 @@ from tests.search_fixtures import POSTING, claim_test_assessments, expire_claims
 
 from rolewatch import screening_runs
 from rolewatch import worker
-from rolewatch.boards.workday import WorkdayRateLimited
 from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
@@ -24,7 +23,6 @@ from rolewatch.store import (
 @pytest.mark.parametrize(("failure", "attempt", "delay"), [
     (None, 1, 15),
     (None, 2, 60),
-    (WorkdayRateLimited("https://fixture.wd1.myworkdayjobs.com/", 180, attempted=False), 1, 180),
     ({"Retry-After": "120"}, 1, 120),
     ({"Retry-After": "120", "Retry-After-Ms": "30000"}, 1, 30),
     ({"Retry-After": "120", "Retry-After-Ms": "NaN"}, 1, 120),

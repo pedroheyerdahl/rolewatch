@@ -17,7 +17,7 @@ from uuid import uuid4
 import psycopg
 
 from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, ats_lead, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
@@ -35,6 +35,8 @@ PLATFORM_HOST_CONCURRENCY = 8
 # only interleave their pages: a site's listing then takes several times longer to read, long enough for the employer
 # to add or remove jobs midway, and a listing that keeps moving yields only a partial read.
 WORKDAY_LANE_CONCURRENCY = 1
+DETAILS_PER_PASS = 8
+DETAIL_POLL_SECONDS = 60
 # Employer site reads and generation have their own bounded lane.
 EXTRACTOR_LANE_CONCURRENCY = 4
 # Closure checks per proxy IP at once. Each reads one page, so they interleave without harm.
@@ -314,6 +316,10 @@ def run_crawl(run):  # noqa: C901
         sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
     closure_checks = rolling and run["scope"] == "workday"
     if closure_checks:
+        with db(control=True) as conn:
+            conn.execute("DELETE FROM rolewatch_index.workday_details WHERE expires_at<=now()")
+        collect_workday_details(check_cancelled, stopped)
+        next_details = monotonic() + DETAIL_POLL_SECONDS
         totals_checks = check_closure_candidates(check_cancelled, stopped, due=True)
     feeds, boards = [], []
     for source in sources:
@@ -330,6 +336,9 @@ def run_crawl(run):  # noqa: C901
             writing = set()
             for source, duration_ms, postings, failure in read_lanes(boards, outcomes, check_cancelled,
                                                                      stop_when=stopped, rolling=rolling):
+                if closure_checks and monotonic() >= next_details:
+                    collect_workday_details(check_cancelled, stopped)
+                    next_details = monotonic() + DETAIL_POLL_SECONDS
                 if isinstance(failure, source_http.ReadStopped):
                     continue  # Stopped before it fetched anything, so the next run reads it first.
                 if len(writing) >= INDEX_WRITERS:
@@ -356,6 +365,33 @@ def run_crawl(run):  # noqa: C901
     finally:
         source_http.request_slot.reset(slots)
     return dict(totals)
+
+
+def collect_workday_details(check_cancelled, stop_when):
+    """Bound extra requests on the rolling crawl and respect each egress lane's rest."""
+    context = workday.request_context(check_cancelled, max_wait=0)
+    context.run(source_http.stop_reads.set, stop_when)
+    for _ in range(DETAILS_PER_PASS):
+        if stop_when() or not (request := index_store.claim_workday_detail()):
+            return
+        listing = request["posting"]
+        try:
+            lead = ats_lead(listing["url"]) if listing else None
+            if not lead or lead[0]["kind"] != "workday":
+                raise ValueError("Missing Workday listing")
+            pages = context.run(collect, lead[0], exact_urls=[listing["url"]])
+            if len(pages) != 1 or pages[0]["key"] != listing["key"]:
+                raise ValueError("Workday could not verify this requisition")
+            detail = store.screening_posting(store.normalize_screening_posting(pages[0]))
+        except source_http.ReadStopped:
+            return
+        except workday.WorkdayRateLimited as exc:
+            index_store.finish_workday_detail(request, throttled=exc.remaining)
+        except (OSError, ValueError, TypeError) as exc:
+            event("workday_detail_failed", level="warn", reason=failure_reason(exc))
+            index_store.finish_workday_detail(request)
+        else:
+            index_store.finish_workday_detail(request, detail)
 
 
 def check_closure_candidates(check_cancelled, stop_when, *, due):
@@ -443,6 +479,8 @@ def crawl_tick(worker_id, scope, *, now=None):
         run = index_store.claim_crawl(conn, worker_id, scope)
     if run is not None:
         finish(run)
+    elif scope == "workday":
+        collect_workday_details(store.check_worker_stopping, store.worker_draining)
 
 
 def finish(run):

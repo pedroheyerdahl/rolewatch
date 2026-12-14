@@ -319,8 +319,6 @@ def test_splitting_statements_takes_linear_time():
 
 
 def test_a_quote_repeated_on_a_long_line_is_read_quickly():
-    reading = description_facts.WorkOptionReading(mode="remote", hiring_area=None, worksites=[], attendance=None,
-                                                  zone_words=None, quote="Remote")
     started = time.perf_counter()
-    description_facts.work_option(reading, "Remote", "Remote work is great. " * 2300)
+    description_facts.work_evidence("Remote", "Remote work is great. " * 2300, "remote")
     assert time.perf_counter() - started < 1

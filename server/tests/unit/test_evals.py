@@ -880,8 +880,9 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     workspace = uuid4()
     posting = on_board({"title": "Data Engineer", "company": "Example", "url": "https://example.test/jobs/1",
                         "description": DUTY})
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["BR"]}}
     row = {"version": "history-item", "label": "consider", "stratum": "inbox",
-           "input": {"posting": posting, "profile": DEMO_PROFILE}}
+           "input": {"posting": posting, "profile": profile}}
     conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [row]))
     monkeypatch.setattr(screening, "replay_workspace_id", lambda value: workspace)
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))

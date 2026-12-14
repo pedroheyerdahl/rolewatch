@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import (api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
                        index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
-                       screening_runs, source_http, store)
+                       screening_runs, source_http, stops, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -284,10 +284,14 @@ def test_watched_board_confirms_the_same_large_drop_in_a_later_complete_read(boa
 
 def test_five_failed_reads_pause_a_source(boards):
     boards.rows[BOARD] = OSError("Board unavailable")
-    for crawl_number in range(index_store.SOURCE_FAILURE_LIMIT):
-        crawl(12 * crawl_number)
+    with stops.recording():
+        for crawl_number in range(index_store.SOURCE_FAILURE_LIMIT):
+            crawl(12 * crawl_number)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": index_store.SOURCE_FAILURE_LIMIT, "state": "paused"}
+    # The alert names the source's kind and error, so the digest says what stopped and why.
+    assert index_rows("SELECT reason FROM rolewatch_control.stops WHERE kind='index_source_paused'") == [
+        {"reason": "repeated_failures: greenhouse (OSError)"}]
     reads = boards.reads.count(BOARD)
     crawl(60)
     assert boards.reads.count(BOARD) == reads

@@ -170,7 +170,12 @@ def assess(task, graph, *, replay=False):
               saved_answers_only(replay),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"], replay=replay)):
-            output = graph.invoke({"input": task["input"]}, context=attempt)
+            posting = index_store.collected_posting(task["input"]["posting"])
+            if posting is None:
+                with db() as conn:
+                    screening_runs.wait_for_collection(conn, task)
+                return
+            output = graph.invoke({"input": {**task["input"], "posting": posting}}, context=attempt)
             with db() as conn:
                 screening_runs.finish_assessment(conn, task, output["result"], issues=attempt.issues)
     except CancelledError:

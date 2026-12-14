@@ -16,7 +16,7 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_na
                      validate_source, with_greenhouse_pay, workday)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import content_hash, description_facts, employer, employer_names, index_version
+from . import content_hash, description_facts, employer_names, index_version
 from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
@@ -699,9 +699,16 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 def _pause(conn, source_id, reason="mass_closure_held"):
     # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
-    conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now() WHERE id=%s",
-                 (source_id,))
-    event("index_source_paused", level="warn", reason=reason)
+    kind = conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now()
+                           WHERE id=%s RETURNING kind""", (source_id,)).fetchone()["kind"]
+    event("index_source_paused", level="warn", reason=_paused_reason(reason, kind))
+
+
+def _paused_reason(reason, kind, error=None):
+    """The alert names the source's kind and its error class, so the digest says what stopped and why. Tens of sources
+    can pause in a day, so it counts them per kind and error rather than listing each one."""
+    cause = f" ({str(error).split(':', 1)[0]})" if error else ""
+    return f"{reason}: {kind}{cause}"
 
 
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
@@ -801,6 +808,63 @@ def _listed_keys(conn, source_id):
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source_id,))]
 
 
+def collected_posting(posting):
+    """Return only complete public inputs. A missing requisition belongs to the Workday crawl."""
+    version = posting.get(index_version.INDEX_BOARD_VERSION)
+    if not version or not workday.needs_detail(posting, posting["board_facts"]):
+        return posting
+    with db(control=True) as conn:
+        row = conn.execute("""SELECT page->'posting' AS fields, due_at FROM rolewatch_index.workday_details
+                              WHERE version=%s AND expires_at>now()""", (version,)).fetchone()
+        if row is None:
+            conn.execute("""INSERT INTO rolewatch_index.workday_details AS d(version) VALUES (%s)
+                            ON CONFLICT(version) DO UPDATE SET due_at=now(),failures=0,page=NULL,expires_at=DEFAULT
+                            WHERE d.expires_at<=now()""", (version,))
+        elif row["fields"] is not None:
+            return {**posting, **row["fields"]}
+        elif row["due_at"] is None:
+            raise ValueError("Workday could not verify this requisition")
+    return None
+
+
+def claim_workday_detail():
+    """Lease one version without holding a connection during HTTP. Only the index supplies the URL."""
+    with db(control=True) as conn:
+        return conn.execute("""
+            WITH claimed AS (
+                UPDATE rolewatch_index.workday_details SET due_at=now()+interval '2 minutes'
+                WHERE version=(SELECT version FROM rolewatch_index.workday_details
+                               WHERE due_at<=now() ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+                RETURNING version,due_at
+            )
+            SELECT c.version,c.due_at,v.posting FROM claimed c
+            LEFT JOIN LATERAL (
+                SELECT v.posting FROM rolewatch_index.version_board_facts b
+                JOIN rolewatch_index.posting_versions v USING (opening_id,version)
+                WHERE b.version=c.version LIMIT 1
+            ) v ON true
+        """).fetchone()
+
+
+def finish_workday_detail(request, detail=None, *, throttled=None):
+    """Only the current lease can publish. A throttle reschedules without spending an attempt."""
+    page = None
+    if detail is not None:
+        fields = {k: detail[k] for k in ("location", "location_evidence", "workplace", "description", "board_facts")}
+        source = {"title": request["posting"]["title"], **fields}
+        page = Jsonb({"posting": fields, "location_digest": description_facts.read_key(source, description_facts.LOCATION_STEP),
+                      "detail_digest": description_facts.read_key(source), "silent": description_facts.location_silent(source)})
+    with db(control=True) as conn:
+        conn.execute("""
+            UPDATE rolewatch_index.workday_details SET page=%(page)s,
+                failures=failures+%(failed)s, expires_at=DEFAULT,
+                due_at=CASE WHEN %(rest)s::float IS NOT NULL THEN now()+%(rest)s*interval '1 second'
+                            WHEN %(failed)s=1 AND failures<2 THEN now()+interval '15 minutes' END
+            WHERE version=%(version)s AND due_at=%(due)s
+        """, {"page": page, "failed": int(page is None and throttled is None), "rest": throttled,
+              "version": request["version"], "due": request["due_at"]})
+
+
 def location_digest(posting, facts):
     """Only batch a source screening can use. Unplaced listings wait for the public requisition."""
     if workday.needs_detail(posting, facts):
@@ -844,10 +908,13 @@ def _write_board_facts(conn, facts_by_version, *, first_read=False):
 
 def activate_board_facts_reader():
     with db(control=True) as conn:
-        conn.execute("""INSERT INTO rolewatch_index.board_facts_reader (revision) VALUES (%s)
+        changed = conn.execute("""INSERT INTO rolewatch_index.board_facts_reader (revision) VALUES (%s)
                         ON CONFLICT (singleton) DO UPDATE SET revision=EXCLUDED.revision
                         WHERE board_facts_reader.revision IS DISTINCT FROM EXCLUDED.revision""",
-                     (index_version.BOARD_FACTS_REVISION,))
+                               (index_version.BOARD_FACTS_REVISION,))
+        if changed.rowcount:
+            # Public pages include the board reader's projection and its read keys.
+            conn.execute("DELETE FROM rolewatch_index.workday_details WHERE page IS NOT NULL")
 
 
 def refresh_board_facts():
@@ -1152,7 +1219,7 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                               (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)
                               ).fetchone()["paused"]
         if paused:
-            event("index_source_paused", level="warn", reason="repeated_failures", kind=source["kind"])
+            event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
@@ -1572,11 +1639,8 @@ def match_facts(conn, opening_ids, step_digests):
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         {index_version.BOARD_FACTS_JOIN} AND b.revision=%(board_revision)s
-        LEFT JOIN LATERAL (
-            SELECT pages->0 AS page FROM rolewatch_index.employer_pages
-            WHERE b.location_digest IS NULL AND b.version IS NOT NULL
-              AND page_key=%(prefix)s || v.version AND saved_at>=%(since)s LIMIT 1
-        ) verified ON true
+        LEFT JOIN rolewatch_index.workday_details verified
+            ON b.location_digest IS NULL AND b.version=verified.version AND verified.expires_at>now()
         CROSS JOIN LATERAL (
             SELECT COALESCE(b.location_digest,verified.page->>'location_digest') AS location,
                    CASE WHEN b.location_digest IS NOT NULL OR b.version IS NULL THEN v.read_digest
@@ -1591,8 +1655,7 @@ def match_facts(conn, opening_ids, step_digests):
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "step": location, "detail": detail,
-          "board_revision": index_version.BOARD_FACTS_REVISION, "prefix": employer.WORKDAY_PAGE,
-          "since": employer.page_cutoff()})
+          "board_revision": index_version.BOARD_FACTS_REVISION})
     for row in rows:
         fields = row["verified_facts"]
         if fields is None:

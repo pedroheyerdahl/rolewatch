@@ -191,3 +191,10 @@ def merge_case_twins(conn, _version):
                             WHERE kind IN ({}) AND state<>'retired'""").format(
         sql.SQL(",").join(map(sql.Literal, CASE_INSENSITIVE_KINDS))))
     conn.execute("SET LOCAL statement_timeout = '60s'")  # Later migrations keep the deploy's limit.
+
+
+def resume_fixed_readers(conn, _version):
+    """Resume the sources failures paused before their reader was fixed: JobTech's snapshot download (PR 516) and
+    Rippling's egress, which Railway's shared IP had refused."""
+    conn.execute("""UPDATE rolewatch_index.sources SET state='active',consecutive_failures=0,updated_at=now()
+                    WHERE kind IN ('jobtech','rippling') AND state='paused' AND consecutive_failures>0""")

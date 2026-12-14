@@ -11,7 +11,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses, embedding calls and new Batch submissions run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop is emailed). A batch is collected at the provider that accepted it, so one in flight at OpenAI stays there. Gateway Batch reads cost the same and reserve their input at a byte bound, since the gateway cannot count tokens. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
-| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, and SuccessFactors go through them, because those hosts throttle Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
+| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, SuccessFactors, and Rippling go through them, because those hosts throttle or refuse Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on Exa and OpenAI to add sources to the job index. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
@@ -344,7 +344,7 @@ On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
 replica from the outgoing release. Stop any standalone backlog commands.
 
-Migration 66 adds a nullable location digest to the board facts table. The existing
+Migration 67 adds the Workday requisition queue and a nullable location digest to the board facts table. The existing
 board refresh fills it, starting with open postings. Screening can read the frozen
 payload immediately. Background selection waits for the matching board revision.
 
@@ -353,7 +353,7 @@ including reservations interrupted before submission. It stores those answers
 under the original description keys and settles the original holds. Those answers
 lack board labels and cannot satisfy the new reader. If a worker encounters an
 unknown reply format, the reservation stays pending. Use a compatible build on
-the current schema to resume collection. A schema 65 worker cannot start on 66.
+the current schema to resume collection. A schema 66 worker cannot start on 67.
 
 Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
@@ -640,7 +640,8 @@ apply to the documented target schema and release.
 | 61 → 62 | Store pending ranking alerts on matching runs. The worker saves provider failures before watched-board fallback, and maintenance publishes them to the existing stops table. No backfill. |
 | 63 → 64 | Direct identity index writes. The migration turns off `fastupdate` on `openings_identity_keys` and flushes its pending list, under a brief ACCESS EXCLUSIVE lock on the index. Deploy outside the 02:00 and 14:00 São Paulo crawl slots. If the API's migration fails with `LockNotAvailable`, wait until the old worker shows REMOVED, end any session it left behind as described in [Schema upgrades and backfills](#schema-upgrades-and-backfills), then redeploy the API. Then check that a worker is running at schema 64: a new worker stops waiting for the schema after `SCHEMA_WAIT_SECONDS` (180 s), so redeploy the worker if it exited. |
 | 64 → 65 | Retired discovery data. Apply only after the posting hand-over of the release before it ran on production (`python -m rolewatch.pilot hand-over-postings --apply`, twice, outside crawl windows). Drops `discovery_leads` and `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. The drops are metadata-only, but each takes a brief ACCESS EXCLUSIVE lock, including on `posting_versions`, so deploy outside the 02:00 and 14:00 São Paulo crawl slots and handle `LockNotAvailable` as in the 63 → 64 row. |
-| 65 → 66 | [Shared location reads](#changing-the-screening-policy). The board refresh computes each input key. Pending description-only replies retain their original keys and charges. |
+| 65 → 66 | Resume the JobTech and Rippling sources that failures paused before their fixes (the JobTech snapshot download, Rippling through the egress proxy). Their next crawl reads them; JobTech's first read is the full snapshot (about 215 MB). No lock beyond a row update. |
+| 66 → 67 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
 
 
 ## Backups and recovery
@@ -902,6 +903,21 @@ ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scor
 ```
 
 ### Workday daily file
+
+When a selected listing lacks a reliable hiring area, the Workday crawl checks
+its exact public page. Only the Workday scope drains `rolewatch_index.workday_details`.
+It handles up to eight requests at the start of a rolling crawl, between sites
+at most once a minute, and on idle ticks. It honors per-IP cooldowns. A check
+leases a version for two minutes and releases its database connection before
+HTTP. A mismatch or failed read retries after 15 minutes, up to three attempts.
+A throttle waits for the lane and preserves the attempt. A successful page
+serves every account for 15 days or until the board reader changes.
+
+While waiting, an assessment checks again after five minutes without using an
+attempt. Check pending rows with `due_at IS NOT NULL` and exhausted reads with
+`failures >= 3` if jobs stay pending. Check the worker's Workday scope and
+`workday_detail_failed` events before retrying. Pausing the Workday scope
+also pauses collection of these pages.
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
