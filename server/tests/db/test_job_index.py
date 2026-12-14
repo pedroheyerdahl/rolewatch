@@ -694,7 +694,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
         row, board, saved = next(index_store.match_facts(conn, [opening], [location]))
         version = row["version"]
         assert version != "current" and location in saved
-        # A version saved before board facts existed is read from its payload until the fill saves its facts.
+        # A version saved before board facts existed is read from its payload until the next fresh crawl saves its facts.
         assert board.work_options.state == "stated"
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
         assert ranked_scores(conn, [[1, 0]], Settings()) == [(opening, 1.0)]
@@ -706,15 +706,14 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
             archive_ref: archived, duplicate_ref: batch_display,
         }
 
-    # The one-off fill parses the saved posting at once; the next fetched read keeps the same version and facts.
-    pilot.fill_board_facts(apply=False)
     assert index_rows("SELECT 1 FROM rolewatch_index.version_board_facts") == []
-    pilot.fill_board_facts(apply=True)
-    with store.db(control=True) as conn:
-        assert next(index_store.match_facts(conn, [opening], [location]))[1].work_options.state == "stated"
     read(24, [posting], fetched={posting["key"]})
     with store.db(control=True) as conn:
         row, board, _ = next(index_store.match_facts(conn, [opening], [location]))
+        assert conn.execute(
+            "SELECT 1 FROM rolewatch_index.version_board_facts WHERE (opening_id,version)=(%s,%s)",
+            (opening, version),
+        ).fetchone() is not None
         assert row["version"] == version and board.work_options.state == "stated"
         assert conn.execute("SELECT count(*) AS count FROM rolewatch_index.posting_versions").fetchone()["count"] == 3
 
