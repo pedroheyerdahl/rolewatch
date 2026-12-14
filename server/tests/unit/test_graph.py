@@ -537,3 +537,21 @@ def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():
     original = graph.review_content(body, ignored)
     assert graph.review_content(f"{body}\n{perk}", ignored) == original
     assert graph.review_content(f"Six-month contract for Client Alpha.\n{body}\n{perk}", ignored) != original
+
+
+def test_a_fit_reply_saved_under_the_input_the_model_read_is_found_and_saved_again_under_its_key(monkeypatch):
+    from uuid import uuid4
+    from rolewatch.content_hash import digest
+
+    step = digests(["screening_fit"])["screening_fit"]
+    data = {"title": "Engineer", "company": "BTG Pactual"}
+    key_data = {**data, "company": "btgpactual"}
+    saved = {(step, digest(data)): fit_reply()}
+    monkeypatch.setattr(graph, "current_workspace_id", lambda: uuid4())
+    monkeypatch.setattr(graph, "saved_reply", lambda *key: saved.get(key))
+    monkeypatch.setattr(graph, "save_reply", lambda *key_and_reply: saved.setdefault(key_and_reply[:2], key_and_reply[2]))
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_args, **_kwargs: pytest.fail("A saved reply was paid for again."))
+
+    reply = graph.invoke_screening(graph.FitAssessment, "", data, step="screening_fit", model=None, key_data=key_data)
+    assert reply == {"parsed": fit_reply(), "raw": None, "parsing_error": None, "saved": True}
+    assert saved[(step, digest(key_data))] == fit_reply()

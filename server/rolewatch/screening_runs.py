@@ -336,13 +336,13 @@ def save_criteria(conn, settings):
             event("run_queued", run_id=str(run_id), kind="search", outcome="criteria_changed")
 
 
-def cancelled_checks(conn):
-    """The open jobs whose current check was cancelled, to retry."""
-    check_worker_stopping()
+def search_rechecks(conn, run):
+    """Retry cancelled checks."""
+    check_run_cancelled(conn, run["id"], lock=True)
     return [job["id"] for job in conn.execute(f"SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND a.state='cancelled'")]
 
 
-def retry_cancelled_checks(conn, run, ids):
+def prepare_search_rechecks(conn, run, ids):
     # Decisions and settings can change between selection and each batch.
     check_run_cancelled(conn, run["id"], lock=True)
     profile = profile_data(conn, lock=True)

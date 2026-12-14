@@ -132,10 +132,10 @@ def process_run(run, submit_watch=None):
     with stage("settle_run"):
         run_id = run["id"]
         with db() as conn:
-            job_ids = screening_runs.cancelled_checks(conn)
+            job_ids = screening_runs.search_rechecks(conn, run)
         for batch in batched(job_ids, RESCREEN_BATCH_SIZE):
             with db() as conn:
-                screening_runs.retry_cancelled_checks(conn, run, list(batch))
+                screening_runs.prepare_search_rechecks(conn, run, list(batch))
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
