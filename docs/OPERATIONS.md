@@ -122,7 +122,13 @@ least $1 and over twice its median settled spend for the prior seven UTC days.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
-submits a location batch when the background share has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the share has room for their holds; a failed or expired batch waits for the next hourly check. A batch holds each read at its counted input and an allowance of 800 output tokens at the batch rate. It settles to the reported cost. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+submits a location batch when the background share has room. Each read holds
+its counted input at the highest input rate and the full output limit (8,192
+tokens) at the batch rate. A $15 background allowance fits at most 7,324
+simultaneous reads before input costs. The worker polls every minute, settles
+to reported usage and reuses released capacity after a successful completion,
+with up to 12 batches in flight. A failed or expired batch waits for the next
+hourly check. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
 
 #### Index location backlog
 
@@ -333,8 +339,27 @@ redeploy the API.
 
 On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
-replica from the outgoing release before starting either service on the target
-release. Deploy the API and worker from the same commit. Check API health and
+replica from the outgoing release. Stop any standalone backlog commands.
+
+When the location reader or its saved key changes, **drain remote batches
+before switching releases**, including on rollback. A collector using a
+different key can settle the bill and discard paid answers. Keep the outgoing
+worker image and provider credentials available. Run the following in that
+image once per minute with new spending disabled. This collects existing
+batches and recovers interrupted submissions without starting a new batch.
+
+```sh
+INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= \
+  python -c 'from rolewatch.index_facts import run_index_facts; run_index_facts()'
+```
+
+Use the production read-only SQL helper against the primary to check
+`SELECT count(*) FROM rolewatch_index.description_batches`. Wait for zero,
+including rows without a provider ID. If a batch stalls, recover it with the
+outgoing release before proceeding. A zero-budget backlog preview does not
+collect batches.
+
+Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
 
 The worker upgrades actionable queued assessments before any model call. It
@@ -368,7 +393,8 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-Leave pending batches for normal worker recovery. Their holds use workspace
+Leave pending batches for recovery by the release that submitted them.
+Follow the drain procedure above before changing readers. Their holds use workspace
 `00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
 `openai`, and budget `index_facts`. Leave a balance intact if you cannot
 separate its abandoned holds from pending ones.

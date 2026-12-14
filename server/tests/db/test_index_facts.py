@@ -693,8 +693,8 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
 
 
 def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):
-    # Index work stops at $0.003 of a $0.004 day however large the backlog; accounts keep the rest.
-    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.004")
+    # Index work stops at $0.00375 of a $0.005 day however large the backlog; accounts keep the rest.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.005")
     boards.rows[BOARD] = [listing(number, content=f"Build data pipelines {number}.") for number in range(1, 65)]
     crawl_with_facts()
     assert 0 < len(location_batch.requests) < 64
@@ -714,7 +714,7 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
     boards.rows[BOARD] = [listing(1, content=first), listing(2, content="Board-tagged.",
                                                                 location={"name": "Remote - Canada"})]
-    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.00024"))  # Room for one read.
+    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.00208"))  # Room for one read.
 
     def on_submit():
         assert index_rows("SELECT state FROM rolewatch_index.crawl_runs") == [{"state": "complete"}]
@@ -730,8 +730,8 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     crawl_with_facts()
     assert len(location_batch.requests) == 1
     batch, = index_rows("SELECT hold_dollars,endpoint FROM rolewatch_index.description_batches")
-    # 100 counted input tokens at the cache-write rate and the expected output, at the batch rate.
-    assert batch == {"hold_dollars": Decimal("0.00020625"), "endpoint": "/v1/responses"}
+    # 100 counted input tokens at the cache-write rate and the maximum output, at the batch rate.
+    assert batch == {"hold_dollars": Decimal("0.00205425"), "endpoint": "/v1/responses"}
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": 0, "reserved_dollars": batch["hold_dollars"]}
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
@@ -814,7 +814,7 @@ def test_batch_counts_other_reads_when_one_is_too_large_or_invalid(
         return SimpleNamespace(input_tokens=50_000 if posting["title"] == "Engineer 2" else 100)
 
     monkeypatch.setattr(location_batch, "count_input", count_input)
-    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.0005"))
+    monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.0042"))
     crawl_with_facts()
     if rejected_title == "":
         assert not location_batch.requests
@@ -825,4 +825,4 @@ def test_batch_counts_other_reads_when_one_is_too_large_or_invalid(
     if rejected_title:
         assert "index_location_count_rejected" in caplog.messages
     batch, = index_rows("SELECT hold_dollars FROM rolewatch_index.description_batches")
-    assert batch["hold_dollars"] == Decimal("0.0004125")
+    assert batch["hold_dollars"] == Decimal("0.0041085")

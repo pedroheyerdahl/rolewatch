@@ -433,6 +433,8 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
 def index_facts(board, location, detail):
     """The facts the check reads: board claims stay provisional until the description group that can contradict
     them has run."""
+    if location is not None and location.work_options.unread_cause:
+        location = None
     unread = {field: Fact(unread_cause="deferred")
               for step, facts in ((description_facts.LOCATION_STEP, location), (description_facts.STEP, detail))
               if facts is None for field in description_facts.STEP_FIELDS[step]}

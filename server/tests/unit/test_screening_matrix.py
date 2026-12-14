@@ -11,7 +11,7 @@ import time
 import pytest
 from pydantic import create_model
 
-from rolewatch import description_facts, graph
+from rolewatch import description_facts, graph, index_match
 from rolewatch.boards.facts import board_facts
 from rolewatch.countries import COUNTRIES
 from rolewatch.eligibility import Settings
@@ -236,6 +236,18 @@ POSTINGS = {
 }
 
 
+@pytest.mark.parametrize("board,text,option", [
+    ("Remote", "Fully remote within the US (salary $100,000 per year).", remote("Fully remote within the US", "US")),
+    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Fully remote within Brazil.", "BR")),
+    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Remote", "BR") | {"area_quote": "Only in Brazil"}),
+])
+def test_uncertain_or_failed_location_evidence_cannot_exclude_at_either_filter(board, text, option):
+    result, card, board_read, description, *_ = run("greenhouse", label(board), text, [option], "BR", ["remote"])
+    assert result.outcome == "continue" and card["location_scope"] == "unknown"
+    facts = index_match.index_facts(board_read, description, PostingFacts())
+    assert graph.check(facts, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
+
+
 @pytest.mark.parametrize("name", POSTINGS)
 def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]
@@ -254,21 +266,22 @@ REMOVED_OPTIONS = {
          [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "You must work from the office three days a week."}]),
         ("continue", ("hybrid", ["Brazil"]), "fit")),
-    # The quoted remote option fits, and a failed details read still leaves the form to read.
-    "remote-option-with-failed-details": (
+    # An uncertain option that fits keeps the posting, and a failed details read still leaves the form to read.
+    "uncertain-option-with-failed-details": (
         ("greenhouse", label("Toronto, Ontario, Canada"), "Fully remote within Brazil (salary $100,000–$120,000).",
          [remote("Fully remote within Brazil", "Brazil")], "BR", [], (), ("application_requirements",),
          ("application_facts", "research_facts")),
-        ("continue", ("remote", ["Brazil"]), "application_facts")),
-    # A posting-wide attendance requirement still applies when a hybrid mode is stated separately.
-    "required-office-days": (
+        ("continue", (None, ["Canada"]), "application_facts")),
+    # A stated requirement still applies when the mode in the same sentence is uncertain.
+    "required-office-days-beside-uncertain-mode": (
         ("greenhouse", label("Remote - Brazil"),
          "This is a hybrid role in Brazil, all employees must work from our office three days a week, "
          "and salary is $150,000.",
-         [hybrid("This is a hybrid role in Brazil", "Brazil")], "BR", ["remote"],
+         [hybrid("This is a hybrid role in Brazil, all employees must work from our office three days a week",
+                 "Brazil")], "BR", ["remote"],
          [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "all employees must work from our office three days a week"}]),
-        ("excluded", ("hybrid", ["Brazil"]), "publish")),
+        ("excluded", None, "publish")),
     "attendance-removes-only-option": (
         ("greenhouse", label("Remote"), "You must work from our office three days a week.", [], "BR",
          ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None, "cadence": "regular",

@@ -32,17 +32,21 @@ def sql(query):
 def backlog(step, previous):
     return sql(f"""
         WITH keys AS MATERIALIZED (
-            SELECT DISTINCT v.version AS read_digest
+            SELECT DISTINCT v.version, v.read_digest
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             WHERE o.state='open'
+        ), reads AS (
+            SELECT a.read_digest IS NOT NULL AS saved,
+                   EXISTS (SELECT FROM rolewatch_index.saved_facts b WHERE b.step_digest='{previous}'
+                           AND b.read_digest IN (keys.version,keys.read_digest)) AS previous
+            FROM keys LEFT JOIN rolewatch_index.saved_facts a
+              ON a.read_digest=keys.version AND a.step_digest='{step}'
         )
-        SELECT now() AS measured_at, count(*) AS distinct_open, count(a.read_digest) AS saved_at_active_step,
-               count(*) FILTER (WHERE a.read_digest IS NULL AND b.read_digest IS NOT NULL) AS unread_old_step_rereads,
-               count(*) FILTER (WHERE a.read_digest IS NULL AND b.read_digest IS NULL) AS unread_other
-        FROM keys
-        LEFT JOIN rolewatch_index.saved_facts a ON a.read_digest=keys.read_digest AND a.step_digest='{step}'
-        LEFT JOIN rolewatch_index.saved_facts b ON b.read_digest=keys.read_digest AND b.step_digest='{previous}'
+        SELECT now() AS measured_at, count(*) AS distinct_open, count(*) FILTER (WHERE saved) AS saved_at_active_step,
+               count(*) FILTER (WHERE NOT saved AND previous) AS unread_old_step_rereads,
+               count(*) FILTER (WHERE NOT saved AND NOT previous) AS unread_other
+        FROM reads
     """)
 
 

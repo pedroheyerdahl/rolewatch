@@ -30,9 +30,6 @@ MAX_BATCHES = 12
 # batch took about 20 minutes to prepare, which capped the backlog near 40k reads an hour.
 COUNT_CONCURRENCY = 48
 RENEW_SECONDS = 60
-# The medium-effort reader averaged 399 output tokens over 142 metered decisions. Hold twice the mean
-# for large batches plus counted input at the highest rate. Settlement uses actual usage.
-EXPECTED_OUTPUT_TOKENS = 800
 
 
 def pending(conn):
@@ -68,18 +65,18 @@ def read_body(posting, provider):
 
 
 def request(key, posting, input_tokens, provider):
-    """One batch line and its hold at the highest input rate and the expected output."""
+    """One batch line and its hold at the highest input rate and maximum output."""
     body = read_body(posting, provider)
-    cost = paid_usage.response_cost(body, input_tokens, EXPECTED_OUTPUT_TOKENS) * paid_usage.OPENAI_BATCH_RATE
+    cost = paid_usage.response_maximum_cost(body, input_tokens) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
     return line, cost
 
 
 def minimum_cost():
-    """The expected output alone is a lower bound on any hold."""
+    """The maximum output alone is a lower bound on any hold."""
     model = description_facts.LOCATION_MODEL.split(":", 1)[1]
-    return paid_usage.openai_batch_cost(model, 0, EXPECTED_OUTPUT_TOKENS)
+    return paid_usage.openai_batch_cost(model, 0, description_facts.LOCATION_OUTPUT_LIMIT)
 
 
 def create_options(provider, expiry_name, key):

@@ -715,6 +715,9 @@ def pay_sections(description):
         if (pay := heading(line)) is not None:
             nearest = across = pay
         elif line.strip():
+            # A paragraph unrelated to pay ends the section even when the board removed blank lines.
+            if nearest and not amount(line) and not any(in_quote(word, line) for word in PAY_HEADINGS):
+                nearest = False
             across = False
         else:
             nearest = across
@@ -752,51 +755,13 @@ def location_area(places):
     return list(dict.fromkeys(codes)) or None
 
 
-def location_claim(item, description, board):
-    """Anchor mode, sites and hiring area in the supplied evidence. The reader interprets the words."""
-    # Keep the complete label. A mode and the place qualifying it may be separate board fields.
-    quote = next((label for label in board if matching_posting_quote(item.quote, label)), None)
-    source, ref = "board_field", "location"
-    if not quote:
-        source = ref = "description"
-        quote = matching_posting_quote(item.quote, description)
-    if not quote:
-        return None
-    area_quote = None
-    if item.area_quote:
-        area_quote = matching_posting_quote(item.area_quote, description) or next(
-            (item.area_quote for label in board if item.area_quote in label), None)
-        if not area_quote:
-            return None
-    codes = list(dict.fromkeys(item.countries))
-    if not all(code in country_data.COUNTRIES["names"] for code in codes):
-        codes = []
-    area = location_area(item.hiring_area)
-    sites = [site for site in item.worksites if in_quote(site, quote)]
-    if area_quote and area_quote not in quote:
-        quote += PASSAGE_MARK + area_quote
-    # The reader may quote a residence range separately from the work arrangement.
-    if item.zone_words and not in_quote(item.zone_words, quote) and in_quote(item.zone_words, description):
-        quote += PASSAGE_MARK + item.zone_words
-    zone = zone_range(item.zone_words, quote)
-    if not (item.mode or area or sites or zone):
-        return None
-    value = WorkOption(mode=item.mode, hiring_area=area, worksites=sites,
-                       worksite_countries=codes if sites and codes else None,
-                       attendance=item.attendance if in_quote(item.attendance, quote) else None,
-                       located_utc_range=zone)
-    return Claim(value=value, source=source, ref=ref, quote=quote)
-
-
-def work_option(reading: WorkOptionReading, quote, description):
-    """The option when its quote, outside pay labels, states the mode in the mode table's words. Its hiring area,
-    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise, except that a
-    remote option's hiring area may come from a separate passage that says who can apply from where. A mode stated
-    only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
-    it fits, never exclude one."""
+def work_evidence(quote, description, mode=None):
+    """Return the usable passage and whether it might be a pay tier. Only employer research
+    needs the mode vocabulary. The joint reader already interpreted the quoted wording."""
+    words = posting_facts.MODE_WORDS[mode] if mode else None
+    uncertain, lines = None, set()
     # The quote can appear more than once, as a pay tier and as a statement, so each line it is on is read, and the
     # first certain reading wins.
-    words, uncertain, lines = posting_facts.MODE_WORDS[reading.mode], None, set()
     for match in re.finditer(re.escape(quote), description) if quote in description else [None]:
         base = match.start() if match else -1
         line = description.rfind("\n", 0, base)
@@ -807,17 +772,80 @@ def work_option(reading: WorkOptionReading, quote, description):
         # A mode under a pay heading may be a pay tier label without its colon, so it is uncertain.
         if under_pay_heading(quote, description, base):
             kept, mixed = "", "\n".join(filter(None, (kept, mixed)))
-        if states(words, kept):
-            return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, kept), parts=True),
-                              worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
-                              attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
-                              located_utc_range=zone_range(reading.zone_words, kept))
-        if uncertain is None and states(words, mixed):
+        if kept and (not words or states(words, kept)):
+            return kept, False
+        if mixed and (not words or states(words, mixed)):
             uncertain = mixed
-    if uncertain is None:
+    return uncertain, bool(uncertain)
+
+
+def location_claim(item, description, board):
+    """Anchor mode, sites and hiring area in the supplied evidence. The reader interprets the words."""
+    # Keep the complete label. A mode and the place qualifying it may be separate board fields.
+    quote = next((label for label in board if matching_posting_quote(item.quote, label)), None)
+    source, ref = "board_field", "location"
+    if not quote:
+        source = ref = "description"
+        quote = matching_posting_quote(item.quote, description)
+    if not quote:
+        return None, True
+    uncertain = False
+    if source == "description":
+        kept, uncertain = work_evidence(quote, description)
+        if not kept:
+            return None, False
+    area = location_area(item.hiring_area)
+    area_quote = None
+    if item.area_quote:
+        area_quote = matching_posting_quote(item.area_quote, description)
+        if area_quote:
+            kept, mixed = work_evidence(area_quote, description)
+            uncertain |= mixed
+            if not kept:  # A pay tier says nothing about where a verified work option is available.
+                area = area_quote = None
+        elif any(item.area_quote in label for label in board):
+            area_quote = item.area_quote
+        else:
+            # Keep a verified mode, but do not let the unsupported restriction exclude an opening.
+            if not item.mode:
+                return None, True
+            mode = WorkOption(mode=item.mode, uncertain=True)
+            return Claim(value=mode, source=source, ref=ref, quote=quote), True
+    codes = list(dict.fromkeys(item.countries))
+    if not all(code in country_data.COUNTRIES["names"] for code in codes):
+        codes = []
+    sites = [site for site in item.worksites if in_quote(site, quote)]
+    if area_quote and area_quote not in quote:
+        quote += PASSAGE_MARK + area_quote
+    # The reader may quote a residence range separately from the work arrangement.
+    if item.zone_words and not in_quote(item.zone_words, quote) and in_quote(item.zone_words, description):
+        quote += PASSAGE_MARK + item.zone_words
+    zone = zone_range(item.zone_words, quote)
+    if not (item.mode or area or sites or zone):
+        return None, False
+    value = WorkOption(mode=item.mode, hiring_area=area, uncertain=uncertain, worksites=sites,
+                       worksite_countries=codes if sites and codes else None,
+                       attendance=item.attendance if in_quote(item.attendance, quote) else None,
+                       located_utc_range=zone)
+    return Claim(value=value, source=source, ref=ref, quote=quote), False
+
+
+def work_option(reading: WorkOptionReading, quote, description):
+    """The option when its quote, outside pay labels, states the mode in the mode table's words. Its hiring area,
+    sites, attendance, and range stay only where the quote holds their words, and are unknown otherwise, except that a
+    remote option's hiring area may come from a separate passage that says who can apply from where. A mode stated
+    only beside an amount or under a pay heading is an uncertain option with its hiring area: it can keep a posting
+    it fits, never exclude one."""
+    kept, uncertain = work_evidence(quote, description, reading.mode)
+    if not kept:
         return None
-    return WorkOption(mode=reading.mode, hiring_area=countries(written(reading.hiring_area, uncertain), parts=True),
-                      uncertain=True)
+    area = countries(written(reading.hiring_area, kept), parts=True)
+    if uncertain:
+        return WorkOption(mode=reading.mode, hiring_area=area, uncertain=True)
+    return WorkOption(mode=reading.mode, hiring_area=area,
+                      worksites=[site.strip() for site in reading.worksites if in_quote(site, kept)],
+                      attendance=reading.attendance.strip() if in_quote(reading.attendance, kept) else None,
+                      located_utc_range=zone_range(reading.zone_words, kept))
 
 
 def requirement(reading: RequirementReading, quote):
@@ -1023,9 +1051,10 @@ def ground(reading: LocationReading | DetailReading, description: str, board=())
     found, dropped = {name: [] for name in PostingFacts.model_fields}, Counter()
     for name, item in readings(reading):
         if name == "work_options":
-            if claim := location_claim(item, description, board):
+            claim, failed = location_claim(item, description, board)
+            if claim:
                 found[name].append(claim)
-            else:
+            if failed:
                 dropped[name] += 1
             continue
         if not (quote := matching_posting_quote(item.quote, description)):
@@ -1034,9 +1063,11 @@ def ground(reading: LocationReading | DetailReading, description: str, board=())
         value = VALUES[name](item, quote, description)
         if value is not None:
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
-    # A pay range whose quote failed is a tier that may apply to the candidate, so pay stays partly unread.
-    return PostingFacts(**{name: Fact(claims=items, unread_cause="read_failed" if name == "pay" and dropped[name] else None)
-                           for name, items in found.items()}), dropped
+    # A missing quote may be the pay tier or work option that admits this applicant.
+    return PostingFacts(**{
+        name: Fact(claims=items, unread_cause="read_failed" if name in ("pay", "work_options") and dropped[name] else None)
+        for name, items in found.items()
+    }), dropped
 
 
 @lru_cache(maxsize=1)

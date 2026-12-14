@@ -157,6 +157,7 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
     assert (remote.source, remote.ref) == ("description", "description")
     assert facts.application_requirements.claims[0].value.country == "US"
     assert dropped == {"work_options": 1}
+    assert facts.work_options.unread_cause == "read_failed"
 
 
 def test_a_work_option_with_a_place_code_cannot_map_leaves_the_area_unstated():
@@ -576,6 +577,8 @@ ADVERSARIAL_PAY = [
     ("Remote U.K.: £60,000", "Remote U.K.", None),
     ("Remote, US: $120,000 - $150,000 + equity", "Remote, US", None),
     ("Compensation\nRemote: $100,000", "Remote", None),
+    ("Compensation\n$100,000 per year.\nWe are an equal opportunity employer.\nFully remote in Brazil.",
+     "Fully remote in Brazil.", ("remote", ["BR"])),
     # Statements beside a separate pay sentence keep their mode wherever the quote ends.
     ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil.", ("remote", ["BR"])),
     ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil. Salary: $100,000 per year.",
@@ -606,9 +609,11 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     description = f"Platform Engineer\nOwn the data platform.\n{line}\nApply on our site."
     area = next((place for place in ("Brazil", "Peru", "Chile", "Mexico", "US", "Canada", "EU") if place in quote), None)
     claim = option("remote", quote, hiring_area=[area] if area else [])
-    found = description_facts.work_option(description_facts.WorkOptionReading(**claim), quote, description)
-    if expected == "unsure":
-        assert found.uncertain
+    reading = description_facts.LocationReading(work_options=[claim])
+    facts, _ = description_facts.ground(reading, description)
+    found = next((c.value for c in facts.work_options.claims), None)
+    if found and found.uncertain:
+        assert expected == "unsure"
     else:
         assert ((found.mode, found.hiring_area) if found else None) == expected
 

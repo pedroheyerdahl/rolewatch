@@ -74,6 +74,17 @@ def test_demand_counts_distinct_posting_versions_across_scopes(rollback_database
             VALUES (%s,%s,'{}',%s)
         """, (step, posting_version("web", cached), start))
 
+        # An old reader keyed by text and a newer one keyed by version can cover the same opening.
+        previous = "b" * 64
+        for key in (description_facts.read_key(recurring), description_facts.read_key(discovered),
+                    posting_version("web", discovered)):
+            conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,'{}')",
+                         (previous, key))
+        counts, = index_budget_evidence.backlog(step, previous)
+        assert counts["saved_at_active_step"] == 1
+        assert counts["unread_old_step_rereads"] == 2
+        assert counts["unread_other"] == counts["distinct_open"] - 3
+
         rows = index_budget_evidence.demand(step, start, end)
         by_kind = {row["kind"]: row for row in rows}
         assert set(by_kind) == {"jobtech", "oracle", "workday", "ashby"}
