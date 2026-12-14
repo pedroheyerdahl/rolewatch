@@ -119,8 +119,9 @@ Matching batches unseen titles against the workspace's Search Brief and caches t
 The [screening module](../server/rolewatch/screening_runs.py) decides which work a
 preferences save queues in the same transaction as the save. Ranking uses the
 whole brief. Only changes to screening inputs also queue a pass over open,
-undecided jobs. A search retries cancelled checks and can revisit up to 100
-automatic inbox matches under an older policy, even outside the ranked set.
+undecided jobs. A search retries cancelled checks. When a deploy changes the
+screening policy, the worker queues one such pass in each account that shows a
+result decided under the earlier policy.
 Switching models alone preserves assessments and title decisions whose inputs
 still match. The inbox keeps the previous result visible during a recheck and
 after a failure or cancellation. Application decisions have their own history.
@@ -194,8 +195,10 @@ rechecks.
 Every five seconds, maintenance reads the latest index refresh and opens a
 workspace transaction for each active account it has not matched yet. A locked
 workspace waits for the next pass instead of delaying the others, and queuing a
-refresh search also retries a failed preference update. A rescreen yields between batches when maintenance
-has queued a refresh search. The same pass recovers expired work. Input retirement
+refresh search also retries a failed preference update. A rescreen first decides each check it
+queues from saved fact reads and step replies, refusing any paid call. A check that
+needs a paid read or reply goes back to the queue, behind first screenings. A
+rescreen yields between batches when maintenance has queued a refresh search. The same pass recovers expired work. Input retirement
 and heartbeat counts run per workspace. A worker claims each invite request
 alert before calling Resend, and retries reuse the request's idempotency key.
 

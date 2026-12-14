@@ -1009,9 +1009,8 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -> bool:  # noqa: C901
-    """Insert one assessment per material version and profile/policy context. With `reuse` off, a result saved under
-    an earlier policy is screened again instead of carried over; it stays in effect until the new one finishes."""
+def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa: C901
+    """Insert one assessment per material version and profile/policy context."""
     posting = normalize_screening_posting(posting)
     board = posting.pop("board_facts", None)
     raw = posting.get("raw") or {}
@@ -1095,7 +1094,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id, *, reuse=True) -
                     and previous_result.get("exclusion_basis") == "criteria"
                     and not previous_result.get("reviewed_by_user")
                 )
-                if (reuse and previous["version"] == current_version and reusable
+                if (previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))
                         == screening_content(material, employer)):
                     conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
