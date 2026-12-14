@@ -223,14 +223,19 @@ def queue_policy_rechecks():
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute(
             "SELECT id FROM rolewatch_control.workspaces WHERE id<>%s", (INDEX_WORKSPACE_ID,))]
+    # A save holding the profile lock must not hold up the worker's start: its account is tried again after the rest.
+    for _ in range(2):
+        skipped = []
+        for workspace_id in workspaces:
+            try:
+                with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)), db() as conn:
+                    conn.execute("SET LOCAL lock_timeout = '100ms'")
+                    screening_runs.queue_policy_recheck(conn)
+            except LockNotAvailable:
+                skipped.append(workspace_id)
+        workspaces = skipped
     for workspace_id in workspaces:
-        try:
-            with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)), db() as conn:
-                # A save holding the profile lock must not hold up the worker's start. Its account waits for the next one.
-                conn.execute("SET LOCAL lock_timeout = '100ms'")
-                screening_runs.queue_policy_recheck(conn)
-        except LockNotAvailable:
-            event("policy_recheck_skipped", level="warn", workspace_id=str(workspace_id))
+        event("policy_recheck_skipped", level="warn", workspace_id=str(workspace_id))
 
 
 def maintenance_tick_period() -> int:

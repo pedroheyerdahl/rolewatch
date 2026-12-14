@@ -224,9 +224,14 @@ def check_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):  # noqa: C901
+def refuse_during_replay(provider):
+    """A replay decides from saved answers only, so it makes no provider request, free ones included."""
     if _saved_answers_only.get():
         raise PaidCallNeeded(provider)
+
+
+def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):  # noqa: C901
+    refuse_during_replay(provider)
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.
@@ -603,6 +608,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
 
 def count_response_input(client, body):
     """Count the same prompt, structured schema and framing that inference will receive."""
+    refuse_during_replay("openai")
     counted = {key: body[key] for key in ("model", "input", "text", "reasoning", "truncation")}
     # This endpoint is free and idempotent. Keep retries off the paid inference request.
     return client.with_options(max_retries=3).responses.input_tokens.count(**counted).input_tokens
