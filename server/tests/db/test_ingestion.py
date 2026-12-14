@@ -13,6 +13,7 @@ from tests.search_fixtures import POSTING, claim_test_assessments, expire_claims
 
 from rolewatch import screening_runs
 from rolewatch import worker
+from rolewatch.boards.workday import WorkdayRateLimited
 from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
@@ -20,9 +21,10 @@ from rolewatch.store import (
 )
 
 
-@pytest.mark.parametrize(("headers", "attempt", "delay"), [
+@pytest.mark.parametrize(("failure", "attempt", "delay"), [
     (None, 1, 15),
     (None, 2, 60),
+    (WorkdayRateLimited("https://fixture.wd1.myworkdayjobs.com/", 180, attempted=False), 1, 180),
     ({"Retry-After": "120"}, 1, 120),
     ({"Retry-After": "120", "Retry-After-Ms": "30000"}, 1, 30),
     ({"Retry-After": "120", "Retry-After-Ms": "NaN"}, 1, 120),
@@ -31,7 +33,7 @@ from rolewatch.store import (
     ({}, 1, 15),
     ({"Retry-After-Ms": "0"}, 1, 0),
 ])
-def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, profile, headers, attempt, delay):
+def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, profile, failure, attempt, delay):
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "retry-test", [posting_id(POSTING)])
@@ -40,9 +42,11 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     first, = claim_test_assessments(conn)
 
     def fail(*_, **_options):
-        if headers is None:
+        if isinstance(failure, Exception):
+            raise failure
+        if failure is None:
             raise ValueError("Invalid model response")
-        response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
+        response = httpx.Response(429, headers=failure, request=httpx.Request("POST", "https://model.example"))
         raise RateLimitError("Provider rate limit", response=response, body=None)
 
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))

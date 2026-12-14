@@ -330,7 +330,7 @@ def cases(args):  # noqa: C901
     # A fixture holds its form and first-party pages. Saved traffic reads them again.
     steps, providers = (*FACT_STEPS, *FIT_STEPS), ("openai",)
     if panel is None:
-        steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form")
+        steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form", "workday")
         if exa_configured():
             providers = (*providers, "exa")
     compiled = graph.build_graph()

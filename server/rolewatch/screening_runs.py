@@ -7,6 +7,7 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from . import store
+from .boards.workday import WorkdayRateLimited
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
@@ -644,6 +645,8 @@ def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft
 
 def _assessment_retry_delay(exc, attempt):
     delay = 15.0 if attempt == 1 else 60.0
+    if isinstance(exc, WorkdayRateLimited):
+        return max(delay, exc.remaining)
     if isinstance(exc, APIStatusError) and (exc.status_code in (408, 429) or 500 <= exc.status_code < 600):
         headers = exc.response.headers
         # Retry timestamps are written by PostgreSQL and read back as Python datetimes.

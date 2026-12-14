@@ -60,6 +60,7 @@ def _lane(lane_id):
 
 class WorkdayRateLimited(HTTPError):
     def __init__(self, url, remaining, *, attempted):
+        self.remaining = remaining
         self.attempted = attempted  # Whether this request drew a 429, rather than finding its lane already resting.
         super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
 

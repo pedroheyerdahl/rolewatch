@@ -947,6 +947,10 @@ def workday_(raw, url=None):
         country = first((f"jobPostingInfo.{ref}.alpha2Code", alpha2), (f"jobPostingInfo.{ref}.descriptor", descriptor))
         primary = place("jobPostingInfo.location", text(details, "location"), country,
                         remote_type if additional else None) or (None if additional else workday_url_place(url, country))
+        # A mode-only label can leave the primary location's country out of the parsed places.
+        # Keep the requisition evidence together for the reader, separate from other locations.
+        if primary and primary.country_field:
+            primary = replace(primary, cites=(*primary.cites, primary.country_field))
         others = [place(f"jobPostingInfo.{path}", label)
                   for path, label in records(details, "additionalLocations", str)]
         return work_options([primary, *others], [] if additional else [remote_type])

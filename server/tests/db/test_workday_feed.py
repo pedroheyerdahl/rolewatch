@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
-from rolewatch import api, index_crawl, index_store, store, workday_feed
+from rolewatch import api, description_facts, graph, index_crawl, index_store, index_version, paid_usage, store, workday_feed
+from rolewatch.boards import workday
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from tests.index_fixtures import SLOT, WVU_SITES, claim, index_rows, list_posting, openings, workday_posting
 
@@ -26,6 +27,33 @@ def write_feed(path, rows):
 
     pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=2)
     return path
+
+
+def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_evidence(disposable_database, monkeypatch):
+    row = feed_row("JR1", "Engineer", SLOT)
+    row["raw"] = "{}"
+    row["locations"] = json.dumps([{"label": "Remote Nationwide", "country_iso": "CA"}])
+    site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
+    listed = workday_feed.posting(site, row, "JR1")
+    posting = store.screening_posting(listed)
+    posting[index_version.INDEX_BOARD_VERSION] = index_version.posting_version("workday", listed)
+    state = {"input": {"posting": posting}}
+    assert description_facts.labels(posting) == ["Remote Nationwide"]
+
+    description = "Remote workers must live in the United States."
+    info = {"jobReqId": "JR2", "location": "Remote Nationwide", "title": "Engineer",
+            "jobDescription": description, "jobRequisitionLocation": {"country": {"alpha2Code": "US"}}}
+    monkeypatch.setattr(workday, "fetch_json", lambda _: {"jobPostingInfo": info})
+    with paid_usage.saved_answers_only(), pytest.raises(paid_usage.PaidCallNeeded):
+        graph.board_stage(state)
+    with pytest.raises(ValueError, match="verify this requisition"):
+        graph.board_stage(state)
+    info["jobReqId"] = "JR1"
+    verified = graph.board_stage(state).update["input"]["posting"]
+    assert description_facts.labels(verified) == ["Remote Nationwide\nUS"]
+    assert verified["description"] == description
+    with paid_usage.saved_answers_only():
+        assert graph.board_stage(state).update["input"]["posting"] == verified
 
 
 def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(disposable_database, tmp_path):

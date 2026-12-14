@@ -40,6 +40,12 @@ postings. Rolewatch’s rolling Workday crawl also covers tenants the file misse
 A posting the file drops three days in a row closes until a file lists it again, and
 Rolewatch checks a dropped posting directly with Workday when a workspace needs it.
 
+The daily file can omit the requisition country and parts of the description.
+When an indexed Workday listing has no reliable hiring area, screening reads
+the exact requisition before interpreting location. It verifies the posting
+identity and shares the public page across accounts by index version. The
+feed vendor’s inferred country never becomes employer evidence.
+
 Each new version gets facts from the board’s fields and an embedding. An
 hourly batch reads location details from descriptions within a daily budget.
 All workspaces reuse those facts.

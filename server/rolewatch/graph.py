@@ -268,8 +268,8 @@ def saved_read(runtime, step, read_digest, read, posting=None):
 
 
 def board_stage(state: State) -> Command[Literal["check"]]:
-    """The board's own fields, saved with the posting when it was collected, and the language code detects."""
-    posting = state["input"]["posting"]
+    """Use the same public posting for the board fields and every subsequent read."""
+    posting = employer.verified_posting(state["input"]["posting"])
     facts = PostingFacts.model_validate(posting["board_facts"])
     description = posting["description"]
     # The text decides when code can tell its language: a board's label can be a form setting, as on a Portuguese
@@ -277,7 +277,8 @@ def board_stage(state: State) -> Command[Literal["check"]]:
     if language := description_facts.posting_language(description):
         facts.language = Fact(claims=[Claim(value=language, source="description", ref="description",
                                             quote=description[:500].strip())])
-    return Command(update={"stages": {"board_facts": facts}, "model_calls": 0}, goto="check")
+    return Command(update={"input": {**state["input"], "posting": posting},
+                           "stages": {"board_facts": facts}, "model_calls": 0}, goto="check")
 
 
 def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):

@@ -1,21 +1,22 @@
-"""Research facts: first-party pages about the posting's employer, and the facts they state.
-
-The stage reads the posting alone. It searches the employer's own pages for what the posting leaves unstated, then
-one model step reports quoted facts that code checks against those pages. It never sees the user.
+"""First-party evidence shared across accounts. Verify incomplete listings against the
+employer's own posting. Research company pages only for facts still missing afterward.
 """
 import re
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from time import monotonic
 
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel, Field
 
-from . import exa_client, store
-from .boards import ats_lead
+from . import collector, exa_client, index_version, store
+from .boards import ats_lead, workday
 from .boards.common import employer_brand, public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
 from .content_hash import digest
 from .description_facts import HeadquartersReading, WorkOptionReading, headquarters, work_option
-from .paid_usage import PaidUsageLimit, invoke_openai, provider_observer, structured_model
+from .paid_usage import (PaidUsageLimit, check_provider_access, invoke_openai, observe_provider_call,
+                         provider_observer, provider_reply, refuse_during_replay, structured_model)
 from .posting_facts import Claim, Fact, PostingFacts, matching_posting_quote
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, event, failure_reason
 
@@ -82,21 +83,59 @@ def _research(query, official_domain, board_url, company):
     return tuple(sources)
 
 
-def _saved_research(query, official, board_url, company):
+def _saved_pages(page_key, fetch):
+    """Share a public source read across accounts. Only a successful fetch is cached."""
     since = datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS)
-    page_key = digest([query, official, board_url])
     if (found := store.saved_employer_pages(page_key, since)) is not None:
         return found
     try:
         with store.claim_posting_facts("employer_pages", page_key) as conn:
             if (found := store.saved_employer_pages(page_key, since, conn=conn)) is None:
-                found = _research(query, official, board_url, company)
+                found = fetch()
                 store.save_employer_pages(page_key, found, conn=conn)
     except DatabaseError as error:
         if found is None:
             raise
         event("employer_pages_save_failed", level="warn", reason=failure_reason(error))
     return found
+
+
+def verified_posting(posting):
+    """A Workday listing can omit the country and part of the description. For an indexed
+    opening the board cannot place, read its exact public requisition before screening.
+    Frozen postings without a live index version keep their original evidence."""
+    version = posting.get(index_version.INDEX_BOARD_VERSION)
+    if not version or not posting.get("key", "").startswith("workday:"):
+        return posting
+    options = posting["board_facts"].get("work_options", {}).get("claims", ())
+    if any(c["value"].get("hiring_area") and not c["value"].get("uncertain") for c in options):
+        return posting
+
+    def fetch():
+        refuse_during_replay("workday")
+        check_provider_access()
+        lead = ats_lead(posting["url"])
+        if not lead or lead[0]["kind"] != "workday":
+            raise ValueError("Invalid Workday posting URL")
+        context = workday.request_context(store.check_worker_stopping, max_wait=0)
+        pages = context.run(collector.collect, lead[0], exact_urls=[posting["url"]])
+        if len(pages) != 1 or pages[0]["key"] != posting["key"]:
+            raise ValueError("Workday could not verify this requisition")
+        return pages
+
+    if provider_observer.get() is None:
+        detail, = _saved_pages(digest(["workday", version]), fetch)
+    else:
+        def observe():
+            started = monotonic()
+            return provider_reply(fetch(), started, dollars=0)
+
+        detail, = observe_provider_call("workday", "board_facts", {"version": version, "url": posting["url"]},
+                                        0, observe)["parsed"]
+    # Keep identity and employer from the index. Only public posting fields come from the page.
+    verified = store.screening_posting(store.normalize_screening_posting(detail))
+    return {**posting, **{key: verified[key] for key in (
+        "location", "location_evidence", "workplace", "description", "board_facts")}}
 
 
 def research(posting, *, need_employer, need_hiring_area):
@@ -123,7 +162,8 @@ def research(posting, *, need_employer, need_hiring_area):
     for query in questions:
         try:
             if provider_observer.get() is None:
-                found = _saved_research(query, official, board_url, company)
+                found = _saved_pages(digest([query, official, board_url]),
+                                    partial(_research, query, official, board_url, company))
             else:
                 found = _research(query, official, board_url, company)
         except (exa_client.ExaError, DatabaseError) as error:
