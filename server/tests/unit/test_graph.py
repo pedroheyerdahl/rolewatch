@@ -9,7 +9,7 @@ from rolewatch import application_facts, description_facts, employer, graph, loc
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
-from rolewatch.posting_facts import PostingFacts
+from rolewatch.posting_facts import Fact, PostingFacts
 from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE
 
@@ -597,3 +597,10 @@ def test_the_location_read_keeps_the_time_zones_the_description_states():
         "value": described.work_options.claims[0].value.model_copy(update={"located_utc_range": (1, 3)})}))
     facts = graph.facts_of({"stages": {"description_facts": described, "location_facts": located}})
     assert [claim.value.located_utc_range for claim in facts.work_options.claims] == [(-5, 1), (1, 3), None]
+
+
+def test_a_location_read_settles_what_a_failed_description_read_left_open(model, reads):
+    reads["facts"] = PostingFacts(work_options=Fact(unread_cause="read_failed"))
+    reads["located"] = [("Remote only in Canada", "remote", [("Canada", "CA")])]
+    result = screen(opening(description=f"{DUTY}\nRemote only in Canada."), final=True)["result"]
+    assert (result["outcome"], result["location_scope"], model.calls) == ("excluded", "excluded", [])

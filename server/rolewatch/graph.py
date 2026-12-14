@@ -222,9 +222,12 @@ def unconfirmed_rules(state):
     if description is None:
         return {}
     unconfirmed = {}
+    # Work options the location read stated replace the description's, so its failure to read them overturns nothing.
+    located = state["stages"].get(LOCATION_STAGE)
+    replaced = {"work_options"} if located is not None and located.work_options.claims else set()
     for rule, fields in DESCRIPTION_RULES.items():
         for fact in fields:
-            if (cause := getattr(description, fact).unread_cause) == "read_failed":
+            if fact not in replaced and (cause := getattr(description, fact).unread_cause) == "read_failed":
                 unconfirmed[rule] = (fact, cause)
                 break
     return unconfirmed
