@@ -394,6 +394,13 @@ def test_a_stated_hiring_area_outranks_a_visa_question():
     assert (result.outcome, result.unknowns) == ("continue", [])
 
 
+def test_explicit_remote_hiring_region_includes_the_listed_worksite():
+    site = option("remote", worksites=["Buenos Aires"], worksite_countries=["AR"], hiring_area=["AR"])
+    region = option("remote", "description", hiring_area=REGIONS["latam"])
+    result = decide(REMOTE_BR, work_options=fact(site, region))
+    assert (result.outcome, result.unknowns) == ("continue", [])
+
+
 def test_a_description_and_a_board_field_that_place_the_remote_option_differently_disagree():
     result = decide(REMOTE_BR, work_options=fact(option("remote", hiring_area=["US"]),
                                                  option("remote", "description", hiring_area=["BR"])))

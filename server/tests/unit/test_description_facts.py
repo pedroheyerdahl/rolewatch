@@ -164,7 +164,9 @@ def test_a_partly_unmapped_hiring_area_leaves_the_read_incomplete():
     description = "Fully remote within Brazil or Patagonia."
     reading = empty_reading(work_options=[option("remote", description, hiring_area=["Brazil", "Patagonia"])])
     facts, _ = description_facts.ground(reading, description)
-    assert facts.work_options.claims[0].value.hiring_area is None
+    option_read, = facts.work_options.claims
+    assert option_read.value.mode == "remote" and not option_read.value.uncertain
+    assert option_read.value.hiring_area is None
     assert facts.work_options.unread_cause == "read_failed"
 
 

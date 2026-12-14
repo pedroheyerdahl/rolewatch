@@ -54,6 +54,13 @@ No setting is optional. Each hard setting is compared with one named fact on the
 
 When two sources state different hiring areas for the same option, the option is ruled out only if every stated claim rules it out. Otherwise the opening stays visible with the disagreement shown. A hiring area implied by an authorization question yields to one the posting states outright. A remote option with no stated hiring area, no such question, and no board places in known countries stays visible, with the reason shown. An `onsite_attendance` requirement means the posting has no remote option, and only regular attendance is one: in-person work on a schedule of at least one day a week. Occasional events (work weeks, gatherings, interviews, travel, client visits), attendance that applies only to some applicants or is optional, and questions asked only for information are not requirements. A location whose mode no source states is a worksite of the posting's office mode when hybrid or on-site is the only mode it states. A remote job title with no place, such as "Analyst (Remote)", is an uncertain remote option that takes the board's places: it can keep a job visible with a flag, never hide one. A preference such as "candidates in the US are preferred" never sets a hiring area. A `relocation` requirement is shown under Things to confirm and never excludes on its own.
 
+A promise that employees can work from home establishes a remote option. The hiring area
+comes from the vacancy's location fields, including secondary locations. A global company,
+distributed team or flexible-work benefit cannot expand that area. When the posting explicitly
+invites applicants for this role from a region that includes a listed remote worksite,
+the stated hiring region takes precedence over the country inferred from that site.
+Independent restrictions and conflicting areas still count.
+
 An unfamiliar arrangement leaves the mode open while a known country still counts. Each remote
 alternative counts. A country prefix cannot rule out an unresolved alternative. A standalone
 `Location` field naming a country supplies geography even if the description states no arrangement.

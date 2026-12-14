@@ -12,7 +12,7 @@ from .. import source_http
 from ..countries import COUNTRIES
 from ..telemetry import event
 from .common import Adapter, MovingListing, SITE_SLUG, TENANT, https_parts, opening_path, pages, plain
-from .facts import workday_requisition_country
+from .facts import mode_term, workday_requisition_country
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
@@ -269,9 +269,8 @@ def location_fields(info):
         if isinstance(label, str) and label.strip():
             places.append(plain(label))
     remote_type = info.get("remoteType")
-    workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
-                 "remote": "Remote", "fully remote": "Remote"}.get(str(remote_type).casefold())
-    return places, workplace if len(places) <= 1 else None
+    workplace = mode_term(remote_type) if isinstance(remote_type, str) and len(places) <= 1 else None
+    return places, workplace
 
 
 def detail_row(info, url, company=None):

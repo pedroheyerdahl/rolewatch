@@ -506,7 +506,7 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
     ("California - San Francisco", "US", [], None, None, "California - San Francisco, United States"),
     ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid", "Liverpool Office Hub, United Kingdom"),
     ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None, "Warsaw, Poland | Remote, Brazil"),
-    ("São Paulo", "BR", [], "Partially Remote", "hybrid", "São Paulo, Brazil"),
+    ("São Paulo", "BR", [], "Hybrid Work", "hybrid", "São Paulo, Brazil"),
     ("Remote", None, [], None, None, "Remote"),
 ])
 def test_workday_country_and_remote_options_reach_screening(

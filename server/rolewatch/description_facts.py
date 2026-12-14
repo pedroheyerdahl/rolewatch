@@ -214,8 +214,9 @@ alongside an office. A list of home-working locations is one offer covering all 
 mode: remote, hybrid or onsite. A remote worker designation counts, including abbreviations, nouns and
 optional remote arrangements explicitly tied to this opening. Hybrid office days are one hybrid option.
 Use null for a job location without an arrangement. Do not infer an office requirement from a country.
-A role's explicit location field applies even without a mode. Ignore company perks, other teams, occasional
-travel, headquarters, corporate office names, benefits and pay tables (including all location tiers).
+Separate the location of this vacancy from the employer's footprint. A job location applies even without
+a mode. A promise that employees can work from home offers a remote mode, even under benefits. It says
+nothing about where this hire may live. Ignore other teams, travel, headquarters and pay tables.
 countries: ISO alpha-2 codes for the locations in the quote. Resolve cities, subdivisions and abbreviations
 in context. Never guess from a company, language, pay, time zone or nationwide wording alone.
 hiring_area: ISO alpha-2 codes where this hire may live or work from, or literal region names or a worldwide
@@ -228,8 +229,11 @@ who may work from where. Quote the whole qualification. Never take a hiring area
 worksites: exact names of offices or cities tied to in-person work. Copy attendance terms into attendance
 and a required residence time zone or range into zone_words, otherwise null. Working hours are not residence.
 Return only actual work options and job locations. A client visit or a mix of duties is neither.
-For a role listed in a place that allows remote work, give the remote option that hiring area with
-the location label as area_quote, unless explicitly broader. Keep a separate remote alternative open.
+Remote describes how to work. Countries listed for a remote vacancy, including secondary locations,
+define where it hires. Only widen them with a quote explicitly opening THIS JOB to applicants elsewhere.
+A global or distributed company, worldwide team, remote-first culture, employer of record or work-from-
+anywhere benefit never expands the vacancy's countries. A company introduction is not an invitation
+to applicants. Quote the job's location labels instead. Preserve a genuinely separate remote alternative.
 For states and provinces put only the two-letter COUNTRY codes in hiring_area, never subdivision codes.
 If the posting says nothing about mode or location, return an empty list.""", list[LocationOption], ("work_options",)),
     "application_requirements": Group("""Each requirement this posting places on applicants, with its kind:
@@ -541,7 +545,7 @@ PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|reside
                     r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
 # Words that name part of a place: "some countries in South America", "anywhere in the US", "within Germany". A hiring area reads the part as the whole
 # region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
-PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|anywhere|within|throughout|countries|country|nations)\b"
+PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|all|any|anywhere|within|throughout|countries|country|nations)\b"
 # A quote that limits its place to a part, such as "some countries in South America", names no whole pay market, even
 # when the market copied from it is the region alone.
 PARTIAL_PLACE = re.compile(r"\b(?:some|certain|select|several|most)\s+(?:of\s+)?(?:the\s+)?"
@@ -760,10 +764,16 @@ def location_area(places, codes=()):
     return list(dict.fromkeys(found)) or None
 
 
-def supported_area(places, area, passage, kept):
+def supported_area(item, area, passage, kept):
     """Keep a hiring area only when its own evidence survives pay and requirement checks."""
+    places = item.hiring_area
     if not places or kept is None:
         return True
+    # Without a mode or worksite, a country inferred from an incidental place in prose
+    # needs a quoted hiring statement. A project can be abroad while the hire works locally.
+    if not (item.mode or item.worksites or _PLACE_TEXT.search(kept) or MARKET_NAME.search(kept)
+            or written(places, kept)):
+        return False
     # Work authorization can imply an area only through the applicant requirements.
     # It cannot override a saved permission to work in another country.
     if AUTHORIZATION_TEXT.search(kept) and not RESIDENCE_TEXT.search(kept):
@@ -800,6 +810,18 @@ def work_evidence(quote, description, mode=None):
     return uncertain, bool(uncertain)
 
 
+def stated_mode(item, quote):
+    """The detail reader owns attendance cadence. A separate remote statement stands
+    until that reader confirms that a regular office schedule rules it out."""
+    if (item.mode == "hybrid" and in_quote(item.attendance, quote)
+            and not states(posting_facts.MODE_WORDS["hybrid"], quote)):
+        for start, end in statements(quote):
+            sentence = quote[start:end]
+            if not in_quote(item.attendance, sentence) and states(posting_facts.MODE_WORDS["remote"], sentence):
+                return "remote"
+    return item.mode
+
+
 def location_claim(item, description, board):
     """Anchor mode, sites and hiring area in the supplied evidence. The reader interprets the words."""
     # Keep the complete label. A mode and the place qualifying it may be separate board fields.
@@ -812,11 +834,13 @@ def location_claim(item, description, board):
         return None, True
     uncertain = False
     kept = None
+    mode = item.mode
     if source == "description":
         # A heading or another sentence cannot make a mode found only beside pay certain.
         # The reader can also recognize wording outside the board vocabulary.
-        mode = item.mode if item.mode and states(posting_facts.MODE_WORDS[item.mode], quote) else None
-        kept, uncertain = work_evidence(quote, description, mode)
+        mode = stated_mode(item, quote)
+        named = mode and states(posting_facts.MODE_WORDS[mode], quote)
+        kept, uncertain = work_evidence(quote, description, mode if named else None)
         if not kept:
             return None, False
     area_quote = None
@@ -829,16 +853,16 @@ def location_claim(item, description, board):
             area_quote, kept = item.area_quote, None
         else:
             # Keep a verified mode, but do not let the unsupported restriction exclude an opening.
-            if not item.mode:
+            if not mode:
                 return None, True
-            mode = WorkOption(mode=item.mode, uncertain=True)
-            return Claim(value=mode, source=source, ref=ref, quote=quote), True
+            value = WorkOption(mode=mode, uncertain=True)
+            return Claim(value=value, source=source, ref=ref, quote=quote), True
     codes = list(dict.fromkeys(item.countries))
     if not all(code in country_data.COUNTRIES["names"] for code in codes):
         codes = []
     places = item.hiring_area
     area = location_area(places, codes)
-    if not supported_area(places, area, area_quote or quote, kept):
+    if not supported_area(item, area, area_quote or quote, kept):
         places = area = area_quote = None
     sites = [site for site in item.worksites if in_quote(site, quote)]
     if area_quote and area_quote not in quote:
@@ -848,9 +872,10 @@ def location_claim(item, description, board):
         quote += PASSAGE_MARK + item.zone_words
     zone = zone_range(item.zone_words, quote)
     failed = bool(places and not area and not zone)
-    if not (item.mode or area or sites or zone):
+    if not (mode or area or sites or zone):
         return None, failed
-    value = WorkOption(mode=item.mode, hiring_area=area, uncertain=uncertain or failed, worksites=sites,
+    # A place that failed normalization leaves the read incomplete. It does not undo a quoted mode.
+    value = WorkOption(mode=mode, hiring_area=area, uncertain=uncertain, worksites=sites,
                        worksite_countries=codes if sites and codes else None,
                        attendance=item.attendance if in_quote(item.attendance, quote) else None,
                        located_utc_range=zone)

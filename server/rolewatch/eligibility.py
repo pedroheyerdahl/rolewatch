@@ -375,6 +375,15 @@ def locations(facts, settings) -> list[Location]:
         else:
             supporting = supporting_places(group, options)
         group = unique([*group, *supporting])
+        # An explicitly wider remote hiring area includes the listed office. Only
+        # supersede the area's inference from that site, never an independent restriction.
+        regions = [set(c.value.hiring_area) for c in group
+                   if c.value.mode == "remote" and isinstance(c.value.hiring_area, list)
+                   and (c.source == "description" or own_quote(c.quote) != c.quote)]
+        if regions:
+            group = [c for c in group if not (
+                c.source == "board_field" and c.value.mode == "remote" and site_bound(c.value)
+                and own_quote(c.quote) == c.quote and any(set(c.value.hiring_area) < region for region in regions))]
         areas = [(claim, area) for claim in group
                  if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
