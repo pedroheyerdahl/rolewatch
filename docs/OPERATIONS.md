@@ -339,8 +339,9 @@ release. Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
 
 The worker upgrades actionable queued assessments before any model call. It
-keeps the saved posting and profile, and preserves the last visible result while
-screening is pending. Facts saved for a posting version stay valid across a policy
+keeps the saved posting, profile and last result while screening is pending.
+A previous result with unknown location waits outside the inbox while the new
+check is queued or running. A manual restore or cancellation keeps it visible. Facts saved for a posting version stay valid across a policy
 change, because each is keyed by the digest of the step that read it. Requests
 deferred for budget or in paused runs wait until they can be claimed. The same sequence
 applies to rollback. Build the rollback release with the queue guard and the
@@ -352,8 +353,7 @@ that shows a result decided under an earlier policy. The rescreen decides each
 open job again from the reads and replies already saved, with every paid call
 refused, and publishes the new result at once. Only jobs whose new rules need a
 read or reply nobody saved wait in the queue, behind first screenings, and pay
-for it there. The current result stays visible until then. Saved application
-decisions stay. Search the worker logs for `replay_released` to see checks a
+for it there. Saved application decisions stay. Search the worker logs for `replay_released` to see checks a
 replay sent back for a reason other than a paid call.
 
 ### Recover provider reservations after a forced stop
