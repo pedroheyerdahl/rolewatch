@@ -1,7 +1,7 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
 import heapq
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
 from functools import cache
 from hashlib import sha256
 from itertools import batched
@@ -12,6 +12,7 @@ from time import monotonic
 
 from openai import OpenAIError
 from psycopg import sql
+from psycopg.errors import QueryCanceled
 
 from . import description_facts, index_store, index_version
 from .ai_steps import digests
@@ -39,6 +40,14 @@ QUERY_STEP = "index_match"
 MATCH_PAGE = 250
 # 2,000 kept about 166 of 193 strong positives on the 2026-12-11 recall check, against 159 at 1,000 (owner's choice).
 MATCH_CANDIDATES = 2000
+# How long one match ranks before it screens the candidates it found. With current location keys ranking takes
+# seconds; without them it can walk the whole index (5 hours on 2026-12-14, holding one snapshot that blocked vacuum).
+MATCH_SECONDS = 300
+_deadline = ContextVar("match_deadline", default=None)
+
+
+class RankingCut(Exception):
+    """Ranking reached the match's deadline."""
 
 OPEN_POSTINGS = """
     SELECT o.id, v.version, v.posting, v.embedding_key
@@ -281,11 +290,29 @@ def nearest_query(dimensions, *, exact=False):
                                    eligibility_offset=sql.SQL("" if exact else "OFFSET 0"))
 
 
+def bounded(conn, query, params):
+    """A ranking query's rows, within the match's deadline. A statement the deadline cancels rolls back only its
+    savepoint, so the snapshot still reads the candidates found before it."""
+    if (deadline := _deadline.get()) is None:
+        return conn.execute(query, params).fetchall()
+    if (remaining := deadline - monotonic()) <= 0:
+        raise RankingCut
+    try:
+        with conn.transaction():
+            previous = conn.execute("SELECT current_setting('statement_timeout') AS value").fetchone()["value"]
+            conn.execute("SELECT set_config('statement_timeout', %s, true)", (f"{max(1, round(remaining * 1000))}ms",))
+            rows = conn.execute(query, params).fetchall()
+            conn.execute("SELECT set_config('statement_timeout', %s, true)", (previous,))
+            return rows
+    except QueryCanceled as error:
+        raise RankingCut from error
+
+
 def nearest(conn, vector, params, depth, *, exact=False):
     """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
     nearest the query vector, nearest first. `exact` sorts every eligible text instead of scanning the graph."""
-    rows = conn.execute(nearest_query(len(vector), exact=exact),
-                        params | {"vector": vector_text(vector), "depth": depth})
+    rows = bounded(conn, nearest_query(len(vector), exact=exact),
+                   params | {"vector": vector_text(vector), "depth": depth})
     return sorted(((row["id"], row["text_digest"], row["distance"]) for row in rows), key=lambda row: (row[2], row[0]))
 
 
@@ -308,8 +335,8 @@ def ranked(conn, vectors, params, depth):
                 # A scan that hit pgvector's memory budget returns what it found, short like an exhausted pool. Only
                 # a pass holding every embedded text is one; any other is redone exactly.
                 if texts is None:
-                    texts = conn.execute(sql.SQL(EMBEDDED_TEXTS).format(model=sql.Literal(embedding_model()),
-                                                                        eligible=ELIGIBLE), params).fetchone()["n"]
+                    texts = bounded(conn, sql.SQL(EMBEDDED_TEXTS).format(model=sql.Literal(embedding_model()),
+                                                                         eligible=ELIGIBLE), params)[0]["n"]
                 if found < texts:
                     rows = nearest(conn, vector, params, depth, exact=True)
                     found = len({digest for _, digest, _ in rows})
@@ -333,7 +360,7 @@ def boosted(conn, vectors, params, depth):
         return
     query = sql.SQL(CONFIRMED_SCORES).format(confirmed=CONFIRMED, model=sql.Literal(embedding_model()),
                                              dims=sql.Literal(len(vectors[0])))
-    rows = conn.execute(query, params | {"vectors": [vector_text(vector) for vector in vectors]})
+    rows = bounded(conn, query, params | {"vectors": [vector_text(vector) for vector in vectors]})
     confirmed = ((-(row["score"] + CONFIRMED_BOOST), row["id"]) for row in rows)
     everyone = ((-score, opening) for opening, score in ranked(conn, vectors, params, depth))
     yielded = set()
@@ -345,9 +372,10 @@ def boosted(conn, vectors, params, depth):
 
 def _pool_params(conn, settings, *, excluded=()):
     revision = location_keys_revision()
+    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {"steps": list(fact_steps()), "revision": revision})
     return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": revision,
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps(), revision)}
+            "search_keys": search_keys(settings), "stale": [row["opening_id"] for row in stale]}
 
 
 def ordered_candidates(conn, vectors, settings, limit, excluded=()):
@@ -356,7 +384,7 @@ def ordered_candidates(conn, vectors, settings, limit, excluded=()):
     params = _pool_params(conn, settings, excluded=excluded)
     yield from boosted(conn, vectors, params, FIRST_DEPTH * limit)
     # Embedding backlogs must not hide verified openings.
-    for row in conn.execute(UNEMBEDDED, params):
+    for row in bounded(conn, UNEMBEDDED, params):
         yield row["id"], None
 
 
@@ -492,14 +520,31 @@ def match(workspace, brief, settings, *, limit=None):
     steps = fact_steps()
     candidates, unread, detail_candidates = [], [], set()
     with db(control=True, read_snapshot=True) as conn:
-        order = ordered_candidates(conn, vectors, settings, limit, excluded)
-        openings = (opening for opening, _ in order)
-        for ref, result, needs_location in checked_openings(
-                conn, openings, settings, steps, limit=limit, detail_candidates=detail_candidates):
-            if needs_location:
-                unread.append(ref)
-            if result.outcome == "continue":
-                candidates.append(ref)
+        cut = []
+
+        def until_cut(order):
+            # Ending the order, rather than raising through the page checks, still checks the page it was filling.
+            try:
+                for opening, _ in order:
+                    yield opening
+            except RankingCut:
+                cut.append(True)
+
+        token = _deadline.set(monotonic() + MATCH_SECONDS)
+        try:
+            for ref, result, needs_location in checked_openings(
+                    conn, until_cut(ordered_candidates(conn, vectors, settings, limit, excluded)), settings, steps,
+                    limit=limit, detail_candidates=detail_candidates):
+                if needs_location:
+                    unread.append(ref)
+                if result.outcome == "continue":
+                    candidates.append(ref)
+        finally:
+            _deadline.reset(token)
+        if cut:
+            # Screen what was found rather than hold the snapshot. The next search ranks again.
+            event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=MATCH_SECONDS,
+                  candidates=len(candidates), limit=limit)
         postings = index_store.match_postings(conn, candidates)
     detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
                   and description_facts.needs_detail_read(row["posting"]["description"])]
