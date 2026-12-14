@@ -324,7 +324,7 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
     unreported = reserved if cost is None else Decimal(0)
     if unreported:
         event("provider_usage_unpriced", level="warn", provider=provider, workspace_id=str(workspace),
-              held_usd=float(unreported))
+              hold_usd=float(unreported))
     with (db() if conn is None else nullcontext(conn)) as conn:
         if budget_hold:
             name, held = budget_hold
