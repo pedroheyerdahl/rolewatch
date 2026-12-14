@@ -174,12 +174,6 @@ class Adapter:
     query_route: bool = False
     # The provider answers a board ID in any letter case, so "SIXT" and "sixt" are one board.
     case_insensitive: bool = False
-    # A public employment-service feed: its endpoint and the service that publishes it. Feeds carry many employers,
-    # so the index registers them itself and no workspace watches one.
-    feed: tuple[str, str] | None = None
-    # A change feed: read_changes(source, since) yields (rows, removed requisitions, read through) batches. The batches
-    # of a whole listing have no removals (None), and only the last reads through a time.
-    read_changes: Callable | None = None
 
     def route_target(self, parts):
         return f"{parts.path}?{parts.query}" if self.query_route else parts.path

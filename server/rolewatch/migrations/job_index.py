@@ -206,3 +206,30 @@ def resume_held_boards(conn, _version):
     paused."""
     conn.execute("""UPDATE rolewatch_index.sources SET state='active',pending_closure=NULL,updated_at=now()
                     WHERE state='paused' AND consecutive_failures<5 AND kind NOT IN ('extracted','jobtech','forem')""")
+
+
+def retire_employment_feeds(conn, _version):
+    """Retire the JobTech (Sweden) and Le Forem (Wallonia) feeds: almost none of their ads hire from where the index's
+    users live, and their adapters are gone. An ad another source lists keeps its opening open; the rest close.
+
+    The sources retire first, so a save of them the previous release commits meanwhile is refused (see
+    merge_case_twins). The feeds' link keys, which joined an ad to the employer posting it pointed at, go with them."""
+    from ..index_store import _refresh_openings
+
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    retired = [row["id"] for row in conn.execute("""
+        UPDATE rolewatch_index.sources SET state='retired',read_started_at='infinity',updated_at=now()
+        WHERE kind IN ('jobtech','forem') RETURNING id""")]
+    affected = [row["opening_id"] for row in conn.execute("""
+        DELETE FROM rolewatch_index.posting_presence WHERE source_id=ANY(%s) RETURNING opening_id""", (retired,))]
+    for table in ("pages_without_posting", "leads"):
+        conn.execute(sql.SQL("DELETE FROM rolewatch_index.{} WHERE source_id=ANY(%s)").format(sql.Identifier(table)),
+                     (retired,))
+    _refresh_openings(conn, [row["id"] for row in conn.execute("""
+        SELECT id FROM rolewatch_index.openings WHERE id=ANY(%s) AND state<>'merged' ORDER BY id FOR UPDATE""",
+        (sorted(set(affected)),))])
+    conn.execute("""UPDATE rolewatch_index.openings
+                    SET identity_keys=ARRAY(SELECT key FROM unnest(identity_keys) AS key
+                                            WHERE NOT starts_with(key,'feed-lead:') ORDER BY 1)
+                    WHERE array_to_string(identity_keys,' ') LIKE '%%feed-lead:%%'""")
+    conn.execute("SET LOCAL statement_timeout = '60s'")  # Later migrations keep the deploy's limit.

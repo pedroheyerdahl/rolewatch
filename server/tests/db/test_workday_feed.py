@@ -62,7 +62,7 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     summary = workday_feed.import_file(write_feed(tmp_path / "workday.parquet", rows))
     assert summary | {"snapshot_at": None} == {
         "sites": 2, "new_sites": 1, "rows": 5, "seen": 4, "skipped": 1, "new_openings": 1, "new_versions": 3,
-        "new_sources": 0, "new_candidates": 1, "feed_closed": 0, "feed_reopened": 0, "sites_below_drop_guard": 0,
+        "new_candidates": 1, "feed_closed": 0, "feed_reopened": 0, "sites_below_drop_guard": 0,
         "snapshot_at": None}
     presence = {row["posting_key"].rsplit(":", 1)[1]: row for row in index_rows("""
         SELECT p.posting_key,p.present,p.feed_missing_since,s.url FROM rolewatch_index.posting_presence p

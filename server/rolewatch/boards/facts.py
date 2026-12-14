@@ -1182,50 +1182,6 @@ def job_posting(raw, requirements=True):  # noqa: C901
     return {"work_options": options, "employment_types": types, "pay": salary}
 
 
-def jobtech_(raw):
-    """JobStream states one workplace address. Its employment labels are Swedish, so the description step reads them."""
-    def location():
-        address = child(raw, "workplace_address")
-        found = composed(*(source(address, key, "workplace_address")
-                           for key in ("city" if address.get("city") else "municipality", "region", "country")),
-                         country=source(address, "country", "workplace_address"))
-        # JobStream names countries in Swedish. Its own, which nearly every ad names, is Sweden; another stays unplaced.
-        if found and address.get("country") == "Sverige":
-            found = replace(found, country="SE", country_field=("workplace_address.country", "Sverige"))
-        return found
-
-    return {"work_options": lambda: work_options([location()])}
-
-
-def forem_localities(raw):
-    """Each place of work once. The feed repeats a town in other cases and accents."""
-    towns = {}
-    for town in raw.get("lieuxtravaillocalite") or []:
-        if isinstance(town, str) and town.strip():
-            towns.setdefault(folded(town.strip()), town.strip())
-    return list(towns.values())
-
-
-def forem_places(raw):
-    """The towns, or the regions when the offer names no town."""
-    regions = [region for region in raw.get("lieuxtravailregion") or [] if isinstance(region, str) and region]
-    return forem_localities(raw) or ([", ".join(regions)] if regions else [])
-
-
-def forem_(raw):
-    """Le Forem lists towns, or regions when it names none, and the NUTS codes of those regions. Its contract labels
-    are French, so the description step reads them."""
-    def locations():
-        country = next(((f"lieuxtravailregionnuts[{index}]", value) for index, value
-                        in enumerate(raw.get("lieuxtravailregionnuts") or []) if isinstance(value, str) and len(value) == 2),
-                       None)
-        towns = forem_localities(raw)
-        for index, label in enumerate(towns or forem_places(raw)):
-            yield place(f"lieuxtravaillocalite[{index}]" if towns else "lieuxtravailregion", label, country)
-
-    return {"work_options": lambda: work_options(locations())}
-
-
 def fields(names, **nested):
     return dict.fromkeys(names.split()) | nested
 
@@ -1280,8 +1236,6 @@ MAPPINGS = {
                                    payRangeDetails=fields("rangeStart rangeEnd currency frequency location"))),
     "oracle": (oracle, fields("", requisition=fields("PrimaryLocation PrimaryLocationCountry WorkplaceType JobSchedule",
                                                       secondaryLocations=fields("Name CountryCode")))),
-    "jobtech": (jobtech_, fields("", workplace_address=fields("city municipality region country"))),
-    "forem": (forem_, fields("lieuxtravailregionnuts lieuxtravaillocalite lieuxtravailregion")),
     "successfactors": (lambda raw: {}, {}),
     **dict.fromkeys(("jsonld", "strider", "agileengine", "howdy", "icims"), (job_posting, JOB_POSTING)),
     "teamtailor": (lambda raw: job_posting(raw, requirements=False), JOB_POSTING),

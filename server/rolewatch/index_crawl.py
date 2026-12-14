@@ -19,7 +19,7 @@ import psycopg
 from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS, workday
 from .boards.common import opening_path, url_parts
-from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
+from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
@@ -256,33 +256,9 @@ def save_read(run, source, duration_ms, postings, failure, pages):
             "extractor_empty_shells": isinstance(failure, extracted.NeedsRendering)}
 
 
-def read_changes(run, source):
-    """Read a change feed from where its last read ended, saving each batch as it arrives, and record its step."""
-    started, error = monotonic(), None
-    totals = Counter(seen=0, new_openings=0, new_versions=0, closed=0, held_for_review=0, feed_leads=0, new_sources=0)
-    read = {}
-    try:
-        for postings, removed, through in collect_changes(source, source["last_complete_read"]):
-            batch = index_store.record_changes(run, source, postings, removed, through, read)
-            totals.update(batch)
-            if batch["held_for_review"]:
-                break
-    except CancelledError:
-        raise
-    except Exception as exc:
-        error = _error_detail(exc)
-        event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
-    # Overlapping windows can carry an ad twice, so count each opening the read saved once.
-    totals["seen"] = len(read.get("saved", ()))
-    totals["feed_leads"] = len(read.get("feed_leads", ()))
-    return index_store.record_change_step(run, source, totals, error=error,
-                                          duration_ms=round((monotonic() - started) * 1000))
-
-
 def run_crawl(run):  # noqa: C901
-    """Read the run's boards in their lanes, saving each read as it finishes, then its change feeds.
+    """Read the run's boards in their lanes, saving each read as it finishes.
 
-    Feeds read last because a feed ad joins the opening of the employer posting it links, which the boards save.
     A scheduled run of slow sites or of Workday reads the sites least recently read in full first, until the next
     slot comes. It then ends with what it saved, and the next run starts with the sites it left.
     When the worker drains for a deploy, reads in flight end and save what they fetched, and the run stops without
@@ -306,19 +282,13 @@ def run_crawl(run):  # noqa: C901
 
     generate = bool(extractor_writer_daily_usd() and model_configured()) and run["scope"] == "boards"
     with db(control=True) as conn:
-        if run["scope"] == "boards":
-            index_store.register_feeds(conn)
         if generate and full:
             index_store.check_crawl_claim(conn, run, lock=True)
             index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("audit",)))
-        sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
+        boards = index_store.crawl_sources(conn, run, generate_extractors=generate)
     closure_checks = rolling and run["scope"] == "workday"
     if closure_checks:
         totals_checks = check_closure_candidates(check_cancelled, stopped, due=True)
-    feeds, boards = [], []
-    for source in sources:
-        adapter = ADAPTERS.get(source["kind"])
-        (feeds if adapter and adapter.read_changes else boards).append(source)
     platforms = {urlsplit(source["url"]).hostname for source in boards if source["platform"]}
     # Every thread the crawl starts copies this context, so all its requests share these slots.
     slots = source_http.request_slot.set(source_http.HostSlots(dict.fromkeys(platforms, PLATFORM_HOST_CONCURRENCY)))
@@ -350,9 +320,6 @@ def run_crawl(run):  # noqa: C901
                 _add_step(totals, future.result())
         if store.worker_draining():
             raise CancelledError  # Its reads are saved, and the next worker resumes the run.
-        for source in feeds:
-            check_cancelled()
-            _add_step(totals, read_changes(run, source))
     finally:
         source_http.request_slot.reset(slots)
     return dict(totals)
@@ -429,7 +396,7 @@ def _error_detail(exc):
 def _add_step(totals, step):
     totals["sources"] += 1
     totals["failed_sources"] += step["state"] != "complete" and not step.get("stopped")
-    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources",
+    for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "new_sources",
                   "write_ms", "detail_reads", "extractor_reads", "extractor_drifted", "extractor_specs_accepted",
                   "extractor_empty_shells"):
         totals[field] += step.get(field, 0)

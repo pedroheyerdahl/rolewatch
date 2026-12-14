@@ -53,11 +53,6 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
         reads(workday, "workday", start - timedelta(days=1), [unchanged])
         reads(workday, "workday", start + timedelta(hours=5), [unchanged | {"metadata": True}, recurring, cached])
         reads(boards, "boards", start + timedelta(days=1, hours=17), [recurring, discovered], written=end)
-        feed = source("jobtech", "feed", start)
-        feed_posting = {"title": "Feed engineer", "description": "Build the feed."}
-        reads(feed, "boards", start + timedelta(hours=5), [feed_posting], state="partial",
-              written=start + timedelta(hours=6), step_end=start + timedelta(hours=8))
-        reads(feed, "boards", start + timedelta(days=1, hours=5), [feed_posting | {"metadata": True}], state="partial")
         incomplete = source("oracle", "harvest", start - timedelta(days=2))
         reads(incomplete, "boards", start - timedelta(days=1), [unchanged], state="partial")
         reads(incomplete, "boards", start + timedelta(hours=10),
@@ -75,10 +70,7 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
 
         rows = index_budget_evidence.demand(step, start, end)
         by_kind = {row["kind"]: row for row in rows}
-        assert set(by_kind) == {"jobtech", "oracle", "workday", "ashby"}
-        feed_row = by_kind["jobtech"]
-        assert feed_row["day"] == start.date()
-        assert (feed_row["cohort"], feed_row["newly_uncached"]) == ("incomplete_change_feed", 1)
+        assert set(by_kind) == {"oracle", "workday", "ashby"}
         oracle_row = by_kind["oracle"]
         assert (oracle_row["cohort"], oracle_row["newly_uncached"]) == ("never_completed_source", 1)
         recurring_row, new_source_row = by_kind["workday"], by_kind["ashby"]

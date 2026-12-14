@@ -30,7 +30,7 @@ WDC_DOMAINS = ("https://data.dws.informatik.uni-mannheim.de/structureddata/{}/qu
                "JobPosting_domain_stats.csv")
 WDC_PREFIX = "WDC-"
 # Job sites the crawler never reads, under any country domain.
-# Feeds already index the public employment services, so their own sites are not crawled as employers.
+# Job boards and public employment services list other employers' ads, so their own sites are not crawled as employers.
 OUT_OF_SCOPE_SITES = frozenset({"linkedin", "indeed", "glassdoor", "arbetsformedlingen", "jobtechdev", "leforem"})
 INDEX_REQUEST_DELAY_SECONDS = 1
 INDEX_RETRY_SECONDS = (10, 30, 90, 270)

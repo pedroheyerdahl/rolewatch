@@ -3,7 +3,7 @@ import re
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from .. import source_http
-from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, jsonld, oracle, personio, pinpoint,
+from . import (bamboohr, breezy, career, codelitt, feeds, icims, jsonld, oracle, personio, pinpoint,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, employment_terms, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
@@ -25,17 +25,10 @@ ADAPTERS = {
     "oracle": oracle.ADAPTER,
     "taleo": taleo.ADAPTER,
     "successfactors": successfactors.ADAPTER,
-    "jobtech": jobtech.ADAPTER,
-    "forem": forem.ADAPTER,
     "jsonld": jsonld.ADAPTER,
 }
-# Public employment-service feeds by kind: the endpoint the index registers and the service that publishes it.
-FEEDS = {kind: adapter.feed for kind, adapter in ADAPTERS.items() if adapter.feed}
-# Kinds only the index registers: a feed carries many employers' openings, and a JobPosting site is any host, found
-# from a validated sitemap. No workspace watches one.
-UNWATCHABLE_KINDS = frozenset({*FEEDS, "jsonld"})
-# A feed ad that names no employer is saved under this name, never under the feed's publisher.
-UNDISCLOSED_EMPLOYER = "Not disclosed"
+# Kinds only the index registers: a JobPosting site is any host, found from a validated sitemap. No workspace watches one.
+UNWATCHABLE_KINDS = frozenset({"jsonld"})
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset(kind for kind, adapter in ADAPTERS.items()
                              if any(map(source_http.proxied, adapter.search_domains)))

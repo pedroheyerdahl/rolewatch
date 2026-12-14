@@ -79,7 +79,6 @@ def demand(step, start, end):
         ), inputs AS MATERIALIZED (
             SELECT v.read_digest AS read_digest,v.seen_at,v.source_id,r.slot,r.scope,r.kind,
                    CASE WHEN first_complete < r.started_at THEN 'known_source'
-                   WHEN first_complete IS NULL AND r.kind='jobtech' THEN 'incomplete_change_feed'
                    WHEN first_complete IS NULL THEN 'never_completed_source'
                    WHEN r.origin='discovery' THEN 'new_discovery_source'
                    ELSE 'initial_or_bulk_source' END AS cohort,

@@ -9,7 +9,6 @@ import re
 from cleanco import basename
 from psycopg.types.json import Jsonb
 
-from .boards import UNDISCLOSED_EMPLOYER
 from .boards.common import employer_brand
 
 # How much a name says about the employer's own spelling. A key keeps the name of the highest quality it was given.
@@ -71,7 +70,7 @@ def name_claim(posting, board_name):
     description may show."""
     company = " ".join((posting.get("company") or "").split())
     stated = stated_name(posting.get("raw") or {})
-    if not company or company == UNDISCLOSED_EMPLOYER:
+    if not company:
         company = stated
     if not (key := employer_key(company)):
         return None

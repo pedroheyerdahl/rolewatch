@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
+from .boards import (ats_lead, posting_employment, posting_location,
                      url_identity_key, validate_source, with_greenhouse_pay)
 from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
@@ -65,7 +65,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
               (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
-              (67, job_index.resume_held_boards))
+              (67, job_index.resume_held_boards), (68, job_index.retire_employment_feeds))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -495,9 +495,7 @@ def identity_keys(posting):
     kind = posting.get("key", "").partition(":")[0]
     for field in ("url", "application_url"):
         url = posting.get(field)
-        # A feed ad's employer link can change to another requisition, so it joins the employer's posting only
-        # through the publisher lookup (index_store._linked_opening), never as an alias that could merge two openings.
-        if not url or field == "application_url" and kind in FEEDS:
+        if not url:
             continue
         lead = ats_lead(url)
         try:

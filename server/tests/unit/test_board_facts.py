@@ -106,13 +106,6 @@ FULL = {
     **{kind: (SCHEMA_JOB, SCHEMA_FACTS) for kind in ("strider", "agileengine", "howdy", "icims", "jsonld")},
     # Teamtailor fills the applicant requirement with the employer's own country, so the worksites state the area.
     "teamtailor": (SCHEMA_JOB, {**SCHEMA_FACTS, "work_options": [("remote", ["BR", "GB"], ["São Paulo, BR", "London, UK"])]}),
-    # The employment services' labels are Swedish and French, so only their places are board facts.
-    "jobtech": ({"workplace_address": {"municipality": "Järfälla", "region": "Stockholms län", "country": "Sverige"},
-                 "working_hours_type": {"label": "Heltid"}},
-                {"work_options": [(None, ["SE"], ["Järfälla, Stockholms län, Sverige, SE"])]}),
-    "forem": ({"lieuxtravaillocalite": ["Namur", "NAMUR"], "lieuxtravailregion": ["Province de Namur"],
-               "lieuxtravailregionnuts": ["BE", "BE35"], "typecontrat": "CDI"},
-              {"work_options": [(None, ["BE"], ["Namur, BE"])]}),
     "recruitee": ({
         "remote": False, "hybrid": True, "on_site": False, "employment_type_code": "fulltime_permanent",
         "locations": [{"name": "Utrecht", "country": "Netherlands", "country_code": "NL"},
@@ -759,8 +752,6 @@ def test_a_board_that_states_where_and_how_through_saved_fields_keeps_both(kind,
 
 @pytest.mark.parametrize("kind, raw, countries", [
     ("greenhouse", {"location": {"name": "Pune, India"}}, ["IN"]),
-    # The board's country field places the site it comes with.
-    ("forem", {"lieuxtravaillocalite": ["Namur"], "lieuxtravailregionnuts": ["BE"]}, ["BE"]),
     ("greenhouse", {"location": {"name": "Canada | San Francisco, CA"}}, ["US"]),
     ("greenhouse", {"location": {"name": "Canada | Moon Base"}}, None),
 ])
@@ -773,7 +764,7 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "8566e843fef9400d88b3b0e8079a5121dd1c0549281df49a8da9fddf17bcac85"
+READER_DIGEST = "bf14a55d142d5960a6f263957b171489c5cfb65d8d2b9ac19cc3f42990a61a9d"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

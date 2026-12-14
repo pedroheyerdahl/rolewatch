@@ -629,6 +629,7 @@ apply to the documented target schema and release.
 | 64 → 65 | Retired discovery data. Apply only after the posting hand-over of the release before it ran on production (`python -m rolewatch.pilot hand-over-postings --apply`, twice, outside crawl windows). Drops `discovery_leads` and `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. The drops are metadata-only, but each takes a brief ACCESS EXCLUSIVE lock, including on `posting_versions`, so deploy outside the 02:00 and 14:00 São Paulo crawl slots and handle `LockNotAvailable` as in the 63 → 64 row. |
 | 65 → 66 | Resume the JobTech and Rippling sources that failures paused before their fixes (the JobTech snapshot download, Rippling through the egress proxy). Their next crawl reads them; JobTech's first read is the full snapshot (about 215 MB). No lock beyond a row update. |
 | 66 → 67 | Resume the boards a large drop paused for review (about 320 on production, December 14). Their next complete reads hold the drop and then confirm it, as watched boards already did. Drain the old worker and any running `python -m rolewatch.index_crawl` before the API applies it, since old code can still pause a board for review and nothing resumes that pause afterwards. A row update. |
+| 67 → 68 | Retire the JobTech (Sweden) and Le Forem (Wallonia) feeds, whose adapters this release removes: almost none of their ads hire from where users live. Their sightings go, so about 36,000 openings only JobTech listed close (on December 14, 805 others stay open on their employer's board), and the feeds' `feed-lead:` link keys leave every opening. Retiring first refuses a save the old worker commits meanwhile. One transaction, under a minute on production. |
 
 
 ## Backups and recovery
@@ -774,12 +775,11 @@ five days old (`posting_presence.detail_read_at`), however often its site is rea
 an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
 read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
 detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
-page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
+page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
-that whole read completes; a change feed's windows move its cursor on the way. A board read that would close more
-than half of what it listed closes nothing until a later complete read leaves out the same postings. A change feed
-batch that would do so pauses the feed for review, which clears the failure count, so that source stays paused. To pause registered sources by adapter, stop new
+that whole read completes. A read that would close more than half of what it listed closes nothing until a later
+complete read leaves out the same postings. To pause registered sources by adapter, stop new
 searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear
 both `consecutive_failures` (to zero) and `pending_closure` (to NULL).
 This keeps the failure retries from resuming those sources. Keep

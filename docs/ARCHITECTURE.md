@@ -30,8 +30,7 @@ A source joins the registry after Rolewatch verifies that it can read it.
 The [index crawl](../server/rolewatch/index_crawl.py) reads registered sources
 into `rolewatch_index`. Slow sites and Workday tenants have separate rolling
 crawls that carry unread sites into the next run.
-The index also reads public employment-service feeds. Aggregator ads point to
-the employer’s posting. The index keeps one opening across sources and a version
+Aggregator ads point to the employer’s posting. The index keeps one opening across sources and a version
 for each content change. [Job index crawls](OPERATIONS.md#job-index-crawls)
 
 A complete listing that omits an opening, or a confirmed missing detail page,

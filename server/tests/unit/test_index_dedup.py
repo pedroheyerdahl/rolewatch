@@ -185,15 +185,13 @@ def test_a_registry_name_for_the_same_employer_is_no_new_screening_content():
 @pytest.mark.parametrize("fields, board, claim", [
     ({"company": "artefactlinkedin", "raw": {"company_name": "LinkedIn Job Wrapping"}}, "artefactlinkedin",
      ("artefactlinkedin", "LinkedIn Job Wrapping", 2)),
-    ({"company": "Not disclosed", "raw": {"company": {"name": "Rime GmbH"}}}, "feed", ("rime", "Rime GmbH", 2)),
     ({"company": "cvshealth", "description": "Join CVS  Health today. cvshealth.com"}, "cvshealth",
      ("cvshealth", "CVS  Health", 1)),
     ({"company": "cvshealth", "description": "Apply at cvshealth.com"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
     ({"company": "cvshealth", "description": "Join CVS/Health"}, "cvshealth", ("cvshealth", "cvshealth", 0)),
     ({"company": "Acme Corp"}, "acme-careers", ("acme", "Acme Corp", 2)),
-    ({"company": "Not disclosed"}, "feed", None),
-], ids=["a board's own label keeps the slug's key", "stated object without company",
-        "spelled in description", "slug", "split by a slash", "company differs from account", "undisclosed"])
+], ids=["a board's own label keeps the slug's key", "spelled in description", "slug", "split by a slash",
+        "company differs from account"])
 def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, claim):
     assert employer_names.name_claim(fields, board) == claim
 

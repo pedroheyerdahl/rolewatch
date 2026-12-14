@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import api, index_harvest, index_match, index_store, paid_usage, screening_runs, source_http, store
+from rolewatch import api, index_harvest, index_match, paid_usage, screening_runs, source_http, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from datetime import UTC
 
@@ -46,12 +46,6 @@ def jsonld_site(monkeypatch):
 def no_worker_harvest(monkeypatch):
     """A started worker would query the Common Crawl index server."""
     monkeypatch.setattr(index_harvest, "harvest_tick", lambda: None)
-
-
-@pytest.fixture(autouse=True)
-def no_crawled_feeds(monkeypatch):
-    """A crawl would read the public employment-service feeds over the network. A feed test registers its feed."""
-    monkeypatch.setattr(index_store, "register_feeds", lambda conn: None)
 
 
 @pytest.fixture

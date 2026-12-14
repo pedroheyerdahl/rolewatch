@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .. import description_facts, source_http, store
 from ..boards import ADAPTERS
-from ..collector import DetailHistory, PartialBoardRead, collect, collect_changes
+from ..collector import DetailHistory, PartialBoardRead, collect
 
 HOUR = timedelta(hours=1)
 CADENCES = (1, 2, 4, 6)
@@ -31,7 +31,6 @@ class Sampler:
         self.stopped_hosts = {}
         self.known = defaultdict(dict)
         self.absent = defaultdict(dict)
-        self.cursors = {}
 
     def read(self, source, hour):  # noqa: C901
         kind, source_id = source["kind"], source["id"]
@@ -73,21 +72,11 @@ class Sampler:
                 raise SampleStopped(reason)
             if adapter is None:
                 raise SampleStopped("Unsupported adapter")
-            if adapter.read_changes:
-                postings = dict(known)
-                cursor = self.cursors.get(source_id)
-                for additions, removals, through in collect_changes(source, cursor):
-                    postings.update((posting["key"], posting) for posting in additions)
-                    for key in removals or ():
-                        postings.pop(key, None)
-                    cursor = through or cursor
-                self.cursors[source_id] = cursor
-            else:
-                refresh = lambda key: key in known and adapter.expired(known[key]["raw"])
-                history = DetailHistory(known, refresh, self.absent[source_id])
-                postings = {posting["key"]: posting for posting in collect(source, history=history, outcomes=outcomes)}
-                self.absent[source_id].update(dict.fromkeys(outcomes.get("without_posting", ()), False))
-            if adapter.read_changes or (adapter.fetch_detail and not adapter.read_board):
+            refresh = lambda key: key in known and adapter.expired(known[key]["raw"])
+            history = DetailHistory(known, refresh, self.absent[source_id])
+            postings = {posting["key"]: posting for posting in collect(source, history=history, outcomes=outcomes)}
+            self.absent[source_id].update(dict.fromkeys(outcomes.get("without_posting", ()), False))
+            if adapter.fetch_detail and not adapter.read_board:
                 self.known[source_id] = postings
             if outcomes.get("unread_details"):
                 raise SampleStopped("Detail limit deferred postings")
@@ -159,7 +148,7 @@ def estimate_cost(rows, slots, floor):
     if not slots:
         return Counter()
     adapter = ADAPTERS[rows[0]["kind"]]
-    if not adapter.read_changes and (not adapter.fetch_detail or adapter.read_board):
+    if not adapter.fetch_detail or adapter.read_board:
         return Counter({metric: sum(rows[slot][metric] for slot in slots) for metric in ("requests", "read_s")})
     stop = max(slots)
     return Counter({metric: len(slots) * floor[metric] + sum(max(0, row[metric] - floor[metric])
@@ -231,10 +220,6 @@ def report(rows):
             rates[source] = mean(a["jobs"].keys() != b["jobs"].keys() for a, b in pairs)
             content_rates[source] = mean(a["jobs"] != b["jobs"] for a, b in pairs)
             floors[source] = {metric: min(b[metric] for _, b in pairs) for metric in ("requests", "read_s")}
-            if ADAPTERS[kind].read_changes:
-                # The stream rereads an overlap on each poll and then covers the elapsed hourly windows.
-                floors[source]["read_s"] /= max(1, floors[source]["requests"])
-                floors[source]["requests"] = 1
         item["scored"] = len(test)
         if not test:
             continue

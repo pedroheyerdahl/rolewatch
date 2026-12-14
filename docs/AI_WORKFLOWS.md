@@ -111,7 +111,7 @@ crawl ──► index (openings + facts) ──► match ──► funnel ──
 
 | Stage | Job | Varies by source |
 |---|---|---|
-| Crawl | Read every registered source and watched board, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, schema.org markup and accepted extractor specs read employer sites, and feed readers read employment services. | Yes |
+| Crawl | Read every registered source and watched board, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, and schema.org markup and accepted extractor specs read employer sites. | Yes |
 | Index facts | Save board facts, a description location read, and an embedding once per posting version for every workspace | No |
 | Match | Rank the open index against the brief, check saved facts against the settings, and cut to the screening budget | No |
 | Funnel | Fill in the facts a setting needs, cheapest first, and decide after each stage whether the opening stays | No |
@@ -119,7 +119,7 @@ crawl ──► index (openings + facts) ──► match ──► funnel ──
 
 ### 3.1 Publishers and aggregators
 
-An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. The index keeps an aggregator's ads as leads that point at the employer's own posting, and a requisition on an aggregator's own ATS board, such as Jobgether's Lever board, is rejected. A public employment service is the publisher only when no employer posting exists. Per-user search once queried Jobgether and Hacker News Jobs directly. In the 30 days before the cutover they added 7 and 44 verified openings out of more than 4,000, and every board they pointed to was already registered, so neither has its own reader.
+An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. The index keeps an aggregator's ads as leads that point at the employer's own posting, and a requisition on an aggregator's own ATS board, such as Jobgether's Lever board, is rejected. Per-user search once queried Jobgether and Hacker News Jobs directly. In the 30 days before the cutover they added 7 and 44 verified openings out of more than 4,000, and every board they pointed to was already registered, so neither has its own reader.
 
 ### 3.2 Posting facts
 
@@ -209,7 +209,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.2 The job index crawl
 
-**Contract.** One crawl reads every registered source into `rolewatch_index` for all workspaces. Boards are read in the two daily slots; slow sites and Workday read in rolling runs that stop at the next slot and continue with the sites they left unread. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read closes nothing by absence. A board that loses most of its openings keeps its last known state until a later complete read confirms the same omissions. A change feed reporting a mass removal pauses for review. A detail page the source confirms gone can close its posting. A partial Workday read can do this for a saved page when the listing was complete and it found no live or unread alternate for the requisition. An application a workspace tracks through the index shows as closed when its opening closes.
+**Contract.** One crawl reads every registered source into `rolewatch_index` for all workspaces. Boards are read in the two daily slots; slow sites and Workday read in rolling runs that stop at the next slot and continue with the sites they left unread. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read closes nothing by absence. A board that loses most of its openings keeps its last known state until a later complete read confirms the same omissions. A detail page the source confirms gone can close its posting. A partial Workday read can do this for a saved page when the listing was complete and it found no live or unread alternate for the requisition. An application a workspace tracks through the index shows as closed when its opening closes.
 
 **Structure.** Code only, except dedup (5.10), the description location read (3.3), embeddings (5.11), and the extractor writer (5.13). Workday reads in a rolling run of its own. Each source has its adapter, and every adapter emits the same posting and board facts.
 
