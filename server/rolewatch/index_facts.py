@@ -16,6 +16,7 @@ from openai import OpenAI
 from . import (ai_route, ai_steps, description_facts, index_facts_batch, index_match, index_store, index_version, paid_usage,
                read_reuse, store)
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
+from .posting_facts import PostingFacts
 from .store import db
 from .telemetry import event, failure_reason
 
@@ -93,7 +94,7 @@ def settle_silent(backlogs, *, save=True):
             for key in settled_keys:
                 del backlog[key]
             if save and settled_keys:
-                facts = description_facts.silent_location_facts()
+                facts = PostingFacts()
                 with db(control=True) as conn, conn.pipeline():
                     for key in settled_keys:
                         store.save_posting_facts(location, key, facts, conn=conn, replace=False)

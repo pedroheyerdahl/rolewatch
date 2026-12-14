@@ -652,7 +652,8 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
     archived = {**posting, "raw": {}, "description": "Maintain data pipelines."}
     old_display = {**posting, "workplace": "onsite"}
     batch_display = {**posting, "workplace": "hybrid"}
-    model, location = index_match.embedding_model(), index_match.fact_steps()[0]
+    model = index_match.embedding_model()
+    location, detail = index_match.fact_steps()
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
         source = conn.execute("SELECT id,kind FROM rolewatch_index.sources WHERE url=%s", (BOARD,)).fetchone()
@@ -673,8 +674,10 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
                         (input_file_id,hold_day,hold_dollars,step_digest,items)
                         VALUES ('file',current_date,1,%s,%s)""",
                      (location, Jsonb({"input": [opening, "archived", "1"], "duplicate": [opening, "batch-display", "1"]})))
-        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
-                     (location, description_facts.read_key(posting), Jsonb(PostingFacts().model_dump(mode="json"))))
+        # The text key is valid only for details. It cannot identify which location the board advertised.
+        for step in (location, detail):
+            conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,'{}')",
+                         (step, description_facts.read_key(posting)))
 
     assert store.migrate() == sum(number > 34 for number, _ in store.MIGRATIONS)
     assert all(row["read_digest"] == description_facts.read_key(row["posting"])
@@ -694,9 +697,9 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
     read(0, [], complete=False)
     read(12, [posting], fetched=set())
     with store.db(control=True) as conn:
-        row, board, saved = next(index_store.match_facts(conn, [opening], [location]))
+        row, board, saved = next(index_store.match_facts(conn, [opening], index_match.fact_steps()))
         version = row["version"]
-        assert version != "current" and location in saved
+        assert version != "current" and set(saved) == {detail}
         # A version saved before board facts existed is read from its payload until the next fresh crawl saves its facts.
         assert board.work_options.state == "stated"
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
@@ -712,7 +715,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
     assert index_rows("SELECT 1 FROM rolewatch_index.version_board_facts") == []
     read(24, [posting], fetched={posting["key"]})
     with store.db(control=True) as conn:
-        row, board, _ = next(index_store.match_facts(conn, [opening], [location]))
+        row, board, _ = next(index_store.match_facts(conn, [opening], index_match.fact_steps()))
         assert conn.execute(
             "SELECT 1 FROM rolewatch_index.version_board_facts WHERE (opening_id,version)=(%s,%s)",
             (opening, version),

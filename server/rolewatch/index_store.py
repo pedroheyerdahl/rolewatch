@@ -1535,7 +1535,18 @@ def match_postings(conn, refs, *, lock=False):
             for row in rows]
 
 
+# Look up exactly the keys the two readers wrote. A cross product of steps and digests
+# can scan every answer for a step and recalculate the clipped text hash for each row.
+MATCH_READS = """FROM (VALUES (%(step)s::text, v.version), (%(detail)s::text, v.read_digest),
+                            (%(detail)s::text, {})) inputs(step_digest, read_digest)
+    CROSS JOIN LATERAL (
+        SELECT facts,saved_at FROM rolewatch_index.saved_facts f
+        WHERE (f.step_digest,f.read_digest)=(inputs.step_digest,inputs.read_digest) LIMIT 1
+    ) answer"""
+
+
 def match_facts(conn, opening_ids, step_digests):
+    location, detail = step_digests
     rows = conn.execute(f"""
         SELECT o.id,v.version,{index_version.BOARD_FACTS_COLUMNS},reads.facts,reads.saved,
                array_remove(ARRAY[v.version,digests.full,digests.screened],NULL) AS read_digests
@@ -1547,11 +1558,11 @@ def match_facts(conn, opening_ids, step_digests):
         LEFT JOIN LATERAL (
             SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest=digests.screened) AS facts,
                    array_agg(saved_at ORDER BY step_digest,read_digest) AS saved
-            FROM rolewatch_index.saved_facts
-            WHERE read_digest IN (v.version,digests.full,digests.screened) AND step_digest=ANY(%(steps)s)
+            {MATCH_READS.format("digests.screened")}
         ) reads ON true
         ORDER BY ranked.position
-    """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
+    """, {"ids": list(opening_ids), "step": location, "detail": detail,
+          "board_revision": index_version.BOARD_FACTS_REVISION})
     for row in rows:
         board = index_version.validate_facts(index_version.board_facts_of(row))
         saved = {step: facts for step, value in (row["facts"] or {}).items()
@@ -1666,8 +1677,8 @@ def detail_read_demand(conn, detail, limit):
     return {row["read_digest"]: row for row in rows}
 
 
-LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest) FROM rolewatch_index.saved_facts
-    WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.version,v.read_digest,{SCREENED_FACT_READ_DIGEST})"""
+LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest)
+    {MATCH_READS.format(SCREENED_FACT_READ_DIGEST)}"""
 
 
 def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
@@ -1820,7 +1831,9 @@ def save_input_tokens(conn, step_digest, counts):
 def postings_for_facts(conn, refs, *, active=False, board=False):
     """Each version's posting, keyed by (opening ID, version). With `board`, project the location reader input."""
     opening_ids, versions = zip(*refs)
-    columns = (f"""v.posting->'title' AS title,v.posting->'description' AS description,
+    # Screening and batch reads share the version key, so they must see the same text.
+    columns = (f"""v.posting->'title' AS title,
+                left(coalesce(v.posting->>'description',''),{MAX_POSTING_DESCRIPTION_CHARS}) AS description,
                 v.posting->'location' AS location,{index_version.BOARD_FACTS_COLUMNS}"""
                if board else "v.posting")
     rows = conn.execute(f"""

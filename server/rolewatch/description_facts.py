@@ -277,7 +277,7 @@ DETAIL_GROUPS = tuple(name for name in GROUPS if name not in LOCATION_GROUPS)
 # The facts each step reads.
 STEP_FIELDS = {step: tuple(field for name in groups for field in GROUPS[name].fields)
                for step, groups in ((LOCATION_STEP, LOCATION_GROUPS), (STEP, DETAIL_GROUPS))}
-LocationReading = create_model("DescriptionLocation", work_options=(list[LocationOption], ...))
+LocationReading = create_model("DescriptionLocation", work_options=(GROUPS["work_options"].output, ...))
 DetailReading = create_model("DescriptionDetails", **{name: (GROUPS[name].output, ...) for name in DETAIL_GROUPS})
 READINGS = {LOCATION_STEP: LocationReading, STEP: DetailReading}
 # A saved reading keeps a passage the description holds word for word as its span, since every re-grounding loads the
@@ -377,20 +377,16 @@ def location_silent(posting):
     return not (MODE_TEXT.search(text) or places.search(text))
 
 
-def open_remote_hiring_area(board: PostingFacts) -> bool:
-    remote = [claim.value for claim in board.work_options.claims if claim.value.mode == "remote"]
+def open_remote_hiring_area(board: PostingFacts, location: PostingFacts | None) -> bool:
+    """A reader that only repeats the remote mode leaves its hiring area unresolved."""
+    remote = [claim.value for source in (board, location) if source is not None
+              for claim in source.work_options.claims if claim.value.mode == "remote"]
     return bool(remote) and not any(option.hiring_area for option in remote)
 
 
-def needs_detail_read(board: PostingFacts, description: str) -> bool:
-    """A remote posting may restrict applicants by authorization even without a stated hiring area."""
-    return (open_remote_hiring_area(board) and RESIDENCE_TEXT.search(description) is not None
-            and MODE_TEXT.search(description) is None)
-
-
-def silent_location_facts() -> PostingFacts:
-    """No new evidence beyond the board facts."""
-    return ground(LocationReading(work_options=[]), "")[0]
+def needs_detail_read(description: str) -> bool:
+    """Check an unplaced offer for applicant requirements once the posting text is loaded."""
+    return RESIDENCE_TEXT.search(description) is not None and MODE_TEXT.search(description) is None
 
 
 def _segments(text):
@@ -478,7 +474,7 @@ def reply(posting, step) -> BaseModel:
 def read(posting, step) -> tuple[PostingFacts, Counter]:
     """The grounded facts, and the quotes dropped per field. A failed call raises."""
     if step == LOCATION_STEP and location_silent(posting):
-        return silent_location_facts(), Counter()
+        return PostingFacts(), Counter()
     return ground(reply(posting, step), posting["description"], labels(posting))
 
 
@@ -494,10 +490,12 @@ def read_key(posting, step=STEP):
 
 
 def extract(posting, step) -> tuple[PostingFacts, dict]:
-    """Read the facts the description states, and the reading they were grounded from, which the read keeps so a
-    change to grounding alone can map it again. A failed call raises, so the caller can retry it. Callers skip a
-    silent location read before buying one (see location_silent)."""
-    reading = reply(posting, step)
+    """Read once and keep the reply so grounding changes do not require a provider call."""
+    return facts_to_save(posting, reply(posting, step), step)
+
+
+def facts_to_save(posting, reading, step):
+    """Ground and compact the same way for a batch reply and a synchronous screening."""
     facts, dropped = ground(reading, posting["description"], labels(posting))
     if dropped:
         event("description_quotes_dropped", level="warn", step=step, quote_not_found_count=sum(dropped.values()))
@@ -534,18 +532,6 @@ def countries(places, parts=False):
     if any(re.sub(r"^from\s+", "", place.strip().casefold()) in ANYWHERE_PHRASES for place in places):
         return "anywhere"
     return place_countries(places, parts)
-
-
-# Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
-PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|residents?|employees?|workers?|"
-                    r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
-# Words that name part of a place: "some countries in South America", "anywhere in the US", "within Germany". A hiring area reads the part as the whole
-# region, which may hold the candidate's country. A pay market does not, since the part may leave that country out.
-PART_QUALIFIERS = r"\b(?:some|certain|select|several|most|another|other|any|anywhere|within|countries|country|nations)\b"
-# A quote that limits its place to a part, such as "some countries in South America", names no whole pay market, even
-# when the market copied from it is the region alone.
-PARTIAL_PLACE = re.compile(r"\b(?:some|certain|select|several|most)\s+(?:of\s+)?(?:the\s+)?"
-                           r"(?:countries|country|nations|parts|regions|locations|states)\b", re.I)
 
 
 # A place the quote names that could be the market of a range, such as "US-based hires" or "within Brazil".
@@ -753,6 +739,18 @@ def zone_range(words, quote):
         return west, east
 
 
+def location_area(places):
+    """Map ISO country and subdivision codes before applying the ordinary place rules to names."""
+    codes = []
+    for place in places or ():
+        code = place.partition("-")[0]
+        mapped = [code] if code in country_data.COUNTRIES["names"] else countries([place], parts=True)
+        if not mapped or mapped == "anywhere":
+            return mapped
+        codes.extend(mapped)
+    return list(dict.fromkeys(codes)) or None
+
+
 def location_claim(item, description, board):
     """Anchor mode, sites and hiring area in the supplied evidence. The reader interprets the words."""
     # Keep the complete label. A mode and the place qualifying it may be separate board fields.
@@ -769,22 +767,15 @@ def location_claim(item, description, board):
             (item.area_quote for label in board if item.area_quote in label), None)
         if not area_quote:
             return None
-    codes = list(dict.fromkeys(code for code in item.countries if code in country_data.COUNTRIES["names"]))
-    area = []
-    for place in item.hiring_area or []:
-        code = place.partition("-")[0]
-        mapped = [code] if code in country_data.COUNTRIES["names"] else countries([place], parts=True)
-        if not mapped or mapped == "anywhere":
-            area = mapped
-            break
-        area.extend(mapped)
-    if isinstance(area, list):
-        area = list(dict.fromkeys(area)) or None
+    codes = list(dict.fromkeys(item.countries))
+    if not all(code in country_data.COUNTRIES["names"] for code in codes):
+        codes = []
+    area = location_area(item.hiring_area)
     sites = [site for site in item.worksites if in_quote(site, quote)]
     if not (item.mode or area or sites or item.zone_words):
         return None
     value = WorkOption(mode=item.mode, hiring_area=area, worksites=sites,
-                       worksite_countries=codes if sites and len(codes) == len(set(item.countries)) else None,
+                       worksite_countries=codes if sites and codes else None,
                        attendance=item.attendance if in_quote(item.attendance, quote) else None,
                        located_utc_range=zone_range(item.zone_words, quote))
     return Claim(value=value, source=source, ref=ref,

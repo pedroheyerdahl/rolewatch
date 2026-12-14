@@ -17,7 +17,7 @@ from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening, source_discovery
 from rolewatch.evals.targets.screening import replay_summary
-from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
+from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
 from rolewatch.store import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -208,8 +208,7 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
 
     # A sample keeps each label's share, and pairs only with a baseline of the same sample on the same copy.
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"},
-                                                       "stages": {"board_facts": PostingFacts()}})
+    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}, "index_facts": PostingFacts()})
     run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0", "--sample", "1"]
     assert cli.main([*run, "--out", str(tmp_path / "reports" / "full.json")]) == 0
     assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
@@ -264,32 +263,18 @@ def test_repeated_flag_cases_must_agree_on_whether_to_flag():
     assert screening.summary(rows)["unstable_decisions"] == ["opening"]
 
 
-@pytest.mark.parametrize("location, country, excluded", [
-    ("Remote", "BR", False), ("Remote", "US", True), ("Remote - US", "BR", True),
-])
-def test_pre_ranking_replay_only_uses_details_the_index_reads(location, country, excluded):
-    text = "Applicants must reside in Brazil." if country == "BR" else "Applicants must reside in the United States."
-    board = board_facts("greenhouse", {"location": {"name": location}}, {})
-    description = PostingFacts.model_validate({"application_requirements": {"claims": [
-        {"value": {"kind": "residency", "country": country}, "source": "description", "ref": "description", "quote": text},
-    ]}})
-    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
-    case = {"decisions": True, "input": {"posting": {"description": text}, "profile": profile}}
-    stages = {"board_facts": board, "description_facts": description}
-    row = screening.score(case, {"result": {"outcome": "plausible"}, "stages": stages})
-    assert row["index_location_excluded"] is excluded
-
-
-@pytest.mark.parametrize("text, expected", [(DUTY, True), ("Remote from Brazil.", False)])
-def test_early_screening_exit_still_measures_the_index(monkeypatch, text, expected):
-    board = board_facts("greenhouse", {"location": {"name": "Remote - US"}}, {})
-    output = {"result": {"outcome": "excluded"}, "stages": {"board_facts": board}}
-    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
-    case = {"decisions": True, "input": {"posting": {"description": text}, "profile": profile},
-            "compiled": SimpleNamespace(invoke=lambda *_args, **_kw: output)}
-    read_description(monkeypatch, PostingFacts(work_options=Fact(claims=[
-        Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description", quote=text)])))
-    assert screening.score(case, screening.run(case))["index_location_excluded"] is expected
+@pytest.mark.parametrize("area, excluded", [(None, True), (["BR"], False)])
+def test_pre_ranking_uses_details_only_for_unplaced_remote_work(area, excluded):
+    text = "Applicants must reside in the United States."
+    board = board_facts("greenhouse", {"location": {"name": "Remote"}}, {})
+    read = board.model_copy(deep=True)
+    read.work_options.claims[0].value.hiring_area = area
+    read.application_requirements = Fact(claims=[Claim(value=ApplicationRequirement(kind="residency", country="US"),
+                                                     source="description", ref="description", quote=text)])
+    stages = {"board_facts": board, "description_facts": read}
+    case = {"decisions": True, "input": {"posting": {"description": text}, "profile": DEMO_PROFILE},
+            "compiled": SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "plausible"}, "stages": stages})}
+    assert screening.score(case, screening.run(case))["index_location_excluded"] is excluded
 
 
 def test_repeated_screening_rejects_a_single_divergent_decision(tmp_path, monkeypatch):
@@ -377,10 +362,11 @@ def test_cli_rejects_an_unusable_baseline_before_replay(monkeypatch, capsys, ite
     assert "No usable baseline cases" in capsys.readouterr().err
 
 
-def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
+@pytest.mark.parametrize("decisions", [False, True])
+def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch, decisions):
     posting = next(posting for posting in screening_postings() if posting["key"] == "lowpay")
-    posting = on_board(posting, "lever", {})
-    row = {"version": "v1", "label": "consider", "stratum": "excluded",
+    posting = on_board({**posting, "description": DUTY}, "greenhouse", {"location": {"name": "Remote - US"}})
+    row = {"version": "v1", "label": "consider", "stratum": "excluded", "decisions": decisions,
            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "blocked_employers": [posting["company"]]}}}
     original_digest = content_hash.digest(row["input"])
     baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
@@ -394,6 +380,7 @@ def test_replay_pairs_board_exclusions_without_provider_calls(monkeypatch):
     assert item["current"] == "excluded"
     assert (item["result"]["screening_criterion"], item["result"]["screening_stage"]) == (
         "blocked_employers", "board_facts")
+    assert item.get("index_location_excluded") is (True if decisions else None)
     assert item["input_digest"] == content_hash.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0

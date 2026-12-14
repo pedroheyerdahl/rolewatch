@@ -300,7 +300,7 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 
     def read(step):
         if step == description_facts.LOCATION_STEP and description_facts.location_silent(posting):
-            return description_facts.silent_location_facts(), 0, []
+            return PostingFacts(), 0, []
         return *saved_read(runtime, step, description_facts.read_key(posting, step),
                            lambda: description_facts.extract(posting, step), posting), []
 

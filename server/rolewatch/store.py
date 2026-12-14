@@ -982,6 +982,9 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
                 raise BoardFactsUnavailable(
                     f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
             board = index_version.board_facts_of(row)
+            if row["rank"] == 2:
+                # Today's board paired with an older description has no matching index version.
+                posting = {**posting, index_version.INDEX_BOARD_VERSION: None}
         return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
     if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):
         return posting

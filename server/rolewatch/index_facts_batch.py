@@ -323,8 +323,7 @@ def collect(client, job, claim_id):
             for reader in followers.get(key, ()):
                 posting = postings.get(tuple(items[reader][:2]))
                 if posting is not None and description_facts.read_key(posting, description_facts.LOCATION_STEP) == reader:
-                    facts[reader] = (description_facts.ground(reading, posting["description"], description_facts.labels(posting))[0],
-                                     description_facts.kept_reading(reading, posting["description"]))
+                    facts[reader] = description_facts.facts_to_save(posting, reading, description_facts.LOCATION_STEP)
     total, assumed_reads = batch_cost(items, usage, batch.status)
     finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
            sum(item.output_tokens for item in usage.values()))

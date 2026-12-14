@@ -139,12 +139,15 @@ def location_batch(monkeypatch):
 
 def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards, location_batch, monkeypatch):
     title = "Same content across two postings"
-    boards.rows[BOARD] = [listing(1, title=title), listing(2, title=title)]
+    content = "Remote role. " + "X" * store.MAX_POSTING_DESCRIPTION_CHARS
+    boards.rows[BOARD] = [listing(i, title=title, content=content) for i in (1, 2)]
+    location_batch.silent = {title}
     # Even provider I/O that needs a database transaction works with one pooled connection.
     location_batch.on_submit = lambda: index_rows("SELECT 1")
     with store.connection_pool(max_size=1) as pool, store.bind_connection_pool(pool):
         crawl_with_facts()
-    assert len(location_batch.requests) == 1
+    request, = location_batch.requests
+    assert json.loads(request["body"]["input"][1]["content"])["description"] == content[:store.MAX_POSTING_DESCRIPTION_CHARS]
     assert not index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")
     location_batch.terminal = True
     index_facts.run_index_facts()
@@ -253,7 +256,7 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
     step = digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
     with store.db(control=True) as conn:
         assert not list(index_store.unread_versions(conn, step))
-        for row, _, saved in index_store.match_facts(conn, titles, [step]):
+        for row, _, saved in index_store.match_facts(conn, titles, index_match.fact_steps()):
             assert check(merge(boards[titles[row["id"]]], saved[step]), settings).outcome == "continue"
 
 
@@ -556,7 +559,9 @@ def test_remote_detail_demand_waits_for_funding(boards, location_batch, monkeypa
     location, detail = index_match.fact_steps()
     with store.db(control=True) as conn:
         opening = list_posting(conn, BOARD, remote)
-        store.save_posting_facts(location, index_version.posting_version("greenhouse", remote), PostingFacts(), conn=conn)
+        # The reader confirmed the mode but the authorization question is still open.
+        store.save_posting_facts(location, index_version.posting_version("greenhouse", remote),
+                                 index_version.validate_facts(index_version.read_board_facts("greenhouse", remote)), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
     assert opening in {row["id"] for row in index_match.match(None, {}, settings)}
 
@@ -615,7 +620,7 @@ def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, location
             refs.append((opening, version))
             keys.append(description_facts.read_key(posting))
         for _, version in refs:
-            store.save_posting_facts(location, version, description_facts.silent_location_facts(), conn=conn)
+            store.save_posting_facts(location, version, PostingFacts(), conn=conn)
         index_store.demand_reads(conn, [], detail=refs)
 
     attempts = []

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .boards.facts import PLACE_PIECE, located, location_like, names_mode, scanned_country
+from .boards.facts import PLACE_PIECE, located, names_mode
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
@@ -333,7 +333,7 @@ def supporting_places(group, options):
             return []
         # A named alternative site like São Paulo stays open even without a stated hiring area.
         if option.worksites and (option.mode != "remote" or claim.source == "board_field"
-                                 or any(location_like(site) or scanned_country(site) for site in option.worksites)):
+                                 or option.worksite_countries):
             return []
     return places
 
@@ -409,7 +409,7 @@ def office_countries(option, options):
     city, since the most populous city of a name, as Cuba's Santa Clara, is often the wrong one."""
     # An employer's list of offices can place an otherwise unqualified posting. It cannot
     # restrict a separately stated remote option.
-    if option.mode is None and option.worksite_countries and not option.hiring_area:
+    if option.mode != "remote" and option.worksite_countries:
         return option.worksite_countries
     if option.mode not in ("hybrid", "onsite") or not option.worksites:
         return None

@@ -66,7 +66,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
         store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
-        store.save_posting_facts(location, index_version.posting_version("greenhouse", posting), description_facts.silent_location_facts(), conn=conn)
+        store.save_posting_facts(location, index_version.posting_version("greenhouse", posting), PostingFacts(), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
     assert len(index_match.match(None, {}, settings)) == 1
 
@@ -241,9 +241,9 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     profile["criteria"]["work_arrangements"] = ["remote"]
     boards.rows[BOARD] = [listing(i, location={"name": f"{country} (Remote-First)"})
                           for i, country in enumerate(("Poland", "Brazil"), 1)]
-    # An office address cannot override hiring evidence, even when no model read was needed for the index.
+    # An office address cannot override applicant geography supplied by the reader.
     boards.rows[BOARD].append(listing(3, location={"name": "Multiple Locations"}, offices=[{"location": "Boston, MA"}],
-                                      content="Build data pipelines. Applicants must be Brazil-based."))
+                                      content="Build data pipelines. São Paulo-based applicants only."))
     # Identical text and different board labels must never share the same geography.
     boards.rows[BOARD].extend(listing(i, location={"name": f"Telecommuter {where}"})
                               for i, where in enumerate(("FL", "Brazil"), 4))
@@ -259,17 +259,18 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
 
     def extract(posting, step):
-        if step == description_facts.LOCATION_STEP and posting["title"] == "Engineer 3":
-            claim = Claim(value=WorkOption(hiring_area=["BR"]), source="description",
-                          ref="description", quote="Applicants must be Brazil-based.")
-            return PostingFacts(work_options=Fact(claims=[claim])), {}
-        if step == description_facts.LOCATION_STEP and posting["title"] in ("Engineer 4", "Engineer 5"):
-            code = "US" if posting["title"] == "Engineer 4" else "BR"
-            reading = description_facts.LocationReading(work_options=[dict(
-                mode="remote", quote=posting["location"], countries=[code], hiring_area=[code], area_quote=None,
-                worksites=[], attendance=None, zone_words=None)])
-            return description_facts.ground(reading, posting["description"], description_facts.labels(posting))[0], {}
-        return PostingFacts(), {}
+        if step == description_facts.STEP:
+            return PostingFacts(), {}
+        label, = description_facts.labels(posting)
+        mode, code, quote = {
+            "Boston, MA": (None, "BR", "São Paulo-based applicants only."),
+            "Telecommuter FL": ("remote", "US", label),
+            "Telecommuter Brazil": ("remote", "BR", label),
+        }[label]
+        reading = description_facts.LocationReading(work_options=[dict(
+            mode=mode, quote=quote, countries=[code], hiring_area=[code], area_quote=None,
+            worksites=[], attendance=None, zone_words=None)])
+        return description_facts.facts_to_save(posting, reading, step)
 
     monkeypatch.setattr(description_facts, "extract", extract)
     run()

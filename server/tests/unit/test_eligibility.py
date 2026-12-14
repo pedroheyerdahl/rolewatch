@@ -277,6 +277,7 @@ def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_un
     ([option(None, hiring_area=["SG"])], "excluded"),
     ([option(None, hiring_area=["BR"])], "continue"),
     ([option(None, worksites=["Austin, TX"])], "continue"),
+    ([option("hybrid", "description", worksites=["Belltown"], worksite_countries=["US"])], "excluded"),
     # Beside the posting's one stated office mode, it is that option's worksite.
     ([option(None, hiring_area=["SG"]), option("onsite", "description")], "excluded"),
     # A board that lists the posting only at places in known countries places a remote option no source places,
@@ -291,7 +292,7 @@ def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_un
     ([option(None, hiring_area=["SG"], worksites=["Singapore"]), option("remote", worksites=["Greater London"])],
      "continue"),
     # A named place in the description can be an alternative to the board. A generic office cannot.
-    ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["São Paulo, Brazil"])], "continue"),
+    ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["São Paulo, Brazil"], worksite_countries=["BR"])], "continue"),
     ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["Acme office"])], "excluded"),
     # Job-specific offices alone cannot narrow a separate remote offer.
     ([option(None, worksites=["Boston, MA"], worksite_countries=["US"], mode_unread=True), option("remote")], "continue"),

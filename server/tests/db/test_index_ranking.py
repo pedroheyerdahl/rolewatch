@@ -64,7 +64,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
 
     opening_id = opening["id"]
     with store.db(control=True) as conn:
-        row, _, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        row, _, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
         ref = {index_version.INDEX_BOARD_VERSION: row["version"], "key": conn.execute(
             "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
     old_revision = index_version.BOARD_FACTS_REVISION
@@ -82,15 +82,17 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with TestClient(api.app):
         reader.assert_not_called()
     with store.db(control=True) as conn:  # Until the refresh saves them, the new reader reads the saved payload.
-        assert next(index_store.match_facts(conn, [opening_id], ()))[1] == replacement
+        assert next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == replacement
         assert reader.call_args.args[2]["description"] == "Build streaming pipelines."
         matched = index_store.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
         assert matched[index_version.INDEX_BOARD_VERSION] == row["version"]
         assert PostingFacts.model_validate(matched["board_facts"]) == replacement
         assert PostingFacts.model_validate(store.with_board_facts(ref, conn=conn)["board_facts"]) == replacement
-        # A screening queued with no version reads the version its key now shows.
-        unversioned = {**ref, index_version.INDEX_BOARD_VERSION: None}
-        assert PostingFacts.model_validate(store.with_board_facts(unversioned, conn=conn)["board_facts"]) == replacement
+        # A missing snapshot can borrow current fields but cannot cache them against an old version.
+        for missing in (None, "gone"):
+            fallback = store.with_board_facts({**ref, index_version.INDEX_BOARD_VERSION: missing}, conn=conn)
+            assert PostingFacts.model_validate(fallback["board_facts"]) == replacement
+            assert fallback[index_version.INDEX_BOARD_VERSION] is None
         # One whose key the board no longer lists reads its version alone, before the refresh reaches it too.
         unlisted = {**ref, "key": "greenhouse:fixture:unlisted"}
         assert PostingFacts.model_validate(store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
@@ -101,7 +103,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert index_store.refresh_board_facts() == 3
     assert boards.reads == reads_before and reader.call_count == 3
     with store.db(control=True) as conn:
-        newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        newer, board, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
         assert newer["version"] == row["version"] and board == replacement
         assert store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
     collect_posts = index_crawl.collect
@@ -112,7 +114,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     crawl(60)
     assert reader.call_count == 3
     with store.db(control=True) as conn:
-        newer, board, _ = next(index_store.match_facts(conn, [opening_id], ()))
+        newer, board, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
         assert newer["version"] == row["version"] and board == replacement
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
 

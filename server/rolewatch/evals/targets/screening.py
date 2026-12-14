@@ -14,7 +14,7 @@ from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
-from ...posting_facts import Fact, PostingFacts, merge
+from ...posting_facts import Fact, PostingFacts
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
 from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
@@ -371,14 +371,19 @@ def run(case):
     else:
         attempt = graph.ScreeningAttempt()
     output = case["compiled"].invoke({"input": envelope}, context=attempt)
-    if case.get("decisions") and "description_facts" not in output["stages"]:
-        # A non-location exclusion can stop screening before the reads that the index still performs.
+    if case.get("decisions") and not output.get("screening_issues"):
+        # Only the facts available before ranking count. An early exclusion can skip the reads
+        # that the index still performs. Reuse screening's answers whenever it ran those reads.
         board = output["stages"]["board_facts"]
-        location = (description_facts.silent_location_facts() if description_facts.location_silent(posting)
-                    else description_facts.extract(posting, description_facts.LOCATION_STEP)[0])
-        if description_facts.needs_detail_read(board, posting["description"]):
-            location = merge(location, description_facts.extract(posting, description_facts.STEP)[0])
-        output["index_read"] = location
+        description = output["stages"].get("description_facts")
+        location = (PostingFacts(work_options=description.work_options) if description is not None
+                    else description_facts.read(posting, description_facts.LOCATION_STEP)[0])
+        detail = None
+        if (description_facts.open_remote_hiring_area(board, location)
+                and description_facts.needs_detail_read(posting["description"])):
+            detail = (description.model_copy(update={"work_options": Fact()}) if description is not None
+                      else description_facts.read(posting, description_facts.STEP)[0])
+        output["index_facts"] = index_match.index_facts(board, location, detail)
     return output
 
 
@@ -410,24 +415,7 @@ def score(case, output):
             "profile_question": card.get("profile_question"),
         }
     if case.get("decisions") and status == "ok":
-        # Replay the first settled index read. Later screening also reads details that may
-        # rescue a posting the index already dropped. No form or research is available yet.
-        stages = output["stages"]
-        board = stages["board_facts"]
-        saved = {}
-        posting = case["input"]["posting"]
-        detail = description_facts.needs_detail_read(board, posting["description"])
-        description = stages.get("description_facts") or output.get("index_read")
-        if description is not None:
-            saved["location"] = PostingFacts(work_options=description.work_options)
-            if detail:
-                saved["detail"] = description.model_copy(update={"work_options": Fact()})
-        elif description_facts.location_silent(posting) and not detail:
-            saved["location"] = description_facts.silent_location_facts()
-        else:
-            return {**item, "status": "incomplete", "current": "unavailable", "error": "missing index read"}
-        facts = index_match.index_facts(board, saved, "location", "detail")
-        keys, _ = eligibility.location_keys(facts)
+        keys, _ = eligibility.location_keys(output["index_facts"])
         search = eligibility.search_keys(graph.settings(case["input"]))
         item["index_location_excluded"] = keys is not None and set(keys).isdisjoint(search)
     if case.get("expected") is not None:

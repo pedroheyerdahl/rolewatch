@@ -430,15 +430,15 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     return built
 
 
-def index_facts(board, saved, location, detail):
+def index_facts(board, location, detail):
     """The facts the check reads: board claims stay provisional until the description group that can contradict
     them has run."""
     unread = {field: Fact(unread_cause="deferred")
-              for step, digest in ((description_facts.LOCATION_STEP, location), (description_facts.STEP, detail))
-              if digest not in saved for field in description_facts.STEP_FIELDS[step]}
+              for step, facts in ((description_facts.LOCATION_STEP, location), (description_facts.STEP, detail))
+              if facts is None for field in description_facts.STEP_FIELDS[step]}
     if unread:
         board = board.model_copy(update=unread)
-    return merge(board, *(saved[step] for step in (location, detail) if step in saved))
+    return merge(board, *(facts for facts in (location, detail) if facts is not None))
 
 
 def location_key_rows(conn, opening_ids):
@@ -449,7 +449,7 @@ def location_key_rows(conn, opening_ids):
              *location_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))
-            for facts in (index_facts(board, saved, location, detail),)]
+            for facts in (index_facts(board, saved.get(location), saved.get(detail)),)]
 
 
 def fact_steps():
@@ -462,13 +462,11 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
     location, detail = steps
     for page in batched(openings, MATCH_PAGE):
         for row, board, saved in index_store.match_facts(conn, page, steps):
-            result = check(index_facts(board, saved, location, detail), settings)
+            result = check(index_facts(board, saved.get(location), saved.get(detail)), settings)
             ref = row["id"], row["version"]
-            location_facts = saved.get(location)
             if (detail_candidates is not None and result.outcome == "continue" and detail not in saved
-                    and (location_facts is None or not location_facts.work_options.claims)
-                    and description_facts.open_remote_hiring_area(board)):
-                detail_candidates[ref] = board
+                    and description_facts.open_remote_hiring_area(board, saved.get(location))):
+                detail_candidates.add(ref)
             yield ref, result, location not in saved
             if limit is not None and result.outcome == "continue":
                 limit -= 1
@@ -487,7 +485,7 @@ def match(workspace, brief, settings, *, limit=None):
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief)
     steps = fact_steps()
-    candidates, unread, detail_candidates = [], [], {}
+    candidates, unread, detail_candidates = [], [], set()
     with db(control=True, read_snapshot=True) as conn:
         order = ordered_candidates(conn, vectors, settings, limit, excluded)
         openings = (opening for opening, _ in order)
@@ -499,7 +497,7 @@ def match(workspace, brief, settings, *, limit=None):
                 candidates.append(ref)
         postings = index_store.match_postings(conn, candidates)
     detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
-                  and description_facts.needs_detail_read(detail_candidates[ref], row["posting"]["description"])]
+                  and description_facts.needs_detail_read(row["posting"]["description"])]
     if unread or detail_due:
         # Read locations in demand before the backlog.
         with db(control=True) as conn:
