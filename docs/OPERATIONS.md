@@ -249,10 +249,11 @@ description read can serve another screening. Employer research searches the com
 its headquarters and its hiring areas, and workers share each successful search for 15 days. Fit runs last.
 
 Each workspace saves the replies of the steps that read its profile (the fit step
-and its conflict confirmations) by step digest and exact input. A re-screen after
-a policy, board-fact or location change, or a profile edit those steps do not
-read, reuses the saved reply and runs only the code checks. A reply no re-screen
-used for 30 days is deleted.
+and its conflict confirmations) by step digest and exact input. The fit step's
+input names the employer by its registry key, so a better display name keeps the
+reply. A re-screen after a policy, board-fact or location change, or a profile edit
+those steps do not read, reuses the saved reply and runs only the code checks. A
+reply no re-screen used for 30 days is deleted.
 
 A daily limit holds the assessment until the next UTC day, and the monthly limit
 until the 1st of the next month. A
@@ -346,25 +347,14 @@ applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback
 image available predates the guard.
 
-After a policy change is live, preview open jobs whose current assessment
-completed under an earlier policy and showed the job or excluded it for
-location, employer research, or a missing skill. The preview skips user-reviewed
-results and jobs with a restore override. It also skips jobs whose current
-assessment failed, even if an earlier result is still visible. Each job queued
-gets a new assessment even when its posting and profile are unchanged. The
-current result stays visible until the new assessment finishes.
-
-Preview with the first command and queue with the second.
-
-```sh
-python -m rolewatch.pilot rescreen-old-policy
-python -m rolewatch.pilot rescreen-old-policy --apply
-```
-
-Each usually costs an application form read and a description read, both shared
-with every workspace that has the posting, and the fit step for jobs that pass
-every check. Employer research and conflict confirmations add calls on a few jobs,
-so actual cost can exceed the estimate. Saved application decisions stay.
+After a policy change is live, each worker queues one rescreen in every account
+that shows a result decided under an earlier policy. The rescreen decides each
+open job again from the reads and replies already saved, with every paid call
+refused, and publishes the new result at once. Only jobs whose new rules need a
+read or reply nobody saved wait in the queue, behind first screenings, and pay
+for it there. The current result stays visible until then. Saved application
+decisions stay. Search the worker logs for `replay_released` to see checks a
+replay sent back for a reason other than a paid call.
 
 ### Recover provider reservations after a forced stop
 

@@ -9,8 +9,8 @@ from psycopg.types.json import Jsonb
 from . import store
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
-from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_ASSESSMENT, INBOX_CANDIDATE,
-                     INBOX_OUTCOMES, JOBS, LOCATION_SCOPE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
+from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
+                     INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
@@ -297,10 +297,6 @@ CURRENT_OPEN_ASSESSMENTS = f"""
     ) a ON true
     WHERE {RECHECKABLE}
 """
-OLD_POLICY_MATCH = f"""({INBOX_ASSESSMENT} AND {AUTOMATED}
-    AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded' AND a.input->>'policy' IS DISTINCT FROM %s)"""
-
-
 def queue_match(conn, *, refreshed_at=None):
     """Queue a search that matches this account against the index, unless one is already waiting to start.
 
@@ -340,33 +336,33 @@ def save_criteria(conn, settings):
             event("run_queued", run_id=str(run_id), kind="search", outcome="criteria_changed")
 
 
-def search_rechecks(conn, run):
-    """Retry cancelled checks and, on full searches, revisit up to 100 automatic matches under older rules."""
-    check_run_cancelled(conn, run["id"], lock=True)
-    jobs = conn.execute(f"SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND a.state='cancelled'").fetchall()
-    if run["kind"] == "search":
-        jobs.extend(conn.execute(f"""
-            SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND {OLD_POLICY_MATCH}
-            ORDER BY CASE WHEN {SCREENING_INPUT}#>'{{profile,criteria,work_arrangements}}' = '["remote"]'::jsonb
-                               AND (j.posting->>'workplace' IN ('hybrid','onsite')
-                                    OR a.result#>>'{{work_location,arrangement}}' IN ('hybrid','onsite'))
-                          THEN 0 ELSE 1 END, j.id
-            LIMIT 100
-        """, (store.POLICY,)).fetchall())
-    return [job["id"] for job in jobs]
+def cancelled_checks(conn):
+    """The open jobs whose current check was cancelled, to retry."""
+    check_worker_stopping()
+    return [job["id"] for job in conn.execute(f"SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND a.state='cancelled'")]
 
 
-def prepare_search_rechecks(conn, run, ids):
+def retry_cancelled_checks(conn, run, ids):
     # Decisions and settings can change between selection and each batch.
     check_run_cancelled(conn, run["id"], lock=True)
     profile = profile_data(conn, lock=True)
-    jobs = conn.execute(f"""
-        SELECT j.posting {CURRENT_OPEN_ASSESSMENTS} AND j.id=ANY(%s)
-          AND (a.state='cancelled' OR (%s AND {OLD_POLICY_MATCH}))
-    """, (ids, run["kind"] == "search", store.POLICY)).fetchall()
+    jobs = conn.execute(f"""SELECT j.posting {CURRENT_OPEN_ASSESSMENTS} AND j.id=ANY(%s) AND a.state='cancelled'""",
+                        (ids,)).fetchall()
     queued = queue_postings(conn, [job["posting"] for job in jobs], profile, run["id"])
     if queued:
         record_run_progress(conn, run["id"], new_versions=queued)
+
+
+def queue_policy_recheck(conn):
+    """Queue a rescreen when an automatic result in effect was decided under an earlier policy, unless one waits. The
+    rescreen re-decides each job from its saved answers, so only jobs the new rules need a paid read or reply for
+    wait in the queue. A check still queued under an earlier policy moves to the current one when it is claimed."""
+    if conn.execute(f"""SELECT 1 {CURRENT_OPEN_ASSESSMENTS} AND {AUTOMATED} AND a.state IN ('complete','review')
+                          AND a.input->>'policy' IS DISTINCT FROM %s
+                          AND NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
+                        LIMIT 1""", (store.POLICY,)).fetchone():
+        run_id = enqueue_run(conn, "rescreen")
+        event("run_queued", run_id=str(run_id), kind="rescreen", outcome="policy_changed")
 
 
 def prepare_rescreen_batch(conn, run_id, profile, after, limit):
@@ -376,7 +372,24 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     queue_postings(conn, [job["posting"] for job in jobs], profile, run_id)
     if jobs:
         mark_inbox_changed(conn)
-    return (jobs[-1]["id"] if jobs else after), len(jobs)
+    return (jobs[-1]["id"] if jobs else after), [job["id"] for job in jobs]
+
+
+def claim_replays(conn, worker_id, run_id, job_ids):
+    """Claim the run's queued checks of these jobs, to decide each from saved answers before it waits in the queue."""
+    return [{**task, "input": task.pop("screening_input")} for task in conn.execute(f"""
+        UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
+            lease_expires_at=clock_timestamp()+%s
+        FROM jobs j WHERE (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
+          AND a.run_id=%s AND a.job_id=ANY(%s) AND a.state='queued'
+        RETURNING a.*,{SCREENING_INPUT} AS screening_input,a.attempts+1 AS attempt
+    """, (worker_id, LEASE_DURATION, run_id, job_ids)).fetchall()]
+
+
+def release_replay(conn, task):
+    """Return a check the saved answers could not decide to the queue, where it runs with paid calls."""
+    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
+                    WHERE version=%s AND claim_id=%s AND state='running'""", (task["version"], task["claim_id"]))
 
 
 def finish_rescreen(conn, run_id, seen):
@@ -387,7 +400,7 @@ def finish_rescreen(conn, run_id, seen):
     settle_run(conn, run_id, collected=True)
 
 
-def queue_postings(conn, postings, profile, run_id, *, reuse=True):
+def queue_postings(conn, postings, profile, run_id):
     """Version each posting for screening in this run, and return how many assessments it queued. A posting whose
     board facts the index can't give, its version and key both gone, keeps its saved result and is counted in an
     alert, so it blocks no other posting."""
@@ -395,7 +408,7 @@ def queue_postings(conn, postings, profile, run_id, *, reuse=True):
     for posting in postings:
         try:
             with conn.transaction():
-                queued += version_posting(conn, posting, profile, run_id, reuse=reuse)
+                queued += version_posting(conn, posting, profile, run_id)
         except store.BoardFactsUnavailable:
             deferred += 1
     if deferred:
@@ -403,12 +416,11 @@ def queue_postings(conn, postings, profile, run_id, *, reuse=True):
     return queued
 
 
-def rescreen_postings(conn, profile, postings, *, reuse=True):
-    """Queue a rescreen run that assesses these postings now, and return how many assessments it queued. Without
-    reuse, a result saved under an earlier policy is screened again instead of carried over."""
+def rescreen_postings(conn, profile, postings):
+    """Queue a rescreen run that assesses these postings now, and return how many assessments it queued."""
     run_id = enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
-    queued = queue_postings(conn, postings, profile, run_id, reuse=reuse)
+    queued = queue_postings(conn, postings, profile, run_id)
     finish_rescreen(conn, run_id, len(postings))
     return queued
 

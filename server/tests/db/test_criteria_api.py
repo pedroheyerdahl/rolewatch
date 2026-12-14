@@ -386,8 +386,12 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
         assert api_client.put('/api/criteria', json={
             **profile['criteria'], 'residence': 'PT', 'employment_types': employment_types, 'skills': ['Build systems'],
         }).status_code == 200
+        # The rescreen decides the job from the saved facts as it queues it, so nothing waits in the queue.
         assert process_next(None)
-        assert screen()['outcome'] == 'plausible'
+        assert not claim_test_assessments(conn)
+        assert conn.execute("""SELECT a.state,a.result->>'outcome' AS outcome FROM jobs j
+                               JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""",
+                            (job_id,)).fetchone() == {"state": "complete", "outcome": "plausible"}
     assert reads.call_count == 2
 
 

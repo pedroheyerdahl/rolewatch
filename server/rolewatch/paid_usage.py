@@ -37,6 +37,8 @@ _daily_budget = ContextVar("daily_budget", default=None)
 provider_observer = ContextVar("provider_observer", default=None)
 # Work nobody waits on, such as a scheduled refresh, runs its model calls on the Flex tier.
 _background_work = ContextVar("background_work", default=False)
+# A re-check replayed from saved answers refuses every paid call, set by saved_answers_only.
+_saved_answers_only = ContextVar("saved_answers_only", default=False)
 
 # Each account's provider spend per calendar month (UTC). Reads saved for every account are billed to the index.
 MONTHLY_PROVIDER_BUDGET = Decimal("2.00")
@@ -114,6 +116,11 @@ def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> 
     return cost * OPENAI_BATCH_RATE if discounted or "flex" in details else cost
 
 
+class PaidCallNeeded(Exception):
+    """Work inside `saved_answers_only` needed a read or reply that nobody saved, so it must run with paid calls."""
+    work_deferred = True
+
+
 class PaidUsageLimit(Exception):
     status_code = 429
 
@@ -143,6 +150,16 @@ def daily_budget(name, dollars: Decimal | None = None):
         yield
     finally:
         _daily_budget.reset(token)
+
+
+@contextmanager
+def saved_answers_only(enabled=True):
+    """Refuse every paid call inside: the first one raises PaidCallNeeded instead of reserving or calling."""
+    token = _saved_answers_only.set(enabled)
+    try:
+        yield
+    finally:
+        _saved_answers_only.reset(token)
 
 
 @contextmanager
@@ -207,7 +224,9 @@ def check_provider_access():
                 check_claim(conn)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):
+def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):  # noqa: C901
+    if _saved_answers_only.get():
+        raise PaidCallNeeded(provider)
     check_worker_stopping()
     workspace = current_workspace_id()
     # Fixture replay, model-regression, and tests/model can call providers without a database.

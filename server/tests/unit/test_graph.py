@@ -40,7 +40,7 @@ class Model:
     def __init__(self, reply=None, *, confirmed=True):
         self.reply, self.confirmed, self.calls = reply or fit_reply(), confirmed, []
 
-    def __call__(self, schema, _prompt, data, *, step, model=None):
+    def __call__(self, schema, _prompt, data, *, step, model=None, key_data=None):
         self.calls.append((step, data))
         parsed = self.reply if schema is graph.FitAssessment else {"confirmed": self.confirmed}
         return {"parsed": parsed, "raw": None}

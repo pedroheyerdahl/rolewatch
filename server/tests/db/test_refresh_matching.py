@@ -98,7 +98,7 @@ def test_a_due_search_takes_priority_between_preference_update_batches(conn, mon
 
     def prepare(*_):
         assert screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC))
-        return "job", worker.RESCREEN_BATCH_SIZE
+        return "job", ["job"] * worker.RESCREEN_BATCH_SIZE
 
     monkeypatch.setattr(screening_runs, "prepare_rescreen_batch", prepare)
 
