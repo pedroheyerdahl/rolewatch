@@ -640,6 +640,7 @@ apply to the documented target schema and release.
 | 59 → 60 | [Watched boards](#cut-over-watched-boards-to-the-shared-index). Drain the old worker before linking historical sightings and moving board reads into the index. |
 | 60 → 61 | Guest preview match lease. The API coordinates duplicate matches and worker cleanup respects active leases. |
 | 61 → 62 | Store pending ranking alerts on matching runs. The worker saves provider failures before watched-board fallback, and maintenance publishes them to the existing stops table. No backfill. |
+| 63 → 64 | Retired columns. Drops `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.
