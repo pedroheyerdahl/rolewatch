@@ -595,7 +595,13 @@ and worker activate the revision at startup.
 A changed revision also invalidates the location keys used for matching. Until
 each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan rebuilds keys for up
-to 50,000 openings.
+to 50,000 openings, and every hourly reads selection publishes scans until none
+are due, even when the paid reads fail or have no budget, so a new revision is
+caught up within that selection. A catch-up that fails or does not finish records
+the urgent stop `index_location_keys_failed`.
+A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
+candidates it already found and records the stop `index_match_cut` for the
+workspace; repeated cuts usually mean the location keys are behind.
 The worker refreshes older verified facts in background batches from saved
 posting payloads, starting with the current versions of open postings. Until the
 batch reaches a version, matching and screening read its board facts from the

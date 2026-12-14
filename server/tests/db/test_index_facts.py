@@ -182,18 +182,21 @@ def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
         return created(**options)
 
     monkeypatch.setattr(location_batch, "submit", submit)
-    boards.rows[BOARD] = [listing(1)]
+    # The gateway refuses uploads over 4 MiB, so a gateway batch holds only the reads that fit: here one of two.
+    monkeypatch.setattr(index_facts_batch, "GATEWAY_MAX_BYTES", 9000)
+    boards.rows[BOARD] = [listing(1), listing(2)]
     crawl_with_facts()
     assert [options.get("base_url") for options in opened] == [None, ai_route.GATEWAY_URL]
     assert "expires_after" not in location_batch.upload_options and location_batch.upload_options["extra_headers"]
     assert not any(name.startswith("prompt_cache_") for line in location_batch.requests for name in line["body"])
     assert "prompt_cache_breakpoint" not in json.dumps(location_batch.requests)
     assert "output_expires_after" not in attempts[1] and attempts[1]["extra_headers"]
+    assert len(location_batch.requests) == 1
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == [{"provider": "gateway"}]
     location_batch.terminal = True
     index_facts.run_index_facts()
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == []
-    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 1
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
 
 
 def reading_digest():
@@ -481,7 +484,7 @@ def test_zero_budget_backlog_cli_leaves_reads_demand_and_reports_untouched(board
 
 
 @pytest.mark.parametrize("superseded", [1, 2])
-def test_funded_backlog_retries_superseded_key_publication(boards, location_batch, monkeypatch, capsys, superseded):
+def test_funded_backlog_retries_superseded_key_publication(boards, location_batch, monkeypatch, superseded):
     publish = index_store.save_location_keys
     scans = []
 
@@ -494,8 +497,7 @@ def test_funded_backlog_retries_superseded_key_publication(boards, location_batc
 
     monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
     index_crawl.main(["facts-backlog"])
-    assert scans == [False, superseded == 1]
-    assert ("This run did not publish location keys." in capsys.readouterr().out) == (superseded == 2)
+    assert scans == [False] * superseded + [True]
 
 
 def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards, monkeypatch):
