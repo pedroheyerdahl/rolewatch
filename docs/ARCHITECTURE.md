@@ -41,10 +41,11 @@ A posting the file drops three days in a row closes until a file lists it again,
 Rolewatch checks a dropped posting directly with Workday when a workspace needs it.
 
 The daily file can omit the requisition country and parts of the description.
-When an indexed Workday listing has no reliable hiring area, screening reads
-the exact requisition before interpreting location. It verifies the posting
-identity and shares the public page across accounts by index version. The
-feed vendor’s inferred country never becomes employer evidence.
+When an indexed Workday listing has no reliable hiring area, the index defers
+location filtering and skips batch reads for that version. Screening fetches
+the exact requisition, checks its identity and shares the public evidence
+across accounts. Later searches can reuse answers for that page until it
+expires. The feed vendor’s inferred country never becomes employer evidence.
 
 Each new version gets facts from the board’s fields and an embedding. An
 hourly batch reads location details from descriptions within a daily budget.

@@ -453,6 +453,7 @@ def location_key_rows(conn, opening_ids):
              *location_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))
+            if row["batchable"]
             for facts in (index_facts(board, saved.get(location), saved.get(detail)),)]
 
 
@@ -468,10 +469,10 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
         for row, board, saved in index_store.match_facts(conn, page, steps):
             result = check(index_facts(board, saved.get(location), saved.get(detail)), settings)
             ref = row["id"], row["version"]
-            if (detail_candidates is not None and result.outcome == "continue" and detail not in saved
+            if (row["batchable"] and detail_candidates is not None and result.outcome == "continue" and detail not in saved
                     and description_facts.open_remote_hiring_area(board, saved.get(location))):
                 detail_candidates.add(ref)
-            yield ref, result, location not in saved
+            yield ref, result, row["batchable"] and location not in saved
             if limit is not None and result.outcome == "continue":
                 limit -= 1
                 if limit == 0:

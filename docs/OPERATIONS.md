@@ -138,7 +138,10 @@ With a zero ceiling, the command reports prospective reuse without saving facts,
 refreshing keys or calling the provider. Worker polls process up to 500 demanded
 versions for free, even when new paid reads are disabled or every batch slot is
 full. Demanded versions still waiting for a read can be checked again after an
-hour. Location reads belong to the posting version. Detail reads can be reused across versions with the same title and description.
+hour. Location reads share a key across postings with the same title, board
+labels and clipped description. Detail reads use just the title and description.
+The coverage report separates Workday listings that need the employer page
+(`on_demand`) and computes `unread_share` over the remaining openings.
 
 ```sh
 INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog

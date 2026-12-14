@@ -255,6 +255,14 @@ def _workday_targets(source, exact, *, exact_only, saved=()):
     return sorted(targets)
 
 
+def needs_detail(posting, facts):
+    """An unplaced Workday listing needs the requisition before its location can be read."""
+    if not posting.get("key", "").startswith("workday:"):
+        return False
+    options = facts.get("work_options", {}).get("claims", ())
+    return not any(c["value"].get("hiring_area") and not c["value"].get("uncertain") for c in options)
+
+
 def location_fields(info):
     primary = info.get("location")
     _, code, descriptor = workday_requisition_country(info)

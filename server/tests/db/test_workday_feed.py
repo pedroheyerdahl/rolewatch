@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
-from rolewatch import api, description_facts, graph, index_crawl, index_store, index_version, paid_usage, store, workday_feed
+from rolewatch import (api, description_facts, graph, index_crawl, index_facts, index_match, index_store, paid_usage, store,
+                       workday_feed)
 from rolewatch.boards import workday
+from rolewatch.eligibility import Settings
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from tests.index_fixtures import SLOT, WVU_SITES, claim, index_rows, list_posting, openings, workday_posting
 
@@ -35,9 +37,15 @@ def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_e
     row["locations"] = json.dumps([{"label": "Remote Nationwide", "country_iso": "CA"}])
     site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
     listed = workday_feed.posting(site, row, "JR1")
-    posting = store.screening_posting(listed)
-    posting[index_version.INDEX_BOARD_VERSION] = index_version.posting_version("workday", listed)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", site["url"], site["name"], "workday_feed")
+        list_posting(conn, site["url"], listed, seen_at=SLOT)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    settings = Settings(residence="BR", work_arrangements=["remote"])
+    match, = index_match.match(None, {}, settings)
+    posting = store.screening_posting(match["posting"])
     state = {"input": {"posting": posting}}
+    assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     assert description_facts.labels(posting) == ["Remote Nationwide"]
 
     description = "Remote workers must live in the United States."
@@ -54,6 +62,25 @@ def test_screening_verifies_an_unplaced_listing_once_and_keeps_the_requisition_e
     assert verified["description"] == description
     with paid_usage.saved_answers_only():
         assert graph.board_stage(state).update["input"]["posting"] == verified
+
+    # A later search can apply the worker's answer only for the lifetime of the verified page.
+    location, _ = index_match.fact_steps()
+    key = description_facts.read_key(verified, description_facts.LOCATION_STEP)
+    reading = description_facts.LocationReading(work_options=[dict(
+        quote=description, mode="remote", countries=["US"], hiring_area=["US"], area_basis="hiring",
+        area_quote=None, zone_quote=None, worksites=[], attendance=None, zone_words=None)])
+    facts, _ = description_facts.facts_to_save(verified, reading, description_facts.LOCATION_STEP)
+    store.save_posting_facts(location, key, facts)
+    with store.db(control=True) as conn:
+        assert not list(index_store.unread_versions(conn, location, 10))
+        assert index_facts.coverage_counts(conn, location)["workday"]["on_demand"] == 1
+    assert not index_match.match(None, {}, settings)
+    assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.employer_pages SET saved_at='epoch'")
+    # Even an existing answer for the incomplete feed cannot stand in for the expired page.
+    store.save_posting_facts(location, description_facts.read_key(posting, description_facts.LOCATION_STEP), facts)
+    assert index_match.match(None, {}, settings)
 
 
 def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(disposable_database, tmp_path):

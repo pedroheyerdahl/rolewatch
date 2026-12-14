@@ -9,7 +9,7 @@ from time import monotonic
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel, Field
 
-from . import collector, exa_client, index_version, store
+from . import collector, description_facts, exa_client, index_version, store
 from .boards import ats_lead, workday
 from .boards.common import employer_brand, public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
@@ -38,12 +38,16 @@ HEADQUARTERS_QUERY = "{company} about us company headquarters"
 HIRING_AREA_QUERY = "{company} careers remote hiring locations countries"
 
 
+def page_cutoff():
+    return datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS)
+
+
 def expire_pages():
     try:
         with store.db(control=True) as conn:
             conn.execute("SET LOCAL statement_timeout = '5min'")
             conn.execute("DELETE FROM rolewatch_index.employer_pages WHERE saved_at < %s",
-                         (datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS),))
+                         (page_cutoff(),))
     except DatabaseError as error:
         event("employer_pages_expiry_failed", level="error", reason=failure_reason(error))
 
@@ -85,7 +89,9 @@ def _research(query, official_domain, board_url, company):
 
 def _saved_pages(page_key, fetch):
     """Share a public source read across accounts. Only a successful fetch is cached."""
-    since = datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS)
+    if provider_observer.get() is not None:
+        return fetch()
+    since = page_cutoff()
     if (found := store.saved_employer_pages(page_key, since)) is not None:
         return found
     try:
@@ -100,17 +106,12 @@ def _saved_pages(page_key, fetch):
     return found
 
 
-def verified_posting(posting):
-    """A Workday listing can omit the country and part of the description. For an indexed
-    opening the board cannot place, read its exact public requisition before screening.
-    Frozen postings without a live index version keep their original evidence."""
-    version = posting.get(index_version.INDEX_BOARD_VERSION)
-    if not version or not posting.get("key", "").startswith("workday:"):
-        return posting
-    options = posting["board_facts"].get("work_options", {}).get("claims", ())
-    if any(c["value"].get("hiring_area") and not c["value"].get("uncertain") for c in options):
-        return posting
+# A new board reader must rebuild the page's public facts and read keys.
+WORKDAY_PAGE = f"workday:{index_version.BOARD_FACTS_REVISION}:"
 
+
+def _workday_page(posting):
+    """Fetch the exact public page through the normal adapter. Record the source, not a decision."""
     def fetch():
         refuse_during_replay("workday")
         check_provider_access()
@@ -124,18 +125,31 @@ def verified_posting(posting):
         return pages
 
     if provider_observer.get() is None:
-        detail, = _saved_pages(digest(["workday", version]), fetch)
+        pages = fetch()
     else:
         def observe():
             started = monotonic()
             return provider_reply(fetch(), started, dollars=0)
 
-        detail, = observe_provider_call("workday", "board_facts", {"version": version, "url": posting["url"]},
-                                        0, observe)["parsed"]
-    # Keep identity and employer from the index. Only public posting fields come from the page.
-    verified = store.screening_posting(store.normalize_screening_posting(detail))
-    return {**posting, **{key: verified[key] for key in (
-        "location", "location_evidence", "workplace", "description", "board_facts")}}
+        request = {"version": posting[index_version.INDEX_BOARD_VERSION], "url": posting["url"]}
+        pages = observe_provider_call("workday", "board_facts", request, 0, observe)["parsed"]
+
+    verified = store.screening_posting(store.normalize_screening_posting(pages[0]))
+    fields = {key: verified[key] for key in ("location", "location_evidence", "workplace", "description", "board_facts")}
+    # Keep identity and employer from the index. Store only public evidence and the keys
+    # of the reads that matching may reuse while this page is current.
+    source = {"title": posting["title"], **fields}
+    return ({"posting": fields, "location_digest": description_facts.read_key(source, description_facts.LOCATION_STEP),
+             "detail_digest": description_facts.read_key(source), "silent": description_facts.location_silent(source)},)
+
+
+def verified_posting(posting):
+    """Unplaced Workday listings can omit both country and text. Frozen cases keep their original evidence."""
+    version = posting.get(index_version.INDEX_BOARD_VERSION)
+    if not version or not workday.needs_detail(posting, posting["board_facts"]):
+        return posting
+    page, = _saved_pages(WORKDAY_PAGE + version, partial(_workday_page, posting))
+    return {**posting, **page["posting"]}
 
 
 def research(posting, *, need_employer, need_hiring_area):
@@ -161,11 +175,8 @@ def research(posting, *, need_employer, need_hiring_area):
     board_url = board[0]["url"] if board else None
     for query in questions:
         try:
-            if provider_observer.get() is None:
-                found = _saved_pages(digest([query, official, board_url]),
-                                    partial(_research, query, official, board_url, company))
-            else:
-                found = _research(query, official, board_url, company)
+            found = _saved_pages(digest([query, official, board_url]),
+                                 partial(_research, query, official, board_url, company))
         except (exa_client.ExaError, DatabaseError) as error:
             limit = error.__cause__
             if isinstance(limit, PaidUsageLimit) and limit.reason == MONTHLY_BUDGET_ERROR and limit.work_deferred:

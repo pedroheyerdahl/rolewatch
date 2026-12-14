@@ -143,6 +143,9 @@ def coverage_counts(conn, step_digest):
             store.check_worker_stopping()
         count = counts[row["kind"]]
         count["open"] += 1
+        if row["on_demand"]:
+            count["on_demand"] += 1
+            continue
         if row["facts"] is None:
             count["unread"] += 1
             continue
@@ -207,12 +210,14 @@ def process_free_demand(step, step_digest, detail_digest):
 
 
 def description_coverage(counts):
-    read = counts["open"] - counts["unread"]
+    batchable = counts["open"] - counts["on_demand"]
+    read = batchable - counts["unread"]
     return {
         "open": counts["open"],
+        "on_demand": counts["on_demand"],
         "unread": counts["unread"],
         "silent": counts["silent"],
-        "unread_share": counts["unread"] / counts["open"] if counts["open"] else None,
+        "unread_share": counts["unread"] / batchable if batchable else None,
         "silent_share": counts["silent"] / read if read else None,
     }
 

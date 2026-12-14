@@ -13,10 +13,10 @@ from psycopg.types.json import Jsonb
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_name,
                      is_jobgether_repost_board, posting_key,
-                     validate_source, with_greenhouse_pay)
+                     validate_source, with_greenhouse_pay, workday)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import content_hash, description_facts, employer_names, index_version
+from . import content_hash, description_facts, employer, employer_names, index_version
 from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
@@ -802,7 +802,9 @@ def _listed_keys(conn, source_id):
 
 
 def location_digest(posting, facts):
-    """Use the same clipped text and board evidence screening sees."""
+    """Only batch a source screening can use. Unplaced listings wait for the public requisition."""
+    if workday.needs_detail(posting, facts):
+        return None
     return description_facts.read_key({
         "title": posting["title"], "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
         "location": posting.get("location"), "board_facts": facts,
@@ -1549,8 +1551,8 @@ def match_postings(conn, refs, *, lock=False):
 
 # Look up exactly the keys the two readers wrote. A cross product of steps and digests
 # can scan every answer for a step and recalculate the clipped text hash for each row.
-MATCH_READS = """FROM (VALUES (%(step)s::text, b.location_digest), (%(detail)s::text, v.read_digest),
-                            (%(detail)s::text, {})) inputs(step_digest, read_digest)
+MATCH_READS = """FROM (VALUES (%(step)s::text, {location}), (%(detail)s::text, {detail}),
+                            (%(detail)s::text, {screened})) inputs(step_digest, read_digest)
     CROSS JOIN LATERAL (
         SELECT facts,saved_at FROM rolewatch_index.saved_facts f
         WHERE (f.step_digest,f.read_digest)=(inputs.step_digest,inputs.read_digest) LIMIT 1
@@ -1558,27 +1560,53 @@ MATCH_READS = """FROM (VALUES (%(step)s::text, b.location_digest), (%(detail)s::
 
 
 def match_facts(conn, opening_ids, step_digests):
+    """Use batch answers for complete listings. For a provisional source use only fresh
+    requisition evidence. Its reads must never outlive the page as persistent location keys."""
     location, detail = step_digests
     rows = conn.execute(f"""
         SELECT o.id,v.version,{index_version.BOARD_FACTS_COLUMNS},reads.facts,reads.saved,
-               array_remove(ARRAY[b.location_digest,digests.full,digests.screened],NULL) AS read_digests
+               b.location_digest IS NOT NULL AS batchable, verified.page->'posting'->'board_facts' AS verified_facts,
+               verified.page->'silent' AS silent,
+               array_remove(ARRAY[digests.location,digests.full,digests.screened],NULL) AS read_digests
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-        {index_version.BOARD_FACTS_JOIN}
-        CROSS JOIN LATERAL (SELECT v.read_digest AS full,{SCREENED_FACT_READ_DIGEST} AS screened) digests
+        {index_version.BOARD_FACTS_JOIN} AND b.revision=%(board_revision)s
+        LEFT JOIN LATERAL (
+            SELECT pages->0 AS page FROM rolewatch_index.employer_pages
+            WHERE b.location_digest IS NULL AND b.version IS NOT NULL
+              AND page_key=%(prefix)s || v.version AND saved_at>=%(since)s LIMIT 1
+        ) verified ON true
+        CROSS JOIN LATERAL (
+            SELECT COALESCE(b.location_digest,verified.page->>'location_digest') AS location,
+                   CASE WHEN b.location_digest IS NOT NULL OR b.version IS NULL THEN v.read_digest
+                        ELSE verified.page->>'detail_digest' END AS full,
+                   CASE WHEN b.location_digest IS NOT NULL OR b.version IS NULL
+                        THEN {SCREENED_FACT_READ_DIGEST} END AS screened
+        ) digests
         LEFT JOIN LATERAL (
             SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest=digests.screened) AS facts,
                    array_agg(saved_at ORDER BY step_digest,read_digest) AS saved
-            {MATCH_READS.format("digests.screened")}
+            {MATCH_READS.format(location="digests.location", detail="digests.full", screened="digests.screened")}
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "step": location, "detail": detail,
-          "board_revision": index_version.BOARD_FACTS_REVISION})
+          "board_revision": index_version.BOARD_FACTS_REVISION, "prefix": employer.WORKDAY_PAGE,
+          "since": employer.page_cutoff()})
     for row in rows:
-        board = index_version.validate_facts(index_version.board_facts_of(row))
+        fields = row["verified_facts"]
+        if fields is None:
+            fields = index_version.board_facts_of(row)
+        board = index_version.validate_facts(fields)
+        # Before the board refresh reaches a version, only the posting itself can tell
+        # whether an existing detail answer describes the full source.
+        if row["board_posting"] is not None and workday.needs_detail(row["board_posting"], fields):
+            yield row, board, {}
+            continue
         saved = {step: facts for step, value in (row["facts"] or {}).items()
                  if (facts := index_version.saved_facts(value)) is not None}
+        if row["silent"]:
+            saved[location] = PostingFacts()
         yield row, board, saved
 
 
@@ -1670,7 +1698,8 @@ def detail_read_demand(conn, detail, limit):
             FROM rolewatch_index.read_demand d
             JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-            WHERE d.detail_due AND NOT EXISTS (
+            JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
+            WHERE d.detail_due AND b.revision=%(board_revision)s AND b.location_digest IS NOT NULL AND NOT EXISTS (
                 SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s)
             ORDER BY d.detail_selected_at NULLS FIRST,d.opening_id,d.version
             LIMIT %(limit)s
@@ -1688,12 +1717,12 @@ def detail_read_demand(conn, detail, limit):
         FROM marked JOIN picked USING (opening_id,version)
         JOIN rolewatch_index.posting_versions v USING (opening_id,version)
         ORDER BY picked.detail_selected_at NULLS FIRST,picked.opening_id,picked.version
-    """, {"detail": detail, "limit": limit})
+    """, {"detail": detail, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
     return {row["read_digest"]: row for row in rows}
 
 
 LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest)
-    {MATCH_READS.format(SCREENED_FACT_READ_DIGEST)}"""
+    {MATCH_READS.format(location="b.location_digest", detail="v.read_digest", screened=SCREENED_FACT_READ_DIGEST)}"""
 
 
 def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
@@ -1710,7 +1739,7 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_
             LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             {index_version.BOARD_FACTS_JOIN}
-            WHERE o.id IS NULL OR (
+            WHERE o.id IS NULL OR b.location_digest IS NULL OR (
                 d.opening_id=ANY(%(ready)s) AND EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=b.location_digest)
                 AND (NOT d.detail_due OR EXISTS (
@@ -1739,14 +1768,14 @@ def coverage_rows(conn, step_digest):
     conn.execute("SET LOCAL cursor_tuple_fraction = 1.0")
     with conn.cursor("coverage_rows") as cursor:
         cursor.execute("""
-            SELECT s.kind,f.facts
+            SELECT s.kind,f.facts,b.revision=%s AND b.location_digest IS NULL AS on_demand
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.sources s ON s.id=v.source_id
             LEFT JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
             LEFT JOIN rolewatch_index.saved_facts f ON f.step_digest=%s AND f.read_digest=b.location_digest
             WHERE o.state='open'
-        """, (step_digest,))
+        """, (index_version.BOARD_FACTS_REVISION, step_digest))
         yield from cursor
 
 
@@ -1761,14 +1790,14 @@ def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, op
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
             JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=b.location_digest
-            WHERE o.state='open' AND {scope} NOT EXISTS (
+            WHERE o.state='open' AND b.revision=%(board_revision)s AND {scope} NOT EXISTS (
                 SELECT FROM rolewatch_index.location_keys k
                 WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
                   AND k.reads_saved=({LOCATION_READS_SAVED}))
             ORDER BY v.seen_at DESC,v.opening_id DESC
             LIMIT %(limit)s
         """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
-              "limit": limit, "ids": opening_ids})
+              "limit": limit, "ids": opening_ids, "board_revision": index_version.BOARD_FACTS_REVISION})
         yield from cursor
 
 
