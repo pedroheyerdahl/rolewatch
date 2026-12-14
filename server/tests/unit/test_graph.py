@@ -55,14 +55,16 @@ def model(monkeypatch):
 
 @pytest.fixture
 def reads(monkeypatch):
-    """Counts the description and location reads, which return the facts a test sets."""
-    seen = {"description": 0, "facts": PostingFacts(), "location": 0, "located": PostingFacts()}
+    """Counts the description and location reads, which return the facts and the location options a test sets."""
+    seen = {"description": 0, "facts": PostingFacts(), "location": 0, "located": []}
 
-    def locate(_posting):
+    def locate(posting):
         seen["location"] += 1
         if isinstance(seen["located"], Exception):
             raise seen["located"]
-        return seen["located"]
+        return location_facts.ground(location_facts.LocationReading.model_validate({"options": [
+            {"quote": quote, "mode": mode, "places": [{"words": words, "country": code} for words, code in places]}
+            for quote, mode, places in seen["located"]]}), posting)
 
     monkeypatch.setattr(location_facts, "read", locate)
 
@@ -547,13 +549,6 @@ def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():
     assert graph.review_content(f"Six-month contract for Client Alpha.\n{body}\n{perk}", ignored) != original
 
 
-def located(posting, *options):
-    reading = location_facts.LocationReading.model_validate({"options": [
-        {"quote": quote, "mode": mode, "places": [{"words": words, "country": code} for words, code in places]}
-        for quote, mode, places in options]})
-    return location_facts.ground(reading, posting)
-
-
 @pytest.mark.parametrize(("board", "description", "options", "scope"), [
     # A description that places the job without a mode word, under a board placeholder.
     ({"categories": {"location": "Not disclosed"}}, f"{DUTY}\nLocation: Israel",
@@ -576,7 +571,7 @@ def test_the_location_read_decides_where_the_rules_leave_the_location_undecided(
     if "remotely" in description:
         reads["facts"] = PostingFacts.model_validate({"work_options": claim(
             {"mode": "remote", "worksites": ["office"]}, "Work from an office or remotely.")})
-    reads["located"] = located(posting, *options)
+    reads["located"] = options
     result = screen(posting)["result"]
     assert (result["location_scope"], reads["location"]) == (scope, 1)
     assert (model.calls != []) is (scope == "eligible")
