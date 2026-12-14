@@ -6,20 +6,6 @@ export const settingsMessages = {
   'Find your first roles': ['Encontre suas primeiras vagas', 'Encuentra tus primeras vacantes'],
   'First-search steps': ['Etapas da primeira busca', 'Pasos de la primera búsqueda'],
   Experience: ['Experiência', 'Experiencia'],
-  'First search': ['Primeira busca', 'Primera búsqueda'],
-  'Your first search couldn’t finish.': [
-    'Sua primeira busca não pôde ser concluída.',
-    'Tu primera búsqueda no pudo terminar.',
-  ],
-  'Your first search is paused': [
-    'Sua primeira busca está pausada',
-    'Tu primera búsqueda está en pausa',
-  ],
-  'Your first search is running': [
-    'Sua primeira busca está em andamento',
-    'Tu primera búsqueda está en curso',
-  ],
-  'View search progress': ['Ver progresso da busca', 'Ver progreso de la búsqueda'],
   'Start with your experience': ['Comece pela sua experiência', 'Empieza por tu experiencia'],
   'Import a résumé or add a skill manually so Rolewatch can explain how the work fits your background.':
     [
@@ -39,7 +25,6 @@ export const settingsMessages = {
     'Depois, o Rolewatch verifica novas vagas duas vezes por dia.',
     'Después, Rolewatch revisa nuevas vacantes dos veces al día.',
   ],
-  'Run first search': ['Iniciar primeira busca', 'Iniciar primera búsqueda'],
   'Dismiss setup': ['Dispensar configuração', 'Cerrar configuración'],
   'Original résumé wording': ['Texto original do currículo', 'Texto original del currículum'],
   'Work history': ['Experiência profissional', 'Experiencia laboral'],
@@ -143,7 +128,6 @@ export const settingsMessages = {
   ],
   'Add missing skill': ['Adicionar habilidade', 'Añadir habilidad'],
   'Add a language': ['Adicionar idioma', 'Añadir idioma'],
-  'Add language': ['Adicionar idioma', 'Añadir idioma'],
   'Save profile': ['Salvar perfil', 'Guardar perfil'],
   'Profile saved.': ['Perfil salvo.', 'Perfil guardado.'],
   'That skill is already saved.': [
