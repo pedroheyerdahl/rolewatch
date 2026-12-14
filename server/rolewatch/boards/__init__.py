@@ -7,7 +7,7 @@ from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
 from .common import (SITE_SLUG, employment_terms, https_parts,
                      match_opening, matches_host, opening_path, plain, url_parts)
-from .facts import board_facts
+from .facts import MAPPINGS, _project, board_facts, fields
 
 ADAPTERS = {
     **feeds.ADAPTERS,
@@ -44,6 +44,33 @@ _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _JOBGETHER_REPOST_BOARDS = frozenset(
     endpoint.format("jobgether") for kind, endpoint, _ in feeds.PUBLIC_FEEDS.values() if kind == "lever"
 )
+
+
+# Payload fields read after a posting is stored, beside its mapping's: employer names, publish dates, Greenhouse pay
+# and its revision, locations and employment terms (boards.posting_location, boards.posting_employment), and the
+# department and team that repost review compares. tests/unit/test_board_facts.py records every reader's lookups.
+STORED_FIELDS = fields("id company company_name publisher pay_input_ranges updated_at publishedAt first_published "
+                       "place_labels screening_locations workplaceType telecommuting employmentType timeType "
+                       "typeOfEmployment department team categories")
+
+
+def _union(left, right):
+    if left is None or right is None:
+        return None
+    return {key: _union(left[key], right[key]) if key in left and key in right else left.get(key, right.get(key))
+            for key in left.keys() | right.keys()}
+
+
+def stored_shape(kind):
+    """The fields of a board payload the index stores: what its mapping and later readers use, and the fields its
+    adapter's own readers add (Adapter.stored_fields). The rest repeats the description or goes unread. A field a
+    mapping starts reading reaches a stored posting when its board is read again."""
+    adapter = ADAPTERS.get(kind)
+    return _union(_union(MAPPINGS.get(kind, MAPPINGS["web"])[1], STORED_FIELDS), adapter and adapter.stored_fields or {})
+
+
+def stored_inputs(kind, raw):
+    return _project(raw, stored_shape(kind))
 
 
 def is_jobgether_repost_board(board_url):

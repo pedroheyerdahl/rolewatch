@@ -170,6 +170,9 @@ class Adapter:
     new_detail_limit: int | None = None
     # A held posting this returns True for is read again instead of reused.
     expired: Callable = lambda _raw: False
+    # Payload fields this adapter's own readers (places, screening, expired) use beyond its fact mapping, which the
+    # index keeps with a stored posting (boards.facts.stored_shape).
+    stored_fields: dict | None = None
     # The board's identity is in its query, as on SuccessFactors' career?company= pages.
     query_route: bool = False
     # The provider answers a board ID in any letter case, so "SIXT" and "sixt" are one board.
