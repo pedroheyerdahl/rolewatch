@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from ... import application_facts, description_facts, employer, graph
+from ... import application_facts, description_facts, employer, graph, location_facts
 from ...boards.application import Form
 from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
@@ -221,7 +221,8 @@ def fixture_score(item):
 
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
-FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, employer.STEP)
+FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, location_facts.STEP,
+              employer.STEP)
 SEARCH_STEPS = ("eligibility_research",)
 
 

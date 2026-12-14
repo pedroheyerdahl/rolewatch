@@ -58,8 +58,10 @@ def no_crawled_feeds(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_location_read(monkeypatch):
-    """The location read is a model call that states nothing here. A test of the read sets its own reply."""
-    monkeypatch.setattr(location_facts, "read", lambda _posting: PostingFacts())
+    """The location read is a model call that states nothing here, except in the paid live-model tests. A test of the
+    read sets its own reply."""
+    if os.getenv("ROLEWATCH_TEST_LIVE_MODEL") != "1":
+        monkeypatch.setattr(location_facts, "read", lambda _posting: PostingFacts())
 
 
 @pytest.fixture

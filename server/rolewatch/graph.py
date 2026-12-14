@@ -164,8 +164,8 @@ def facts_of(state) -> PostingFacts:
     if (located := stages.get(LOCATION_STAGE)) and located.work_options.claims:
         researched = (stages.get("research_facts") or PostingFacts()).work_options.claims
         # The location read states no time zones, so the remote options the description read with a range stay: one
-        # range joins the read's remote options, and several keep their own options, since the read can't say which
-        # range goes with which.
+        # range joins the read's remote options, and several keep their own options beside the read's, since the read
+        # can't say which range goes with which.
         ranged = [claim for claim in facts.work_options.claims
                   if claim.value.mode == "remote" and claim.value.located_utc_range]
         zones = {claim.value.located_utc_range for claim in ranged}
@@ -175,7 +175,11 @@ def facts_of(state) -> PostingFacts:
                       if claim.value.mode == "remote" and not claim.value.located_utc_range else claim
                       for claim in claims]
         elif zones:
-            claims = [*ranged, *(claim for claim in claims if claim.value.mode != "remote")]
+            claims = [*ranged, *claims]
+        # A remote option the board states in a structured field is never lost to a read that missed it.
+        if not any(claim.value.mode == "remote" for claim in claims):
+            claims = [*claims, *(claim for claim in facts.work_options.claims
+                                 if claim.source == "board_field" and claim.value.mode == "remote")]
         facts.work_options = Fact(claims=[*claims, *researched], unread_cause=facts.work_options.unread_cause)
     return facts
 

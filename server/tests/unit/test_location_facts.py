@@ -4,12 +4,13 @@ POSTING = {"title": "Data Engineer", "location": "USA, GA, Atlanta",
            "description": "Build pipelines.\nThis role is fully remote within Canada."}
 
 
-def ground(*options, location=POSTING["location"]):
+def ground(*options, location=POSTING["location"], description=POSTING["description"]):
     reading = location_facts.LocationReading.model_validate({"options": [
         {"quote": quote, "mode": mode, "places": [{"words": words, "country": code} for words, code in places]}
         for quote, mode, places in options]})
     return [(claim.source, claim.value.model_dump(exclude_defaults=True))
-            for claim in location_facts.ground(reading, {**POSTING, "location": location}).work_options.claims]
+            for claim in location_facts.ground(
+        reading, {**POSTING, "location": location, "description": description}).work_options.claims]
 
 
 def test_options_keep_the_source_their_quote_comes_from():
@@ -32,6 +33,12 @@ def test_only_quotes_and_places_the_posting_holds_count():
     assert ground(("Remote, Brazil", "remote", [("Brazil", "BR")]),
                   ("fully remote within Canada", "remote", [("Brazil", "BR")]),
                   ("USA, GA, Atlanta", "onsite", [("Boston", "US")])) == [("description", {"mode": "remote"})]
+
+
+def test_a_place_stated_only_as_a_pay_tier_is_uncertain():
+    tiers = "Build pipelines.\nRemote (US): $150,000 - $180,000\nRemote (Canada): CA$140,000 - CA$170,000"
+    assert ground(("Remote (US): $150,000 - $180,000", "remote", [("US", "US")]), description=tiers) == [
+        ("description", {"mode": "remote", "hiring_area": ["US"], "uncertain": True})]
 
 
 def test_regions_worldwide_phrases_and_alternatives_make_one_remote_option_per_source():
