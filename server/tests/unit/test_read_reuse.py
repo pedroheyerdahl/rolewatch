@@ -4,7 +4,7 @@ from rolewatch import ai_steps, description_facts, read_reuse
 from rolewatch.read_reuse import Kept, Saved
 
 STEP = description_facts.LOCATION_STEP
-OLD = read_reuse.KEPT[STEP][0].step_digest
+OLD = "1" * 64
 QUOTE = "This is a fully remote role open to candidates in Brazil."
 
 
@@ -13,7 +13,7 @@ def posting(description=QUOTE, title="Data Engineer"):
 
 
 def reading(quote=QUOTE, mode="remote", area=("Brazil",)):
-    return {"work_options": [{"quote": quote, "mode": mode, "area_quote": None,
+    return {"work_options": [{"quote": quote, "mode": mode, "area_quote": None, "countries": [],
                               "hiring_area": list(area) if area else None, "worksites": [], "zone_words": None,
                               "attendance": None}]}
 
@@ -37,7 +37,9 @@ def test_a_saved_reading_keeps_passages_the_description_holds_as_spans():
     assert description_facts.kept_reading(value, QUOTE) is None
 
 
-def test_a_read_saved_without_its_reading_carries_unless_a_later_grounding_change_maps_its_places_differently():
+def test_a_read_saved_without_its_reading_carries_unless_a_later_grounding_change_maps_its_places_differently(monkeypatch):
+    places = read_reuse._names(["California", "Quebec"], ["NY"])
+    monkeypatch.setitem(read_reuse.KEPT, STEP, (Kept(OLD, places=places),))
     facts = grounded(reading())
     assert read_reuse.carried(STEP, [Saved(OLD, facts, None, None)], posting()).facts == facts
     # The option's own quote names a place PR 444 maps differently.

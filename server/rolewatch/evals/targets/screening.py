@@ -14,7 +14,7 @@ from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
-from ...posting_facts import Fact, PostingFacts
+from ...posting_facts import Fact, PostingFacts, merge
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
 from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
@@ -225,9 +225,6 @@ def fixture_score(item):
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
 FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, employer.STEP)
-# This evaluator also runs against the baseline runtime before board label verification.
-if hasattr(graph, "location_labels"):
-    FACT_STEPS += (graph.location_labels.STEP,)
 SEARCH_STEPS = ("eligibility_research",)
 
 
@@ -377,10 +374,11 @@ def run(case):
     if case.get("decisions") and "description_facts" not in output["stages"]:
         # A non-location exclusion can stop screening before the reads that the index still performs.
         board = output["stages"]["board_facts"]
+        location = (description_facts.silent_location_facts() if description_facts.location_silent(posting)
+                    else description_facts.extract(posting, description_facts.LOCATION_STEP)[0])
         if description_facts.needs_detail_read(board, posting["description"]):
-            output["index_read"] = description_facts.extract(posting, description_facts.STEP)[0]
-        elif not description_facts.location_silent(posting):
-            output["index_read"] = description_facts.extract(posting, description_facts.LOCATION_STEP)[0]
+            location = merge(location, description_facts.extract(posting, description_facts.STEP)[0])
+        output["index_read"] = location
     return output
 
 
@@ -429,10 +427,7 @@ def score(case, output):
         else:
             return {**item, "status": "incomplete", "current": "unavailable", "error": "missing index read"}
         facts = index_match.index_facts(board, saved, "location", "detail")
-        # The same evaluator runs against main before the combined location and ranking keys.
-        keys = eligibility.location_keys(facts)
-        if isinstance(keys, tuple):
-            keys = keys[0]
+        keys, _ = eligibility.location_keys(facts)
         search = eligibility.search_keys(graph.settings(case["input"]))
         item["index_location_excluded"] = keys is not None and set(keys).isdisjoint(search)
     if case.get("expected") is not None:

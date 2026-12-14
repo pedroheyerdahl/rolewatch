@@ -265,8 +265,11 @@ def work_arrangements(facts, settings):
     # A posting that names worksites and never offers remote work has no remote option, wherever the worksites are,
     # even where no place rule reads them. A bare country says where, not how, and an area beside a site, as in
     # `Worldwide | London`, may be remote, so those keep the option open.
+    # Repeating the country of a known worksite doesn't offer another way to work there.
+    sites = {code for claim in unmoded if site_bound(claim.value) for code in claim.value.worksite_countries}
     open_ = [claim for claim in unmoded
-             if claim.value.mode_unread or not (site_bound(claim.value) or unplaced_site(claim.value))]
+             if claim.value.mode_unread or not (unplaced_site(claim.value) or
+                 isinstance(claim.value.hiring_area, list) and set(claim.value.hiring_area) <= sites)]
     if open_ and not attendance:
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, open_)]
     if options or remote_only and attendance:
@@ -528,6 +531,7 @@ MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
                   for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
 NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
 LOCATION_RULES = (work_arrangements.__name__, residence.__name__)
+LOCATION_CRITERIA = (*LOCATION_RULES, authorized.__name__)
 
 
 def _key(modes, residence):

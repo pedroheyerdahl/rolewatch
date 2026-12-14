@@ -8,7 +8,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime
 from decimal import Decimal
-from itertools import batched, islice
+from itertools import batched
 from uuid import uuid4
 
 from openai import OpenAI
@@ -16,15 +16,14 @@ from openai import OpenAI
 from . import (ai_route, ai_steps, description_facts, index_facts_batch, index_match, index_store, index_version, paid_usage,
                read_reuse, store)
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
-from .posting_facts import PostingFacts
 from .store import db
 from .telemetry import event, failure_reason
 
 # Location keys one facts scan computes. A rules change recomputes them over several scans, keeping the rest meanwhile.
 KEYS_PER_SCAN = 50_000
 BUSY = "Another process is processing index description facts."
-# Backlog projection from the isolated arm at Standard rates, priced at the Batch rate.
-DESCRIPTION_FACTS_COST = Decimal("0.0000903")
+# Half the metered cost per synchronous location call on the partial decision replay, at the Batch rate.
+DESCRIPTION_FACTS_COST = Decimal("0.0001625")
 RETRY = object()  # run_index_facts returns it when another process held the lease.
 SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
 DEMAND_PER_POLL = 500
@@ -48,7 +47,7 @@ def unread_backlogs(conn, step_digest, limit):
             target = undetermined
         else:
             target = board_tagged
-        target.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+        target.setdefault(row["version"], (row["opening_id"], row["version"]))
     undetermined = {key: candidate for key, candidate in undetermined.items() if key not in demanded}
     return demanded, undetermined, {key: candidate for key, candidate in board_tagged.items()
                                     if key not in demanded and key not in undetermined}
@@ -80,33 +79,18 @@ DETAIL_CONCURRENCY = 8
 DETAIL_READS_PER_SELECTION = 200
 
 
-def settle_silent(backlogs, *, save=True, funded=False):
-    """Settle the backlogs' versions whose description names no work mode, a page at a time, with no model read, and
-    drop them from the backlogs. A board-remote one whose description states who may apply from where takes the detail
-    read first, which screening then reuses, and stays unread when that read fails or the budget is spent. Returns how
-    many settled."""
-    location, detail = index_match.fact_steps()
-    settled, details = 0, {}
-    if funded:
-        with db(control=True) as conn:
-            details = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
+def settle_silent(backlogs, *, save=True):
+    """Save clear locations without a model call."""
+    location, _ = index_match.fact_steps()
+    settled = 0
     for backlog in backlogs:
         for keys in batched(list(backlog), CARRY_PAGE):
             store.check_worker_stopping()
             with db(control=True) as conn:
                 postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
-                silent = {key: posting for key in keys if (posting := postings.get(backlog[key])) is not None
-                          and description_facts.location_silent(posting)}
-                needs_detail = {key: posting for key, posting in silent.items() if key not in details
-                                and description_facts.needs_detail_read(
-                                    PostingFacts.model_validate(posting["board_facts"]), posting["description"])}
-                if save and needs_detail:
-                    for key in index_store.saved_reads(conn, detail, list(needs_detail)):
-                        del needs_detail[key]
-            if funded:
-                details.update(islice(needs_detail.items(), DETAIL_READS_PER_SELECTION - len(details)))
-            settled_keys = [key for key in silent if key not in needs_detail and key not in details]
-            for key in settled_keys if save and not funded else silent:
+                settled_keys = [key for key in keys if (posting := postings.get(backlog[key])) is not None
+                                and description_facts.location_silent(posting)]
+            for key in settled_keys:
                 del backlog[key]
             if save and settled_keys:
                 facts = description_facts.silent_location_facts()
@@ -114,17 +98,19 @@ def settle_silent(backlogs, *, save=True, funded=False):
                     for key in settled_keys:
                         store.save_posting_facts(location, key, facts, conn=conn, replace=False)
             settled += len(settled_keys)
-    if save and details:
-        settled += read_details(details)
-    if settled or details:
-        event("index_location_reads_settled", reads=settled, detail_due=len(details), saved=save)
+    if settled:
+        event("index_location_reads_settled", reads=settled, saved=save)
     return settled
 
 
-def read_details(postings):
-    """Read the detail facts of these silent board-remote postings at once, under the index budget, and settle their
-    location read beside each. Returns how many settled."""
-    location, detail = ai_steps.digests([description_facts.LOCATION_STEP, description_facts.STEP]).values()
+def read_details(detail, *, funded):
+    """Read requested application requirements under the index budget, once per shared text."""
+    if not funded:
+        return
+    with db(control=True) as conn:
+        postings = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
+    if not postings:
+        return
     reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
 
     def read(key, posting):
@@ -133,15 +119,12 @@ def read_details(postings):
                 if store.saved_posting_facts(detail, key) is None:
                     facts, reading = description_facts.extract(posting, description_facts.STEP)
                     store.save_posting_facts(detail, key, facts, (reading_digest, reading))
-            store.save_posting_facts(location, key, description_facts.silent_location_facts(), replace=False)
 
-    settled = 0
     with ThreadPoolExecutor(max_workers=DETAIL_CONCURRENCY) as pool:
         futures = [pool.submit(copy_context().run, read, key, posting) for key, posting in postings.items()]
         for future in futures:
             try:
                 future.result()
-                settled += 1
             except paid_usage.PaidUsageLimit:
                 for pending in futures:
                     pending.cancel()
@@ -149,7 +132,6 @@ def read_details(postings):
                 pass
             except Exception as exc:  # The read waits for the next selection.
                 event("index_detail_read_failed", level="warn", reason=failure_reason(exc))
-    return settled
 
 
 def coverage_counts(conn, step_digest):
@@ -176,7 +158,7 @@ def location_keys_scan(conn, scan_id, opening_ids=None):
     limit = KEYS_PER_SCAN if opening_ids is None else len(opening_ids)
     due = []
     for number, row in enumerate(index_store.keys_due_versions(
-            conn, location, detail, index_match.label_step(), index_match.location_keys_revision(), limit + 1, opening_ids)):
+            conn, location, detail, index_match.location_keys_revision(), limit + 1, opening_ids)):
         if number % 500 == 0:
             store.check_worker_stopping()
         due.append(row["opening_id"])
@@ -206,16 +188,16 @@ def process_free_demand(step, step_digest, detail_digest):
             return
         backlog = {}
         for row in page:
-            if row["read_digest"] and not (row["saved"] or row["detail_pending"]):
-                backlog.setdefault(row["read_digest"], (row["opening_id"], row["version"]))
+            if row["active"] and not (row["saved"] or row["detail_pending"]):
+                backlog.setdefault(row["version"], (row["opening_id"], row["version"]))
         carry_reads(step, (backlog,))
         settle_silent((backlog,))
-        ready = {row["opening_id"] for row in page if row["read_digest"] and
-                 not row["detail_pending"] and row["read_digest"] not in backlog}
+        ready = {row["opening_id"] for row in page if row["active"] and
+                 not row["detail_pending"] and row["version"] not in backlog}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
                 index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest,
-                                                   index_match.label_step(), index_match.location_keys_revision())
+                                                   index_match.location_keys_revision())
     except CancelledError:
         raise
     except Exception as exc:
@@ -321,8 +303,9 @@ def run_index_facts(*, announce=None, select=False):
             # Earlier reads that still hold cost nothing, so they carry before any read is bought. A zero-budget report
             # only counts them.
             carried = carry_reads(step, backlogs, save=not preview)
-            # A description with no mode word needs no model, so it settles before any read is bought.
-            silent = settle_silent(backlogs, save=not preview, funded=submit)
+            # Resolve clear postings before submitting any model requests.
+            silent = settle_silent(backlogs, save=not preview)
+        read_details(detail_digest, funded=submit)
         if submit and any(backlogs) and submit_reads(client_for, step_digest, backlogs, announce) is RETRY:
             return RETRY
         with db(control=True) as conn:
@@ -344,7 +327,7 @@ def run_index_facts(*, announce=None, select=False):
         if announce:
             count = sum(map(len, backlogs))
             announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
-                     f"{silent:,} descriptions with no work mode {'settled' if budget > 0 else 'would settle'}. "
+                     f"{silent:,} clear locations {'settled' if budget > 0 else 'would settle'}. "
                      f"{count:,} location reads due. Estimated full cost "
                      f"${count * DESCRIPTION_FACTS_COST:,.2f}. Background ceiling ${budget:,.2f} a day.")
         return report

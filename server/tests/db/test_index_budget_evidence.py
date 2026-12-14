@@ -6,10 +6,10 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import description_facts
 from rolewatch.evals import index_budget_evidence
-from rolewatch.index_version import embedding_key
+from rolewatch.index_version import embedding_key, posting_version
 
 
-def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_database, monkeypatch):
+def test_demand_counts_distinct_posting_versions_across_scopes(rollback_database, monkeypatch):
     start = index_budget_evidence.utc_day("2026-12-10")
     end = start + timedelta(days=2)
     step = "a" * 64
@@ -37,15 +37,16 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
                 VALUES (%s,%s,%s,%s,%s,1000,%s)
             """, (run, source_id, state, len(postings), step_end or written or at, error))
             for posting in postings:
+                version = posting_version("web", posting)
                 opening = conn.execute("""
                     INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
-                    VALUES ('{}',%s,'1') RETURNING id
-                """, (posting["title"],)).fetchone()["id"]
+                    VALUES ('{}',%s,%s) RETURNING id
+                """, (posting["title"], version)).fetchone()["id"]
                 conn.execute("""
                     INSERT INTO rolewatch_index.posting_versions
                         (opening_id,version,posting,source_id,seen_at,embedding_key,read_digest)
-                    VALUES (%s,'1',%s,%s,%s,%s,%s)
-                """, (opening, Jsonb(posting), source_id, written or at, embedding_key(posting),
+                    VALUES (%s,%s,%s,%s,%s,%s,%s)
+                """, (opening, version, Jsonb(posting), source_id, written or at, embedding_key(posting),
                       description_facts.read_key(posting)))
 
         workday = source("workday", "workspace", start - timedelta(days=2))
@@ -71,7 +72,7 @@ def test_demand_counts_distinct_title_description_inputs_across_scopes(rollback_
         conn.execute("""
             INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_at)
             VALUES (%s,%s,'{}',%s)
-        """, (step, description_facts.read_key(cached), start))
+        """, (step, posting_version("web", cached), start))
 
         rows = index_budget_evidence.demand(step, start, end)
         by_kind = {row["kind"]: row for row in rows}

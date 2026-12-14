@@ -15,7 +15,6 @@ from ..countries import (CITY_COUNTRIES, COUNTRIES, MAJOR_CITIES, STATE_NAMES, c
                          subdivision_country)
 from .. import countries as country_data, posting_facts
 from ..posting_facts import WORK_ARRANGEMENTS, PostingFacts
-from ..text import pay_sections, word_pattern
 from .common import employment_terms, plain
 
 # Labels of employer-defined fields that hold the work mode or the employment type.
@@ -597,31 +596,6 @@ def entries(location, labelled):
     return found
 
 
-# Prefer the longest name, so New Jersey cannot turn into Jersey. Use the same place vocabulary as
-# the country reader. These words alone never establish a hiring area.
-_LABEL_PLACES = word_pattern((*country_data.COUNTRY_CODES_BY_NAME, *COUNTRIES["names"],
-                              *country_data.REGIONS, *country_data.SUBDIVISION_COUNTRIES))
-
-
-def label_places(entries_, quote):
-    """Only a complete group of sites can propose a restriction. A conflict, a bare remote alternative
-    or a partly placed list stays open. A compound label can name a country without saying who may work there."""
-    if len(quote) > 3000 or any(e.bare or e.areas or e.disputed for e in entries_):
-        return []
-    # An office and a remote alternative in the same label have different scopes. The office's
-    # geography cannot answer where the remote alternative hires.
-    if any(mode_term(word) != "remote" for word in _MODE_ANYWHERE.findall(quote)):
-        return []
-
-    def names(text):
-        return [word for word in _LABEL_PLACES.findall(text) if len(word) > 2 or word.isupper()]
-
-    places = names(quote)
-    if not places or len(places) > 100 or len(places) > 1 and any(map(country_data.region, places)):
-        return []
-    return places if all(names(site) for e in entries_ for site in e.sites) else []
-
-
 def option(mode, entries_, cites=(), areas=None):
     # A remote option's place words, as `Remote/Boston/San Francisco`, may be where the team sits, not where it hires,
     # so the names among them do not place it: only another option's place is read that way.
@@ -643,14 +617,11 @@ def option(mode, entries_, cites=(), areas=None):
         hiring = []
     if any(entry.disputed for entry in entries_):
         hiring, placed = [], False
-    result = claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
-                    "worksites": list(dict.fromkeys(sites)),
-                    "worksite_countries": list(dict.fromkeys(reached)) if placed else None,
-                    "mode_unread": any(entry.unread_mode for entry in entries_)},
-                   [*cites, *(cite for entry in entries_ for cite in entry.cites)])
-    if mode in (None, "remote") and sites and any(entry.unplaced or entry.scanned for entry in entries_):
-        result["value"]["label_places"] = label_places(entries_, result["quote"])
-    return result
+    return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
+                  "worksites": list(dict.fromkeys(sites)),
+                  "worksite_countries": list(dict.fromkeys(reached)) if placed else None,
+                  "mode_unread": any(entry.unread_mode or (entry.scanned and mode is None) for entry in entries_)},
+                 [*cites, *(cite for entry in entries_ for cite in entry.cites)])
 
 
 def by_mode(found):
@@ -844,15 +815,9 @@ def multiple_locations(raw):
     return isinstance(location, dict) and plain(location.get("name")).casefold() == "multiple locations"
 
 
-_RESIDENCY = word_pattern(posting_facts.RESIDENCY_WORDS)
-
-
-def greenhouse_offices(raw, description):
-    """Use complete, job-specific offices only as a fallback. A place mentioned in prose can
-    prevent this inference, never establish a hiring restriction on its own."""
+def greenhouse_offices(raw):
+    """Use a complete list of job offices as fallback sites, never as a remote restriction."""
     if not multiple_locations(raw) or not raw.get("offices"):
-        return []
-    if _RESIDENCY.search(description) or country_data.NAMED_AREA.search(description):
         return []
     sites = []
     for path, office in records(raw, "offices"):
@@ -1403,41 +1368,13 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
     options = facts.setdefault("work_options", {})
     if "unread_cause" not in options:
         try:
-            options["claims"] = posting_locations(kind, raw_fields, posting, options.get("claims", []))
+            claims = options.get("claims", [])
+            if kind == "greenhouse" and not claims:
+                claims = greenhouse_offices(raw_fields)
+            options["claims"] = [*claims, *title_options(plain(posting.get("title")))]
         except Malformed:
             facts["work_options"] = {"unread_cause": "read_failed"}
     return PostingFacts.model_validate(facts)
-
-
-def posting_locations(kind, raw, posting, claims):
-    """Use a structured job location before falling back to offices. Titles can only add options."""
-    if not any(item["value"].get("worksites") or item["value"].get("hiring_area") for item in claims):
-        description = posting.get("description") or ""
-        if (fields := location_fields(description)) is not None:
-            claims.extend(fields)
-        elif kind == "greenhouse" and not claims:
-            claims = greenhouse_offices(raw, description)
-    return [*claims, *title_options(plain(posting.get("title")))]
-
-
-def location_fields(description):
-    """An explicit Location field can name a country even when the posting states no work mode.
-    None means no field. An incomplete list supplies no restriction and prevents an office fallback."""
-    countries, quotes = [], []
-    for index, line in enumerate(description.split("\n")):
-        label, colon, value = line.partition(":")
-        if not colon or label.strip().casefold() != "location":
-            continue
-        if pay_sections(description)[index]:
-            continue
-        if not (country := country_named(value.strip())):
-            return []
-        countries.append(country)
-        quotes.append(line.strip())
-    if countries:
-        return [{"source": "description", "ref": "description", "quote": posting_facts.PASSAGE_MARK.join(quotes),
-                 "value": {"hiring_area": list(dict.fromkeys(countries))}}]
-    return None
 
 
 def title_options(title):

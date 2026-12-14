@@ -16,7 +16,7 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_na
                      validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import content_hash, description_facts, employer_names, index_version, location_labels
+from . import content_hash, description_facts, employer_names, index_version
 from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
@@ -1535,10 +1535,10 @@ def match_postings(conn, refs, *, lock=False):
             for row in rows]
 
 
-def match_facts(conn, opening_ids, step_digests, *, label_step=None):
+def match_facts(conn, opening_ids, step_digests):
     rows = conn.execute(f"""
         SELECT o.id,v.version,{index_version.BOARD_FACTS_COLUMNS},reads.facts,reads.saved,
-               array_remove(ARRAY[digests.full,digests.screened],NULL) AS read_digests
+               array_remove(ARRAY[v.version,digests.full,digests.screened],NULL) AS read_digests
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
@@ -1548,38 +1548,15 @@ def match_facts(conn, opening_ids, step_digests, *, label_step=None):
             SELECT jsonb_object_agg(step_digest,facts ORDER BY read_digest=digests.screened) AS facts,
                    array_agg(saved_at ORDER BY step_digest,read_digest) AS saved
             FROM rolewatch_index.saved_facts
-            WHERE read_digest IN (digests.full,digests.screened) AND step_digest=ANY(%(steps)s)
+            WHERE read_digest IN (v.version,digests.full,digests.screened) AND step_digest=ANY(%(steps)s)
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
-    # Look up all pending labels in one query. Materialize only those records ahead of time
-    # to avoid holding a whole page of typed facts in memory.
-    page = rows.fetchall()
-    keys, pending = {}, {}
-    for row in page:
-        row["board_facts"] = index_version.board_facts_of(row)
-        claims = row["board_facts"].get("work_options", {}).get("claims", ())
-        if label_step and any(c["value"].get("label_places") for c in claims):
-            board, saved = pending[row["id"]] = _match_records(row)
-            if request := location_labels.request(board, saved.get(step_digests[0])):
-                keys[row["id"]] = location_labels.read_key(request)
-    reads = label_reads(conn, label_step, list(set(keys.values()))) if keys else {}
-    for row in page:
-        board, saved = pending.get(row["id"]) or _match_records(row)
-        if key := keys.get(row["id"]):
-            row["read_digests"].append(key)
-            if key in reads:
-                saved[label_step], stamp = reads[key]
-                row["saved"].append(stamp)
-            else:
-                saved[label_step] = None
+    for row in rows:
+        board = index_version.validate_facts(index_version.board_facts_of(row))
+        saved = {step: facts for step, value in (row["facts"] or {}).items()
+                 if (facts := index_version.saved_facts(value)) is not None}
         yield row, board, saved
-
-
-def _match_records(row):
-    return index_version.validate_facts(row["board_facts"]), {
-        step: facts for step, value in (row["facts"] or {}).items()
-        if (facts := index_version.saved_facts(value)) is not None}
 
 
 def unread_versions(conn, step_digest, limit=None):
@@ -1593,31 +1570,31 @@ def unread_versions(conn, step_digest, limit=None):
     to that join (it would rescan read_demand once per open opening); and only the narrow sort keys are ordered
     before board facts join back by primary key, so the sort spills keys, not board facts, to temporary files."""
     unread = """o.state='open' AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                                            WHERE f.step_digest=%(step)s AND f.read_digest=v.read_digest)"""
+                                            WHERE f.step_digest=%(step)s AND f.read_digest=v.version)"""
     with conn.cursor("unread_versions") as cursor:
         cursor.execute(f"""
             WITH demanded AS MATERIALIZED (
-                SELECT v.opening_id,v.version,v.read_digest,d.demanded_at
+                SELECT v.opening_id,v.version,d.demanded_at
                 FROM rolewatch_index.read_demand d
                 JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(d.opening_id,d.version)
                 JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
                 WHERE {unread}
             ), rest AS MATERIALIZED (
-                SELECT v.opening_id,v.version,v.read_digest,v.seen_at
+                SELECT v.opening_id,v.version,v.seen_at
                 FROM rolewatch_index.openings o
                 JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
                 WHERE {unread}
                 ORDER BY v.seen_at DESC,v.opening_id DESC
                 LIMIT %(limit)s
             ), picked AS MATERIALIZED (
-                SELECT opening_id,version,read_digest,true AS demanded,demanded_at,NULL::timestamptz AS seen_at
+                SELECT opening_id,version,true AS demanded,demanded_at,NULL::timestamptz AS seen_at
                 FROM demanded
                 UNION ALL
-                SELECT opening_id,version,read_digest,false,NULL,seen_at FROM rest
+                SELECT opening_id,version,false,NULL,seen_at FROM rest
                 ORDER BY demanded DESC,demanded_at DESC,seen_at DESC,opening_id DESC
                 LIMIT %(limit)s
             )
-            SELECT p.opening_id,p.version,p.read_digest,p.demanded,
+            SELECT p.opening_id,p.version,p.demanded,
                    CASE WHEN b.revision=%(board_revision)s THEN b.facts END AS board_facts
             FROM picked p LEFT JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
             ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
@@ -1627,7 +1604,7 @@ def unread_versions(conn, step_digest, limit=None):
 
 
 def demand_reads(conn, versions, *, detail=()):
-    """Prioritize versions a search ranked, including remote details still due after a shared location read.
+    """Prioritize versions a search ranked, including remote details still due after a location read.
     Acquire row locks in the same key order as the worker completing demand."""
     detail = set(detail)
     with conn.cursor() as cursor:
@@ -1646,14 +1623,14 @@ def free_read_demand(conn, step_digest, detail_digest, limit):
             ORDER BY free_checked_at NULLS FIRST,opening_id,version
             LIMIT %(limit)s
         )
-        SELECT p.opening_id,p.version,v.read_digest,f.read_digest IS NOT NULL AS saved,
+        SELECT p.opening_id,p.version,v.version IS NOT NULL AS active,f.read_digest IS NOT NULL AS saved,
                p.detail_due AND NOT EXISTS (
                    SELECT FROM rolewatch_index.saved_facts
                    WHERE step_digest=%(detail)s AND read_digest=v.read_digest) AS detail_pending
         FROM page p
         LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(p.opening_id,p.version) AND o.state='open'
         LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-        LEFT JOIN rolewatch_index.saved_facts f ON f.read_digest=v.read_digest AND f.step_digest=%(step)s
+        LEFT JOIN rolewatch_index.saved_facts f ON f.read_digest=v.version AND f.step_digest=%(step)s
         WHERE p.free_checked_at IS NULL OR p.free_checked_at <= now() - interval '1 hour'
         ORDER BY p.free_checked_at NULLS FIRST,p.opening_id,p.version
     """, {"step": step_digest, "detail": detail_digest, "limit": limit}).fetchall()
@@ -1689,20 +1666,11 @@ def detail_read_demand(conn, detail, limit):
     return {row["read_digest"]: row for row in rows}
 
 
-def label_reads(conn, step_digest, keys):
-    return {row["read_digest"]: (facts, row["saved_at"]) for row in conn.execute("""
-        SELECT read_digest,facts,saved_at FROM rolewatch_index.saved_facts
-        WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, keys))
-        if (facts := index_version.saved_facts(row["facts"])) is not None}
+LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest) FROM rolewatch_index.saved_facts
+    WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.version,v.read_digest,{SCREENED_FACT_READ_DIGEST})"""
 
 
-# Match the order in match_facts: description reads first, then the optional board label read.
-LOCATION_READS_SAVED = """SELECT array_agg(saved_at ORDER BY step_digest=%(labels)s,step_digest,read_digest)
-    FROM rolewatch_index.saved_facts
-    WHERE step_digest IN (%(step)s,%(detail)s,%(labels)s) AND read_digest=ANY(k.read_digests)"""
-
-
-def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, label_digest, keys_revision):
+def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
     conn.execute(f"""
         WITH checked AS MATERIALIZED (
@@ -1717,7 +1685,7 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, label
             LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             WHERE o.id IS NULL OR (
                 d.opening_id=ANY(%(ready)s) AND EXISTS (
-                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=v.read_digest)
+                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=v.version)
                 AND (NOT d.detail_due OR EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest))
                 AND EXISTS (
@@ -1734,8 +1702,7 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, label
         WHERE (d.opening_id,d.version)=(checked.opening_id,checked.version)
           AND NOT EXISTS (SELECT FROM done WHERE (done.opening_id,done.version)=(d.opening_id,d.version))
     """, {"ids": [row["opening_id"] for row in page], "versions": [row["version"] for row in page],
-          "ready": list(ready), "step": step_digest, "detail": detail_digest,
-          "labels": label_digest, "keys_revision": keys_revision})
+          "ready": list(ready), "step": step_digest, "detail": detail_digest, "keys_revision": keys_revision})
 
 
 def coverage_rows(conn, step_digest):
@@ -1749,13 +1716,13 @@ def coverage_rows(conn, step_digest):
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
             JOIN rolewatch_index.sources s ON s.id=v.source_id
-            LEFT JOIN rolewatch_index.saved_facts f ON f.step_digest=%s AND f.read_digest=v.read_digest
+            LEFT JOIN rolewatch_index.saved_facts f ON f.step_digest=%s AND f.read_digest=v.version
             WHERE o.state='open'
         """, (step_digest,))
         yield from cursor
 
 
-def keys_due_versions(conn, step_digest, detail_digest, label_digest, keys_revision, limit, opening_ids=None):
+def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, opening_ids=None):
     """Stream the open index's current versions with a saved read at the step whose location keys are missing or no
     longer match their rules or saved location and detail reads, newest first."""
     scope = "o.id=ANY(%(ids)s) AND" if opening_ids is not None else ""
@@ -1764,14 +1731,14 @@ def keys_due_versions(conn, step_digest, detail_digest, label_digest, keys_revis
             SELECT v.opening_id
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=v.read_digest
+            JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=v.version
             WHERE o.state='open' AND {scope} NOT EXISTS (
                 SELECT FROM rolewatch_index.location_keys k
                 WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
                   AND k.reads_saved=({LOCATION_READS_SAVED}))
             ORDER BY v.seen_at DESC,v.opening_id DESC
             LIMIT %(limit)s
-        """, {"step": step_digest, "detail": detail_digest, "labels": label_digest, "keys_revision": keys_revision,
+        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
               "limit": limit, "ids": opening_ids})
         yield from cursor
 
@@ -1851,10 +1818,10 @@ def save_input_tokens(conn, step_digest, counts):
 
 
 def postings_for_facts(conn, refs, *, active=False, board=False):
-    """Each version's posting, keyed by (opening ID, version). With `board`, the posting holds only its title and
-    description, beside its board facts under "board_facts"."""
+    """Each version's posting, keyed by (opening ID, version). With `board`, project the location reader input."""
     opening_ids, versions = zip(*refs)
-    columns = (f"v.posting->'title' AS title,v.posting->'description' AS description,{index_version.BOARD_FACTS_COLUMNS}"
+    columns = (f"""v.posting->'title' AS title,v.posting->'description' AS description,
+                v.posting->'location' AS location,{index_version.BOARD_FACTS_COLUMNS}"""
                if board else "v.posting")
     rows = conn.execute(f"""
         SELECT v.opening_id,v.version,{columns}
@@ -1868,6 +1835,7 @@ def postings_for_facts(conn, refs, *, active=False, board=False):
     if not board:
         return {(row["opening_id"], row["version"]): row["posting"] for row in rows}
     return {(row["opening_id"], row["version"]): {"title": row["title"], "description": row["description"],
+                                                   "location": row["location"], index_version.INDEX_BOARD_VERSION: row["version"],
                                                    "board_facts": index_version.board_facts_of(row)}
             for row in rows}
 

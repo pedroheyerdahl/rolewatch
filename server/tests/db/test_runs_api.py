@@ -194,7 +194,7 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
                         (run_id,)).fetchone()["total"] == 1
 
 
-@pytest.mark.parametrize("scope", ["eligible", "unknown", None])
+@pytest.mark.parametrize("scope", ["eligible", "unknown", "legacy", None])
 def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_search, api_client, conn, monkeypatch, scope):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
@@ -205,6 +205,8 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     record_presence(conn, "cancel-fixture", [job_id])
     outcome = "strong"
     result = {"outcome": outcome, "location_scope": scope} if scope else {"outcome": outcome}
+    if scope == "legacy":
+        result = {"outcome": outcome, "unknowns": [{"criterion": "residence", "state": "unstated", "fact": "work_options"}]}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
                  (Jsonb(result), initial_run))
     conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial_run,))
@@ -223,7 +225,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     rescreen_id = conn.execute("SELECT id FROM runs WHERE kind='rescreen' AND state='screening'").fetchone()["id"]
     # Only a previous result with an unresolved location waits outside the inbox.
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert [job["id"] for job in jobs] == ([] if scope == "unknown" else [job_id])
+    assert [job["id"] for job in jobs] == ([] if scope in ("unknown", "legacy") else [job_id])
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
 

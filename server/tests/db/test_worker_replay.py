@@ -525,7 +525,7 @@ EMPTY_READING = {"work_options": [], "application_requirements": [],
 
 
 def remote_option(quote, hiring_area):
-    return {"mode": "remote", "area_quote": None, "hiring_area": hiring_area, "worksites": [], "attendance": None,
+    return {"mode": "remote", "area_quote": None, "countries": [], "hiring_area": hiring_area, "worksites": [], "attendance": None,
             "zone_words": None, "quote": quote}
 
 
@@ -568,7 +568,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     if path == "retain_cached_location":
         from rolewatch.ai_steps import digests
         step = description_facts.LOCATION_STEP
-        store.save_posting_facts(digests((step,))[step], description_facts.read_key(posting), PostingFacts())
+        store.save_posting_facts(digests((step,))[step], description_facts.read_key(store.screening_posting(posting), step), PostingFacts())
 
     limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(UTC).date(), reason=INFERENCE_CEILING)
     seen = []
@@ -790,7 +790,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
         step = description_facts.LOCATION_STEP
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                         (digests((step,))[step], description_facts.read_key(postings["reread"])))
+                         (digests((step,))[step], description_facts.read_key(store.screening_posting(postings["reread"]), step)))
         with store.db() as conn:
             conn.execute("""UPDATE jobs SET posting=posting||'{"company":"Fixture Labs"}' WHERE id=%s""", (ids["saved"],))
         calls.clear()

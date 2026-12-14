@@ -51,8 +51,6 @@ class WorkOption(BaseModel):
     mode: WorkArrangement | None = None
     # An unfamiliar arrangement can include remote work, even for a known office.
     mode_unread: bool = Field(default=False, exclude_if=lambda value: not value)
-    # Place words from an ambiguous board label, pending verification of what they describe.
-    label_places: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     hiring_area: list[Country] | Literal["anywhere"] | None = None
     worksites: list[str] = Field(default_factory=list)
     # The countries the worksites are in, when every worksite states its own; None when any does not.

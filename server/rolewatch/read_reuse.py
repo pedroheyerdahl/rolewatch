@@ -10,7 +10,7 @@ import re
 from typing import Any, NamedTuple
 
 from . import ai_steps, description_facts, index_store, index_version, store
-from .countries import COUNTRIES, folded, spellings
+from .countries import folded
 from .graph import FactStore
 from .posting_facts import PostingFacts
 
@@ -53,14 +53,6 @@ def _names(names, codes=()):
     return re.compile(pattern)
 
 
-# PR 444 (2026-12-10) mapped official and former country names, names others write with `and` or `Saint`, the UAE, and
-# US states and Canadian provinces by name or code. A place written any other way grounded the same before it.
-_SUBDIVISIONS = [subdivision for subdivisions in COUNTRIES["subdivisions"].values()
-                 for subdivision in subdivisions.items()]
-PR_444_PLACES = _names(
-    [*COUNTRIES["aliases"], "UAE", *(name for _, name in _SUBDIVISIONS),
-     *(spelled for name in COUNTRIES["names"].values() for spelled in spellings(name) if spelled != name)],
-    [code for code, _ in _SUBDIVISIONS])
 # Each step's earlier digests whose reads stay valid, oldest first. An entry covers the change from its digest to the
 # next entry's digest, or to the current one after the last entry, so a change appends the digest it replaces, and a
 # change that every read must face again empties its step's entries.
@@ -74,11 +66,6 @@ SWEDISH_MODES = _names(["distans", "på distans", "distansarbete", "fjärrarbete
 # it keep their reply, by Pedro's call, as it changed about 0.2% of hybrid reads.
 EUROPEAN_UNION = _names(["European Union"], ["EU"])
 KEPT = {
-    description_facts.LOCATION_STEP: (
-        Kept("21d945e81a7d3bfb58daf173eb31e5536366733f7a522d85dc6653d36137922b", places=PR_444_PLACES),
-        Kept("93d15d85cdfbf7a3808d4687d8932122566b49196505f8da64585622430069a5", text=SWEDISH_MODES),
-        Kept("342bcce47c91e4132ba2b7ed07e6cadffe1fec821b951d790532d05d1ed0920f", places=EUROPEAN_UNION),
-    ),
     # The Swedish onsite words also ground the detail step's onsite attendance requirement. Saved readings ground again;
     # a read saved without its reading is read again only where the text names one.
     description_facts.STEP: (
@@ -100,8 +87,8 @@ def lookup(step):
     return [kept.step_digest for kept in KEPT.get(step, ())], ai_steps.reading_digests([step])[step]
 
 
-def regrounded(step, reading, description):
-    return description_facts.ground(description_facts.saved_reading(step, reading, description), description)[0]
+def regrounded(step, reading, description, labels=()):
+    return description_facts.ground(description_facts.saved_reading(step, reading, description), description, labels)[0]
 
 
 def names(places, text):
@@ -129,7 +116,7 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
         # A reply change can drop fields, so the reading keeps only the ones the current reply asks for.
         fields = description_facts.READINGS[step].model_fields
         reading = {field: value for field, value in row.reading.items() if field in fields}
-        return Carried(regrounded(step, reading, description), reading_digest, reading)
+        return Carried(regrounded(step, reading, description, description_facts.labels(posting)), reading_digest, reading)
 
     for row in saved:
         if row.reading is not None and row.reading_digest == reading_digest:
@@ -219,6 +206,6 @@ def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str
                   for row in conn.execute(f"SELECT DISTINCT read_digest {EARLIER}", earlier(step, refs))}
     if not candidates:
         return {}
-    postings = index_store.postings_for_facts(conn, candidates.values(), active=True)
+    postings = index_store.postings_for_facts(conn, candidates.values(), active=True, board=step == description_facts.LOCATION_STEP)
     return carry(conn, step, {key: postings[ref] for key, ref in candidates.items()
-                              if ref in postings and description_facts.read_key(postings[ref]) == key}, save=save)
+                              if ref in postings and description_facts.read_key(postings[ref], step) == key}, save=save)

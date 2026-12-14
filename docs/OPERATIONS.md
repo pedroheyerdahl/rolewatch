@@ -122,7 +122,7 @@ least $1 and over twice its median settled spend for the prior seven UTC days.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
-submits a location batch when the background share has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the share has room for their holds; a failed or expired batch waits for the next hourly check. A batch holds each read at its counted input and an expected 256 output tokens at the batch rate, because reads average under 110 output tokens; it settles to the reported cost. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+submits a location batch when the background share has room. It collects finished batches on its one-minute poll and submits more as soon as one completes successfully, keeping up to 12 batches in flight (about 16,000 reads each) while the share has room for their holds; a failed or expired batch waits for the next hourly check. A batch holds each read at its counted input and an allowance of 800 output tokens at the batch rate. It settles to the reported cost. OpenAI queues up to a billion input tokens a day for the reader's model on the Launch tier, about 29 such batches. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
 
 #### Index location backlog
 
@@ -132,8 +132,7 @@ With a zero ceiling, the command reports prospective reuse without saving facts,
 refreshing keys or calling the provider. Worker polls process up to 500 demanded
 versions for free, even when new paid reads are disabled or every batch slot is
 full. Demanded versions still waiting for a read can be checked again after an
-hour. Remote hiring-area details still use the paid selection even when another
-opening has already supplied a location read for the same text.
+hour. Location reads belong to the posting version. Detail reads can be reused across versions with the same title and description.
 
 ```sh
 INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog
@@ -341,8 +340,7 @@ the worker heartbeat, then reopen traffic and restore autodeploys.
 The worker upgrades actionable queued assessments before any model call. It
 keeps the saved posting, profile and last result while screening is pending.
 A previous result with unknown location waits outside the inbox while the new
-check is queued or running. A manual restore or cancellation keeps it visible. Facts saved for a posting version stay valid across a policy
-change, because each is keyed by the digest of the step that read it. Requests
+check is queued or running. A manual restore or cancellation keeps it visible. A policy-only change reuses saved facts. The combined location reader requires a new read for unresolved postings because earlier description-only answers lack the board evidence. Requests
 deferred for budget or in paused runs wait until they can be claimed. The same sequence
 applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback

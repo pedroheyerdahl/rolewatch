@@ -7,6 +7,7 @@ import pytest
 from pydantic import create_model
 
 from rolewatch import description_facts, paid_usage
+from rolewatch.boards.facts import board_facts
 from rolewatch.paid_usage import response_text
 from rolewatch.posting_facts import PASSAGE_MARK
 from rolewatch.evals import __main__ as cli
@@ -46,7 +47,7 @@ def empty_reading(**groups):
 
 
 def option(mode, quote, hiring_area=None, **fields):
-    return {"mode": mode, "area_quote": None, "hiring_area": hiring_area, "worksites": [],
+    return {"mode": mode, "area_quote": None, "countries": [], "hiring_area": hiring_area, "worksites": [],
             "attendance": None, "zone_words": None, "quote": quote} | fields
 
 
@@ -72,10 +73,12 @@ def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, s
         assert step == description_facts.LOCATION_STEP
         assert body["input"][0]["role"] == "developer"
         assert json.loads(body["input"][1]["content"]) == {
-            "title": POSTING["title"], "description": POSTING["description"],
+            "title": POSTING["title"], "labels": [], "description": POSTING["description"],
         }
         assert body["max_output_tokens"] == 1280
-        assert body["reasoning"] == {"effort": "low"}
+        many = {**POSTING, "location": "\n".join(f"Office {n}" for n in range(16))}
+        assert description_facts.location_request(many)["max_output_tokens"] > body["max_output_tokens"]
+        assert body["reasoning"] == {"effort": "medium"}
         assert body["prompt_cache_options"] == {"mode": "explicit"}
         assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
         return {"work_options": []}
@@ -150,11 +153,7 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
 
     facts, dropped = description_facts.ground(reading, POSTING["description"])
 
-    # The onsite option's quote is not in the description, so it is kept only as uncertain, without the NUL that
-    # PostgreSQL cannot store.
-    remote, onsite = facts.work_options.claims
-    assert (onsite.value.mode, onsite.value.uncertain, onsite.value.worksites) == ("onsite", True, [])
-    assert onsite.quote == "Work from our Austin office."
+    [remote] = facts.work_options.claims
     assert remote.value.hiring_area == ["BR", "MX"]
     assert remote.quote == "Fully remote within Brazil or Mexico."
     assert (remote.source, remote.ref) == ("description", "description")
@@ -333,19 +332,11 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
      ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["eu"] + description_facts.country_data.REGIONS["latam"])))),
 ])
 def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
-    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), WORKDAY)
-    assert not dropped
+    found = description_facts.work_option(description_facts.WorkOptionReading(**claim), claim["quote"], WORKDAY)
     if expected == "unsure":
-        [found] = facts.work_options.claims
-        assert (found.value.mode, found.value.hiring_area, found.value.uncertain) == (
-            claim["mode"], description_facts.countries(claim["hiring_area"], parts=True), True)
-        return
-    assert not any(item.value.uncertain for item in facts.work_options.claims)
-    if expected is None:
-        assert facts.work_options.state == "unstated"
-        return
-    [found] = facts.work_options.claims
-    assert (found.value.mode, found.value.hiring_area) == expected
+        assert found.uncertain
+    else:
+        assert ((found.mode, found.hiring_area) if found else None) == expected
 
 
 AUTHORIZED = "Candidates must already be authorized to work in the United States."
@@ -474,12 +465,12 @@ def scripted_reading(case):
             if field == "work_options":
                 area = value["hiring_area"]
                 quote, _, area_quote = quote.partition(PASSAGE_MARK)
-                names = places(area, area_quote or quote) if isinstance(area, list) else []
+                names = area if isinstance(area, list) else []
                 reading[field].append(option(
                     value["mode"], quote, hiring_area=[anywhere(quote)] if area == "anywhere" else names,
                     area_quote=area_quote or None,
                     worksites=value["worksites"], attendance=value["attendance"],
-                    zone_words=quote[:40].rsplit(" ", 1)[0] if value["located_utc_range"] else None))
+                    zone_words=quote.rstrip(".") if value["located_utc_range"] else None))
             elif field == "application_requirements":
                 name = next(iter(places([value["country"]], quote)), None)
                 reading[field].append(requirement(value["kind"], name, quote))
@@ -523,10 +514,7 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     quality = result["quality"]
     assert result["header"]["dataset"] == "tests/fixtures/posting_facts_eval.json"
     assert result["coverage"]["completed"] == 3 * len(fixture["cases"])
-    # The references state some facts the quote cannot back: a country the quote spells in another language
-    # ("Brasil"), a country named in another sentence than the declined sponsorship, and modes the quote only implies
-    # ("You can live between UTC-8 and UTC-6"). Code leaves those unstated, so they read as missed, and the first two
-    # as a wrong value where the reference has a country.
+    # The declined sponsorship quote doesn't contain the country named in a different sentence.
     assert quality["primary_errors"] == 3
     assert {case.partition("#")[0] for case in quality["cases_with_wrong_fact"]} == {
         "rule-sponsorship-declined-in-description"}
@@ -535,8 +523,10 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     assert quality["by_field"]["role_level"]["dropped_quotes"] == 3
     assert quality["agreement"]["role_level"]["differing"] == ["rule-ranking-only-settings"]
     assert quality["agreement"]["work_options"]["share"] == 1
-    # Each posting takes a detail call, and a location call only when its description names a work mode.
-    assert quality["tokens_per_posting"] == {"input_tokens": 1700, "output_tokens": 340}
+    # Only the postings with location evidence need both steps.
+    calls = sum(len(row["calls"]) for row in result["items"])
+    assert quality["tokens_per_posting"] == {name: calls * tokens / len(result["items"])
+                                              for name, tokens in (("input_tokens", 1000), ("output_tokens", 200))}
 
 
 @pytest.mark.parametrize("quote, level", [
@@ -617,34 +607,11 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     description = f"Platform Engineer\nOwn the data platform.\n{line}\nApply on our site."
     area = next((place for place in ("Brazil", "Peru", "Chile", "Mexico", "US", "Canada", "EU") if place in quote), None)
     claim = option("remote", quote, hiring_area=[area] if area else [])
-    facts, dropped = description_facts.ground(empty_reading(work_options=[claim]), description)
-    assert not dropped
-    found = [(item.value.mode, item.value.hiring_area, item.value.uncertain) for item in facts.work_options.claims]
+    found = description_facts.work_option(description_facts.WorkOptionReading(**claim), quote, description)
     if expected == "unsure":
-        assert found == [("remote", description_facts.countries([area], parts=True) if area else None, True)]
+        assert found.uncertain
     else:
-        assert found == ([(*expected, False)] if expected else [])
-
-
-
-@pytest.mark.parametrize("mode, area_quote, place", [
-    ("remote", "Our headquarters are in Austin, United States.", "United States"),
-    ("remote", "Our company is based in the United States.", "United States"),
-    ("remote", "You will visit our office in the United States once a year.", "United States"),
-    ("remote", "For candidates based in the United States, the salary is USD 100,000 per year.", "United States"),
-    ("remote", "For candidates in the United States, compensation depends on experience.", "United States"),
-    ("hybrid", "This role is open to candidates based in Brazil.", "Brazil"),
-    # A preference says who is favored, not who can apply.
-    ("remote", "Candidates in the United States are preferred.", "United States"),
-])
-def test_only_a_remote_option_takes_its_area_from_a_passage_that_says_who_can_apply(mode, area_quote, place):
-    description = f"Type: {mode.title()}\n{area_quote}"
-    # Quoting only the first words of a pay statement leaves it a pay statement.
-    area_quote = area_quote.split(",")[0] if "compensation" in area_quote else area_quote
-    reading = description_facts.LocationReading.model_validate({"work_options": [
-        option(mode, f"Type: {mode.title()}", hiring_area=[place],
-               area_quote=area_quote)]})
-    assert description_facts.ground(reading, description)[0].work_options.claims[0].value.hiring_area is None
+        assert ((found.mode, found.hiring_area) if found else None) == expected
 
 
 @pytest.mark.parametrize("pay", ["The salary is USD 100,000 per year.", "Compensation depends on experience."])
@@ -687,6 +654,13 @@ def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(m
     if silent:
         facts, _ = description_facts.read({"title": "Engineer", "description": text}, description_facts.LOCATION_STEP)
         assert facts.work_options.state == "unstated"
+
+
+def test_generic_recruiting_language_does_not_reopen_a_placed_worksite():
+    board = board_facts("greenhouse", {"location": {"name": "Campinas, Brazil"}}, {})
+    posting = {"board_facts": board.model_dump(), "description": "We are hiring experienced candidates."}
+    assert description_facts.location_silent(posting)
+    assert not description_facts.location_silent({**posting, "description": "Location: Brazil or Mexico"})
 
 
 def test_the_location_read_sees_the_opening_and_the_passages_around_mode_and_place_words():

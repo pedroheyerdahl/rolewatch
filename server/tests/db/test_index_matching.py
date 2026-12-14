@@ -17,7 +17,7 @@ from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
-    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, location_labels, paid_usage,
+    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
     screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
@@ -66,7 +66,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
         store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
-        store.save_posting_facts(location, key, description_facts.silent_location_facts(), conn=conn)
+        store.save_posting_facts(location, index_version.posting_version("greenhouse", posting), description_facts.silent_location_facts(), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
     assert len(index_match.match(None, {}, settings)) == 1
 
@@ -102,7 +102,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
         conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
-                     (digests([step])[step], description_facts.read_key(excluded),
+                     (digests([step])[step], index_version.posting_version("greenhouse", excluded),
                       Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
 
     def without_embeddings(conn):
@@ -120,7 +120,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         demanded, *rest = index_facts.unread_backlogs(conn, location, 10)
         assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
         assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
-        store.save_posting_facts(location, description_facts.read_key(tagged), PostingFacts(), conn=conn)
+        store.save_posting_facts(location, index_version.posting_version("ashby", tagged), PostingFacts(), conn=conn)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
     with monkeypatch.context() as one_demand:
@@ -131,7 +131,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                     (location, description_facts.read_key(tagged)))
+                     (location, index_version.posting_version("ashby", tagged)))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
     # or from before a newer saved read, are ignored until a scan recomputes them.
     revision = index_match.location_keys_revision()
@@ -153,7 +153,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 3, raising=False)
     for claim_, kept in ((brazil, True), (quoted, False)):
         with store.db(control=True) as conn:
-            store.save_posting_facts(digests([step])[step], description_facts.read_key(excluded),
+            store.save_posting_facts(digests([step])[step], index_version.posting_version("greenhouse", excluded),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
             assert excluded_id in without_embeddings(conn)
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
@@ -250,20 +250,30 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     crawl(hours=24)
     with store.db(control=True) as conn:
         backlogs = index_facts.unread_backlogs(conn, index_match.fact_steps()[0], 10)
-    assert index_facts.settle_silent(backlogs) == 5
+    assert index_facts.settle_silent(backlogs) == 2
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
     monkeypatch.setattr(worker, "ScreeningAttempt", lambda **kw: graph.ScreeningAttempt(
         **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
-    monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), {}))
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
-    verify = Mock(return_value=location_labels.Reading(remote_words="Telecommuter", confirmed=True))
-    monkeypatch.setattr(location_labels, "structured_model", lambda *_a, **_kw: None)
-    monkeypatch.setattr(location_labels, "invoke_openai", verify)
+
+    def extract(posting, step):
+        if step == description_facts.LOCATION_STEP and posting["title"] == "Engineer 3":
+            claim = Claim(value=WorkOption(hiring_area=["BR"]), source="description",
+                          ref="description", quote="Applicants must be Brazil-based.")
+            return PostingFacts(work_options=Fact(claims=[claim])), {}
+        if step == description_facts.LOCATION_STEP and posting["title"] in ("Engineer 4", "Engineer 5"):
+            code = "US" if posting["title"] == "Engineer 4" else "BR"
+            reading = description_facts.LocationReading(work_options=[dict(
+                mode="remote", quote=posting["location"], countries=[code], hiring_area=[code], area_quote=None,
+                worksites=[], attendance=None, zone_words=None)])
+            return description_facts.ground(reading, posting["description"], description_facts.labels(posting))[0], {}
+        return PostingFacts(), {}
+
+    monkeypatch.setattr(description_facts, "extract", extract)
     run()
     assert len(screen()) == 4
-    assert verify.call_count == 2
     jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]
     assert {job["title"]: job["fit"]["location"] for job in jobs} == {
         "Engineer 2": "eligible", "Engineer 3": "unknown", "Engineer 5": "eligible"}
@@ -313,7 +323,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     us_only = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description",
                     quote="US only")
     with store.db(control=True) as conn:
-        store.save_posting_facts(index_match.fact_steps()[0], description_facts.read_key(postings[1]["posting"]),
+        store.save_posting_facts(index_match.fact_steps()[0], postings[1]["version"],
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
     with store.db(control=True) as conn:
         index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())

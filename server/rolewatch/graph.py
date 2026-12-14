@@ -18,14 +18,14 @@ from langgraph.types import Command
 from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field
 
-from . import application_facts, description_facts, employer, location_labels
+from . import application_facts, description_facts, employer
 from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import LOCATION_RULES as INDEX_LOCATION_RULES, RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
+from .eligibility import LOCATION_CRITERIA as LOCATION_RULES, RULE_FACTS, Check, Settings, check, pay_fit
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -123,7 +123,6 @@ DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_I
 # The stage that reads each kind of source, which names where an exclusion's evidence came from.
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
                  "description": "description_facts", "research": "research_facts"}
-LOCATION_RULES = (*INDEX_LOCATION_RULES, "authorized")
 UNPLACED_REASON = "Rolewatch could not read where this job is worked, so it is held out of your inbox."
 EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
@@ -298,30 +297,14 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
-    key = description_facts.read_key(posting)
-    board = state["stages"]["board_facts"]
-    location = None
 
     def read(step):
-        nonlocal location
-        if step == location_labels.STEP:
-            labels = location_labels.request(board, location)
-            if not labels:
-                return PostingFacts(), 0, []
-            return *saved_read(runtime, step, location_labels.read_key(labels),
-                               lambda: (location_labels.extract(labels), None)), []
         if step == description_facts.LOCATION_STEP and description_facts.location_silent(posting):
-            location = description_facts.silent_location_facts()
-            return location, 0, []
-        facts, calls = saved_read(runtime, step, key, lambda: description_facts.extract(posting, step), posting)
-        if step == description_facts.LOCATION_STEP:
-            location = facts
-        return facts, calls, []
+            return description_facts.silent_location_facts(), 0, []
+        return *saved_read(runtime, step, description_facts.read_key(posting, step),
+                           lambda: description_facts.extract(posting, step), posting), []
 
-    parts = tuple(description_facts.STEP_FIELDS.items())
-    if any(c.value.label_places for c in board.work_options.claims) and "remote" in allowed_modes(settings(state["input"])):
-        parts += ((location_labels.STEP, ("work_options",)),)
-    return read_stage(state, runtime, "description_facts", read, parts=parts)
+    return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()))
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):

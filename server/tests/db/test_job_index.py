@@ -141,6 +141,9 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
                         SELECT DISTINCT embedding_key,'test','[1,0]'::halfvec FROM rolewatch_index.posting_versions""")
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
                         SELECT DISTINCT 'step',read_digest,'{}'::jsonb FROM rolewatch_index.posting_versions""")
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
+                        SELECT DISTINCT 'location',version,'{}'::jsonb FROM rolewatch_index.posting_versions
+                        WHERE opening_id=%s""", (ids["Engineer 5"],))
         shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
                                      SELECT read_digest FROM rolewatch_index.posting_versions
                                      WHERE opening_id=%s AND posting->>'description' NOT LIKE '%%Now hiring.')
@@ -165,7 +168,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     dry = index_retention.trim(lambda: None, apply=False)
     assert versions() == before
     assert {step: total["rows"] for step, total in dry["steps"].items()} == {
-        "embeddings": 4, "versions": 1, "saved_facts": 3, "excerpts": 1, "records": 1, "openings": 1}
+        "embeddings": 4, "versions": 1, "saved_facts": 4, "excerpts": 1, "records": 1, "openings": 1}
 
     monkeypatch.setenv("ROLEWATCH_INDEX_RETENTION", "off")
     with monkeypatch.context() as cache:
@@ -1549,7 +1552,7 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
         for posting, area in ((us_only, ["US"]), (brazil, ["BR"])):
             claim_ = Claim(value=WorkOption(mode="remote", hiring_area=area), source="description",
                            ref="description", quote=posting["description"])
-            store.save_posting_facts(location, description_facts.read_key(posting),
+            store.save_posting_facts(location, index_version.posting_version("greenhouse", posting),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
         store.save_posting_facts(detail, description_facts.read_key(brazil), PostingFacts(), conn=conn)
 

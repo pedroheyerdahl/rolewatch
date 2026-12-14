@@ -70,7 +70,7 @@ def test_saved_employer_pages_are_shared_until_they_are_older_than_the_limit(dis
 
 
 def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(disposable_database):
-    step = description_facts.LOCATION_STEP
+    step = description_facts.STEP
     current = digests([step])[step]
     store.save_posting_facts(read_reuse.KEPT[step][0].step_digest, "k" * 64, facts())
     store.save_posting_facts("9" * 64, "n" * 64, facts())
@@ -88,7 +88,7 @@ def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(d
 
 @pytest.mark.parametrize("legacy_row", [False, True])
 def test_concurrent_screening_shares_an_empty_read(disposable_database, legacy_row):
-    step = description_facts.LOCATION_STEP
+    step = description_facts.STEP if legacy_row else description_facts.LOCATION_STEP
     empty = PostingFacts()
     posting = {"title": "Engineer", "description": "Build data pipelines."}
     if legacy_row:
@@ -121,12 +121,12 @@ def test_concurrent_screening_shares_an_empty_read(disposable_database, legacy_r
 def test_carry_regrounds_a_legacy_reading_and_keeps_its_quote_span(disposable_database):
     step = description_facts.LOCATION_STEP
     current = digests([step])[step]
-    earlier = read_reuse.KEPT[step][0].step_digest
+    earlier = "0" * 64
     reading_digest = reading_digests([step])[step]
     quote = "This is a fully remote role open to candidates in Brazil."
     posting = {"title": "Data Engineer", "description": f"Intro.\n{quote}"}
     kept = {"work_options": [{"quote": {"$at": [7, 7 + len(quote)]}, "mode": "remote", "hiring_area": ["Brazil"],
-                              "worksites": [], "area_quote": None, "zone_words": None, "attendance": None}]}
+                              "worksites": [], "area_quote": None, "countries": [], "zone_words": None, "attendance": None}]}
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,reading)
                         VALUES (%s,%s,%s,%s,%s)""",

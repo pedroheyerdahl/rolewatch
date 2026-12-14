@@ -134,15 +134,17 @@ def _drop_embeddings(conn, apply, totals, _bench):
 
 
 def _unshared_facts(conn, args):
-    """The saved description reads of the batch's families that no kept posting shares: a saved read is shared by
-    every posting with the same text."""
+    """Location reads belong to versions. Detail reads can still be shared by other postings with the same text."""
     return conn.execute(f"""{FAMILY}, digests AS (
-            SELECT DISTINCT v.read_digest FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+            SELECT DISTINCT unnest(ARRAY[v.read_digest, v.version]) AS read_digest FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
             WHERE {UNLABELED})
         SELECT count(*) AS rows,coalesce(sum(pg_column_size(s.*)),0) AS bytes,
                array_agg(s.step_digest) AS steps,array_agg(s.read_digest) AS reads
         FROM digests d JOIN rolewatch_index.saved_facts s ON s.read_digest=d.read_digest
         WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.version_board_facts b
+            WHERE b.version=d.read_digest AND b.opening_id<>ALL(%(roots)s))
+        AND NOT EXISTS (
             SELECT FROM rolewatch_index.posting_versions v
             JOIN rolewatch_index.openings o ON o.id=v.opening_id
             WHERE v.read_digest=d.read_digest AND o.id<>ALL(%(roots)s)
