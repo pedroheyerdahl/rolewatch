@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from rolewatch import index_store, index_version
+from rolewatch import index_store, index_version, store
 from rolewatch.boards import ADAPTERS, posting_employment, posting_location, stored_shape
 from rolewatch.boards.facts import MAPPINGS, board_facts, board_inputs
 from rolewatch.employer_names import stated_name
@@ -820,6 +820,10 @@ class Recorded(dict):
         return super().items()
 
 
+# Long and varied enough that review_fingerprint reads the payload.
+REVIEWED = " ".join(f"word{index}" for index in range(40))
+
+
 def stored(shape, path):
     """Whether the stored projection keeps what a lookup at `path` reads."""
     for key in path:
@@ -835,6 +839,7 @@ def stored(shape, path):
 def test_the_index_stores_every_payload_field_its_readers_use(monkeypatch, kind):
     payloads = [FULL[kind][0], *(posting["raw"] for case in ATS_FEEDS if case["kind"] == kind
                                  for posting in saved_feed(monkeypatch, case))]
+    monkeypatch.setattr(store, "ats_lead", lambda url: ({"kind": kind, "url": url}, None))
     for payload in payloads:
         raw = Recorded(payload)
         posting = {"title": "Data Engineer - Remote", "company": "Acme", "url": "https://example.com/job", "raw": raw}
@@ -843,6 +848,7 @@ def test_the_index_stores_every_payload_field_its_readers_use(monkeypatch, kind)
         posting_employment(raw)
         stated_name(raw)
         index_store._published_at(raw)
+        store.review_fingerprint({**posting, "description": REVIEWED})
         if kind in ADAPTERS:
             ADAPTERS[kind].expired(raw)
         assert not {path for path in raw.reads if not stored(stored_shape(kind), path)}

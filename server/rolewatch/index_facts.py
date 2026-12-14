@@ -406,6 +406,7 @@ def poll_index_facts(*, select):
     if select:
         catch_up_location_keys()
     try:
+        store.check_worker_stopping()  # The catch-up ends quietly when the worker stops; start no paid read then.
         if run_index_facts(select=select) is RETRY:
             return True
     except CancelledError:

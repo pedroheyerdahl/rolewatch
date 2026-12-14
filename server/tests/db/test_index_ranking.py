@@ -352,6 +352,14 @@ def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards,
     # A selection publishes every key due, one scan page after another, before the paid step.
     assert not index_facts.poll_index_facts(select=True)
     assert {record.error for record in caplog.records if record.message == "index_facts_failed"} == {"RuntimeError"}
+    # A worker that stops during the catch-up starts no paid read.
+    stopping = threading.Event()
+    stopping.set()
+    token = store._worker_stopping.set(stopping)
+    try:
+        assert index_facts.poll_index_facts(select=True)
+    finally:
+        store._worker_stopping.reset(token)
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):

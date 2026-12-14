@@ -1758,15 +1758,20 @@ def save_location_keys(conn, keys, revision):
                            WHERE scan_id=%s RETURNING 1""",
                         (keys.horizon if keys.complete else None, keys.scan_id)).fetchone():
         return False
-    with conn.cursor() as cursor:
-        cursor.executemany("""
-            INSERT INTO rolewatch_index.location_keys
-                (opening_id,version,revision,read_digests,reads_saved,keys,confirmed,snapshot_xmin)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-            ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,
-                read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys,
-                confirmed=EXCLUDED.confirmed,snapshot_xmin=EXCLUDED.snapshot_xmin
-        """, [(opening_id, version, revision, *rest, keys.horizon) for opening_id, version, *rest in keys.rows])
+    # One COPY and one upsert: the worker's busy threads starve a statement per row (50,000 rows took 34 minutes).
+    conn.execute("""CREATE TEMP TABLE scanned_location_keys (opening_id bigint, version text, read_digests text[],
+                        reads_saved timestamptz[], keys text[], confirmed text[]) ON COMMIT DROP""")
+    with conn.cursor().copy("COPY scanned_location_keys FROM STDIN") as copy:
+        for row in keys.rows:
+            copy.write_row(row)
+    conn.execute("""
+        INSERT INTO rolewatch_index.location_keys
+            (opening_id,version,revision,read_digests,reads_saved,keys,confirmed,snapshot_xmin)
+        SELECT opening_id,version,%s::text,read_digests,reads_saved,keys,confirmed,%s::xid8 FROM scanned_location_keys
+        ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,
+            read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys,
+            confirmed=EXCLUDED.confirmed,snapshot_xmin=EXCLUDED.snapshot_xmin
+    """, (revision, keys.horizon))
     return True
 
 
