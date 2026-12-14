@@ -239,6 +239,10 @@ export const apiMessages = {
     'O trabalho do índice atingiu sua parte do limite diário de gastos com IA. Ele volta depois da meia-noite UTC.',
     'El trabajo del índice alcanzó su parte del límite diario de gasto en IA. Se reanuda después de la medianoche UTC.',
   ],
+  'OpenAI has no credit, so model calls wait for it to return.': [
+    'A OpenAI está sem crédito, então as chamadas ao modelo esperam até ele voltar.',
+    'OpenAI no tiene crédito, así que las llamadas al modelo esperan a que vuelva.',
+  ],
   'Feedback message not found.': [
     'Mensagem de feedback não encontrada.',
     'Mensaje de comentarios no encontrado.',

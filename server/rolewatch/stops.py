@@ -26,6 +26,7 @@ STOPS = {
     "provider_billing": "A provider refused paid calls for billing",
     "ai_route_gateway_fallback": "OpenAI has no credit, so calls run through the AI Gateway",
     "paid_limit_reached": "A spending or call limit was reached",
+    "provider_usage_unpriced": "A paid call ended without usage, so it counts at its worst-case cost",
     "provider_failed": "A provider refused requests",
     "source_discovery_paused": "Source discovery paused",
     "source_discovery_failed": "Source discovery failed",

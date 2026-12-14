@@ -132,7 +132,8 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     """Take one assessment per workspace before taking a second from any."""
     tasks = conn.execute(f"""
         WITH eligible AS (
-            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,r.kind AS run_kind
+            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,r.kind AS run_kind,
+                   r.scheduled_for IS NOT NULL AS scheduled
             FROM assessments a
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
@@ -166,7 +167,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             FROM batch b
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
-            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.run_kind,b.position
+            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.run_kind,b.scheduled,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
@@ -533,14 +534,15 @@ def _defer_if_needed(conn, task, exc):
     retry_at = None
     if isinstance(exc, WorkspaceBlocked):
         reason = str(exc)
-    elif isinstance(exc, PaidUsageLimit) and exc.work_deferred:
-        reason, retry_at = exc.reason, exc.retry_at
     elif (task["run_id"] and failure_reason(exc) == OPENAI_QUOTA_ERROR
           and conn.execute("""UPDATE runs SET state='paused',error=%s
                               WHERE id=%s AND state IN ('screening','paused')""",
                            (OPENAI_QUOTA_ERROR, task["run_id"])).rowcount):
+        # A billing refusal, or the pause that follows one, holds the whole run until a match pass gets through.
         # This assessment is still running under its claim, so the run has pending work.
         reason = None
+    elif isinstance(exc, PaidUsageLimit) and exc.work_deferred:
+        reason, retry_at = exc.reason, exc.retry_at
     else:
         return False
     conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,

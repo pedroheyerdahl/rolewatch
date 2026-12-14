@@ -55,7 +55,7 @@ STEPS = {
         "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": (
-        "employer.HEADQUARTERS_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
+        "employer.HEADQUARTERS_QUERY", "employer.HIRING_AREA_QUERY", "employer.RESEARCH_RESULT_LIMIT", "employer.RESEARCH_TEXT_CHARS",
         "employer.RESEARCH_SEARCH_TYPE",
     ),
     "research_facts": (

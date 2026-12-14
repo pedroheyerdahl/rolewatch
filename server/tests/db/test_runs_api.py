@@ -46,6 +46,9 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
                     ELSE interval '20 days' END""", (store.posting_id({**POSTING, "key": "fixture:recheck"}),) * 2)
     monthly = api_client.get("/api/matching").json()["checking"]
     assert monthly["delay"] == "monthly" and monthly["resumes_at"] > waiting["checking"]["resumes_at"]
+    # A billing pause names missing credit, not a limit.
+    conn.execute("UPDATE assessments SET error='openai_billing' WHERE error='run_rechecks'")
+    assert api_client.get("/api/matching").json()["checking"]["delay"] == "billing"
     conn.execute("UPDATE assessments SET retry_at='infinity',budget_deferred=false")
     assert api_client.get("/api/matching").json()["checking"] == {"count": 0, "delay": None, "resumes_at": None}
     conn.execute("DELETE FROM assessments WHERE job_id=%s", (store.posting_id({**POSTING, "key": "fixture:recheck"}),))

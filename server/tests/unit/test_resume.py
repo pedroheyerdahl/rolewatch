@@ -328,7 +328,9 @@ def test_resume_preview_uses_repository_model(monkeypatch, budgeted):
 
     def connect(name, **options):
         assert name == config.OPENAI_MODEL
-        assert options == {"timeout": 40, "max_retries": 0, "reasoning_effort": "none"}
+        # Each structured model also builds its Flex variant, which waits longer.
+        assert options.pop("timeout") in (40, paid_usage.FLEX_TIMEOUT)
+        assert options == {"max_retries": 0, "reasoning_effort": "none"}
         return ChatOpenAI(model=name.removeprefix("openai:"), api_key="fixture", http_client=http, **options)
 
     if budgeted:
