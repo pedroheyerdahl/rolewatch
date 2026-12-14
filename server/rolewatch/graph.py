@@ -47,14 +47,20 @@ SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requ
                                "qualification_confirmation"})
 
 
-def invoke_screening(schema, prompt, data, *, step, model):
+def invoke_screening(schema, prompt, data, *, step, model, key_data=None):
     """One model call of a screening or title triage step, reserved against the daily inference ceiling, or
-    the workspace's saved reply to the same input, marked `saved`. A refusal raises like any other failed call."""
+    the workspace's saved reply to the same input, marked `saved`. `key_data` names the input the reply is saved by when
+    it differs from what the model reads. A refusal raises like any other failed call."""
     # Guest previews share the index workspace. Only signed-in workspaces can cache these private replies.
     # A benchmark or replay observes every call, so it always asks the model.
-    key = ((digests([step])[step], digest(data)) if step in SAVED_REPLY_STEPS
+    key = ((digests([step])[step], digest(data if key_data is None else key_data)) if step in SAVED_REPLY_STEPS
            and current_workspace_id() not in (None, INDEX_WORKSPACE_ID) and provider_observer.get() is None else None)
     if key and (saved := saved_reply(*key)) is not None:
+        return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
+    if key and key[1] != (legacy := digest(data)) and (saved := saved_reply(key[0], legacy)) is not None:
+        # Replies saved before 2026-12-14 are keyed by the input the model read. Each is saved again under the new key
+        # when first used. Unused replies expire after 30 days, and this lookup can go with them, after 2027-01-14.
+        save_reply(*key, saved)
         return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True)
     with stage("model_call", provider="model", step=step):
@@ -630,7 +636,9 @@ def assess_fit(envelope, facts):
             "certifications": profile.get("certifications", [])}
     if envelope.get("review_fingerprint"):
         data["compare_posting"] = True
-    reply = invoke_screening(FitAssessment, FIT_PROMPT, data, step="screening_fit", model=FIT_MODEL)
+    # The employer's key, not its display name, which improves as the index learns how the employer spells it.
+    key_data = {**data, "company": envelope.get("employer_key") or posting["company"]}
+    reply = invoke_screening(FitAssessment, FIT_PROMPT, data, step="screening_fit", model=FIT_MODEL, key_data=key_data)
     assessment = FitAssessment.model_validate(reply["parsed"])
     return grounded_fit(assessment, posting, facts), assessment, 0 if reply.get("saved") else 1
 

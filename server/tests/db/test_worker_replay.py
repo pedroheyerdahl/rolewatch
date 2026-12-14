@@ -126,6 +126,8 @@ def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspac
     assert resumed["collection_started_at"] == claim["collection_started_at"]
     with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
         screening_runs.mark_run_failed(conn, run_id)
+    with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
+        screening_runs.claim_replays(conn, claim, set(), 1)
 
 
 @contextmanager
@@ -727,6 +729,99 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 2
 
 
+def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needing_a_paid_call(
+        workspace_database, monkeypatch):
+    """After a deploy changes the policy, each open job is decided again from its saved reads and replies at once, even
+    after the index improves its employer's display name. A job whose new rules need a read nobody saved waits in the
+    queue and pays only for that read."""
+    from decimal import Decimal
+    from rolewatch.ai_steps import digests
+
+    calls = []
+
+    def paid(step):
+        paid_usage.reserve_call("openai", Decimal("0.001"))
+        calls.append(step)
+
+    def extract(_posting, step):
+        paid(step)
+        return PostingFacts(), {}
+
+    def invoke_openai(_model, _prompt, _data, *, step):
+        paid(step)
+        return {"parsed": {"outcome": "plausible", "reason": "The role's primary work was read.",
+                           "evidence": [{"quote": ROUTE_DUTY, "fact_ids": ["agents"]}], "uncertainties": [],
+                           "primary_work": "target", "requirements_fit": "gaps", "central_duty": ROUTE_DUTY,
+                           "profile_question": None}, "raw": None, "parsing_error": None}
+
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
+    monkeypatch.setattr(description_facts, "extract", extract)
+    monkeypatch.setattr(graph, "invoke_openai", invoke_openai)
+    postings = {name: {"key": f"lever:fixture:{name}", "title": "AI Engineer", "company": "Fixture", "employer_key": "fixture",
+                       "url": f"https://fixture.com/jobs/{name}", "location": "Remote", "salary": "Not disclosed",
+                       "description": f"{ROUTE_DUTY}\nTeam {name}.", "raw": {"workplaceType": "remote"}}
+                for name in ("saved", "reread")}
+    ids = {name: store.posting_id(posting) for name, posting in postings.items()}
+
+    def current():
+        with store.db() as conn:
+            return {row["id"]: row for row in conn.execute("""
+                SELECT j.id,j.current_version,j.previous_assessment_version,a.state,a.attempts,a.error,a.result,
+                       a.input->>'policy' AS policy
+                FROM jobs j JOIN assessments a ON a.version=j.current_version""")}
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            with store.db() as conn:
+                store.save_profile(conn, DEMO_PROFILE)
+                run_id = store.enqueue_run(conn, "rescreen")
+                for posting in postings.values():
+                    assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
+                record_presence(conn, "fixture", list(ids.values()))
+                screening_runs.settle_run(conn, run_id, collected=True)
+            while process_next(pool):
+                pass
+        first = current()
+        assert {row["state"] for row in first.values()} == {"complete"}
+        assert calls.count("screening_fit") == 2
+        # The new rules read the second description with a step nobody has read it with yet.
+        step = description_facts.LOCATION_STEP
+        with store.db(control=True) as conn:
+            conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+                         (digests((step,))[step], description_facts.read_key(postings["reread"])))
+        with store.db() as conn:
+            conn.execute("""UPDATE jobs SET posting=posting||'{"company":"Fixture Labs"}' WHERE id=%s""", (ids["saved"],))
+        calls.clear()
+
+        worker.queue_policy_rechecks()
+        worker.queue_policy_rechecks()  # One waiting rescreen covers the account.
+        assert process_next(pool)  # The rescreen run, which replays each check it queues.
+        replayed = current()
+        assert calls == []
+        saved, reread = replayed[ids["saved"]], replayed[ids["reread"]]
+        assert (saved["state"], saved["policy"]) == ("complete", store.POLICY)
+        assert saved["result"]["outcome"] == first[ids["saved"]]["result"]["outcome"]
+        assert saved["previous_assessment_version"] == first[ids["saved"]]["current_version"]
+        # Sent back untouched: no attempt used, no error, and the earlier result still shown.
+        assert (reread["state"], reread["policy"], reread["attempts"], reread["error"]) == (
+            "queued", store.POLICY, 0, None)
+        assert reread["previous_assessment_version"] == first[ids["reread"]]["current_version"]
+
+        with store.db() as conn:
+            assert [row["state"] for row in conn.execute(
+                "SELECT state FROM runs WHERE kind='rescreen' ORDER BY created_at")] == ["complete", "screening"]
+
+        # Another deploy before the waiting check runs: it moves to that policy when claimed, keeping its employer key.
+        monkeypatch.setattr(store, "POLICY", "next-policy")
+        while process_next(pool):
+            pass
+        assert (current()[ids["reread"]]["state"], current()[ids["reread"]]["policy"]) == ("complete", "next-policy")
+        # Only the missing read is paid for. The fit step's saved reply still answers.
+        assert calls == [step]
+
+
 def test_interrupted_research_restarts_without_reading_the_description_again(workspace_database, monkeypatch):
     from rolewatch import employer
     from rolewatch.posting_facts import Claim, Fact, WorkOption
@@ -777,6 +872,17 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
     with screening_replay(monkeypatch, [posting]) as (client, pool):
+        resumes = datetime(2050, 2, 1, tzinfo=UTC)
+        reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", datetime.now(UTC).date(),
+                                                  reason=category, resumes=resumes))
+
+        def exa_fails():
+            monkeypatch.setenv("EXA_API_KEY", "fixture")
+            if category == "account_monthly":
+                monkeypatch.setattr(exa_client, "reserve_call", reserve)
+            else:
+                exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
+
         with store.db() as conn:
             store.enqueue_run(conn, "search")
         assert process_next(pool)
@@ -786,15 +892,12 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
             assert client.put("/api/criteria", json={
                 **criteria, "salary_minimum": (criteria["salary_minimum"] or 0) + 5000,
             }).status_code == 200
+            exa_fails()
+            # The rescreen's replay needs a search nobody saved, so the check waits in the queue.
             assert process_next(pool)
-        monkeypatch.setenv("EXA_API_KEY", "fixture")
-        resumes = datetime(2050, 2, 1, tzinfo=UTC)
-        if category == "account_monthly":
-            reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", datetime.now(UTC).date(),
-                                                      reason=category, resumes=resumes))
-            monkeypatch.setattr(exa_client, "reserve_call", reserve)
+            assert not exa_transport.requests
         else:
-            exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
+            exa_fails()
         assert process_next(pool)
         if category == "account_monthly":
             # A spent monthly budget waits for next month instead of publishing without research.
@@ -961,7 +1064,7 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
     ("ashby", {"location": "Singapore", "workplaceType": "Hybrid", "isRemote": True}, "Hybrid\nSingapore"),
     ("greenhouse", {"location": {"name": "Remote US"}}, "Remote US"),
 ])
-def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_database, monkeypatch, board, raw_location, proof):
+def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(workspace_database, monkeypatch, board, raw_location, proof):
     from rolewatch.collector import _normalize
 
     board_url, job_url = {
@@ -989,7 +1092,7 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
             conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (run_id,))
 
         assert [job_id] == [job["id"] for job in client.get(inbox_path).json()["jobs"]]
-        assert start_search()
+        worker.queue_policy_rechecks()
         while process_next(pool):
             pass
 
@@ -1058,14 +1161,17 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         reviewed_posting["salary_cap"] = {"currency": "USD", "annual_maximum": 150000.0}
         search_id = start_search()
         drain()
+        worker.queue_policy_rechecks()
+        drain()
         with store.db() as conn:
-            assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (search_id,)).fetchone()["new_versions"] == 1
+            assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (search_id,)).fetchone()["new_versions"] == 0
             saved = conn.execute(f"""SELECT {SCREENING_INPUT} AS input FROM assessments a WHERE version=%s""",
                                  (accepted["version"],)).fetchone()["input"]
             assert saved["profile"] == snapshot
             assert isinstance(saved["posting"]["salary_cap"]["annual_maximum"], int)
-            assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s",
-                                (search_id,)).fetchall() == [{"disposition": "updated"}]
+            # Only the automatic result is decided again under the new policy. The accepted review stays.
+            assert conn.execute("""SELECT p.disposition FROM run_postings p JOIN runs r ON r.id=p.run_id
+                                   WHERE r.kind='rescreen'""").fetchall() == [{"disposition": "updated"}]
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
         assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
         assert detail("ambiguous")["version"] == accepted["version"]

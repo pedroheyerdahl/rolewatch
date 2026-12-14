@@ -24,7 +24,7 @@ from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_u
                      workday_feed_enabled)
 from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
-from .paid_usage import PaidUsageLimit, background_work, bind_provider_claim_check
+from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
 from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
                     check_run_cancelled, connection_pool, current_conninfo, db, drain_worker,
                     profile_data,
@@ -68,6 +68,19 @@ RESCREEN_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
 
 
+def replay_rechecks(run, tried):
+    """Decide the run's queued re-checks from saved answers at once. One that needs a paid read or reply waits in the
+    queue, behind first screenings, and its version joins `tried`."""
+    while True:
+        with db() as conn:
+            tasks = screening_runs.claim_replays(conn, run, tried, RESCREEN_BATCH_SIZE)
+        if not tasks:
+            return
+        for task in tasks:
+            tried.add(task["version"])
+            assess(task, SCREENING_GRAPH, replay=True)
+
+
 def process_rescreen(run):
     run_id = run["id"]
     # A save may have seen this run as queued just before it was claimed.
@@ -76,11 +89,16 @@ def process_rescreen(run):
         profile = profile_data(conn, lock=True)
     after = ""
     seen = 0
+    tried = set()
     while True:
         with db() as conn:
             after, count = screening_runs.prepare_rescreen_batch(conn, run_id, profile, after, RESCREEN_BATCH_SIZE)
             seen += count
+        replay_rechecks(run, tried)
+        with db() as conn:
             if count < RESCREEN_BATCH_SIZE:
+                # The replay ran outside the batch's transaction: a cancel, block or lost lease since then wins.
+                check_run_cancelled(conn, run_id, lock=True)
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
             if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
@@ -129,25 +147,29 @@ def process_run(run, submit_watch=None):
         for batch in batched(job_ids, RESCREEN_BATCH_SIZE):
             with db() as conn:
                 screening_runs.prepare_search_rechecks(conn, run, list(batch))
+        replay_rechecks(run, set())
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)
 
 
-def assess(task, graph):
-    if task["attempts"] < task["attempt"]:
+def assess(task, graph, *, replay=False):
+    """Screen one claimed check. A replay decides it from saved answers only: a check that needs a paid call, or whose
+    read fails, goes back to the queue unchanged and runs there with paid calls and retries."""
+    if not replay and task["attempts"] < task["attempt"]:
         with db() as conn:
             if not screening_runs.start_final_attempt(conn, task):
                 return
-    attempt = ScreeningAttempt(final=task["attempt"] == screening_runs.MAX_ATTEMPTS,
+    attempt = ScreeningAttempt(final=not replay and task["attempt"] == screening_runs.MAX_ATTEMPTS,
                                saved_facts=read_reuse.SAVED_FACTS)
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
                 return
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
+              saved_answers_only(replay),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
-              stage("assessment", attempt=task["attempt"])):
+              stage("assessment", attempt=task["attempt"], replay=replay)):
             output = graph.invoke({"input": task["input"]}, context=attempt)
             with db() as conn:
                 screening_runs.finish_assessment(conn, task, output["result"], issues=attempt.issues)
@@ -155,9 +177,14 @@ def assess(task, graph):
         return
     except Exception as exc:
         with db() as conn:
-            screening_runs.finish_assessment(
-                conn, task, exc, issues=attempt.issues, draft_result=attempt.draft_result,
-            )
+            if not replay:
+                screening_runs.finish_assessment(
+                    conn, task, exc, issues=attempt.issues, draft_result=attempt.draft_result,
+                )
+                return
+            screening_runs.release_replay(conn, task)
+        if not isinstance(exc, PaidCallNeeded):
+            event("replay_released", level="warn", reason=failure_reason(exc))
 
 
 def retire_assessment_inputs(conn):
@@ -188,6 +215,27 @@ def maintain_workspace():
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
           assessment_inputs_retired=assessment_inputs_retired)
+
+
+def queue_policy_rechecks():
+    """Queue one rescreen in each account that shows a result decided under an earlier policy. Policies change only
+    with a deploy, so each worker checks once when it starts. A blocked account's rescreen waits until it is unblocked."""
+    with db(control=True) as conn:
+        workspaces = [row["id"] for row in conn.execute(
+            "SELECT id FROM rolewatch_control.workspaces WHERE id<>%s", (INDEX_WORKSPACE_ID,))]
+    # A save holding the profile lock must not hold up the worker's start: its account is tried again after the rest.
+    for _ in range(2):
+        skipped = []
+        for workspace_id in workspaces:
+            try:
+                with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)), db() as conn:
+                    conn.execute("SET LOCAL lock_timeout = '100ms'")
+                    screening_runs.queue_policy_recheck(conn)
+            except LockNotAvailable:
+                skipped.append(workspace_id)
+        workspaces = skipped
+    for workspace_id in workspaces:
+        event("policy_recheck_skipped", level="warn", workspace_id=str(workspace_id))
 
 
 def maintenance_tick_period() -> int:
@@ -559,6 +607,7 @@ def main():
                 if not slot:
                     return
                 worker_id = uuid4()
+                queue_policy_rechecks()
                 with lease_heartbeat(worker_id):
                     worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, watch_pool)
         except Exception as exc:

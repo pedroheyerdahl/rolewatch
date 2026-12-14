@@ -555,7 +555,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     limit = PaidUsageLimit("Daily AI spending limit", date(2050, 1, 1), reason=INFERENCE_CEILING)
     checks = []
 
-    def invoke(schema, _prompt, _payload, *, step, model):
+    def invoke(schema, _prompt, _payload, *, step, model, key_data=None):
         checks.append(step)
         if schema is graph.FitAssessment:
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
@@ -665,7 +665,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
-    def screen(_schema, _prompt, data, *, step, model):
+    def screen(_schema, _prompt, data, *, step, model, key_data=None):
         if step == "qualification_confirmation":
             assert data["quote"] == requirement
             assert data["profile_facts"] == [missing_experience]
