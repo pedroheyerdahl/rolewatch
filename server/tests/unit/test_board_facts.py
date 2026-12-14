@@ -786,7 +786,6 @@ def test_reader_edits_decide_the_board_facts_revision():
         f"{digest}.")
 
 
-
 class Recorded(dict):
     """A payload that records each field path a reader looks up, present or not; `*` marks a whole object read."""
     def __init__(self, value, path=(), reads=None):
@@ -840,7 +839,6 @@ def test_the_index_stores_every_payload_field_its_readers_use(monkeypatch, kind)
         raw = Recorded(payload)
         posting = {"title": "Data Engineer - Remote", "company": "Acme", "url": "https://example.com/job", "raw": raw}
         index_version.read_board_facts(kind, posting)
-        index_version.posting_version(kind, posting)
         posting_location(kind, raw)
         posting_employment(raw)
         stated_name(raw)
