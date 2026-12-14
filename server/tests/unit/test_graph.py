@@ -581,3 +581,14 @@ def test_a_failed_location_read_holds_the_job_out_of_the_inbox(model, reads):
     reads["located"] = OSError("Luna connection lost")
     result = screen(opening({"workplaceType": "remote"}), final=True)["result"]
     assert (result["outcome"], result["location_scope"], model.calls) == ("excluded", "unread", [])
+
+
+def test_the_location_read_keeps_the_time_zones_the_description_states():
+    described = PostingFacts.model_validate({"work_options": claim(
+        {"mode": "remote", "located_utc_range": [-5, 1]}, "Remote within UTC-5 to UTC+1.")})
+    located = PostingFacts.model_validate({"work_options": {"claims": [
+        {"value": {"mode": "remote"}, "source": "description", "ref": "description", "quote": "Remote"},
+        {"value": {"worksites": ["Atlanta"], "worksite_countries": ["US"], "hiring_area": ["US"]},
+         "source": "board_field", "ref": "location_label", "quote": "Atlanta, GA"}]}})
+    facts = graph.facts_of({"stages": {"description_facts": described, "location_facts": located}})
+    assert [claim.value.located_utc_range for claim in facts.work_options.claims] == [(-5, 1), None]

@@ -368,6 +368,9 @@ def office_countries(option, options):
     city, since the most populous city of a name, as Cuba's Santa Clara, is often the wrong one."""
     if option.mode not in ("hybrid", "onsite") or not option.worksites:
         return None
+    if option.worksite_countries:
+        # The reader already placed every worksite.
+        return option.worksite_countries
     countries = []
     for site in option.worksites:
         city, *qualifiers = (piece.strip() for piece in PLACE_PIECE.split(site))
