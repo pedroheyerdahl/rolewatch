@@ -8,6 +8,7 @@ When every route refuses for billing, OpenAI-model calls pause for PROBE_SECONDS
 reserve, so a backlog waits instead of sending each item to a refusal."""
 
 import os
+from contextvars import ContextVar
 from time import monotonic
 
 from openai import APIStatusError
@@ -19,6 +20,8 @@ PROBE_SECONDS = 600
 
 _gateway_until = 0.0
 _paused_until = 0.0
+# The route of the attempt run() is making, so the call and its refusal handling agree on one route.
+_attempt_route = ContextVar("ai_route_attempt", default=None)
 
 
 def fallback_enabled() -> bool:
@@ -26,7 +29,8 @@ def fallback_enabled() -> bool:
 
 
 def via_gateway() -> bool:
-    return monotonic() < _gateway_until
+    route = _attempt_route.get()
+    return monotonic() < _gateway_until if route is None else route
 
 
 def gateway_options() -> dict:
@@ -47,22 +51,30 @@ def run(call):
     """Run `call`, which reads client_options() each time. If OpenAI refuses it for billing, run it again through the
     gateway and keep later calls there until the next probe. A billing refusal on the last route pauses later calls."""
     global _gateway_until
-    # The route this call goes out on: another call may open the gateway while this one waits on OpenAI direct.
-    last_route = via_gateway() or not fallback_enabled()
+    gateway = via_gateway()
     try:
-        return call()
+        return _attempt(call, gateway)
     except APIStatusError as error:
-        _pause_on_billing(error, last_route)
+        _pause_on_billing(error, last_route=gateway or not fallback_enabled())
+    # Another call's refusal may have opened the gateway while this one waited on OpenAI direct.
     if not via_gateway():
         _gateway_until = monotonic() + PROBE_SECONDS
         event("ai_route_gateway_fallback", level="warn", provider="openai", reason=OPENAI_QUOTA_ERROR)
     try:
-        return call()
+        return _attempt(call, True)
     except APIStatusError as error:
-        _pause_on_billing(error, True)
+        _pause_on_billing(error, last_route=True)
 
 
-def _pause_on_billing(error, last_route):
+def _attempt(call, gateway):
+    token = _attempt_route.set(gateway)
+    try:
+        return call()
+    finally:
+        _attempt_route.reset(token)
+
+
+def _pause_on_billing(error, *, last_route):
     """Re-raise anything but a billing refusal on OpenAI direct with the gateway still to try."""
     global _paused_until
     billing = classify_failure(error) == OPENAI_QUOTA_ERROR

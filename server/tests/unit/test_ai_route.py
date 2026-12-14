@@ -87,3 +87,18 @@ def test_a_direct_refusal_after_another_call_opened_the_gateway_reruns_there_wit
 
     assert ai_route.run(call) == "ok"
     assert routes == [None, ai_route.GATEWAY_URL] and ai_route.paused_seconds() == 0
+
+
+def test_an_attempt_keeps_its_route_when_the_gateway_window_ends_mid_call(monkeypatch):
+    monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+    routes = []
+
+    def call():
+        monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
+        routes.append(ai_route.client_options().get("base_url"))
+        raise refusal(402, "insufficient_quota")
+
+    with pytest.raises(APIStatusError):
+        ai_route.run(call)
+    # The refusal came from the gateway it was sent to, the last route, so later calls pause.
+    assert routes == [ai_route.GATEWAY_URL] and ai_route.paused_seconds() > 0
