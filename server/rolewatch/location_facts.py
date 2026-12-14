@@ -96,11 +96,11 @@ def read(posting) -> PostingFacts:
 def area(places, quote):
     """The countries the places name, "anywhere" for a worldwide phrase, or None when any place is not a word of the
     quote or names no country or region code can read."""
+    if not all(in_quote(place.words.strip(), quote) for place in places):
+        return None
     found = []
     for place in places:
         words = place.words.strip()
-        if not in_quote(words, quote):
-            return None
         if words.casefold() in description_facts.ANYWHERE_PHRASES:
             return "anywhere"
         if place.country in country_data.COUNTRIES["names"]:

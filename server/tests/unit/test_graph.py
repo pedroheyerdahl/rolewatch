@@ -617,3 +617,10 @@ def test_a_board_remote_option_the_location_read_missed_stays():
     located = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": ["CA"]}, "Canada")})
     facts = graph.facts_of({"stages": {"board_facts": board, "location_facts": located}})
     assert [claim.source for claim in facts.work_options.claims] == ["description", "board_field"]
+    # With no remote option of the read's own from the description, the description's range keeps its own option.
+    ranged = PostingFacts.model_validate({"work_options": claim(
+        {"mode": "remote", "located_utc_range": [1, 3]}, "Remote within UTC+1 to UTC+3.")})
+    located = PostingFacts.model_validate({"work_options": claim({"hiring_area": ["BR"]}, "Brazil", "board_field")})
+    facts = graph.facts_of({"stages": {"board_facts": board, "description_facts": ranged, "location_facts": located}})
+    assert [(claim.source, claim.value.mode, claim.value.located_utc_range) for claim in facts.work_options.claims] == [
+        ("description", "remote", (1, 3)), ("board_field", None, None), ("board_field", "remote", None)]

@@ -59,3 +59,6 @@ def test_regions_worldwide_phrases_and_alternatives_make_one_remote_option_per_s
     assert ground(("Remote - Latin America", "remote", [("Latin America", None)]),
                   ("Remote - Worldwide", "remote", [("Worldwide", None)]), location=labels) == [
         ("board_field", {"mode": "remote", "hiring_area": "anywhere"})]
+    # A worldwide phrase doesn't vouch for a place the quote lacks.
+    assert ground(("Remote - Worldwide", "remote", [("Worldwide", None), ("Brazil", "BR")]), location=labels) == [
+        ("board_field", {"mode": "remote"})]

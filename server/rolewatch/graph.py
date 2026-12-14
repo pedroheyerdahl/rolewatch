@@ -163,24 +163,24 @@ def facts_of(state) -> PostingFacts:
     facts = merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
     if (located := stages.get(LOCATION_STAGE)) and located.work_options.claims:
         researched = (stages.get("research_facts") or PostingFacts()).work_options.claims
-        # The location read states no time zones, so the remote options the description read with a range stay: one
-        # range joins the read's remote options, and several keep their own options beside the read's, since the read
-        # can't say which range goes with which.
-        ranged = [claim for claim in facts.work_options.claims
-                  if claim.value.mode == "remote" and claim.value.located_utc_range]
-        zones = {claim.value.located_utc_range for claim in ranged}
         claims = located.work_options.claims
-        if len(zones) == 1:
-            claims = [claim.model_copy(update={"value": claim.value.model_copy(update={"located_utc_range": [*zones][0]})})
-                      if claim.value.mode == "remote" and not claim.value.located_utc_range else claim
-                      for claim in claims]
-        elif zones:
-            claims = [*ranged, *claims]
         # A remote option the board states in a structured field is never lost to a read that missed it: where the read
         # took no remote option from the labels, the board's stays beside the read's, so any disagreement still shows.
         if not any(claim.source == "board_field" and claim.value.mode == "remote" for claim in claims):
             claims = [*claims, *(claim for claim in facts.work_options.claims
                                  if claim.source == "board_field" and claim.value.mode == "remote")]
+        # The location read states no time zones, so a range the description states stays with the option that states
+        # it: one range joins the read's remote option from the description, and otherwise, with several ranges or no
+        # such option, the description's ranged options stand beside the read's.
+        ranged = [claim for claim in facts.work_options.claims if claim.source == "description"
+                  and claim.value.mode == "remote" and claim.value.located_utc_range]
+        zones = {claim.value.located_utc_range for claim in ranged}
+        described = [claim for claim in claims if claim.source == "description" and claim.value.mode == "remote"]
+        if len(zones) == 1 and described:
+            claims = [claim.model_copy(update={"value": claim.value.model_copy(update={"located_utc_range": [*zones][0]})})
+                      if claim in described and not claim.value.located_utc_range else claim for claim in claims]
+        elif zones:
+            claims = [*ranged, *claims]
         facts.work_options = Fact(claims=[*claims, *researched], unread_cause=facts.work_options.unread_cause)
     return facts
 
