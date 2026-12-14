@@ -372,7 +372,11 @@ def boosted(conn, vectors, params, depth):
 
 def _pool_params(conn, settings, *, excluded=()):
     revision = location_keys_revision()
-    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {"steps": list(fact_steps()), "revision": revision})
+    # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
+    scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
+    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {
+        "steps": list(fact_steps()), "revision": revision, "horizon": scan[0]["snapshot_xmin"],
+    }) if scan else []
     return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": revision,
             "search_keys": search_keys(settings), "stale": [row["opening_id"] for row in stale]}

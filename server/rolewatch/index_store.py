@@ -1745,7 +1745,7 @@ STALE_KEY_OPENINGS = """
     SELECT DISTINCT k.opening_id FROM rolewatch_index.saved_facts f
     JOIN rolewatch_index.location_keys k ON k.read_digests @> ARRAY[f.read_digest]
                                        AND f.read_digest=ANY(k.read_digests)
-    WHERE f.step_digest=ANY(%(steps)s) AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan)
+    WHERE f.step_digest=ANY(%(steps)s) AND f.saved_xid >= %(horizon)s
       AND k.revision=%(revision)s AND f.saved_xid >= k.snapshot_xmin
 """
 

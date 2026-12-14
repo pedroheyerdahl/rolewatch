@@ -284,17 +284,27 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
     assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]
 
 
-def test_a_new_location_revision_looks_up_saved_reads_by_digest(disposable_database):
-    # Just after a reader change there are few current keys but a backlog of saved reads.
+def test_stale_key_lookup_starts_from_the_smaller_side_of_the_scan(disposable_database):
     with store.db(control=True) as conn:
         steps = list(index_match.fact_steps())
-        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
-                        SELECT %s,md5(n::text),'{}' FROM generate_series(1,50000) n""", (steps[0],))
+        revision = index_match.location_keys_revision()
+
+        def plan(horizon):
+            return str(conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
+                                    {"steps": steps, "revision": revision, "horizon": horizon}).fetchall())
+
+        # A new revision has few keys but a backlog of saved reads.
+        conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_xid)
+                        SELECT %s,md5(n::text),'{}',n::text::xid8 FROM generate_series(1,50000) n""", (steps[0],))
         conn.execute("ANALYZE rolewatch_index.saved_facts")
         conn.execute("ANALYZE rolewatch_index.location_keys")
-        plan = conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
-                            {"steps": steps, "revision": index_match.location_keys_revision()}).fetchall()
-        assert "saved_facts_pkey" in str(plan)
+        assert "saved_facts_pkey" in plan("0")
+
+        # After a complete scan, only the newest reads need a lookup against the keys.
+        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,read_digests,reads_saved)
+                        SELECT n,'v',%s,ARRAY[md5(n::text)],'{}' FROM generate_series(1,5000) n""", (revision,))
+        conn.execute("ANALYZE rolewatch_index.location_keys")
+        assert "location_keys_read_digests" in plan("49990")
 
 
 def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monkeypatch, caplog):
