@@ -828,6 +828,10 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   GROUP BY 1 ORDER BY 3 DESC"
 ```
 
+For a slow save, search the worker logs for `index_crawl_write_slow` and the
+`source_id`. The event records each measured phase taking at least five
+seconds and gives the total transaction time, including commit and retries.
+
 The weekly index coverage audit uses SerpApi or Adzuna. Enable each on the worker
 with its credentials (`SERPAPI_API_KEY` or `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`)
 and its daily call limit (`ROLEWATCH_SERPAPI_DAILY_CALL_LIMIT` or

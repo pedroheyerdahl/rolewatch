@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from rolewatch import index_crawl, source_http
+from rolewatch.collector import PartialBoardRead
 
 
 def tenants(count, kind="workday", platform=False):
@@ -83,6 +84,27 @@ def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch, kind):
     monkeypatch.setattr(index_crawl, "read_source", read)
     assert len(read_all(sources)) == len(sources)
     assert waited == [True]
+
+
+def test_partial_retry_saves_fetched_details_when_it_reuses_a_listing(monkeypatch):
+    source = tenants(1)[0]
+    saved = {"key": "existing", "url": "https://example.test/job"}
+    fresh = saved | {"description": "Fresh detail"}
+    reused = {"key": "reused", "url": "https://example.test/other"}
+    pages = {"started": datetime.now(UTC)}
+    known = {posting["key"]: posting for posting in (saved, reused)}
+    index_crawl._record_fetched(pages, [fresh], known)
+    index_crawl._record_fetched(pages, [saved, reused], known)
+
+    def record(_run, _source, postings, *, complete, fetched, **_):
+        assert not complete
+        assert postings == [fresh, reused]
+        assert list(fetched) == ["existing"]
+        return {}
+
+    monkeypatch.setattr(index_crawl.index_store, "record_source_read", record)
+    postings = [saved, reused]
+    index_crawl.save_read({}, source, 0, postings, PartialBoardRead(postings, TimeoutError()), pages)
 
 
 def test_platform_hosts_and_workday_proxy_ips_read_in_lanes_of_their_own(proxies):
