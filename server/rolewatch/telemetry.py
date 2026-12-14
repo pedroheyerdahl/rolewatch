@@ -27,7 +27,8 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'quote_not_found_count', 'cause', 'input_tokens', 'output_tokens',
            'cache_read_tokens', 'cache_write_tokens', 'reads', 'paid_reads', 'cache_hit_reads', 'assumed_reads', 'endpoint',
            'hold_usd', 'due', 'scope', 'left_unread', 'ok',
-           'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds', 'inbox', 'open'}
+           'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds', 'inbox', 'open',
+           'error', 'candidates', 'limit'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 
@@ -96,6 +97,8 @@ def classify_failure(exc):
         return 'authentication_failed'
     if status in (404, 410):
         return 'not_found'
+    if status == 413:
+        return 'request_too_large'
     if isinstance(status, int) and 500 <= status < 600:
         return 'upstream_unavailable'
     if (isinstance(exc, TimeoutError)

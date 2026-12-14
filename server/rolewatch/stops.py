@@ -33,6 +33,8 @@ STOPS = {
     "index_crawl_failed": "The index crawl failed",
     "index_harvest_failed": "Source harvesting failed",
     "index_facts_failed": "Index description reads failed",
+    "index_location_keys_failed": "Location keys stopped updating, so matching ranks postings without the location filter",
+    "index_match_cut": "A search's ranking reached its time limit and screened fewer candidates",
     "index_embedding_failed": "Index embedding failed",
     "index_dedup_failed": "Index deduplication failed",
     "index_coverage_failed": "The coverage scorecard failed",
@@ -52,7 +54,7 @@ STOPS = {
     "watchdog": "Expected work did not happen",
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
-          "index_harvest_failed", "index_facts_failed", "index_embedding_failed", "index_dedup_failed",
+          "index_harvest_failed", "index_facts_failed", "index_location_keys_failed", "index_embedding_failed", "index_dedup_failed",
           "index_coverage_failed", "closure_audit_failed", "index_retention_failed",
           "workday_feed_failed", "worker_pass_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}

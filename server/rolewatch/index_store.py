@@ -1750,14 +1750,13 @@ def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, op
         yield from cursor
 
 
-def stale_key_openings(conn, step_digests, revision):
-    """Find openings with reads newer than both the complete scan and the scan that wrote their own keys."""
-    return [row["opening_id"] for row in conn.execute("""
-        SELECT DISTINCT k.opening_id FROM rolewatch_index.saved_facts f
-        JOIN rolewatch_index.location_keys k ON k.read_digests @> ARRAY[f.read_digest]
-        WHERE f.step_digest=ANY(%s) AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan)
-          AND k.revision=%s AND f.saved_xid >= k.snapshot_xmin
-    """, (list(step_digests), revision))]
+# Openings with reads newer than both the complete scan and the scan that wrote their own keys.
+STALE_KEY_OPENINGS = """
+    SELECT DISTINCT k.opening_id FROM rolewatch_index.saved_facts f
+    JOIN rolewatch_index.location_keys k ON k.read_digests @> ARRAY[f.read_digest]
+    WHERE f.step_digest=ANY(%(steps)s) AND f.saved_xid >= (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan)
+      AND k.revision=%(revision)s AND f.saved_xid >= k.snapshot_xmin
+"""
 
 
 class LocationKeys(NamedTuple):
