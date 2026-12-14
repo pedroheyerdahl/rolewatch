@@ -1,0 +1,1 @@
+{"parsed":{"options":[{"quote":"Applicants may work fully remotely from any country, including Brazil.","mode":"remote","places":[{"words":"any country","country":null},{"words":"Brazil","country":"BR"}]}]},"input_tokens":865,"output_tokens":293,"dollars":0.000233,"latency_ms":4278.919116999987,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

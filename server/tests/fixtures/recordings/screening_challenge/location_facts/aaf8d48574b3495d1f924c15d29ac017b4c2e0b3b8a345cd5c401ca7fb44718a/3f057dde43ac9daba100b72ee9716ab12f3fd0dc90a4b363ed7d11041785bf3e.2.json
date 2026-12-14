@@ -1,0 +1,1 @@
+{"parsed":{"options":[{"quote":"The United States worksite is the project office","mode":"onsite","places":[{"words":"United States","country":"US"}]},{"quote":"teams also work remotely","mode":"remote","places":[]}]},"input_tokens":848,"output_tokens":350,"dollars":0.0002598,"latency_ms":6521.156445000088,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

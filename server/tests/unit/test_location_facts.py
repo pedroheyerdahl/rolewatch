@@ -33,11 +33,15 @@ def test_only_quotes_and_places_the_posting_holds_count():
                   ("USA, GA, Atlanta", "onsite", [("Boston", "US")])) == [("description", {"mode": "remote"})]
 
 
-def test_regions_worldwide_phrases_and_alternatives_make_one_remote_option():
-    labels = "Remote - Latin America | Remote - Worldwide"
+def test_regions_worldwide_phrases_and_alternatives_make_one_remote_option_per_source():
+    labels = "Remote - Latin America | Remote - Canada | Remote - Worldwide"
     [(_, option)] = ground(("Remote - Latin America", "remote", [("Latin America", None)]),
-                           ("fully remote within Canada", "remote", [("Canada", "CA")]), location=labels)
+                           ("Remote - Canada", "remote", [("Canada", "CA")]), location=labels)
     assert {"BR", "CA"} <= set(option["hiring_area"])
+    # Labels and the description that name different areas stay apart, so the rules see the disagreement.
+    assert [source for source, _ in ground(("Remote - Latin America", "remote", [("Latin America", None)]),
+                                           ("fully remote within Canada", "remote", [("Canada", "CA")]),
+                                           location=labels)] == ["board_field", "description"]
     assert ground(("Remote - Latin America", "remote", [("Latin America", None)]),
                   ("Remote - Worldwide", "remote", [("Worldwide", None)]), location=labels) == [
         ("board_field", {"mode": "remote", "hiring_area": "anywhere"})]
