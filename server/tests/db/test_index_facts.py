@@ -478,7 +478,7 @@ def test_zero_budget_backlog_cli_leaves_reads_demand_and_reports_untouched(board
 
 
 @pytest.mark.parametrize("superseded", [1, 2])
-def test_key_catch_up_retries_superseded_publication(boards, location_batch, monkeypatch, superseded):
+def test_selection_retries_superseded_key_publication(boards, location_batch, monkeypatch, superseded):
     publish = index_store.save_location_keys
     scans = []
 
@@ -490,7 +490,7 @@ def test_key_catch_up_retries_superseded_publication(boards, location_batch, mon
         return scans[-1]
 
     monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
-    index_facts.catch_up_location_keys()
+    assert not index_facts.poll_index_facts(select=True)
     assert scans == [False] * superseded + [True]
 
 
@@ -519,7 +519,6 @@ def test_free_poll_retries_unsaved_keys_without_replacing_the_saved_read(boards,
     with monkeypatch.context() as fail_publication:
         fail_publication.setattr(index_store, "save_location_keys", fail_targeted_publish)
         assert not index_facts.poll_index_facts(select=True)
-        index_facts.catch_up_location_keys()
     before = index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY read_digest",
                         location)
     assert len(before) == 2

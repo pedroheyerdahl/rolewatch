@@ -202,9 +202,8 @@ def refresh_location_keys(opening_ids=None):
 
 
 def catch_up_location_keys():
-    """Publish scheduled scans until one covers every key due. The worker runs it hourly as a job of its own: keys need
-    no paid call, so they never wait on the paid reads, which can run for an hour, and after a rules or reader change
-    every key is recomputed in one pass instead of KEYS_PER_SCAN an hour.
+    """Publish scheduled scans until one covers every key due. Keys need no paid call, so they never wait on the paid
+    reads, and after a rules or reader change every key is recomputed in one pass instead of KEYS_PER_SCAN an hour.
     Until then matching keeps the postings without current keys, unfiltered."""
     try:
         for _ in range(MAX_KEY_SCANS):
@@ -402,7 +401,10 @@ def submit_reads(client_for, step_digest, backlogs, announce):
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when a lost lease cut a step short, or another process held the lease, so the
     next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that
-    selection."""
+    selection. A selection catches up the location keys first, in the same connection slot: the paid reads can run for
+    an hour, and matching filters by location only through current keys."""
+    if select:
+        catch_up_location_keys()
     try:
         if run_index_facts(select=select) is RETRY:
             return True

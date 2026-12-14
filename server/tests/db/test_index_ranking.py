@@ -12,7 +12,7 @@ from openai import OpenAIError
 from psycopg import sql
 
 from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, index_version,
-                       paid_usage, store, worker)
+                       paid_usage, store)
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
@@ -330,7 +330,7 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))
 
 
-def test_location_keys_catch_up_on_their_own_while_the_paid_reads_fail(boards, monkeypatch, caplog):
+def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards, monkeypatch, caplog):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     step = index_match.fact_steps()[0]
@@ -339,19 +339,19 @@ def test_location_keys_catch_up_on_their_own_while_the_paid_reads_fail(boards, m
                                    ON (v.opening_id,v.version)=(o.id,o.current_version)""").fetchall():
             store.save_posting_facts(step, description_facts.read_key(row["posting"]), PostingFacts(), conn=conn)
 
+    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys WHERE revision=%s"
+
     def refused(**_):
+        # Paid reads can run for an hour or be cut short by a deploy, so the keys are already current.
+        assert index_rows(current, index_match.location_keys_revision()) == [{"n": 3}]
         raise RuntimeError("The batch upload was refused")
 
     monkeypatch.setattr(index_facts, "run_index_facts", refused)
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
     caplog.clear()
+    # A selection publishes every key due, one scan page after another, before the paid step.
     assert not index_facts.poll_index_facts(select=True)
     assert {record.error for record in caplog.records if record.message == "index_facts_failed"} == {"RuntimeError"}
-    # The worker's hourly key job publishes every key due, one scan page after another.
-    assert index_facts.catch_up_location_keys in worker.HOURLY_JOBS
-    index_facts.catch_up_location_keys()
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.location_keys WHERE revision=%s",
-                      index_match.location_keys_revision()) == [{"n": 3}]
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
