@@ -44,7 +44,7 @@ def periodic_jobs():
     }
 
 
-HOURLY_JOBS = (index_crawl.embed_tick, index_dedup.dedup_tick)
+HOURLY_JOBS = (index_crawl.embed_tick, index_dedup.dedup_tick, index_facts.catch_up_location_keys)
 CONCURRENT_RUNS = 6
 # Maintenance, email delivery and the two facts jobs each reserve one more slot.
 BACKGROUND_TASKS = len(periodic_jobs()) + len(HOURLY_JOBS) + len(index_store.CRAWL_SCOPES) + 4
@@ -499,7 +499,8 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
                 facts = runs.submit(copy_context().run, index_facts.poll_index_facts,
                                     select=retry_reads or hour != last_reads_selection)
                 last_facts_poll, last_reads_selection = facts_poll, hour
-            # Embeddings and dedup each chain passes while they make progress, then wait for the next UTC hour.
+            # Embeddings and dedup each chain passes while they make progress, then wait for the next UTC hour. The
+            # location keys catch up once each hour, on their own, so the paid reads never hold them up.
             for job, (future, last_hour) in hourly.items():
                 if future is not None and not future.done():
                     continue
