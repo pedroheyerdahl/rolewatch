@@ -39,7 +39,6 @@ STEPS = {
     "description_location": (
         "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
         "description_facts.LOCATION_EFFORT", "description_facts.LOCATION_OUTPUT_LIMIT",
-        "description_facts.LOCATION_TOKENS_PER_LABEL", "description_facts.LOCATION_MAX_TOKENS",
         "description_facts.LOCATION_ENDPOINT", "description_facts.LOCATION_CACHE_OPTIONS",
         "description_facts.LOCATION_HEAD_CHARS", "description_facts.LOCATION_CONTEXT",
         "description_facts.LOCATION_PASSAGE_WORDS", "description_facts.AREA_WORDS",

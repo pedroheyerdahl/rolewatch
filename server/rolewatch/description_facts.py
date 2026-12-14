@@ -37,9 +37,8 @@ DETAIL_EFFORT = "low"
 LOCATION_STEP = "description_location"
 LOCATION_MODEL = "openai:gpt-6-luna"
 LOCATION_EFFORT = "medium"
-LOCATION_OUTPUT_LIMIT = 1280
-LOCATION_TOKENS_PER_LABEL = 128
-LOCATION_MAX_TOKENS = 8192
+# Reasoning and quotations both count. A single label can still cover a long list of sites.
+LOCATION_OUTPUT_LIMIT = 8192
 LOCATION_ENDPOINT = "/v1/responses"
 LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
 # The location read sees the description's opening, which sets the role's context, and after it only the passages that
@@ -435,9 +434,6 @@ def location_passages(description):
 def location_request(posting):
     """The Responses request of the location step, whose prompt the provider caches across postings."""
     board = labels(posting)
-    # One board claim can contain many alternative sites. Allow room to cite each without a second read.
-    lines = sum(len(label.splitlines()) for label in board)
-    output = max(LOCATION_OUTPUT_LIMIT, min(LOCATION_MAX_TOKENS, lines * LOCATION_TOKENS_PER_LABEL))
     return {
         "model": LOCATION_MODEL.split(":", 1)[1],
         "input": [
@@ -450,7 +446,7 @@ def location_request(posting):
         ],
         "text": location_format(),
         "reasoning": {"effort": LOCATION_EFFORT},
-        "max_output_tokens": output,
+        "max_output_tokens": LOCATION_OUTPUT_LIMIT,
         "store": False,
         "truncation": "disabled",
         "prompt_cache_options": LOCATION_CACHE_OPTIONS,
@@ -728,8 +724,13 @@ def pay_sections(description):
 def zone_range(words, quote):
     if not in_quote(words, quote):
         return None
+    words = words.lower().replace("−", "-")
+    # A number outside a UTC offset can qualify the range. Do not turn a tolerance
+    # around a zone into a requirement to live in that zone.
+    if any(char.isdigit() for char in re.sub(ZONE_TOKEN, "", words)):
+        return None
     offsets = []
-    for zone in re.findall(ZONE_TOKEN, words.lower().replace("−", "-")):
+    for zone in re.findall(ZONE_TOKEN, words):
         if zone in ZONE_OFFSETS:
             offsets.append(ZONE_OFFSETS[zone])
         else:
@@ -772,14 +773,19 @@ def location_claim(item, description, board):
         codes = []
     area = location_area(item.hiring_area)
     sites = [site for site in item.worksites if in_quote(site, quote)]
-    if not (item.mode or area or sites or item.zone_words):
+    if area_quote and area_quote not in quote:
+        quote += PASSAGE_MARK + area_quote
+    # The reader may quote a residence range separately from the work arrangement.
+    if item.zone_words and not in_quote(item.zone_words, quote) and in_quote(item.zone_words, description):
+        quote += PASSAGE_MARK + item.zone_words
+    zone = zone_range(item.zone_words, quote)
+    if not (item.mode or area or sites or zone):
         return None
     value = WorkOption(mode=item.mode, hiring_area=area, worksites=sites,
                        worksite_countries=codes if sites and codes else None,
                        attendance=item.attendance if in_quote(item.attendance, quote) else None,
-                       located_utc_range=zone_range(item.zone_words, quote))
-    return Claim(value=value, source=source, ref=ref,
-                 quote=quote if not area_quote or area_quote in quote else quote + PASSAGE_MARK + area_quote)
+                       located_utc_range=zone)
+    return Claim(value=value, source=source, ref=ref, quote=quote)
 
 
 def work_option(reading: WorkOptionReading, quote, description):

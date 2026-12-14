@@ -75,9 +75,7 @@ def test_the_request_holds_the_posting_and_nothing_about_the_user(monkeypatch, s
         assert json.loads(body["input"][1]["content"]) == {
             "title": POSTING["title"], "labels": [], "description": POSTING["description"],
         }
-        assert body["max_output_tokens"] == 1280
-        many = {**POSTING, "location": "\n".join(f"Office {n}" for n in range(16))}
-        assert description_facts.location_request(many)["max_output_tokens"] > body["max_output_tokens"]
+        assert body["max_output_tokens"] == description_facts.LOCATION_OUTPUT_LIMIT
         assert body["reasoning"] == {"effort": "medium"}
         assert body["prompt_cache_options"] == {"mode": "explicit"}
         assert body["input"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
@@ -138,7 +136,7 @@ def test_sync_location_reserves_the_count_and_records_each_attempt(monkeypatch, 
         assert paid_usage.invoke_openai_responses(body, step=description_facts.LOCATION_STEP) == {"work_options": []}
         record.assert_called_once_with(hold, input_tokens=100, output_tokens=200,
                                        estimated_dollars=Decimal("0.00010895"))
-    reserve.assert_called_once_with("openai", Decimal("0.0006525"))
+    reserve.assert_called_once_with("openai", Decimal("0.0041085"))
     client.with_options.assert_called_once_with(max_retries=3)
     create.assert_called_once_with(**body, service_tier="default")
 
@@ -202,6 +200,7 @@ def test_a_hiring_area_of_states_or_provinces_is_their_country(places, area):
     ("Central European Time", (1, 1)),
     ("Eastern European timezones", (2, 2)),
     ("UTC-6 and UTC-3", (-6, -3)),
+    ("-+3 hours CT", None),
     ("CET", (1, 1)),
     ("UTC-9", None),
     ("Brasil", None),
