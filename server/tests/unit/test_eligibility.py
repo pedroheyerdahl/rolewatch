@@ -289,6 +289,9 @@ def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_un
     # A remote option at a worksite no country places keeps it.
     ([option(None, hiring_area=["SG"], worksites=["Singapore"]), option("remote", worksites=["Greater London"])],
      "continue"),
+    # A named place in the description can be an alternative to the board. A generic office cannot.
+    ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["São Paulo, Brazil"])], "continue"),
+    ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["Acme office"])], "excluded"),
     # It disputes the area another source states for the option, so neither decides alone.
     ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
     ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "continue"),

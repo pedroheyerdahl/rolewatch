@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .boards.facts import PLACE_PIECE, located, names_mode
+from .boards.facts import PLACE_PIECE, located, location_like, names_mode, scanned_country
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
@@ -292,10 +292,6 @@ def supporting_places(group, options):
     """An unplaced mode inherits a complete set of posting locations. An office mentioned in prose
     alongside remote work is not a separate remote hiring area. A board's remote label with its own
     site, a time-zone boundary or an uncertain option from a pay passage stays independent."""
-    if any(claim.value.located_utc_range
-           or claim.value.worksites and (claim.value.mode != "remote" or claim.source == "board_field")
-           or claim.value.uncertain and claim.source != "board_field" for claim in group):
-        return []
     places = []
     for claim in options:
         option = claim.value
@@ -306,6 +302,16 @@ def supporting_places(group, options):
         elif claim.source != "board_field" or not option.worksites:
             continue
         if not (option.worksite_countries if option.worksites else option.hiring_area):
+            return []
+    if not places:
+        return []
+    for claim in group:
+        option = claim.value
+        if option.located_utc_range or (option.uncertain and claim.source != "board_field"):
+            return []
+        # A named alternative site like São Paulo stays open even without a stated hiring area.
+        if option.worksites and (option.mode != "remote" or claim.source == "board_field"
+                                 or any(location_like(site) or scanned_country(site) for site in option.worksites)):
             return []
     return places
 
