@@ -36,6 +36,10 @@ STEPS = {
         "graph.REQUIREMENT_CONFLICT_PROMPT", "graph.QUALIFICATION_CONFLICT_RULE",
         "graph.ConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),
+    "location_labels": (
+        "location_labels.PROMPT", "location_labels.Reading", "location_labels.MODEL", "location_labels.EFFORT",
+        "description_facts.ANYWHERE_PHRASES", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
+    ),
     "description_location": (
         "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
         "description_facts.LOCATION_EFFORT", "description_facts.LOCATION_OUTPUT_LIMIT",

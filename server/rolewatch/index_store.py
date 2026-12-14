@@ -16,7 +16,7 @@ from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_na
                      validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
-from . import content_hash, description_facts, employer_names, index_version
+from . import content_hash, description_facts, employer_names, index_version, location_labels
 from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
@@ -1535,7 +1535,7 @@ def match_postings(conn, refs, *, lock=False):
             for row in rows]
 
 
-def match_facts(conn, opening_ids, step_digests):
+def match_facts(conn, opening_ids, step_digests, *, label_step=None):
     rows = conn.execute(f"""
         SELECT o.id,v.version,{index_version.BOARD_FACTS_COLUMNS},reads.facts,reads.saved,
                array_remove(ARRAY[digests.full,digests.screened],NULL) AS read_digests
@@ -1552,11 +1552,34 @@ def match_facts(conn, opening_ids, step_digests):
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "steps": list(step_digests), "board_revision": index_version.BOARD_FACTS_REVISION})
-    for row in rows:
-        board = PostingFacts.model_validate(index_version.board_facts_of(row))
-        saved = {step: facts for step, value in (row["facts"] or {}).items()
-                 if (facts := index_version.saved_facts(value)) is not None}
+    # Look up all pending labels in one query. Materialize only those records ahead of time
+    # to avoid holding a whole page of typed facts in memory.
+    page = rows.fetchall()
+    keys, pending = {}, {}
+    for row in page:
+        row["board_facts"] = index_version.board_facts_of(row)
+        claims = row["board_facts"].get("work_options", {}).get("claims", ())
+        if label_step and any(c["value"].get("label_places") for c in claims):
+            board, saved = pending[row["id"]] = _match_records(row)
+            if request := location_labels.request(board, saved.get(step_digests[0])):
+                keys[row["id"]] = location_labels.read_key(request)
+    reads = label_reads(conn, label_step, list(set(keys.values()))) if keys else {}
+    for row in page:
+        board, saved = pending.get(row["id"]) or _match_records(row)
+        if key := keys.get(row["id"]):
+            row["read_digests"].append(key)
+            if key in reads:
+                saved[label_step], stamp = reads[key]
+                row["saved"].append(stamp)
+            else:
+                saved[label_step] = None
         yield row, board, saved
+
+
+def _match_records(row):
+    return index_version.validate_facts(row["board_facts"]), {
+        step: facts for step, value in (row["facts"] or {}).items()
+        if (facts := index_version.saved_facts(value)) is not None}
 
 
 def unread_versions(conn, step_digest, limit=None):
@@ -1666,11 +1689,20 @@ def detail_read_demand(conn, detail, limit):
     return {row["read_digest"]: row for row in rows}
 
 
-LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest) FROM rolewatch_index.saved_facts
-    WHERE step_digest IN (%(step)s,%(detail)s) AND read_digest IN (v.read_digest,{SCREENED_FACT_READ_DIGEST})"""
+def label_reads(conn, step_digest, keys):
+    return {row["read_digest"]: (facts, row["saved_at"]) for row in conn.execute("""
+        SELECT read_digest,facts,saved_at FROM rolewatch_index.saved_facts
+        WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, keys))
+        if (facts := index_version.saved_facts(row["facts"])) is not None}
 
 
-def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
+# Match the order in match_facts: description reads first, then the optional board label read.
+LOCATION_READS_SAVED = """SELECT array_agg(saved_at ORDER BY step_digest=%(labels)s,step_digest,read_digest)
+    FROM rolewatch_index.saved_facts
+    WHERE step_digest IN (%(step)s,%(detail)s,%(labels)s) AND read_digest=ANY(k.read_digests)"""
+
+
+def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, label_digest, keys_revision):
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
     conn.execute(f"""
         WITH checked AS MATERIALIZED (
@@ -1702,7 +1734,8 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_
         WHERE (d.opening_id,d.version)=(checked.opening_id,checked.version)
           AND NOT EXISTS (SELECT FROM done WHERE (done.opening_id,done.version)=(d.opening_id,d.version))
     """, {"ids": [row["opening_id"] for row in page], "versions": [row["version"] for row in page],
-          "ready": list(ready), "step": step_digest, "detail": detail_digest, "keys_revision": keys_revision})
+          "ready": list(ready), "step": step_digest, "detail": detail_digest,
+          "labels": label_digest, "keys_revision": keys_revision})
 
 
 def coverage_rows(conn, step_digest):
@@ -1722,7 +1755,7 @@ def coverage_rows(conn, step_digest):
         yield from cursor
 
 
-def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, opening_ids=None):
+def keys_due_versions(conn, step_digest, detail_digest, label_digest, keys_revision, limit, opening_ids=None):
     """Stream the open index's current versions with a saved read at the step whose location keys are missing or no
     longer match their rules or saved location and detail reads, newest first."""
     scope = "o.id=ANY(%(ids)s) AND" if opening_ids is not None else ""
@@ -1738,7 +1771,7 @@ def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, op
                   AND k.reads_saved=({LOCATION_READS_SAVED}))
             ORDER BY v.seen_at DESC,v.opening_id DESC
             LIMIT %(limit)s
-        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
+        """, {"step": step_digest, "detail": detail_digest, "labels": label_digest, "keys_revision": keys_revision,
               "limit": limit, "ids": opening_ids})
         yield from cursor
 

@@ -183,6 +183,8 @@ Every hour, and as soon as a batch completes successfully, the index submits unr
 
 Screening reuses the saved location read or fills it synchronously when it is pending or missing. The detail reader asks for application requirements, employment and payroll terms, pay, employer headquarters, and role level. It reads these at first screening and saves them separately under the same content key. The detail read runs at low reasoning effort, which read the same facts as the default on the labelled cases and on 200 production postings, at about a third less output. Research searches Exa with the `instant` type, which found first-party pages for as many postings as `auto` at $0.004 against $0.007 a search (2026-12-13). Code detects the language of the posting separately for posting-language exclusions. Application facts have their own reader and key. Every saved read serves all workspaces.
 
+When a remote search reaches screening, `location_labels` can verify one unresolved group of board locations. The board reader proposes literal place words only when every site is covered. An existing remote hiring area or time-zone restriction takes precedence. The model sees the label and the proposed geography. It must confirm the entire proposal and quote the remote arrangement. It cannot add a country or decide eligibility. Screening saves the result, including a negative answer, by exact label input and step digest. Matching keeps the unverified board evidence provisional and reuses completed answers in bulk. The index never calls the model while ranking.
+
 ## 4. Conventions every step follows
 
 These conventions make each step separately callable, attributable, and tunable.

@@ -13,7 +13,7 @@ from time import monotonic
 from openai import OpenAIError
 from psycopg import sql
 
-from . import description_facts, index_store, index_version
+from . import description_facts, index_store, index_version, location_labels
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID, daily_ceilings
 from .criteria import stage_brief
@@ -52,7 +52,7 @@ OPEN_POSTINGS = """
 # the rules call on worksite labels (which change keys without changing saved facts).
 KEYS_CODE_REVISION = sha256("\n".join([
     BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                            for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
+                            for name in ("eligibility.py", "location_labels.py", "posting_facts.py", "boards/facts.py", "countries.py",
                                          "countries.json", "city_countries.json", "utc_offsets.json")),
 ]).encode()).hexdigest()
 
@@ -61,7 +61,7 @@ KEYS_CODE_REVISION = sha256("\n".join([
 def location_keys_revision():
     # Detail reads supply residence and attendance requirements. A new detail digest may remove the only cached
     # evidence for one of those requirements, even when the location step and its saved facts are unchanged.
-    return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
+    return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps(), label_step()]).encode()).hexdigest()
 
 
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
@@ -347,7 +347,7 @@ def _pool_params(conn, settings, *, excluded=()):
     revision = location_keys_revision()
     return {"model": embedding_model(),
             "excluded": list(excluded), "keys_revision": revision,
-            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, fact_steps(), revision)}
+            "search_keys": search_keys(settings), "stale": index_store.stale_key_openings(conn, (*fact_steps(), label_step()), revision)}
 
 
 def ordered_candidates(conn, vectors, settings, limit, excluded=()):
@@ -430,26 +430,32 @@ def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
     return built
 
 
-def index_facts(board, saved, location, detail):
+def index_facts(board, saved, location, detail, labels=None):
     """The facts the check reads: board claims stay provisional until the description group that can contradict
     them has run."""
     unread = {field: Fact(unread_cause="deferred")
               for step, digest in ((description_facts.LOCATION_STEP, location), (description_facts.STEP, detail))
               if digest not in saved for field in description_facts.STEP_FIELDS[step]}
+    # An unresolved label can look like an office. Keep it in the pool until screening verifies it.
+    if labels in saved and saved[labels] is None:
+        unread["work_options"] = Fact(unread_cause="deferred")
     if unread:
         board = board.model_copy(update=unread)
-    return merge(board, *(saved[step] for step in (location, detail) if step in saved))
+    return merge(board, *(facts for step in (location, detail, labels) if (facts := saved.get(step)) is not None))
+
+
+def label_step():
+    return digests([location_labels.STEP])[location_labels.STEP]
 
 
 def location_key_rows(conn, opening_ids):
     """(opening ID, version, read digests, reads saved, keys, confirmed keys) for the openings' current
     versions, from the same facts the check on ranked pages reads."""
-    location, detail = fact_steps()
+    steps, labels = fact_steps(), label_step()
     return [(row["id"], row["version"], row["read_digests"], row["saved"],
-             *location_keys(facts))
+             *location_keys(index_facts(board, saved, *steps, labels)))
             for page in batched(opening_ids, MATCH_PAGE)
-            for row, board, saved in index_store.match_facts(conn, page, (location, detail))
-            for facts in (index_facts(board, saved, location, detail),)]
+            for row, board, saved in index_store.match_facts(conn, page, steps, label_step=labels)]
 
 
 def fact_steps():
@@ -460,9 +466,10 @@ def fact_steps():
 def checked_openings(conn, openings, settings, steps, *, limit=None, detail_candidates=None):
     """Check pages in order, stopping once enough openings pass when a cut is set."""
     location, detail = steps
+    labels = label_step()
     for page in batched(openings, MATCH_PAGE):
-        for row, board, saved in index_store.match_facts(conn, page, steps):
-            result = check(index_facts(board, saved, location, detail), settings)
+        for row, board, saved in index_store.match_facts(conn, page, steps, label_step=labels):
+            result = check(index_facts(board, saved, location, detail, labels), settings)
             ref = row["id"], row["version"]
             location_facts = saved.get(location)
             if (detail_candidates is not None and result.outcome == "continue" and detail not in saved

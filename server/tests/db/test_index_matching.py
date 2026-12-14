@@ -17,7 +17,7 @@ from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
-    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
+    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, location_labels, paid_usage,
     screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
@@ -244,10 +244,13 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     # An office address cannot override hiring evidence, even when no model read was needed for the index.
     boards.rows[BOARD].append(listing(3, location={"name": "Multiple Locations"}, offices=[{"location": "Boston, MA"}],
                                       content="Build data pipelines. Applicants must be Brazil-based."))
+    # Identical text and different board labels must never share the same geography.
+    boards.rows[BOARD].extend(listing(i, location={"name": f"Telecommuter {where}"})
+                              for i, where in enumerate(("FL", "Brazil"), 4))
     crawl(hours=24)
     with store.db(control=True) as conn:
         backlogs = index_facts.unread_backlogs(conn, index_match.fact_steps()[0], 10)
-    assert index_facts.settle_silent(backlogs) == 3
+    assert index_facts.settle_silent(backlogs) == 5
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
@@ -255,11 +258,21 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
         **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
     monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), {}))
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
+    verify = Mock(return_value=location_labels.Reading(remote_words="Telecommuter", confirmed=True))
+    monkeypatch.setattr(location_labels, "structured_model", lambda *_a, **_kw: None)
+    monkeypatch.setattr(location_labels, "invoke_openai", verify)
     run()
-    assert len(screen()) == 2
+    assert len(screen()) == 4
+    assert verify.call_count == 2
     jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert {job["title"]: job["fit"]["location"] for job in jobs} == {"Engineer 2": "eligible", "Engineer 3": "unknown"}
+    assert {job["title"]: job["fit"]["location"] for job in jobs} == {
+        "Engineer 2": "eligible", "Engineer 3": "unknown", "Engineer 5": "eligible"}
     assert next(job["location"] for job in jobs if job["title"] == "Engineer 2") == "Remote · Brazil"
+    # A new search reuses those reads before ranking, including keys computed before either read existed.
+    assert index_facts.refresh_location_keys()
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"]))
+    assert {row["posting"]["title"] for row in kept} == {"Engineer 2", "Engineer 3", "Engineer 5"}
 
 
 def test_backtest_ranks_strong_positives_without_triage_or_screening(match_search, monkeypatch):

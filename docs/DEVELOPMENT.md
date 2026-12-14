@@ -94,8 +94,9 @@ python -m rolewatch.evals screening --dataset tests/fixtures/screening_location.
 
 For a policy change, also run the [private decision set](AI_WORKFLOWS.md#74-datasets-and-references)
 on both revisions with the same frozen snapshot and shared reply cache. The report measures
-the location filter before ranking with the index's first settled location read. It includes
-description details only when the index requests them before settling that read. Later screening
+the location filter before ranking after location reads settle, including any shared board label verification.
+A screening that exits early still pays for any missing description read needed to measure the index.
+The benchmark includes details only when the index requests them before settling its location read. Later screening
 can see more evidence, including form answers, employer research and fit. Check `comparison.regressions` for individual
 losses even if aggregate counts are unchanged. The index check does not simulate the ranking cut.
 Repeat borderline cases with independent provider reads before promotion. Screening rejects

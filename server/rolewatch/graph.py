@@ -18,14 +18,14 @@ from langgraph.types import Command
 from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field
 
-from . import application_facts, description_facts, employer
+from . import application_facts, description_facts, employer, location_labels
 from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import LOCATION_RULES as INDEX_LOCATION_RULES, RULE_FACTS, Check, Settings, check, pay_fit
+from .eligibility import LOCATION_RULES as INDEX_LOCATION_RULES, RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -293,14 +293,29 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
 def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
     key = description_facts.read_key(posting)
+    board = state["stages"]["board_facts"]
+    location = None
 
     def read(step):
+        nonlocal location
+        if step == location_labels.STEP:
+            labels = location_labels.request(board, location)
+            if not labels:
+                return PostingFacts(), 0, []
+            return *saved_read(runtime, step, location_labels.read_key(labels),
+                               lambda: (location_labels.extract(labels), None)), []
         if step == description_facts.LOCATION_STEP and description_facts.location_silent(posting):
-            # No model reads a description that names no work mode, so it takes no call or saved read.
-            return description_facts.silent_location_facts(), 0, []
-        return *saved_read(runtime, step, key, lambda: description_facts.extract(posting, step), posting), []
+            location = description_facts.silent_location_facts()
+            return location, 0, []
+        facts, calls = saved_read(runtime, step, key, lambda: description_facts.extract(posting, step), posting)
+        if step == description_facts.LOCATION_STEP:
+            location = facts
+        return facts, calls, []
 
-    return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()))
+    parts = tuple(description_facts.STEP_FIELDS.items())
+    if any(c.value.label_places for c in board.work_options.claims) and "remote" in allowed_modes(settings(state["input"])):
+        parts += ((location_labels.STEP, ("work_options",)),)
+    return read_stage(state, runtime, "description_facts", read, parts=parts)
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):

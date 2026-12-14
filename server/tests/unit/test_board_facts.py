@@ -789,11 +789,17 @@ def test_a_remote_alternative_can_extend_or_leave_open_the_hiring_area(alternati
 @pytest.mark.parametrize("field, area", [
     ("Location: Israel", ["IL"]), ("Location: Israel\nLocation: Brazil", ["IL", "BR"]),
     ("Location: Israel\nLocation: To be determined", None), ("Our location: Israel", None),
-    ("Salary Range\nLocation: United States\nUSD $120,000", None),
+    ("Salary Range\nLocation: United States\nUSD $120,000\nLocation: Brazil\nUSD $90,000", None),
 ])
 def test_only_complete_job_location_fields_set_a_hiring_area(field, area):
     options = board_facts("successfactors", {}, {"description": field}).work_options.claims
     assert [(c.value.hiring_area, c.quote) for c in options] == ([(area, field.replace("\n", "\n…\n"))] if area else [])
+
+
+def test_office_places_are_never_proposed_as_a_separate_remote_options_hiring_area():
+    raw = {"location": {"name": "Boston (Onsite) Preferred, New York (Onsite), or Remote"}}
+    [claim] = board_facts("greenhouse", raw, POSTING).work_options.claims
+    assert claim.value.mode == "remote" and not claim.value.hiring_area and not claim.value.label_places
 
 
 def test_offices_only_supply_missing_locations():
@@ -806,7 +812,7 @@ def test_offices_only_supply_missing_locations():
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "515fd246bc0195be15edd328dd6b26b42cb9673f3e392f22382e4d126ccaff90"
+READER_DIGEST = "6a806773c9b31bfeadc74142bf9a897f426d86596e13ba2d3b5aa02e89728e26"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

@@ -54,6 +54,8 @@ def heading(line):
     line = line.strip()
     if not line or len(line.split()) > LABEL_WORDS or line[0] in "-•*" or line[-1] in ".!?,;" or amount(line):
         return None
+    if ":" in line.rstrip(":"):  # A field and its value inside a section, including a pay tier's location.
+        return None
     words = re.findall(r"[\w&]+", line.casefold())
     return any(word in PAY_HEADINGS for word in words) and all(word in PAY_HEADING_WORDS for word in words)
 

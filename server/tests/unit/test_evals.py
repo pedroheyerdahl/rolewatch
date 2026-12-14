@@ -280,6 +280,18 @@ def test_pre_ranking_replay_only_uses_details_the_index_reads(location, country,
     assert row["index_location_excluded"] is excluded
 
 
+@pytest.mark.parametrize("text, expected", [(DUTY, True), ("Remote from Brazil.", False)])
+def test_early_screening_exit_still_measures_the_index(monkeypatch, text, expected):
+    board = board_facts("greenhouse", {"location": {"name": "Remote - US"}}, {})
+    output = {"result": {"outcome": "excluded"}, "stages": {"board_facts": board}}
+    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
+    case = {"decisions": True, "input": {"posting": {"description": text}, "profile": profile},
+            "compiled": SimpleNamespace(invoke=lambda *_args, **_kw: output)}
+    read_description(monkeypatch, PostingFacts(work_options=Fact(claims=[
+        Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description", quote=text)])))
+    assert screening.score(case, screening.run(case))["index_location_excluded"] is expected
+
+
 def test_repeated_screening_rejects_a_single_divergent_decision(tmp_path, monkeypatch):
     panel = write_panel(tmp_path / "fixture.json", {"id": "opening"})
     report = tmp_path / "report.json"

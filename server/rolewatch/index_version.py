@@ -19,7 +19,7 @@ POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "
 # Reads never wait for it: board_facts_of reads a version the refresh has not reached with the running reader.
 # tests/unit/test_board_facts.py fails on any edit to the reader's files until its digest is updated, so each edit
 # decides whether the output changed.
-BOARD_FACTS_REVISION = "515fd246bc0195be15edd328dd6b26b42cb9673f3e392f22382e4d126ccaff90"
+BOARD_FACTS_REVISION = "6a806773c9b31bfeadc74142bf9a897f426d86596e13ba2d3b5aa02e89728e26"
 # A version's saved board facts, if any, as `b`, beside `v`, its posting_versions row. A version without a row has
 # no facts yet (a trimmed one never gets them).
 BOARD_FACTS_JOIN = """LEFT JOIN rolewatch_index.version_board_facts b
@@ -51,13 +51,16 @@ def posting_version(kind, posting):
     return digest([material, board_inputs(kind, posting.get("raw"))])
 
 
+def validate_facts(value):
+    # A page of compact board and description facts omits most fields. Validate plain defaults
+    # instead of deep-copying a model for every omitted field in every opening.
+    return PostingFacts.model_validate(_SAVED_FACT_DEFAULTS | value if isinstance(value, dict) else value)
+
+
 def saved_facts(value):
     """Saved facts that still fit the schema, or None for a value written before the schema changed."""
-    if isinstance(value, dict):
-        # Validating plain defaults avoids deep-copying a model for every omitted fact.
-        value = _SAVED_FACT_DEFAULTS | value
     try:
-        return PostingFacts.model_validate(value)
+        return validate_facts(value)
     except ValidationError:
         return None
 

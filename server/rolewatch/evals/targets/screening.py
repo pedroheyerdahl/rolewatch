@@ -225,6 +225,9 @@ def fixture_score(item):
 
 FIT_STEPS = ("screening_fit", "preference_confirmation", "requirement_confirmation", "qualification_confirmation")
 FACT_STEPS = (application_facts.STEP, description_facts.LOCATION_STEP, description_facts.STEP, employer.STEP)
+# This evaluator also runs against the baseline runtime before board label verification.
+if hasattr(graph, "location_labels"):
+    FACT_STEPS += (graph.location_labels.STEP,)
 SEARCH_STEPS = ("eligibility_research",)
 
 
@@ -370,7 +373,15 @@ def run(case):
         attempt = graph.ScreeningAttempt(read_form=saved_form(posting["application"]))
     else:
         attempt = graph.ScreeningAttempt()
-    return case["compiled"].invoke({"input": envelope}, context=attempt)
+    output = case["compiled"].invoke({"input": envelope}, context=attempt)
+    if case.get("decisions") and "description_facts" not in output["stages"]:
+        # A non-location exclusion can stop screening before the reads that the index still performs.
+        board = output["stages"]["board_facts"]
+        if description_facts.needs_detail_read(board, posting["description"]):
+            output["index_read"] = description_facts.extract(posting, description_facts.STEP)[0]
+        elif not description_facts.location_silent(posting):
+            output["index_read"] = description_facts.extract(posting, description_facts.LOCATION_STEP)[0]
+    return output
 
 
 def report_fields(case):
@@ -406,11 +417,17 @@ def score(case, output):
         stages = output["stages"]
         board = stages["board_facts"]
         saved = {}
-        if "description_facts" in stages:
-            description = stages["description_facts"]
+        posting = case["input"]["posting"]
+        detail = description_facts.needs_detail_read(board, posting["description"])
+        description = stages.get("description_facts") or output.get("index_read")
+        if description is not None:
             saved["location"] = PostingFacts(work_options=description.work_options)
-            if description_facts.needs_detail_read(board, case["input"]["posting"]["description"]):
+            if detail:
                 saved["detail"] = description.model_copy(update={"work_options": Fact()})
+        elif description_facts.location_silent(posting) and not detail:
+            saved["location"] = description_facts.silent_location_facts()
+        else:
+            return {**item, "status": "incomplete", "current": "unavailable", "error": "missing index read"}
         facts = index_match.index_facts(board, saved, "location", "detail")
         # The same evaluator runs against main before the combined location and ranking keys.
         keys = eligibility.location_keys(facts)
