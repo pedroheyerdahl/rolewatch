@@ -430,10 +430,11 @@ def known_postings(conn, source):
         return {row["key"]: {"key": row["key"], "raw": {"jobPosting": {"validThrough": row["valid_through"]}}}
                 for row in rows}
     rows = conn.execute("""
-        SELECT p.posting_key AS key,v.posting->>'url' AS url,v.posting->>'title' AS title,
-               CASE WHEN %s THEN v.posting->'raw'->'jobPosting'->'validThrough' END AS valid_through
+        SELECT p.posting_key AS key,saved.url,saved.title,
+               CASE WHEN %s THEN saved.raw #> '{jobPosting,validThrough}' END AS valid_through
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        CROSS JOIN LATERAL jsonb_to_record(v.posting) AS saved(url text,title text,raw jsonb)
         WHERE p.source_id=%s AND p.present
     """, (source.get("kind") == "jsonld", source["id"])).fetchall()
     return {row["key"]: {"key": row["key"], "url": row["url"], "title": row["title"],
