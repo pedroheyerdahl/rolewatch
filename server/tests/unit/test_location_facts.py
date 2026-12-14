@@ -39,6 +39,10 @@ def test_a_place_stated_only_as_a_pay_tier_is_uncertain():
     tiers = "Build pipelines.\nRemote (US): $150,000 - $180,000\nRemote (Canada): CA$140,000 - CA$170,000"
     assert ground(("Remote (US): $150,000 - $180,000", "remote", [("US", "US")]), description=tiers) == [
         ("description", {"mode": "remote", "hiring_area": ["US"], "uncertain": True})]
+    # A quote that spans a statement and a pay tier keeps the tier's country uncertain.
+    spanning = "This role is fully remote within Canada.\nRemote (US): $150,000 - $180,000"
+    assert ground((spanning, "remote", [("Canada", "CA"), ("US", "US")]), description=f"Build.\n{spanning}") == [
+        ("description", {"mode": "remote", "hiring_area": ["CA", "US"], "uncertain": True})]
     # A pay tier's area doesn't stand in for a remote option the posting states without one.
     assert ground(("Remote (US): $150,000 - $180,000", "remote", [("US", "US")]),
                   ("fully remote", "remote", []), description=f"{tiers}\nThis role is fully remote.") == [

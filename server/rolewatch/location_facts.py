@@ -147,18 +147,20 @@ def ground(reading: LocationReading, posting) -> PostingFacts:
         else:
             continue
         if (value := option(item, quote)) is not None:
-            if source == "description" and pay_only(quote, posting["description"]):
+            if source == "description" and option(item, outside_pay(quote, posting["description"])) != value:
+                # What the quote says only in pay statements, as a pay tier's country, says where a pay applies, not
+                # how the role is worked: the option can keep a posting it fits, never exclude one.
                 value = value.model_copy(update={"uncertain": True})
             claims.append(Claim(value=value, source=source, ref=ref, quote=quote))
     return PostingFacts(work_options=Fact(claims=one_remote_option(claims)))
 
 
-def pay_only(quote, description):
-    """The quote states its place only beside an amount or under a pay heading, as a pay tier does: it says where a
-    pay applies, not how the role is worked, so the option can keep a posting it fits, never exclude one."""
+def outside_pay(quote, description):
+    """The quote's text outside pay statements: none under a pay heading, and none beside an amount."""
     base = description.find(quote)
-    kept, _ = description_facts.without_pay(quote, description, base)
-    return not kept.strip() or description_facts.under_pay_heading(quote, description, base)
+    if description_facts.under_pay_heading(quote, description, base):
+        return ""
+    return description_facts.without_pay(quote, description, base)[0]
 
 
 def one_remote_option(claims):
