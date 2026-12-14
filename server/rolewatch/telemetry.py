@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 ERROR_DETAIL_LIMIT = 250
-# Stable reason codes shared by telemetry and Search runs.
+# Stable reason codes shared by telemetry and the admin pipeline.
 OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
 MONTHLY_BUDGET_ERROR = 'account_monthly'

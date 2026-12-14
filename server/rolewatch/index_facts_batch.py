@@ -16,10 +16,9 @@ from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
 BUDGET = "index_facts"
-# Pending batches from schema 64 cite only description text. Retire this decoder
+# Pending batches from schema 65 cite only description text. Retire this decoder
 # when the last outgoing batch has settled, including pre-dispatch reservations.
 DESCRIPTION_ONLY = "eafa08a345cca1d5bbcd92459ad8c1d204bf87f89a8592a769251355e385109e"
-CHAT_ENDPOINT = "/v1/chat/completions"
 TERMINAL = {"completed", "failed", "expired", "cancelled"}
 EXPIRY = {"anchor": "created_at", "seconds": 7 * 86400}
 MAX_REQUESTS = 50_000
@@ -210,7 +209,7 @@ class ResultUsage:
     reported: bool = False
 
 
-def result_usage(row, *, chat=False):
+def result_usage(row):
     """Price the provider's usage. Leave an unknown amount for settlement to price at its hold."""
     body = (row.get("response") or {}).get("body") or {}
     raw = body.get("usage")
@@ -219,15 +218,10 @@ def result_usage(row, *, chat=False):
             return ResultUsage(Decimal(0))
         return None
 
-    if chat:
-        details = raw.get("prompt_tokens_details") or {}
-        input_tokens, output_tokens = raw["prompt_tokens"], raw["completion_tokens"]
-        cached, written = details.get("cached_tokens") or 0, details.get("cache_write_tokens") or 0
-    else:
-        tokens = paid_usage.response_usage(raw)
-        details = tokens["input_token_details"]
-        input_tokens, output_tokens = tokens["input_tokens"], tokens["output_tokens"]
-        cached, written = details["cache_read"], details["cache_creation"]
+    tokens = paid_usage.response_usage(raw)
+    details = tokens["input_token_details"]
+    input_tokens, output_tokens = tokens["input_tokens"], tokens["output_tokens"]
+    cached, written = details["cache_read"], details["cache_creation"]
     cost = paid_usage.openai_batch_cost(body["model"], input_tokens, output_tokens, cached=cached, written=written)
     return ResultUsage(cost, input_tokens, output_tokens, cached, written, reported=True)
 
@@ -251,13 +245,9 @@ class DescriptionOnlyReading(BaseModel):
     work_options: list[DescriptionOption]
 
 
-def reply_reading(body, *, chat, schema):
+def reply_reading(body, *, schema):
     """Decode with the submitting release's format, even across a worker restart."""
-    if chat:
-        choices = body.get("choices") or []
-        text = choices[0]["message"].get("content") if choices and choices[0]["finish_reason"] == "stop" else None
-    else:
-        text = paid_usage.response_text(body)
+    text = paid_usage.response_text(body)
     try:
         return schema.model_validate_json(text) if text else None
     except ValidationError:
@@ -332,7 +322,6 @@ def collect(client, job, claim_id):
     followers = {}
     for key, ref in items.items():
         followers.setdefault(ref[3] if len(ref) > 3 else key, []).append(key)
-    chat = job["endpoint"] == CHAT_ENDPOINT
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         postings = batch_postings(conn, items, board=not description_only)
@@ -350,9 +339,9 @@ def collect(client, job, claim_id):
             if key not in items or key in usage:
                 continue
             body = (row.get("response") or {}).get("body") or {}
-            if result := result_usage(row, chat=chat):
+            if result := result_usage(row):
                 usage[key] = result
-            if (reading := reply_reading(body, chat=chat, schema=schema)) is None:
+            if (reading := reply_reading(body, schema=schema)) is None:
                 continue
             for reader in followers.get(key, ()):
                 ref = tuple(items[reader][:2])

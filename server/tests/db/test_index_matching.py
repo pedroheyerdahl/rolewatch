@@ -23,7 +23,7 @@ from rolewatch import (
 from rolewatch.ai_steps import digests
 from rolewatch.boards.application import Form
 from rolewatch.boards.facts import board_facts
-from rolewatch.boards import ats_identity_key, ats_lead, posting_key, url_identity_key, with_greenhouse_pay, workday
+from rolewatch.boards import ats_identity_key, ats_lead, posting_key, with_greenhouse_pay, workday
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, check
 from rolewatch.evals.targets import index_match as match_target
@@ -629,84 +629,6 @@ def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_
     boards.rows[BOARD] = [listing(2), listing(3)]
     crawl(12)
     assert posting_status(job["id"]) == {"status": "Closed", "open": False}
-
-
-WORKDAY_REPOST = "https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/Remote/Engineer_JR26-51933"
-
-
-def test_hand_over_links_discovery_jobs_and_applications_to_their_openings_and_drops_untracked_sightings(match_search, capsys):
-    from rolewatch import pilot
-    from tests.search_fixtures import POSTING
-
-    _, profile, _ = match_search
-    first, second, third = index_rows("""SELECT opening_id, posting FROM rolewatch_index.posting_versions
-                                             WHERE posting->>'title' LIKE 'Engineer %%' ORDER BY posting->>'title'""")
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        found = store.enqueue_run(conn, "live")
-        # An application no source sights any more still gets the index's verdict on its opening.
-        applied = ingest_fixture(conn, first["posting"], profile, found)[0]
-        conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (applied,))
-        # Discovery history alone knew the application's replacement requisition on the same board.
-        board, _ = ats_lead(first["posting"]["url"])
-        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
-                        VALUES (%s,'https://example.test/repost','Engineer 1','','',%s,'99','verified',%s)""",
-                     (found, Jsonb(board), applied))
-        # A Workday lead's requisition is the routing ID; its URL keeps the dashed requisition exact.
-        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
-                        VALUES (%s,%s,'Engineer 1','','',%s,'jr26','verified',%s)""",
-                     (found, WORKDAY_REPOST, Jsonb(ats_lead(WORKDAY_REPOST)[0]), applied))
-        # A copy merged into the application after its discovery round keeps that round's leads.
-        merged = ingest_fixture(conn, third["posting"], profile, found)[0]
-        conn.execute("UPDATE jobs SET duplicate_of=%s WHERE id=%s", (applied, merged))
-        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,job_id)
-                        VALUES (%s,'https://example.test/merged','Engineer 1','','',%s,'98','known',%s)""",
-                     (found, Jsonb(board), merged))
-        # A web page that links Engineer 2's application shares that opening's identity keys, not its posting key.
-        web = {**second["posting"], "key": "web:acme-engineer-2", "url": "https://acme.example/careers/engineer-2",
-               "application_url": second["posting"]["url"]}
-        copied = ingest_fixture(conn, web, profile, found)[0]
-        gone = ingest_fixture(conn, POSTING, profile, found)[0]
-        record_presence(conn, "web", [copied, gone])
-        record_presence(conn, "old-page", [gone])
-        record_absences(conn, "old-page")
-        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (found,))
-
-    pilot.hand_over_postings(apply=False)
-    assert "Nothing changed" in capsys.readouterr().out
-    assert [posting_status(job)["open"] for job in (copied, gone)] == [True, True]
-    assert index_rows("SELECT count(*) AS n FROM index_job_openings") == [{"n": 0}]
-    pilot.hand_over_postings(apply=True)
-    assert [posting_status(job)["open"] for job in (applied, copied, gone)] == [True, True, False]
-    assert sorted(row["job_id"] for row in index_rows("SELECT job_id FROM index_job_openings")) == sorted(
-        [applied, copied])
-    # A retired source's last check no longer says the page is there; one that found it gone stands.
-    assert index_rows("SELECT source_id,on_board,last_check_present FROM job_sources ORDER BY source_id,job_id") == [
-        {"source_id": "old-page", "on_board": False, "last_check_present": False},
-        {"source_id": "web", "on_board": False, "last_check_present": None},
-        {"source_id": "web", "on_board": False, "last_check_present": None}]
-    replacements = [ats_identity_key(posting_key(board["kind"], board["url"], req)) for req in ("99", "98")]
-    replacements.append(url_identity_key(WORKDAY_REPOST))
-    assert index_rows("SELECT %s::text[] <@ identity_keys AS kept FROM jobs WHERE id=%s", replacements, applied) == [
-        {"kept": True}]
-
-
-def test_hand_over_drops_the_stale_sighting_of_a_job_a_run_already_linked(match_search):
-    from rolewatch import pilot
-
-    _, profile, _ = match_search
-    version, = index_rows("SELECT opening_id, posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 3'")
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        found = store.enqueue_run(conn, "live")
-        job = ingest_fixture(conn, version["posting"], profile, found)[0]
-        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s)", (job, version["opening_id"]))
-        record_presence(conn, "web", [job])
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.openings SET state='closed' WHERE id=%s", (version["opening_id"],))
-    assert posting_status(job)["open"]
-    pilot.hand_over_postings(apply=True)
-    # The crawl's verdict now stands, and the run's link is kept.
-    assert not posting_status(job)["open"]
-    assert index_rows("SELECT job_id FROM index_job_openings") == [{"job_id": job}]
 
 
 def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeypatch):

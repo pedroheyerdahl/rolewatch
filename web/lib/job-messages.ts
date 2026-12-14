@@ -286,7 +286,6 @@ export const jobMessages = {
   'Loading roles…': ['Carregando vagas…', 'Cargando empleos…'],
   Stage: ['Etapa', 'Etapa'],
   Activity: ['Atividade', 'Actividad'],
-  'Updates in progress': ['Atualizações em andamento', 'Actualizaciones en curso'],
   'Profile updated': ['Perfil atualizado', 'Perfil actualizado'],
   'Job kept': ['Vaga mantida', 'Empleo conservado'],
   'Application marked submitted': [

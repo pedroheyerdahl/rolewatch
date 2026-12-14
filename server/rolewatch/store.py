@@ -29,7 +29,7 @@ from .migrations import (companies_to_cover, consolidate, continuous_matching, c
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
                          index_board_facts, index_cascade, index_dedup, index_facts, index_match, inference_ceiling,
                          job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, resume_import, run_steps, saved_facts, saved_replies,
+                         product_feedback, registry_harvest, resume_import, retired_columns, run_steps, saved_facts, saved_replies,
                          screening_funnel,
                          slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue)
 from .posting_facts import PostingFacts
@@ -64,7 +64,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (59, index_board_facts.split), (60, watched_index.migrate),
               (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
               (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
-              (65, index_facts.location_digest))
+              (65, retired_columns.migrate),
+              (66, index_facts.location_digest))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -709,10 +710,7 @@ def profile_data(conn, *, lock=False) -> dict:
 
 USEFUL_FINISHED_SEARCH = """r.finished_at IS NOT NULL
     AND (r.state='complete' OR (r.state='partial' AND EXISTS (
-        SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id) AND s.state IN ('ok','partial')
-            -- Runs from before the index kept planner steps that may never have searched.
-            AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
-    )))"""
+        SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id) AND s.state IN ('ok','partial'))))"""
 COMPLETED_SEARCH = f"EXISTS (SELECT FROM runs r WHERE r.kind='search' AND {USEFUL_FINISHED_SEARCH})"
 
 
