@@ -551,6 +551,14 @@ def _matching_openings(conn, source_id, posting, keys, feed):
     return matches
 
 
+FIRST_BOARD_FACTS = """
+    INSERT INTO rolewatch_index.version_board_facts (opening_id,version,revision,facts)
+    {rows}
+    ON CONFLICT DO NOTHING
+    RETURNING opening_id,version
+"""
+
+
 def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     """Store a posting as a version of the opening its identity keys resolve to. seen_at is when a daily dataset saw
     it; without it, our own read saw it now. A sighting settles a closure candidate.
@@ -598,7 +606,8 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                   "seen": seen_at})
     # The new or matched opening is already locked. Save its first board read with the posting, including
     # when the version exists but its facts were missing. A reader refresh owns replacements of saved facts.
-    new_version = conn.execute("""
+    board = FIRST_BOARD_FACTS.format(rows="VALUES (%(opening)s,%(version)s,%(revision)s,%(facts)s)")
+    new_version = conn.execute(f"""
         WITH saved AS (
             INSERT INTO rolewatch_index.posting_versions (opening_id,version,posting,source_id,embedding_key,read_digest)
             VALUES (%(opening)s,%(version)s,%(posting)s,%(source)s,%(embedding)s,%(digest)s)
@@ -606,10 +615,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
             ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting
             WHERE posting_versions.posting ? 'trimmed'
             RETURNING 1
-        ), board AS (
-            INSERT INTO rolewatch_index.version_board_facts (opening_id,version,revision,facts)
-            VALUES (%(opening)s,%(version)s,%(revision)s,%(facts)s) ON CONFLICT DO NOTHING
-        )
+        ), board AS ({board})
         SELECT EXISTS (SELECT FROM saved) AS written
     """, {"opening": opening["id"], "version": version, "posting": Jsonb(posting), "source": source_id,
           "embedding": index_version.embedding_key(posting), "digest": description_facts.read_key(posting),
@@ -802,13 +808,11 @@ def _write_board_facts(conn, facts_by_version, *, first_read=False):
     # Merges lock openings before moving their versions.
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
     if first_read:
-        query = """
-            INSERT INTO rolewatch_index.version_board_facts (version,opening_id,revision,facts)
-            SELECT v.version,v.opening_id,%(revision)s,read.facts
+        query = FIRST_BOARD_FACTS.format(rows="""
+            SELECT v.opening_id,v.version,%(revision)s,read.facts
             FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[]) AS read(opening_id,version,facts)
             JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-            ON CONFLICT DO NOTHING
-            RETURNING opening_id,version"""
+        """)
     else:
         # Fence an older reader at publication time, after parsing, so activation only waits for writes.
         query = """

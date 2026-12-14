@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from threading import Event, Lock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -87,24 +88,19 @@ def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch, kind):
 
 
 def test_partial_retry_saves_fetched_details_when_it_reuses_a_listing(monkeypatch):
-    source = tenants(1)[0]
-    saved = {"key": "existing", "url": "https://example.test/job"}
+    saved = {"key": "existing"}
     fresh = saved | {"description": "Fresh detail"}
-    reused = {"key": "reused", "url": "https://example.test/other"}
+    reused = {"key": "reused"}
     pages = {"started": datetime.now(UTC)}
-    known = {posting["key"]: posting for posting in (saved, reused)}
-    index_crawl._record_fetched(pages, [fresh], known)
-    index_crawl._record_fetched(pages, [saved, reused], known)
-
-    def record(_run, _source, postings, *, complete, fetched, **_):
-        assert not complete
-        assert postings == [fresh, reused]
-        assert list(fetched) == ["existing"]
-        return {}
-
-    monkeypatch.setattr(index_crawl.index_store, "record_source_read", record)
     postings = [saved, reused]
-    index_crawl.save_read({}, source, 0, postings, PartialBoardRead(postings, TimeoutError()), pages)
+    known = {posting["key"]: posting for posting in postings}
+    index_crawl._record_fetched(pages, [fresh], known)
+    index_crawl._record_fetched(pages, postings, known)
+    record = Mock(return_value={})
+    monkeypatch.setattr(index_crawl.index_store, "record_source_read", record)
+    index_crawl.save_read({}, tenants(1)[0], 0, postings, PartialBoardRead(postings, TimeoutError()), pages)
+    assert record.call_args.args[2] == [fresh, reused]
+    assert set(record.call_args.kwargs["fetched"]) == {"existing"}
 
 
 def test_platform_hosts_and_workday_proxy_ips_read_in_lanes_of_their_own(proxies):

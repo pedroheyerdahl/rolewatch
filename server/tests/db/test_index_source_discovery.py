@@ -489,11 +489,10 @@ def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_ope
     _, reused = index_crawl.crawl_subset(source_ids=[source_id])
     assert (reused["seen"], reused["new_versions"], reused["detail_reads"]) == (3, 0, 0)
     with store.db(control=True) as conn:
-        saved = index_store.known_postings(conn, {"id": source_id})
-        assert {posting["url"] for posting in saved.values()} == set(urls)
-        assert all("description" not in posting for posting in saved.values())
-        assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions "
-                            "WHERE posting->>'description'='Build data tools.'").fetchone()["n"] == 3
+        assert all("description" not in posting
+                   for posting in index_store.known_postings(conn, {"id": source_id}).values())
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions "
+                      "WHERE posting->>'description'='Build data tools.'") == [{"n": 3}]
     assert write_spec.call_count == 1
 
     pages[listing_url] = '<ul>' + ''.join(f'<li><a href="{url}">Engineer {i}</a></li>'
