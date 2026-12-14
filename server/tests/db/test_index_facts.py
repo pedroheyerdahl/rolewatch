@@ -112,21 +112,15 @@ def location_batch(monkeypatch):
             rows = []
             for item in reversed(self.requests):
                 body = item["body"]
-                posting = json.loads(body.get("input", body.get("messages"))[1]["content"])
+                posting = json.loads(body["input"][1]["content"])
                 options = [] if posting["title"] in self.silent or "remote" not in posting["description"].lower() else [
                     {"mode": "remote", "area_quote": None, "hiring_area": ["United States", "Brazil"],
                      "worksites": [], "attendance": None, "zone_words": None, "quote": posting["description"]}]
                 text = json.dumps({"work_options": options})
-                completion = {"model": body["model"]}
-                if item["url"] == index_facts_batch.CHAT_ENDPOINT:
-                    completion.update(usage={"prompt_tokens": 100, "completion_tokens": 200},
-                                      choices=[{"finish_reason": "stop", "message": {"content": text}}])
-                else:
-                    completion.update(status="completed",
-                                      usage={"input_tokens": 100, "output_tokens": 200,
-                                             "input_tokens_details": self.response_details},
-                                      output=[{"type": "message",
-                                               "content": [{"type": "output_text", "text": text}]}])
+                completion = {"model": body["model"], "status": "completed",
+                              "usage": {"input_tokens": 100, "output_tokens": 200,
+                                        "input_tokens_details": self.response_details},
+                              "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}]}
                 rows.append(json.dumps({"custom_id": item["custom_id"], "response": {"body": completion}}))
             return SimpleNamespace(text="\n".join(rows))
 
@@ -714,13 +708,10 @@ def test_index_reads_stop_at_the_background_share(boards, location_batch, monkey
 @pytest.mark.parametrize("settlement,spend", [
     ("responses", Decimal("0.000054475")),
     ("missing_write_usage", Decimal("0.0000551")),
-    ("legacy_chat", Decimal("0.000055")),
 ])
 def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restart(
         boards, location_batch, settlement, spend, caplog, monkeypatch):
-    old_endpoint = settlement == "legacy_chat"
-    first = "Work remotely from the United States and Brazil." if old_endpoint else "Workplace missing."
-    boards.rows[BOARD] = [listing(1, content=first), listing(2, content="Board-tagged.",
+    boards.rows[BOARD] = [listing(1, content="Workplace missing."), listing(2, content="Board-tagged.",
                                                                 location={"name": "Remote - Canada"})]
     monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background("0.0001"))  # Room for one read.
 
@@ -747,11 +738,6 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     # Simulate a worker losing the successful create response before it records the provider ID.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.description_batches SET batch_id=NULL")
-        if old_endpoint:
-            conn.execute("UPDATE rolewatch_index.description_batches SET endpoint=DEFAULT,step_digest=%s", ("0" * 64,))
-            for item in location_batch.requests:
-                item["url"] = index_facts_batch.CHAT_ENDPOINT
-                item["body"]["messages"] = item["body"].pop("input")
     def fail_demand(*_):
         raise RuntimeError("fixture demand failure")
 
@@ -766,17 +752,11 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
     assert ledger == {"spent_dollars": spend, "reserved_dollars": 0}
     settled, = (event for event in caplog.records if event.message == "index_location_batch_finished")
-    assert (settled.reads, settled.paid_reads, settled.cache_hit_reads, settled.assumed_reads) == (1, 1, int(not old_endpoint), 0)
+    assert (settled.reads, settled.paid_reads, settled.cache_hit_reads, settled.assumed_reads) == (1, 1, 1, 0)
     assert settled.cost_usd == float(spend)
     row, = index_rows("SELECT summary FROM rolewatch_index.crawl_runs")
-    if old_endpoint:
-        saved, = index_rows("SELECT step_digest,facts FROM rolewatch_index.saved_facts")
-        assert saved["step_digest"] == "0" * 64
-        assert saved["facts"]["work_options"]["claims"][0]["value"]["mode"] == "remote"
-        assert row["summary"]["description_facts"]["unread_share"] == 1
-    else:
-        assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
-        assert row["summary"]["description_facts"]["silent_share"] == 1
+    assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
+    assert row["summary"]["description_facts"]["silent_share"] == 1
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
 
 
