@@ -15,6 +15,7 @@ from ..countries import (CITY_COUNTRIES, COUNTRIES, MAJOR_CITIES, STATE_NAMES, c
                          subdivision_country)
 from .. import countries as country_data, posting_facts
 from ..posting_facts import WORK_ARRANGEMENTS, PostingFacts
+from ..text import pay_sections, word_pattern
 from .common import employment_terms, plain
 
 # Labels of employer-defined fields that hold the work mode or the employment type.
@@ -263,19 +264,17 @@ def trimmed(value):
     return _TRIMMED.match(value)["core"] or ""
 
 
-def remote_label(label):
+def board_label(part):
     """A country prefix can place a remote locality. Keep conflicting places for the full reader."""
-    prefix, _, rest = label.partition(" - ")
+    prefix, _, rest = part.partition(" - ")
     scope = COUNTRIES["alpha3"].get(prefix)
-    if not scope or not (match := _MODE_FIRST.match(rest)) or mode_term(match["mode"]) != "remote":
-        return label
-    detail = trimmed(rest[match.end():])
-    if not detail or names_mode(detail) or _ENTRY_SEPARATOR.search(rest) or _EXCLUSION.search(detail):
-        return label
-    areas, _, reached, _ = located(detail, None)
-    if subdivision_country(detail) != scope and set(areas or reached or scanned_country(detail)) - {scope}:
-        return label
-    return "Remote - " + prefix
+    if scope and (match := _MODE_FIRST.match(rest)) and mode_term(match["mode"]) == "remote":
+        detail = trimmed(rest[match.end():])
+        if detail and not names_mode(detail) and not _EXCLUSION.search(detail):
+            areas, _, reached, _ = located(detail, None)
+            if subdivision_country(detail) == scope or not set(areas or reached or scanned_country(detail)) - {scope}:
+                return ["remote"], prefix
+    return label_part(part)
 
 
 def label_parts(label):
@@ -285,8 +284,7 @@ def label_parts(label):
     `Remote (Austin, TX; Toronto, ON)` reads as `Austin, TX, Remote` and `Toronto, ON, Remote`."""
     for part in filter(str.strip, _entries(label)):
         for side in own_mode_pieces(part, _OR):
-            for piece in own_mode_pieces(side, _COMMA):
-                yield label_part(remote_label(piece))
+            yield from map(board_label, own_mode_pieces(side, _COMMA))
 
 
 def _entries(label):
@@ -309,7 +307,7 @@ def own_mode_pieces(text, separator):
     `text` whole, so `Remote - Europe or Remote America` stays one unplaced entry instead of a European one."""
     pieces = [piece.strip() for piece in separator.split(text)]
     return pieces if len(pieces) > 1 and all(modes and where and any(located(where, None)[::2])
-                                             for modes, where in map(label_part, pieces)) else [text.strip()]
+                                             for modes, where in map(board_label, pieces)) else [text.strip()]
 
 
 def label_part(part):
@@ -818,11 +816,16 @@ def multiple_locations(raw):
     return isinstance(location, dict) and plain(location.get("name")).casefold() == "multiple locations"
 
 
-_RESIDENCY = posting_facts.word_pattern(posting_facts.RESIDENCY_WORDS)
+_RESIDENCY = word_pattern(posting_facts.RESIDENCY_WORDS)
 
 
-def greenhouse_offices(raw):
-    """Only a complete list of qualified addresses can place a multiple-location placeholder."""
+def greenhouse_offices(raw, description):
+    """Use complete, job-specific offices only as a fallback. A place mentioned in prose can
+    prevent this inference, never establish a hiring restriction on its own."""
+    if not multiple_locations(raw) or not raw.get("offices"):
+        return []
+    if _RESIDENCY.search(description) or country_data.NAMED_AREA.search(description):
+        return []
     sites = []
     for path, office in records(raw, "offices"):
         address = text(office, "location")
@@ -1379,30 +1382,34 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
 
 
 def posting_locations(kind, raw, posting, claims):
-    """The job's own locations take precedence over an employer's list of offices."""
+    """Use a structured job location before falling back to offices. Titles can only add options."""
     if not any(item["value"].get("worksites") or item["value"].get("hiring_area") for item in claims):
         description = posting.get("description") or ""
-        fields = location_fields(description)
-        if fields is not None:
+        if (fields := location_fields(description)) is not None:
             claims.extend(fields)
-        elif not claims and kind == "greenhouse" and multiple_locations(raw) and not _RESIDENCY.search(description):
-            # Leave possible residency requirements to the description reader.
-            claims = greenhouse_offices(raw)
+        elif kind == "greenhouse" and not claims:
+            claims = greenhouse_offices(raw, description)
     return [*claims, *title_options(plain(posting.get("title")))]
 
 
 def location_fields(description):
     """An explicit Location field can name a country even when the posting states no work mode.
     None means no field. An incomplete list supplies no restriction and prevents an office fallback."""
-    fields = []
-    for line in description.splitlines():
+    countries, quotes = [], []
+    for index, line in enumerate(description.split("\n")):
         label, colon, value = line.partition(":")
-        if colon and label.strip().casefold() == "location":
-            if not (country := country_named(value.strip())):
-                return []
-            fields.append({"source": "description", "ref": "description", "quote": line.strip(),
-                           "value": {"hiring_area": [country]}})
-    return fields or None
+        if not colon or label.strip().casefold() != "location":
+            continue
+        if pay_sections(description)[index]:
+            continue
+        if not (country := country_named(value.strip())):
+            return []
+        countries.append(country)
+        quotes.append(line.strip())
+    if countries:
+        return [{"source": "description", "ref": "description", "quote": posting_facts.PASSAGE_MARK.join(quotes),
+                 "value": {"hiring_area": list(dict.fromkeys(countries))}}]
+    return None
 
 
 def title_options(title):

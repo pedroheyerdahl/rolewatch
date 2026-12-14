@@ -65,6 +65,11 @@ REGIONS = {name.casefold(): COUNTRIES["regions"][key]
     name: COUNTRIES["regions"]["EUROPEAN_UNION"] for name in ("eu", "european union")}
 
 
+# A country or region named in prose, for example "Brazil-based" or "within Europe".
+NAMED_AREA = re.compile(
+    rf"(?<!\w)(?:{'|'.join(map(re.escape, [*COUNTRY_CODES_BY_NAME, *REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
+
+
 def region(name):
     """The countries of a world region, also when named by its adjective, as `Eastern European` names Eastern
     Europe and `Latin American` Latin America, or numbered into hiring groups, as `LatAm 2` and `Eastern Europe 11`."""

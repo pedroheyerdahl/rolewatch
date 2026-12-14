@@ -244,16 +244,6 @@ def test_a_mode_field_value_names_the_one_mode_its_words_name(value, mode):
     assert options == [(mode, ["US"], ["Buffalo, NY, US"])]
 
 
-@pytest.mark.parametrize("label", [
-    "USA - Remote - Brazil", "USA - Remote | Brazil", "USA - Remote, Brazil", "USA - Remote - Brazil (São Paulo)",
-])
-def test_a_country_prefix_does_not_swallow_a_competing_place(label):
-    raw = {"jobPostingInfo": {"location": label}}
-    facts = board_facts("workday", raw, POSTING)
-    result = check(facts, Settings(residence="BR", work_arrangements=["remote"]))
-    assert result.outcome == "continue" and any(u.criterion == "residence" for u in result.unknowns)
-
-
 def test_a_workday_url_place_keeps_the_payload_country_and_a_region_after_a_mode_word():
     # A city the payload country contradicts reads as it would in the location field, in no known country.
     raw = {"jobPostingInfo": {"title": "Engineer", "country": {"alpha2Code": "US", "descriptor": "United States"}}}
@@ -487,6 +477,12 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("World Wide - Remote", [("remote", "anywhere", [])]),
     # Words a label uses for working from home are remote.
     ("Homeworker - UK", [("remote", ["GB"], [])]),
+    ("USA - Virtual - Kansas | BRA - Virtual - Brazil", [("remote", ["US", "BR"], [])]),
+    # A conflicting country in the label prevents an exclusive US hiring area.
+    ("USA - Remote | Brazil", [("remote", ["US"], []), (None, ["BR"], [])]),
+    ("USA - Remote, Brazil", [(None, None, ["USA - Remote, Brazil"])]),
+    ("USA - Remote - Brazil", [(None, None, ["USA - Remote - Brazil"])]),
+    ("USA - Remote - Brazil (São Paulo)", [(None, None, ["USA - Remote - Brazil (São Paulo)"])]),
 ])
 def test_a_location_label_with_a_mode_states_the_option_it_describes(label, options):
     facts = board_facts("greenhouse", {"location": {"name": label}}, {})
@@ -746,6 +742,8 @@ def test_a_pay_range_for_a_market_that_is_not_a_country_leaves_the_posting_pay_t
     # A remote option listed only there hires in the worksite's country.
     ({"workplaceType": "remote", "country": "US", "categories": {"location": "Georgia"}},
      [("remote", ["US"], ["Georgia, US"])]),
+    ({"workplaceType": "remote", "categories": {"allLocations": ["Poland", "Brazil", "Georgia"]}},
+     [("remote", ["PL", "BR"], ["Georgia"])]),
     # A remote option at a place in no known country states no hiring area.
     ({"workplaceType": "remote", "categories": {"location": "Moon Base"}}, [("remote", None, ["Moon Base"])]),
 ])
@@ -779,74 +777,36 @@ def test_a_worksite_is_placed_only_by_its_own_label_or_country_field(kind, raw, 
     assert option.value.worksite_countries == countries
 
 
-
-def test_a_posting_wide_remote_mode_keeps_its_known_countries_beside_an_ambiguous_site():
-    raw = {"workplaceType": "remote", "categories": {"allLocations": ["Poland", "Brazil", "Georgia"]}}
-    facts = board_facts("lever", raw, POSTING)
-    assert "BR" in facts.work_options.claims[0].value.hiring_area
-
-
-def test_country_prefixed_remote_alternatives_in_one_label_keep_both_countries():
-    label = "USA - Virtual - Kansas | BRA - Virtual - Brazil"
-    facts = board_facts("lever", {"categories": {"location": label}}, POSTING)
-    assert summary(facts)["work_options"] == [("remote", ["US", "BR"], [])]
-
-
-@pytest.mark.parametrize("alternative, excluded", [
-    ("Remote - Brazil (São Paulo)", False), ("Remote - Greater São Paulo", False),
-    ("Remote - São Paulo, Brazil", False), ("Remote - Boston, MA", True),
+@pytest.mark.parametrize("alternative, area", [
+    ("Remote - Greater São Paulo", None), ("Remote - São Paulo, Brazil", ["US", "BR"]),
 ])
-def test_a_workday_remote_prefix_cannot_limit_a_separate_remote_site(alternative, excluded):
+def test_a_remote_alternative_can_extend_or_leave_open_the_hiring_area(alternative, area):
     raw = {"jobPostingInfo": {"location": "USA - Virtual - Kansas", "additionalLocations": [alternative]}}
-    facts = board_facts("workday", raw, POSTING)
-    result = check(facts, Settings(residence="BR", work_arrangements=["remote"]))
-    assert (result.criterion == "residence") is excluded
+    [claim] = board_facts("workday", raw, POSTING).work_options.claims
+    assert claim.value.hiring_area == area
 
 
-@pytest.mark.parametrize("description, excluded", [
-    ("Location: Brazil", False), ("Applicants must reside in Brazil.", False),
-    ("Location: United States", True), ("Build data pipelines.", True),
+@pytest.mark.parametrize("field, area", [
+    ("Location: Israel", ["IL"]), ("Location: Israel\nLocation: Brazil", ["IL", "BR"]),
+    ("Location: Israel\nLocation: To be determined", None), ("Our location: Israel", None),
+    ("Salary Range\nLocation: United States\nUSD $120,000", None),
 ])
-def test_office_addresses_only_place_an_otherwise_unspecified_posting(description, excluded):
-    raw = {"location": {"name": "Multiple Locations"}, "offices": [{"location": "Boston, MA"}]}
-    facts = board_facts("greenhouse", raw, {"description": description})
-    result = check(facts, Settings(residence="BR", work_arrangements=["remote"]))
-    assert (result.criterion == "residence") is excluded
-    if description.startswith("Location:"):
-        assert facts.work_options.claims[0].quote == description
+def test_only_complete_job_location_fields_set_a_hiring_area(field, area):
+    options = board_facts("successfactors", {}, {"description": field}).work_options.claims
+    assert [(c.value.hiring_area, c.quote) for c in options] == ([(area, field.replace("\n", "\n…\n"))] if area else [])
 
 
-def test_office_addresses_never_narrow_a_separate_remote_offer():
-    raw = {"location": {"name": "Multiple Locations"}, "offices": [{"location": "Boston, MA"}]}
-    posting = {**POSTING, "title": "Developer"}
-    facts = board_facts("greenhouse", raw, posting)
-    settings = Settings(residence="BR", work_arrangements=["remote"])
-    assert check(facts, settings).criterion == "residence"
-    facts.work_options.claims.extend(board_facts("greenhouse", {"location": {"name": "Remote"}}, posting)
-                                      .work_options.claims)
-    result = check(facts, settings)
-    assert result.outcome == "continue" and any(u.criterion == "residence" for u in result.unknowns)
-    # Irrelevant office edits must not create new versions of remote postings.
+def test_offices_only_supply_missing_locations():
+    raw = {"offices": [{"location": "Boston, MA"}], "location": {"name": "Multiple Locations"}}
+    assert not board_facts("greenhouse", raw, {"description": "Applicants must reside in São Paulo."}).work_options.claims
     remote = {"location": {"name": "Remote"}}
     assert board_inputs("greenhouse", raw | remote) == remote
 
 
-@pytest.mark.parametrize("field, excluded", [
-    ("Location: Israel", True), ("Location: Brazil", False), ("Location: Israel\nLocation: Brazil", False),
-    ("Location: Israel\nLocation: To be determined", False), ("Our location: Israel", False),
-])
-def test_a_structured_country_field_can_place_a_bare_remote_option(field, excluded):
-    facts = board_facts("greenhouse", {"location": {"name": "Remote"}}, {"description": field})
-    result = check(facts, Settings(residence="BR", work_arrangements=["remote"]))
-    assert (result.criterion == "residence") is excluded
-    if excluded:
-        assert result.evidence[0].quote == field
-
-
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
-READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "countries.py", "countries.json",
+READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "ae6ab75a9f697b76840f6bdd7d45c6dc09fddfc0d26f2850ca37e41ed9c45c91"
+READER_DIGEST = "515fd246bc0195be15edd328dd6b26b42cb9673f3e392f22382e4d126ccaff90"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

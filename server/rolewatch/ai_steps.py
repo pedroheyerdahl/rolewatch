@@ -43,7 +43,7 @@ STEPS = {
         "description_facts.LOCATION_HEAD_CHARS", "description_facts.LOCATION_CONTEXT",
         "description_facts.LOCATION_PASSAGE_WORDS", "description_facts.AREA_WORDS",
         "posting_facts.MODE_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
-        "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+        "description_facts.ZONE_TOKEN", "text.PAY_HEADINGS", "text.PAY_LINE",
         "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "description_facts": (
@@ -112,6 +112,7 @@ DIGESTED_AS = {
     "title_triage.TITLE_TRIAGE_MODEL": "graph.TITLE_TRIAGE_MODEL",
     "title_triage.TITLE_TRIAGE_BATCH": "worker.TITLE_TRIAGE_BATCH",
     "evals.jev.MODEL": "jev.MODEL", "evals.jev.TIMEOUT": "jev.TIMEOUT",
+    "text.PAY_HEADINGS": "description_facts.PAY_HEADINGS", "text.PAY_LINE": "description_facts.PAY_LINE",
     "posting_facts.MODE_WORDS": "criteria.MODE_WORDS", "countries.REGIONS": "criteria.REGIONS",
     "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",
     "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",
@@ -122,7 +123,7 @@ DIGESTED_AS = {
 # one: the location step sends only the passages around those words, and asks no model when the text has none.
 GROUNDING_REFS = frozenset({
     "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
-    "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
+    "description_facts.ZONE_TOKEN", "text.PAY_HEADINGS", "text.PAY_LINE",
     "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
     "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
     "description_facts.HEADQUARTERS_WORDS",

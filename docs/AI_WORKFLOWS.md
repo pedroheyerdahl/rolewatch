@@ -57,8 +57,9 @@ When two sources state different hiring areas for the same option, the option is
 An unfamiliar arrangement leaves the mode open while a known country still counts. Each remote
 alternative counts. A country prefix cannot rule out an unresolved alternative. A standalone
 `Location` field naming a country supplies geography even if the description states no arrangement.
-A complete list of Greenhouse offices can place an otherwise unspecified job. A job location field,
-possible residence requirement or separate remote offer takes precedence over that fallback.
+A complete list of Greenhouse offices can place an otherwise unspecified job. Explicit job fields,
+residency language, named countries or regions in the description, and separate remote offers take
+precedence. Pay sections cannot set a hiring area. Multiple job location fields list alternatives.
 A generic office mentioned alongside remote work in prose supplies no remote hiring area.
 Screening and the card use the same evidence when a remote option inherits the board's places.
 
@@ -70,9 +71,9 @@ Hiring terms are evaluated as complete work options. Remote eligibility, office 
 
 An unknown records whether the fact is unstated or unread, and why. An unmet need to place a named worksite can hold the job out of the inbox as `location_unread` when no other option keeps it visible. An unspecified hiring area can remain visible under Things to confirm.
 
-While a recheck is queued or running, the inbox hides an older assessment with an unresolved work
-arrangement, residence or authorization question. Confirmed results and manual restores stay visible.
-Cancelling the recheck restores the previous result. Saved application decisions stay in their queues.
+While a recheck is queued or running, the inbox hides a previous assessment marked `location_scope=unknown`.
+Confirmed results, older results without that field and manual restores stay visible. Cancelling
+the recheck restores the previous result. Saved application decisions stay in their queues.
 
 A failed read, an exhausted budget, or a provider outage is never evidence against a job. Completed work is saved, the remaining question is shown, and deferred checks resume when capacity returns. A description that failed to read leaves an exclusion it could overturn as a question. One a spending limit deferred overturns nothing, so a clear conflict another source states, such as a board's `Remote (Ukraine)`, still hides the job.
 

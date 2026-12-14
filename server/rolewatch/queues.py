@@ -1,7 +1,6 @@
 """Shared predicates for jobs and assessment queues."""
 
 from .boards import CASE_INSENSITIVE_KINDS
-from .eligibility import LOCATION_CRITERIA
 
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 _CASELESS_BOARDS = ",".join(f"'{kind}'" for kind in CASE_INSENSITIVE_KINDS)
@@ -80,11 +79,9 @@ INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN {INBOX_OUTCOMES}))"""
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
-# While a job's newer check waits, the inbox keeps its earlier result only where that result confirmed the location:
-# the newer rules may exclude an unconfirmed one, and a queue can take a day to reach it.
-SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT IN ('queued','running') OR NOT EXISTS (
-    SELECT FROM jsonb_array_elements(COALESCE(a.result->'unknowns','[]'::jsonb)) unknown
-    WHERE unknown->>'criterion' IN {LOCATION_CRITERIA}))"""
+# A cancelled recheck or a manual restore keeps the previous result.
+SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT IN ('queued','running')
+    OR {LOCATION_SCOPE} IS DISTINCT FROM 'unknown')"""
 TO_REVIEW = f"{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}) OR j.restore_override IS NOT NULL)"
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""

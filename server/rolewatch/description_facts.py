@@ -19,7 +19,7 @@ from langdetect.detector_factory import PROFILES_DIRECTORY
 from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from . import countries as country_data
-from . import posting_facts
+from . import posting_facts, text as text_helpers
 from .config import OPENAI_MODEL
 from .content_hash import digest
 from .countries import state_countries, subdivision_country
@@ -27,6 +27,7 @@ from .paid_usage import invoke_openai, invoke_openai_responses, structured_model
 from .posting_facts import (ATTENDANCE_CADENCE, PASSAGE_MARK, ApplicationRequirement, AttendanceCadence, Claim,
                             EmploymentType, Fact, PayRange, PostingFacts, WorkArrangement, WorkOption,
                             matching_posting_quote)
+from .text import LABEL_WORDS, amount, heading, pay_sections
 from .telemetry import event
 
 MODEL = OPENAI_MODEL
@@ -86,25 +87,6 @@ EMPLOYMENT_WORDS = {
     "volunteer": ("volunteer", "volunteers"),
 }
 PAYROLL_WORDS = ("payroll", "contractor", "contractors", "independent contractor", "employer of record")
-# The words of a heading whose lines are pay, such as `Salary Range` or `Compensation & Equity`. A heading with any other
-# word, such as `Compensation & Benefits`, can hold how the employer works, so it is not one. An amount is a number
-# after a currency symbol, or one the size of a salary beside an ISO currency code, so "EST 9-5" and "401k PTO" are no
-# pay.
-PAY_HEADINGS = ("compensation", "salary", "salaries", "pay", "remuneration")
-PAY_HEADING_WORDS = PAY_HEADINGS + ("equity", "base", "annual", "total", "range", "ranges", "band", "bands",
-                                    "transparency", "information", "details", "and", "&", "the", "our", "expected",
-                                    "estimated")
-LABEL_WORDS = 6
-CURRENCY_CODES = (  # noqa: SIM905
-    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
-    "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
-    "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
-    "MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
-    "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX "
-    "USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL"
-).split()
-_SALARY = r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{3,}|\d+\s?[kK]\b)"
-PAY_LINE = rf"[$€£]\s*\d|\d\s*[$€£]|\b(?P<before>[A-Z]{{3}})\b\s*{_SALARY}|{_SALARY}\s*\b(?P<after>[A-Z]{{3}})\b"
 # Offsets describe the endpoints as named. Generic North American zone names use standard time.
 ZONE_OFFSETS = {
     "pt": -8, "pst": -8, "pacific": -8, "pacific standard time": -8, "pdt": -7, "pacific daylight time": -7,
@@ -356,10 +338,10 @@ def location_format():
     return {"format": {"type": "json_schema", **schema}}
 
 
-MODE_TEXT = posting_facts.word_pattern({word for words in posting_facts.MODE_WORDS.values() for word in words})
-_PLACE_TEXT = posting_facts.word_pattern(AREA_WORDS + LOCATION_PASSAGE_WORDS)
+MODE_TEXT = text_helpers.word_pattern({word for words in posting_facts.MODE_WORDS.values() for word in words})
+_PLACE_TEXT = text_helpers.word_pattern(AREA_WORDS + LOCATION_PASSAGE_WORDS)
 # Words of a requirement that names who may apply from where: residence, work authorization or citizenship.
-RESIDENCE_TEXT = posting_facts.word_pattern(
+RESIDENCE_TEXT = text_helpers.word_pattern(
     REQUIREMENT_WORDS["residency"] + REQUIREMENT_WORDS["work_authorization"] + REQUIREMENT_WORDS["citizenship"])
 _HEADING = re.compile(r"^\s*[\w&/ ,()-]{2,60}:?\s*$")
 
@@ -521,11 +503,6 @@ def countries(places, parts=False):
     return place_countries(places, parts)
 
 
-# A place the quote names that could be the market of a range, such as "US-based hires" or "within Brazil".
-MARKET_NAME = re.compile(
-    rf"(?<!\w)(?:{'|'.join(map(re.escape, [*country_data.COUNTRY_CODES_BY_NAME, *country_data.REGIONS]))}|(?-i:US|USA|UK|EU|LATAM|EMEA|APAC))(?!\w)", re.I)
-
-
 # Words that qualify a place without naming another one: "US-based hires", "residents of Canada".
 PLACE_QUALIFIERS = (r"[-\s]*\bbased\b|\b(?:hires?|candidates?|applicants?|residents?|employees?|workers?|"
                     r"talent|staff|only|located|living|residing|resident|of|in|for)\b")
@@ -569,21 +546,6 @@ def country(name):
     if not name or not (place := bare(name)) or place.casefold() in country_data.STATE_NAMES:
         return None
     return country_data.country_named(place, allow_iso_code=True) or country_data.COUNTRIES["demonyms"].get(place.title())
-
-
-def amount(text):
-    """Where the first amount in the text starts and ends. A range counts from its first number, so the amount of
-    `150,000 - 180,000 USD` starts at 150,000."""
-    for match in re.finditer(PAY_LINE, text):
-        if (match["before"] or match["after"] or "USD") in CURRENCY_CODES:
-            start = match.start()
-            while start and (text[start - 1] in "0123456789., \t-–—$€£"
-                             or text[start - 1] in "kK" and text[start - 2:start - 1].isdigit()):
-                start -= 1
-            while start < match.start() and text[start] in " \t-–—":
-                start += 1
-            return start, match.end()
-    return None
 
 
 def pay_line(text):
@@ -635,7 +597,7 @@ def one_label(text, pay=False):
     words = text.split()
     return len(words) <= LABEL_WORDS and not re.search(r"[:|;]", text) \
         and not any(word.endswith((".", "!", "?")) and not initial(word) for word in words) \
-        and (pay or not any(in_quote(word, text) for word in PAY_HEADINGS))
+        and (pay or not any(in_quote(word, text) for word in text_helpers.PAY_HEADINGS))
 
 
 def initial(word):
@@ -671,7 +633,7 @@ def without_pay(quote, description, base, pay_words=False):
         below = next((line for line in text[line_end + 1:].splitlines() if line.strip()), "") if line_end >= 0 else ""
         if pay_label(statement, "" if rest else below):
             continue
-        (mixed if amount(statement) or pay_words and states(PAY_HEADINGS, statement) else kept).append(part)
+        (mixed if amount(statement) or pay_words and states(text_helpers.PAY_HEADINGS, statement) else kept).append(part)
     return "\n".join(kept), "\n".join(mixed)
 
 
@@ -686,32 +648,6 @@ def under_pay_heading(quote, description, base):
     if (prefix := heading(description[start:max(base, 0)])) is not None:
         return prefix
     return pay_sections(description)[description.count("\n", 0, start)]
-
-
-def heading(line):
-    """None when the line is no heading, else whether it heads pay alone. A heading is a short line without sentence
-    punctuation or an amount."""
-    line = line.strip()
-    if not line or len(line.split()) > LABEL_WORDS or line[0] in "-•*" or line[-1] in ".!?,;" or amount(line):
-        return None
-    words = re.findall(r"[\w&]+", line.casefold())
-    return any(word in PAY_HEADINGS for word in words) and all(word in PAY_HEADING_WORDS for word in words)
-
-
-@lru_cache(maxsize=8)
-def pay_sections(description):
-    """For each line, whether the nearest heading above it in its section heads pay alone. Text after a blank line
-    starts a new section, so a heading beyond it does not count."""
-    found, nearest, across = [], False, False
-    for line in description.split("\n"):
-        found.append(nearest)
-        if (pay := heading(line)) is not None:
-            nearest = across = pay
-        elif line.strip():
-            across = False
-        else:
-            nearest = across
-    return found
 
 
 def zone_range(words, quote):
@@ -934,7 +870,7 @@ def pay_range(reading: PayReading, quote):
     stated = written(reading.market, quote)
     market = countries(stated)
     known_market = not PARTIAL_PLACE.search(quote) and (
-        market is not None or (stated is None and not MARKET_NAME.search(quote)))
+        market is not None or (stated is None and not country_data.NAMED_AREA.search(quote)))
     minimum = quoted_amount(reading.minimum, quote) if reading.minimum else None
     maximum = quoted_amount(reading.maximum, quote) if reading.maximum else None
     if minimum and maximum and minimum > maximum:

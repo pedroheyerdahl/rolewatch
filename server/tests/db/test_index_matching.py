@@ -12,6 +12,7 @@ from uuid import uuid4
 import httpx
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
@@ -240,23 +241,25 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     profile["criteria"]["work_arrangements"] = ["remote"]
     boards.rows[BOARD] = [listing(i, location={"name": f"{country} (Remote-First)"})
                           for i, country in enumerate(("Poland", "Brazil"), 1)]
+    # An office address cannot override hiring evidence, even when no model read was needed for the index.
+    boards.rows[BOARD].append(listing(3, location={"name": "Multiple Locations"}, offices=[{"location": "Boston, MA"}],
+                                      content="Build data pipelines. Applicants must be Brazil-based."))
     crawl(hours=24)
     with store.db(control=True) as conn:
-        for row in conn.execute("SELECT read_digest FROM rolewatch_index.posting_versions"):
-            store.save_posting_facts(index_match.fact_steps()[0], row["read_digest"], PostingFacts(), conn=conn)
-    with store.db(control=True) as conn:
-        assert index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
+        backlogs = index_facts.unread_backlogs(conn, index_match.fact_steps()[0], 10)
+    assert index_facts.settle_silent(backlogs) == 3
+    assert index_facts.refresh_location_keys()
+    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
     monkeypatch.setattr(worker, "ScreeningAttempt", lambda **kw: graph.ScreeningAttempt(
         **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
     monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), {}))
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
     run()
-    assert len(screen()) == 1
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        rows = conn.execute(f"SELECT j.title,work_location.location {api.JOBS} {api.WORK_LOCATION_JOIN} "
-                            f"{api.REVIEW_AD_JOIN} WHERE {api.INBOX_FILTER}").fetchall()
-    assert rows == [{"title": "Engineer 2", "location": "Remote · Brazil"}]
+    assert len(screen()) == 2
+    jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert {job["title"]: job["fit"]["location"] for job in jobs} == {"Engineer 2": "eligible", "Engineer 3": "unknown"}
+    assert next(job["location"] for job in jobs if job["title"] == "Engineer 2") == "Remote · Brazil"
 
 
 def test_backtest_ranks_strong_positives_without_triage_or_screening(match_search, monkeypatch):

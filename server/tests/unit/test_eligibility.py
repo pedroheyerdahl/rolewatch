@@ -255,9 +255,10 @@ def test_a_location_with_no_stated_mode_and_the_selected_arrangements(arrangemen
     assert (result.outcome, [item.criterion for item in result.unknowns]) == (outcome, unknown)
 
 
-def test_a_board_place_under_an_unread_mode_field_keeps_another_sources_exclusion_open():
+@pytest.mark.parametrize("modes", [["remote"], ["remote", "hybrid", "onsite"]])
+def test_a_board_place_under_an_unread_mode_field_keeps_another_sources_exclusion_open(modes):
     """Workday's `Flexible` names no mode, so the São Paulo office may be how the job is worked from Brazil."""
-    result = decide({"residence": "BR", "work_arrangements": ["remote", "hybrid", "onsite"]}, work_options=fact(
+    result = decide({"residence": "BR", "work_arrangements": modes}, work_options=fact(
         option(None, worksites=["São Paulo, Brazil"], hiring_area=["BR"], mode_unread=True),
         option("onsite", "description", "Onsite in the US.", hiring_area=["US"])))
     assert result.outcome == "continue"
@@ -292,6 +293,8 @@ def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_un
     # A named place in the description can be an alternative to the board. A generic office cannot.
     ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["São Paulo, Brazil"])], "continue"),
     ([option(None, hiring_area=["DE"]), option("remote", "description", worksites=["Acme office"])], "excluded"),
+    # Job-specific offices alone cannot narrow a separate remote offer.
+    ([option(None, worksites=["Boston, MA"], worksite_countries=["US"], mode_unread=True), option("remote")], "continue"),
     # It disputes the area another source states for the option, so neither decides alone.
     ([option(None, hiring_area=["BR", "MX"]), option("remote", "description", hiring_area=["US"])], "continue"),
     ([option(None, hiring_area=["BR"]), option("remote", hiring_area=["US"])], "continue"),

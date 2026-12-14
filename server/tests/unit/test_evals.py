@@ -12,6 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from rolewatch import config, content_hash, description_facts, graph, paid_usage, store
+from rolewatch.boards.facts import board_facts
 from rolewatch.evals import __main__ as cli, decision_set, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening, source_discovery
@@ -239,14 +240,13 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
 
 
 def test_equal_totals_cannot_mask_a_lost_opening_or_a_new_false_positive():
-    def arm(good, bad, index):
-        return {key: {"label": label, "current": "excluded" if excluded else "strong",
+    def arm(hidden, index=False):
+        return {key: {"label": label, "current": "excluded" if key in hidden else "strong",
                       "index_location_excluded": key == "index" and index, "input_digest": key}
-                for label, key, excluded in [("consider", "kept", good), ("consider", "lost", not good),
-                                             ("consider", "index", False),
-                                             ("skip", "admitted", bad), ("skip", "removed", not bad)]}
+                for key, label in (("kept", "consider"), ("lost", "consider"), ("index", "consider"),
+                                   ("admitted", "skip"), ("removed", "skip"))}
 
-    before, after = arm(True, True, False), arm(False, False, True)
+    before, after = arm({"kept", "admitted"}), arm({"lost", "removed"}, index=True)
     comparison = scorecard.compare_replays(before, after)
     screening.compare(comparison, before, after)
     assert comparison["regressions"] == {"lost": "good job lost", "admitted": "declined job admitted",
@@ -269,7 +269,7 @@ def test_repeated_flag_cases_must_agree_on_whether_to_flag():
 ])
 def test_pre_ranking_replay_only_uses_details_the_index_reads(location, country, excluded):
     text = "Applicants must reside in Brazil." if country == "BR" else "Applicants must reside in the United States."
-    board = PostingFacts.model_validate(posting_board_facts("greenhouse", {"location": {"name": location}}, {}))
+    board = board_facts("greenhouse", {"location": {"name": location}}, {})
     description = PostingFacts.model_validate({"application_requirements": {"claims": [
         {"value": {"kind": "residency", "country": country}, "source": "description", "ref": "description", "quote": text},
     ]}})

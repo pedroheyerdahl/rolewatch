@@ -33,7 +33,7 @@ EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requ
 MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
-LOCATION_CRITERIA = {*eligibility.LOCATION_RULES, "authorized", "employer_locations", "exclude_local_payroll"}
+LOCATION_CRITERIA = {*graph.LOCATION_RULES, "employer_locations", "exclude_local_payroll"}
 # The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
 # judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
 SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA

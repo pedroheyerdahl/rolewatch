@@ -26,12 +26,6 @@ MODE_WORDS = {
 }
 RESIDENCY_WORDS = ("reside", "resident", "residents", "residing", "residence", "live in", "living in", "based in",
                   "located in")
-
-
-def word_pattern(words):
-    return re.compile(rf"(?<!\w)(?:{'|'.join(sorted(map(re.escape, words), key=len, reverse=True))})(?!\w)", re.I)
-
-
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 PostingLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]
 FactState = Literal["stated", "unstated", "unread"]

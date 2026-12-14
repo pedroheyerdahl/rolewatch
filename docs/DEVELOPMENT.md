@@ -81,7 +81,9 @@ scores `check` alone on the incident set's expected facts, with no provider call
 
 For a location change, start with the paired [location cases](../server/tests/fixtures/screening_location.json).
 They include the raw board fields, a search from Brazil, and examples that must stay visible.
-CI replays the committed provider replies. Neither the posting nor its board needs to be live.
+CI replays one saved reply per distinct provider request, so only board evidence changes between
+otherwise identical cases. Neither the posting nor its board needs to be live. Use a separate
+per-case recording for independent repeats.
 
 ```sh
 cd server

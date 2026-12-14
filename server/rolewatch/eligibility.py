@@ -49,6 +49,25 @@ class Check(BaseModel):
     # The options that survive screening: no uncertain option, and no remote option that required attendance removes.
     work_options: list[Claim] = Field(default_factory=list)
 
+    def work_location(self, settings):
+        """The arrangement and evidence to show, preferring a place that admits this residence."""
+        if not self.work_options:
+            return None
+
+        def rank(claim):
+            area = claim.value.hiring_area or []
+            return area == "anywhere" or settings.residence in area, bool(area)
+
+        allowed = allowed_modes(settings)
+        options = [claim for claim in self.work_options if claim.value.mode in allowed] or self.work_options
+        chosen = max(options, key=rank)
+        mode = chosen.value.mode
+        if mode == "remote" and not chosen.value.hiring_area:
+            remote = [claim for claim in options if claim.value.mode == mode]
+            if places := supporting_places(remote, self.work_options):
+                chosen = max(places, key=rank)
+        return mode, chosen
+
 
 # A rule returns the claims that exclude the posting, or the unknowns that leave its setting unresolved.
 CLEAR = ((), ())
@@ -248,10 +267,10 @@ def work_arrangements(facts, settings):
     # `Worldwide | London`, may be remote, so those keep the option open.
     open_ = [claim for claim in unmoded
              if claim.value.mode_unread or not (site_bound(claim.value) or unplaced_site(claim.value))]
-    if len(open_) < len(options) or remote_only and attendance:
-        return options + (attendance if "remote" in allowed else []), []
-    if open_:
+    if open_ and not attendance:
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, open_)]
+    if options or remote_only and attendance:
+        return options + (attendance if "remote" in allowed else []), []
     return [], [gap("work_arrangements", "work_options", facts.work_options)]
 
 
@@ -509,8 +528,6 @@ MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
                   for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
 NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
 LOCATION_RULES = (work_arrangements.__name__, residence.__name__)
-# Screening also sees the application form, which the index never reads.
-LOCATION_CRITERIA = (*LOCATION_RULES, authorized.__name__)
 
 
 def _key(modes, residence):

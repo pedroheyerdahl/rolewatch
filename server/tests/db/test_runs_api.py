@@ -194,7 +194,8 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
                         (run_id,)).fetchone()["total"] == 1
 
 
-def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_search, api_client, conn, monkeypatch):
+@pytest.mark.parametrize("scope", ["eligible", "unknown", None])
+def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_search, api_client, conn, monkeypatch, scope):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
@@ -203,8 +204,9 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     job_id = store.posting_id(POSTING)
     record_presence(conn, "cancel-fixture", [job_id])
     outcome = "strong"
+    result = {"outcome": outcome, "location_scope": scope} if scope else {"outcome": outcome}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
-                 (Jsonb({"outcome": outcome}), initial_run))
+                 (Jsonb(result), initial_run))
     conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial_run,))
 
     # A search with the restored preferences reuses the older match.
@@ -219,6 +221,9 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
     assert process_next(None)
     rescreen_id = conn.execute("SELECT id FROM runs WHERE kind='rescreen' AND state='screening'").fetchone()["id"]
+    # Only a previous result with an unresolved location waits outside the inbox.
+    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert [job["id"] for job in jobs] == ([] if scope == "unknown" else [job_id])
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
 
@@ -229,37 +234,6 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, outcome, True)]
     assert api_client.get("/api/matching").json()["checking"]["count"] == 0
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
-
-
-@pytest.mark.parametrize(("unknowns", "shown"), [
-    ([], True), ([{"criterion": "salary_minimum", "fact": "pay"}], True),
-    ([{"criterion": "residence", "fact": "work_options"}], False),
-    ([{"criterion": "work_arrangements", "fact": "work_options"}], False),
-    ([{"criterion": "authorized", "fact": "application_requirements"}], False),
-])
-def test_a_waiting_recheck_keeps_only_an_earlier_result_that_confirmed_the_location(
-        saves_queue_no_search, api_client, conn, monkeypatch, unknowns, shown):
-    """Newer rules may exclude a job whose location the earlier result left unconfirmed, so it waits out of the inbox."""
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    criteria = {"residence": "BR", "skills": ["Build data platforms"]}
-    assert api_client.put("/api/criteria", json=criteria).status_code == 200
-    initial = enqueue_run(conn, "search")
-    assert version_posting(conn, POSTING, profile_data(conn), initial)
-    job_id = store.posting_id(POSTING)
-    record_presence(conn, "recheck-fixture", [job_id])
-    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
-                 (Jsonb({"outcome": "strong", "unknowns": unknowns}), initial))
-    conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial,))
-    assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
-    assert process_next(None)
-    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert [job["id"] for job in jobs] == ([job_id] if shown else [])
-    # A cancelled recheck brings the earlier result back.
-    rescreen = conn.execute("SELECT id FROM runs WHERE kind='rescreen' AND state='screening'").fetchone()["id"]
-    screening_runs.cancel_run(conn, rescreen)
-    screening_runs.settle_run(conn, rescreen, collected=True)
-    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert [job["id"] for job in jobs] == [job_id]
 
 
 @pytest.mark.parametrize(("note", "restored"), [
