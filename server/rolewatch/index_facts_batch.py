@@ -9,14 +9,16 @@ from time import monotonic
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from . import ai_route, ai_steps, description_facts, index_store, paid_usage, store
 from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
 BUDGET = "index_facts"
-# shortcut: remove the Chat parser after the upgrade and rollback window has ended.
+# Pending batches from schema 63 cite only description text. Retire this decoder
+# when the last outgoing batch has settled, including pre-dispatch reservations.
+DESCRIPTION_ONLY = "eafa08a345cca1d5bbcd92459ad8c1d204bf87f89a8592a769251355e385109e"
 CHAT_ENDPOINT = "/v1/chat/completions"
 TERMINAL = {"completed", "failed", "expired", "cancelled"}
 EXPIRY = {"anchor": "created_at", "seconds": 7 * 86400}
@@ -105,8 +107,6 @@ def submit(client, provider, step_digest, backlogs, claim_id):
         paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
     max_requests = GATEWAY_MAX_REQUESTS if provider == ai_route.GATEWAY else MAX_REQUESTS
-    # Only identical title, board evidence and description may share a request.
-    readers = {}
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
         while requests < max_requests and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
@@ -119,13 +119,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 read = index_store.saved_reads(conn, step_digest, keys)
                 counted = index_store.counted_input_tokens(conn, step_digest, keys)
             ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
-            # Count each distinct location request once in this batch.
-            texts = {key: description_facts.location_input_key(posting) for key, _, posting in ready}
-            firsts = {}
-            for key, _, posting in ready:
-                if texts[key] not in readers:
-                    firsts.setdefault(texts[key], (key, posting))
-            uncounted = [(key, posting) for key, posting in firsts.values() if key not in counted]
+            uncounted = [(key, posting) for key, _, posting in ready if key not in counted]
             if uncounted:
                 counts = dict(zip((key for key, _ in uncounted),
                                   counters.map(lambda item: count(client, provider, *item), uncounted), strict=True))
@@ -137,9 +131,6 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 counted |= counts
             full = False
             for key, ref, posting in ready:
-                if (reader := readers.get(texts[key])) is not None:
-                    items[key] = [*ref, "0", reader]
-                    continue
                 if counted.get(key) is None:
                     continue
                 line, cost = request(key, posting, counted[key], provider)
@@ -150,7 +141,6 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 content.extend(line)
                 maximum += cost
                 items[key] = [*ref, str(cost)]
-                readers[texts[key]] = key
                 requests += 1
                 if requests == max_requests:
                     full = True
@@ -253,17 +243,45 @@ def holding_lease(lines, claim_id):
         yield line
 
 
-def reply_reading(body, *, chat):
-    """The location reading in one batch reply, or None when it has none that validates."""
+class DescriptionOption(description_facts.WorkOptionReading):
+    area_quote: description_facts.Quote | None = None
+
+
+class DescriptionOnlyReading(BaseModel):
+    work_options: list[DescriptionOption]
+
+
+def reply_reading(body, *, chat, schema):
+    """Decode with the submitting release's format, even across a worker restart."""
     if chat:
         choices = body.get("choices") or []
         text = choices[0]["message"].get("content") if choices and choices[0]["finish_reason"] == "stop" else None
     else:
         text = paid_usage.response_text(body)
     try:
-        return description_facts.LocationReading.model_validate_json(text) if text else None
+        return schema.model_validate_json(text) if text else None
     except ValidationError:
         return None
+
+
+def batch_facts(posting, reading, key):
+    """Keep the original paid answer and key. An old answer has no board evidence
+    and must never satisfy the joint reader."""
+    legacy = isinstance(reading, DescriptionOnlyReading)
+    step = description_facts.STEP if legacy else description_facts.LOCATION_STEP
+    if description_facts.read_key(posting, step) != key:
+        raise RuntimeError("Location batch evidence changed. Keeping its pending reservation.")
+    if not legacy:
+        return description_facts.facts_to_save(posting, reading, step)
+    options = []
+    for item in reading.work_options:
+        area = description_facts.countries(item.hiring_area, parts=True)
+        options.append(description_facts.LocationOption(
+            **item.model_dump(exclude={"hiring_area"}), countries=[], area_basis=None,
+            hiring_area=["anywhere"] if area == "anywhere" else area, zone_quote=item.quote))
+    description = posting["description"]
+    facts, _ = description_facts.ground(description_facts.LocationReading(work_options=options), description)
+    return facts, description_facts.kept_reading(reading, description)
 
 
 def batch_cost(items, usage, status):
@@ -281,7 +299,26 @@ def batch_cost(items, usage, status):
     return total, assumed
 
 
+def batch_postings(conn, items, *, board):
+    """A merge can move a submitted version before the provider answers."""
+    refs = {tuple(ref[:2]) for ref in items.values()}
+    found = index_store.postings_for_facts(conn, refs, board=board)
+    if missing := refs - found.keys():
+        moved = {row["version"]: (row["opening_id"], row["version"]) for row in conn.execute(
+            "SELECT opening_id,version FROM rolewatch_index.version_board_facts WHERE version=ANY(%s)",
+            ([version for _, version in missing],))}
+        if moved:
+            postings = index_store.postings_for_facts(conn, moved.values(), board=board)
+            found.update({ref: postings[moved[ref[1]]] for ref in missing if ref[1] in moved})
+    return found
+
+
 def collect(client, job, claim_id):
+    step = description_facts.LOCATION_STEP
+    description_only = job["reading_digest"] in (None, DESCRIPTION_ONLY)
+    if not description_only and job["reading_digest"] != ai_steps.reading_digests([step])[step]:
+        raise RuntimeError("Unknown location batch format. Leaving the reservation pending for a compatible worker.")
+    schema = DescriptionOnlyReading if description_only else description_facts.LocationReading
     if job["batch_id"] is None:
         dispatch(client, job, claim_id)
         return False
@@ -291,14 +328,14 @@ def collect(client, job, claim_id):
 
     facts, usage = {}, {}
     items = job["items"]
-    # A posting that follows another's read of its description is grounded from that reply.
+    # Only the outgoing reader can have several saved keys for one request.
     followers = {}
     for key, ref in items.items():
         followers.setdefault(ref[3] if len(ref) > 3 else key, []).append(key)
     chat = job["endpoint"] == CHAT_ENDPOINT
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        postings = index_store.postings_for_facts(conn, (tuple(ref[:2]) for ref in items.values()), board=True)
+        postings = batch_postings(conn, items, board=not description_only)
     for file_id in (batch.output_file_id, batch.error_file_id):
         if not file_id:
             continue
@@ -315,12 +352,13 @@ def collect(client, job, claim_id):
             body = (row.get("response") or {}).get("body") or {}
             if result := result_usage(row, chat=chat):
                 usage[key] = result
-            if (reading := reply_reading(body, chat=chat)) is None:
+            if (reading := reply_reading(body, chat=chat, schema=schema)) is None:
                 continue
             for reader in followers.get(key, ()):
-                posting = postings.get(tuple(items[reader][:2]))
-                if posting is not None and description_facts.read_key(posting, description_facts.LOCATION_STEP) == reader:
-                    facts[reader] = description_facts.facts_to_save(posting, reading, description_facts.LOCATION_STEP)
+                ref = tuple(items[reader][:2])
+                if ref not in postings:
+                    raise RuntimeError("Missing posting for a paid location read. Keeping its pending reservation.")
+                facts[reader] = batch_facts(postings[ref], reading, reader)
     total, assumed_reads = batch_cost(items, usage, batch.status)
     finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
            sum(item.output_tokens for item in usage.values()))

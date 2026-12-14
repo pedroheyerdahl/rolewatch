@@ -33,10 +33,10 @@ EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requ
 MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
-LOCATION_CRITERIA = {*graph.LOCATION_RULES, "employer_locations", "exclude_local_payroll"}
+LOCATION_METRICS = {*graph.LOCATION_CRITERIA, "employer_locations", "exclude_local_payroll"}
 # The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
 # judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
-SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
+SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_METRICS
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"CASE WHEN {SKIPPED} THEN 'skip' WHEN {APPLICATIONS} THEN 'consider' END"
 
@@ -83,7 +83,7 @@ def flagged(row):
     card = row.get("result") or {}
     if row.get("current") == "excluded":
         criterion = card.get("screening_criterion")
-        if criterion in LOCATION_CRITERIA:
+        if criterion in LOCATION_METRICS:
             return row.get("reason") in LOCATION_REASONS
         return criterion in SETTING_CRITERIA
     return row.get("current") in VISIBLE_OUTCOMES and (
@@ -552,7 +552,7 @@ def markdown_details(report, _amount, _whole):
         flag = [row for row in report["items"] if row.get("label") == "flag"]
         if flag:
             settled = [row for row in flag if row["current"] == "excluded" and flagged(row)]
-            located = sum((row.get("result") or {}).get("screening_criterion") in LOCATION_CRITERIA for row in settled)
+            located = sum((row.get("result") or {}).get("screening_criterion") in LOCATION_METRICS for row in settled)
             hidden = sum(row["current"] == "excluded" for row in flag) - len(settled)
             right = sum(map(flagged, flag))
             unavailable = sum(row["current"] == "unavailable" for row in flag)

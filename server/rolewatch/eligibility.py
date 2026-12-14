@@ -233,8 +233,9 @@ def described_options(facts):
 
 def site_bound(option):
     """An option whose hiring area is only the countries its own worksites are in."""
-    return bool(option.worksite_countries) and isinstance(option.hiring_area, list) \
-        and set(option.hiring_area) <= set(option.worksite_countries)
+    return bool(option.worksite_countries) and (
+        not option.hiring_area or isinstance(option.hiring_area, list)
+        and set(option.hiring_area) <= set(option.worksite_countries))
 
 
 def unplaced_site(option):
@@ -268,7 +269,7 @@ def work_arrangements(facts, settings):
     # Repeating the country of a known worksite doesn't offer another way to work there.
     sites = {code for claim in unmoded if site_bound(claim.value) for code in claim.value.worksite_countries}
     open_ = [claim for claim in unmoded
-             if claim.value.mode_unread or not (unplaced_site(claim.value) or
+             if claim.value.mode_unread or not (site_bound(claim.value) or unplaced_site(claim.value) or
                  isinstance(claim.value.hiring_area, list) and set(claim.value.hiring_area) <= sites)]
     if open_ and not attendance:
         return [], [inconclusive("work_arrangements", "work_options", facts.work_options, open_)]
@@ -314,10 +315,16 @@ def supporting_places(group, options):
     """An unplaced mode inherits a complete set of posting locations. An office mentioned in prose
     alongside remote work is not a separate remote hiring area. A board's remote label with its own
     site, a time-zone boundary or an uncertain option from a pay passage stays independent."""
+    # Only an independent office statement can explain a board city as an office.
+    # Repeating the board's own location is not evidence of another option.
+    office_sites = {site_city(site) for c in options if c.source == "description"
+                    and c.value.mode in ("onsite", "hybrid") for site in c.value.worksites}
     places = []
     for claim in options:
         option = claim.value
         if not option.mode:
+            if office_sites and option.worksites and all(site_city(site) in office_sites for site in option.worksites):
+                continue
             if option.worksite_countries and not option.hiring_area:
                 continue
             places.append(claim)
@@ -375,20 +382,19 @@ def locations(facts, settings) -> list[Location]:
         else:
             supporting = supporting_places(group, options)
         group = unique([*group, *supporting])
-        # An explicitly wider remote hiring area includes the listed office. Only
-        # supersede the area's inference from that site, never an independent restriction.
-        regions = [set(c.value.hiring_area) for c in group
-                   if c.value.mode == "remote" and isinstance(c.value.hiring_area, list)
-                   and (c.source == "description" or own_quote(c.quote) != c.quote)]
+        # A vacancy can hire across a region containing its listed city. Independent
+        # restrictions still count, even if the evidence comes from a single label.
+        regions = [set(c.value.hiring_area) for c in group if c.value.area_basis == "hiring"
+                   and c.value.mode == "remote" and isinstance(c.value.hiring_area, list)]
         if regions:
             group = [c for c in group if not (
-                c.source == "board_field" and c.value.mode == "remote" and site_bound(c.value)
-                and own_quote(c.quote) == c.quote and any(set(c.value.hiring_area) < region for region in regions))]
+                c.value.mode in (None, "remote") and c.value.area_basis != "hiring" and site_bound(c.value)
+                and c.value.hiring_area and any(set(c.value.hiring_area) < region for region in regions))]
         areas = [(claim, area) for claim in group
                  if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency
         ranges = [claim for claim in group if claim.value.located_utc_range]
-        # A question about authorization implies the hiring area only of an option that no source places.
-        implied = [] if areas else questions
+        # A permission question cannot close a partial list of eligible locations.
+        implied = [] if areas or any(c.value.area_basis == "partial" for c in group) else questions
         # Only an option known solely by worksites no rule places is unread. A claim that places it, or a remote
         # option, says something of where it is worked; one that only names an office mode, as "This is an onsite
         # role", or repeats the same unplaced site, as "an onsite role at JTC Summit", does not.
@@ -436,6 +442,10 @@ def office_countries(option, options):
     return list(dict.fromkeys(countries))
 
 
+def site_city(site):
+    return folded(PLACE_PIECE.split(site, maxsplit=1)[0].strip())
+
+
 def placed_sites(claims):
     """The board's worksites in known countries, by city, for a description that names only the city."""
     sites = {}
@@ -444,7 +454,7 @@ def placed_sites(claims):
             for site in claim.value.worksites:
                 areas, _, reached, _ = located(site, None)
                 # A city the board lists in several countries, as Cambridge in the US and the UK, is in each.
-                sites.setdefault(folded(PLACE_PIECE.split(site)[0].strip()), []).extend(areas or reached)
+                sites.setdefault(site_city(site), []).extend(areas or reached)
     return sites
 
 
@@ -539,8 +549,8 @@ RULES = (blocked_employers, excluded_posting_languages, employment_types, salary
 MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
                   for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
 NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
-LOCATION_RULES = (work_arrangements.__name__, residence.__name__)
-LOCATION_CRITERIA = (*LOCATION_RULES, authorized.__name__)
+INDEX_LOCATION_CRITERIA = (work_arrangements.__name__, residence.__name__)
+LOCATION_CRITERIA = (*INDEX_LOCATION_CRITERIA, authorized.__name__)
 
 
 def _key(modes, residence):
@@ -586,8 +596,8 @@ def location_keys(facts: PostingFacts) -> tuple[list[str] | None, list[str]]:
 
     def decide(modes, residence):
         result = check(facts, Settings(work_arrangements=list(modes), residence=residence))
-        kept = result.outcome == "continue" or result.criterion not in LOCATION_RULES
-        certain = result.outcome == "continue" and not any(u.criterion in LOCATION_RULES for u in result.unknowns)
+        kept = result.outcome == "continue" or result.criterion not in INDEX_LOCATION_CRITERIA
+        certain = result.outcome == "continue" and not any(u.criterion in INDEX_LOCATION_CRITERIA for u in result.unknowns)
         return kept, certain
 
     named, other = _residences(facts)

@@ -525,7 +525,7 @@ EMPTY_READING = {"work_options": [], "application_requirements": [],
 
 
 def remote_option(quote, hiring_area):
-    return {"mode": "remote", "area_quote": None, "countries": [], "hiring_area": hiring_area, "worksites": [], "attendance": None,
+    return {"mode": "remote", "area_basis": "hiring", "area_quote": None, "zone_quote": None, "countries": [], "hiring_area": hiring_area, "worksites": [], "attendance": None,
             "zone_words": None, "quote": quote}
 
 
@@ -576,7 +576,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     def observe(provider, step, request, _maximum, _live_call):
         seen.append(step)
         if step == "description_location":
-            work_options = [remote_option(REMOTE_US, ["United States"])] if path == "description_location" else []
+            work_options = [remote_option(REMOTE_US, ["US"])] if path == "description_location" else []
             parsed = {"work_options": work_options}
         elif step == "description_facts":
             if path == "description_error" and seen.count(step) == 1:

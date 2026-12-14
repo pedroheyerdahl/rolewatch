@@ -61,3 +61,8 @@ def parallel_batches(conn, _version):
 def batch_provider(conn, _version):
     # A batch lives at the provider that accepted it, so each is collected there. The fallback may start one at the gateway.
     conn.execute("ALTER TABLE rolewatch_index.description_batches ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'openai'")
+
+
+def location_digest(conn, _version):
+    # The normal board refresh fills the key alongside the evidence that determines it.
+    conn.execute("ALTER TABLE rolewatch_index.version_board_facts ADD COLUMN IF NOT EXISTS location_digest text")

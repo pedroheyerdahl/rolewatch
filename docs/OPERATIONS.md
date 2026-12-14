@@ -341,25 +341,16 @@ On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
 replica from the outgoing release. Stop any standalone backlog commands.
 
-When the location reader or its saved key changes, **drain remote batches
-before switching releases**, including on rollback. A collector using a
-different key can settle the bill and discard paid answers. Keep the outgoing
-worker image and provider credentials available. Run the following in that
-image once per minute with new reservations disabled. The drain can submit
-billable work against an existing hold if the worker stopped before dispatch.
-It can also retry a missing submission after the 25-hour recovery window.
-It cannot reserve additional work.
+Migration 64 adds a nullable location digest to the board facts table. The existing
+board refresh fills it, starting with open postings. Screening can read the frozen
+payload immediately. Background selection waits for the matching board revision.
 
-```sh
-INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= \
-  python -c 'from rolewatch.index_facts import run_index_facts; run_index_facts()'
-```
-
-Use the production read-only SQL helper against the primary to check
-`SELECT count(*) FROM rolewatch_index.description_batches`. Wait for zero,
-including rows without a provider ID. If a batch stalls, recover it with the
-outgoing release before proceeding. A zero-budget backlog preview does not
-collect batches.
+The new worker collects outstanding schema 63 batches at the original provider,
+including reservations interrupted before submission. It stores those answers
+under the original description keys and settles the original holds. Those answers
+lack board labels and cannot satisfy the new reader. If a worker encounters an
+unknown reply format, the reservation stays pending. Use a compatible build on
+the current schema to resume collection. A schema 63 worker cannot start on 64.
 
 Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
@@ -395,8 +386,7 @@ SELECT hold_day, hold_dollars, input_file_id, batch_id
 FROM rolewatch_index.description_batches;
 ```
 
-Leave pending batches for recovery by the release that submitted them.
-Follow the drain procedure above before changing readers. Their holds use workspace
+Leave pending batches for automatic recovery by the worker. Their holds use workspace
 `00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
 `openai`, and budget `index_facts`. Leave a balance intact if you cannot
 separate its abandoned holds from pending ones.
@@ -666,6 +656,7 @@ apply to the documented target schema and release.
 | 59 → 60 | [Watched boards](#cut-over-watched-boards-to-the-shared-index). Drain the old worker before linking historical sightings and moving board reads into the index. |
 | 60 → 61 | Guest preview match lease. The API coordinates duplicate matches and worker cleanup respects active leases. |
 | 61 → 62 | Store pending ranking alerts on matching runs. The worker saves provider failures before watched-board fallback, and maintenance publishes them to the existing stops table. No backfill. |
+| 63 → 64 | [Shared location reads](#changing-the-screening-policy). The board refresh computes each input key. Pending description-only replies retain their original keys and charges. |
 
 The pre-cutover rollback build documented for schema 46 works only on that
 schema. Rehearse any cutover rollback on a restore of the deployed schema.

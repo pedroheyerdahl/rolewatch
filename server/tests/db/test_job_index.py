@@ -142,7 +142,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
                         SELECT DISTINCT 'step',read_digest,'{}'::jsonb FROM rolewatch_index.posting_versions""")
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
-                        SELECT DISTINCT 'location',version,'{}'::jsonb FROM rolewatch_index.posting_versions
+                        SELECT DISTINCT 'location',location_digest,'{}'::jsonb FROM rolewatch_index.version_board_facts
                         WHERE opening_id=%s""", (ids["Engineer 5"],))
         shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
                                      SELECT read_digest FROM rolewatch_index.posting_versions
@@ -1555,7 +1555,7 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
         for posting, area in ((us_only, ["US"]), (brazil, ["BR"])):
             claim_ = Claim(value=WorkOption(mode="remote", hiring_area=area), source="description",
                            ref="description", quote=posting["description"])
-            store.save_posting_facts(location, index_version.posting_version("greenhouse", posting),
+            store.save_posting_facts(location, index_store.location_digest(posting, index_version.read_board_facts("greenhouse", posting)),
                                      PostingFacts(work_options=Fact(claims=[claim_])), conn=conn)
         store.save_posting_facts(detail, description_facts.read_key(brazil), PostingFacts(), conn=conn)
 

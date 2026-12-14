@@ -8,7 +8,7 @@ QUOTE = "This is a fully remote role open to candidates in Brazil."
 
 
 def reading():
-    return {"work_options": [{"quote": QUOTE, "mode": "remote", "area_quote": None, "countries": ["BR"],
+    return {"work_options": [{"quote": QUOTE, "mode": "remote", "area_basis": "hiring", "area_quote": None, "zone_quote": None, "countries": ["BR"],
                               "hiring_area": ["BR"], "worksites": [], "zone_words": None, "attendance": None}]}
 
 

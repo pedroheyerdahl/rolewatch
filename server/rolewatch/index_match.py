@@ -391,6 +391,8 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
         "openings_unsigned": sql.SQL("CREATE INDEX CONCURRENTLY openings_unsigned ON rolewatch_index.openings (id) "
                                      "WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged'"),
         # Retention keeps a saved read while any kept posting has its text (index_retention).
+        "board_location_digest": sql.SQL(
+            "CREATE INDEX CONCURRENTLY board_location_digest ON rolewatch_index.version_board_facts (location_digest)"),
         "posting_versions_read_digest": sql.SQL(
             "CREATE INDEX CONCURRENTLY posting_versions_read_digest ON rolewatch_index.posting_versions (read_digest)"),
     }

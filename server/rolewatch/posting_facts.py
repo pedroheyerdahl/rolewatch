@@ -54,6 +54,8 @@ class WorkOption(BaseModel):
     # A site inferred from a larger label needs the reader to check for another work option.
     inferred_site: bool = Field(default=False, exclude_if=lambda value: not value)
     hiring_area: list[Country] | Literal["anywhere"] | None = None
+    # A partial list names places without closing the boundary. A form cannot complete it.
+    area_basis: Literal["hiring", "worksite", "partial"] | None = Field(default=None, exclude_if=lambda v: v is None)
     worksites: list[str] = Field(default_factory=list)
     # The countries the worksites are in, when every worksite states its own; None when any does not.
     worksite_countries: list[Country] | None = None

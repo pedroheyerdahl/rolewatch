@@ -125,8 +125,8 @@ def test_carry_regrounds_a_legacy_reading_and_keeps_its_quote_span(disposable_da
     reading_digest = reading_digests([step])[step]
     quote = "This is a fully remote role open to candidates in Brazil."
     posting = {"title": "Data Engineer", "description": f"Intro.\n{quote}"}
-    kept = {"work_options": [{"quote": {"$at": [7, 7 + len(quote)]}, "mode": "remote", "hiring_area": ["Brazil"],
-                              "worksites": [], "area_quote": None, "countries": [], "zone_words": None, "attendance": None}]}
+    kept = {"work_options": [{"quote": {"$at": [7, 7 + len(quote)]}, "mode": "remote", "hiring_area": ["BR"],
+                              "worksites": [], "area_basis": "hiring", "area_quote": None, "zone_quote": None, "countries": [], "zone_words": None, "attendance": None}]}
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,reading)
                         VALUES (%s,%s,%s,%s,%s)""",

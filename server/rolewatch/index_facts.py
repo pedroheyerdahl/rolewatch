@@ -48,7 +48,7 @@ def unread_backlogs(conn, step_digest, limit):
             target = undetermined
         else:
             target = board_tagged
-        target.setdefault(row["version"], (row["opening_id"], row["version"]))
+        target.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
     undetermined = {key: candidate for key, candidate in undetermined.items() if key not in demanded}
     return demanded, undetermined, {key: candidate for key, candidate in board_tagged.items()
                                     if key not in demanded and key not in undetermined}
@@ -189,12 +189,12 @@ def process_free_demand(step, step_digest, detail_digest):
             return
         backlog = {}
         for row in page:
-            if row["active"] and not (row["saved"] or row["detail_pending"]):
-                backlog.setdefault(row["version"], (row["opening_id"], row["version"]))
+            if row["active"] and row["location_digest"] and not (row["saved"] or row["detail_pending"]):
+                backlog.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
         carry_reads(step, (backlog,))
         settle_silent((backlog,))
         ready = {row["opening_id"] for row in page if row["active"] and
-                 not row["detail_pending"] and row["version"] not in backlog}
+                 not row["detail_pending"] and row["location_digest"] not in backlog}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
                 index_store.finish_free_read_demand(conn, page, ready, step_digest, detail_digest,

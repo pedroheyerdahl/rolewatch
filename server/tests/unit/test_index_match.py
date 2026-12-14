@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch import index_store
-from rolewatch.eligibility import (LOCATION_RULES, MODE_SETS, Settings, check, location_keys,
+from rolewatch.eligibility import (INDEX_LOCATION_CRITERIA, MODE_SETS, Settings, check, location_keys,
                                   search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
@@ -65,12 +65,12 @@ def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
         for residence in (None, "BR", "US", "DE", "IN", "MX", "PL", "PT", "JP", "NZ"):
             settings = Settings(work_arrangements=list(modes), residence=residence)
             result = check(facts, settings)
-            excluded = result.outcome == "excluded" and result.criterion in LOCATION_RULES
+            excluded = result.outcome == "excluded" and result.criterion in INDEX_LOCATION_CRITERIA
             matched = keys is None or bool(set(keys) & set(search_keys(settings)))
             assert matched != excluded, (modes, residence)
             result = check(form_read, settings)
             certain = result.outcome == "continue" and not {unknown.criterion for unknown in result.unknowns}.intersection(
-                LOCATION_RULES)
+                INDEX_LOCATION_CRITERIA)
             assert bool(set(confirmed) & set(search_keys(settings))) == certain, (modes, residence)
 
 

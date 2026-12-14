@@ -9,7 +9,8 @@ from rolewatch.evals import index_budget_evidence
 from rolewatch.index_version import embedding_key, posting_version
 
 
-def test_demand_counts_distinct_posting_versions_across_scopes(rollback_database, monkeypatch):
+def test_demand_counts_distinct_location_inputs_across_scopes(rollback_database, monkeypatch):
+    location = description_facts.LOCATION_STEP
     start = index_budget_evidence.utc_day("2026-12-10")
     end = start + timedelta(days=2)
     step = "a" * 64
@@ -48,6 +49,9 @@ def test_demand_counts_distinct_posting_versions_across_scopes(rollback_database
                     VALUES (%s,%s,%s,%s,%s,%s,%s)
                 """, (opening, version, Jsonb(posting), source_id, written or at, embedding_key(posting),
                       description_facts.read_key(posting)))
+                conn.execute("""INSERT INTO rolewatch_index.version_board_facts
+                                (opening_id,version,revision,facts,location_digest) VALUES (%s,%s,'test','{}',%s)""",
+                             (opening, version, description_facts.read_key(posting, location)))
 
         workday = source("workday", "workspace", start - timedelta(days=2))
         boards = source("ashby", "discovery", start)
@@ -72,12 +76,12 @@ def test_demand_counts_distinct_posting_versions_across_scopes(rollback_database
         conn.execute("""
             INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_at)
             VALUES (%s,%s,'{}',%s)
-        """, (step, posting_version("web", cached), start))
+        """, (step, description_facts.read_key(cached, location), start))
 
-        # An old reader keyed by text and a newer one keyed by version can cover the same opening.
+        # An old reader keyed by text and a newer one keyed by location evidence can cover the same opening.
         previous = "b" * 64
         for key in (description_facts.read_key(recurring), description_facts.read_key(discovered),
-                    posting_version("web", discovered)):
+                    description_facts.read_key(discovered, location)):
             conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,'{}')",
                          (previous, key))
         counts, = index_budget_evidence.backlog(step, previous)

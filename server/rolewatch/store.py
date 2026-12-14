@@ -63,7 +63,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (57, jsonld_sites.compact_leads), (58, index_match.incremental_location_keys),
               (59, index_board_facts.split), (60, watched_index.migrate),
               (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
-              (63, index_facts.batch_provider))
+              (63, index_facts.batch_provider), (64, index_facts.location_digest))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -963,16 +963,17 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
             # version the key now shows.
             row = conn.execute(f"""
                 SELECT * FROM (
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank FROM rolewatch_index.posting_presence p
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank, v.version AS board_version
+                    FROM rolewatch_index.posting_presence p
                     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
                     {index_version.BOARD_FACTS_JOIN}
                     WHERE p.posting_key=%(key)s
                     UNION ALL
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1 FROM rolewatch_index.version_board_facts b
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1, v.version FROM rolewatch_index.version_board_facts b
                     JOIN rolewatch_index.posting_versions v USING (version,opening_id)
                     WHERE b.version=%(version)s
                     UNION ALL
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 2 FROM rolewatch_index.posting_presence p
+                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 2, NULL FROM rolewatch_index.posting_presence p
                     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
                     {index_version.BOARD_FACTS_JOIN}
                     WHERE p.posting_key=%(key)s) found
@@ -982,9 +983,7 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
                 raise BoardFactsUnavailable(
                     f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
             board = index_version.board_facts_of(row)
-            if row["rank"] == 2:
-                # Today's board paired with an older description has no matching index version.
-                posting = {**posting, index_version.INDEX_BOARD_VERSION: None}
+            posting = {**posting, index_version.INDEX_BOARD_VERSION: row["board_version"]}
         return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
     if job is None or ("board_facts" in posting and not (reread and job.get("raw"))):
         return posting
