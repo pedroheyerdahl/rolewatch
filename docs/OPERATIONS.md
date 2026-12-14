@@ -600,8 +600,8 @@ A changed revision also invalidates the location keys used for matching. Until
 each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan rebuilds keys for up
 to 50,000 openings, and every hourly reads selection publishes scans until none
-are due, even when the paid reads fail or have no budget, so a new revision is
-caught up within that selection. A catch-up that fails or does not finish records
+are due before it starts the paid reads, which can run for an hour or fail, so a
+new revision is caught up at the start of that selection. A catch-up that fails or does not finish records
 the urgent stop `index_location_keys_failed`.
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
 candidates it already found and records the stop `index_match_cut` for the
@@ -853,6 +853,10 @@ ops/prod-sql.sh --csv "SELECT s.kind, count(*), sum(c.duration_ms)/1000 AS read_
   WHERE c.run_id=(SELECT max(id) FROM rolewatch_index.crawl_runs WHERE scope='boards' AND source_ids IS NULL)
   GROUP BY 1 ORDER BY 3 DESC"
 ```
+
+For a slow save, search the worker logs for `index_crawl_write_slow` and the
+`source_id`. The event records each measured phase taking at least five
+seconds and gives the total transaction time, including commit and retries.
 
 The weekly index coverage audit uses SerpApi or Adzuna. Enable each on the worker
 with its credentials (`SERPAPI_API_KEY` or `ADZUNA_APP_ID` and `ADZUNA_APP_KEY`)

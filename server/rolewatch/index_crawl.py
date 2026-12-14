@@ -57,9 +57,8 @@ _known_reads = BoundedSemaphore(4)
 
 def _record_fetched(outcomes, postings, known):
     """Record fetched posting keys across attempts and return the count for this attempt."""
-    reused = {id(posting) for posting in known.values()}
-    fetched = {posting["key"] for posting in postings if id(posting) not in reused}
-    outcomes.setdefault("fetched", set()).update(fetched)
+    fetched = {posting["key"]: posting for posting in postings if known.get(posting["key"]) is not posting}
+    outcomes.setdefault("fetched", {}).update(fetched)
     return len(fetched)
 
 
@@ -230,13 +229,17 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     gone = pages.get("gone", ()) if failure is None else ()
     if partial and source["kind"] == "workday":
         gone = failure.closed_keys
+    fetched_details = pages.get("fetched")
+    if fetched_details:
+        # A retry can reuse a saved listing after an earlier attempt fetched its full detail.
+        postings = [fetched_details.get(posting["key"], posting) for posting in postings]
     try:
         step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
                                               duration_ms=duration_ms, started=pages["started"],
                                               gone=gone,
                                               without_posting=pages.get("without_posting", ()),
                                               retry=pages.get("retry", ()),
-                                              fetched=pages.get("fetched"),
+                                              fetched=fetched_details.keys() if fetched_details is not None else None,
                                               extractor_spec=pages.get("extractor_spec"), extractor_drift=drift,
                                               extractor_revision=revision,
                                               generation_deferred=isinstance(
