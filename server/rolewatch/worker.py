@@ -73,7 +73,7 @@ def replay_rechecks(run, tried):
     queue, behind first screenings, and its version joins `tried`."""
     while True:
         with db() as conn:
-            tasks = screening_runs.claim_replays(conn, run["worker_id"], run["id"], tried, RESCREEN_BATCH_SIZE)
+            tasks = screening_runs.claim_replays(conn, run, tried, RESCREEN_BATCH_SIZE)
         if not tasks:
             return
         for task in tasks:
@@ -97,7 +97,9 @@ def process_rescreen(run):
         replay_rechecks(run, tried)
         with db() as conn:
             if count < RESCREEN_BATCH_SIZE:
-                screening_runs.finish_rescreen(conn, run_id, seen)
+                # A worker whose lease lapsed during the replay leaves the run to its next owner.
+                if screening_runs.run_held(conn, run):
+                    screening_runs.finish_rescreen(conn, run_id, seen)
                 return
             if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
                 AND collection_started_at IS NULL AND scheduled_for IS NOT NULL LIMIT 1""").fetchone():
@@ -217,10 +219,10 @@ def maintain_workspace():
 
 def queue_policy_rechecks():
     """Queue one rescreen in each account that shows a result decided under an earlier policy. Policies change only
-    with a deploy, so each worker checks once when it starts."""
+    with a deploy, so each worker checks once when it starts. A blocked account's rescreen waits until it is unblocked."""
     with db(control=True) as conn:
         workspaces = [row["id"] for row in conn.execute(
-            "SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s", (INDEX_WORKSPACE_ID,))]
+            "SELECT id FROM rolewatch_control.workspaces WHERE id<>%s", (INDEX_WORKSPACE_ID,))]
     for workspace_id in workspaces:
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)), db() as conn:
             screening_runs.queue_policy_recheck(conn)

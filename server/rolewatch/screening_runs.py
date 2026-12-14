@@ -357,6 +357,8 @@ def queue_policy_recheck(conn):
     """Queue a rescreen when an automatic result in effect was decided under an earlier policy, unless one waits. The
     rescreen re-decides each job from its saved answers, so only jobs the new rules need a paid read or reply for
     wait in the queue. A check still queued under an earlier policy moves to the current one when it is claimed."""
+    # Take the lock that preference saves hold, so two starting workers queue one rescreen between them.
+    conn.execute("SELECT FROM profile FOR UPDATE")
     if conn.execute(f"""SELECT 1 {CURRENT_OPEN_ASSESSMENTS} AND {AUTOMATED} AND a.state IN ('complete','review')
                           AND a.input->>'policy' IS DISTINCT FROM %s
                           AND NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
@@ -375,9 +377,17 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     return (jobs[-1]["id"] if jobs else after), len(jobs)
 
 
-def claim_replays(conn, worker_id, run_id, tried, limit):
+def run_held(conn, run):
+    """Lock the run and say whether this claim still holds it."""
+    return conn.execute("SELECT 1 FROM runs WHERE id=%s AND state='running' AND claim_id=%s FOR UPDATE",
+                        (run["id"], run["claim_id"])).fetchone() is not None
+
+
+def claim_replays(conn, run, tried, limit):
     """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
     waits in the queue. `tried` lists the versions a replay already sent back."""
+    if not run_held(conn, run):
+        return []
     return [{**task, "input": task.pop("screening_input")} for task in conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
@@ -389,7 +399,7 @@ def claim_replays(conn, worker_id, run_id, tried, limit):
             lease_expires_at=clock_timestamp()+%s
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,a.attempts+1 AS attempt
-    """, (run_id, list(tried), limit, worker_id, LEASE_DURATION)).fetchall()]
+    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall()]
 
 
 def release_replay(conn, task):
@@ -534,9 +544,8 @@ def prepare_assessment(conn, task):
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")
         # Keep the frozen input but restart screening under the executing policy.
-        envelope = {"posting": posting, "profile": profile, "policy": store.POLICY}
-        if fingerprint := snapshot.get("review_fingerprint"):
-            envelope["review_fingerprint"] = fingerprint
+        envelope = {"posting": posting, "profile": profile, "policy": store.POLICY,
+                    **{key: snapshot[key] for key in ("review_fingerprint", "employer_key") if snapshot.get(key)}}
         store.queue_assessment(conn, version, task["job_id"], task["run_id"], envelope)
         conn.execute("UPDATE jobs SET current_version=%s WHERE id=%s", (version, task["job_id"]))
         mark_inbox_changed(conn)

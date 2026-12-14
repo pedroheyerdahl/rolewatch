@@ -756,7 +756,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
     monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     monkeypatch.setattr(description_facts, "extract", extract)
     monkeypatch.setattr(graph, "invoke_openai", invoke_openai)
-    postings = {name: {"key": f"lever:fixture:{name}", "title": "AI Engineer", "company": "fixture", "employer_key": "fixture",
+    postings = {name: {"key": f"lever:fixture:{name}", "title": "AI Engineer", "company": "Fixture", "employer_key": "fixture",
                        "url": f"https://fixture.com/jobs/{name}", "location": "Remote", "salary": "Not disclosed",
                        "description": f"{ROUTE_DUTY}\nTeam {name}.", "raw": {"workplaceType": "remote"}}
                 for name in ("saved", "reread")}
@@ -807,15 +807,17 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
             "queued", store.POLICY, 0, None)
         assert reread["previous_assessment_version"] == first[ids["reread"]]["current_version"]
 
-        assert process_next(pool)
-        assert current()[ids["reread"]]["state"] == "complete"
-        # Only the missing read is paid for. The fit step's saved reply still answers.
-        assert calls == [step]
-        assert not process_next(pool)
-        worker.queue_policy_rechecks()
         with store.db() as conn:
             assert [row["state"] for row in conn.execute(
-                "SELECT state FROM runs WHERE kind='rescreen' ORDER BY created_at")] == ["complete", "complete"]
+                "SELECT state FROM runs WHERE kind='rescreen' ORDER BY created_at")] == ["complete", "screening"]
+
+        # Another deploy before the waiting check runs: it moves to that policy when claimed, keeping its employer key.
+        monkeypatch.setattr(store, "POLICY", "next-policy")
+        while process_next(pool):
+            pass
+        assert (current()[ids["reread"]]["state"], current()[ids["reread"]]["policy"]) == ("complete", "next-policy")
+        # Only the missing read is paid for. The fit step's saved reply still answers.
+        assert calls == [step]
 
 
 def test_interrupted_research_restarts_without_reading_the_description_again(workspace_database, monkeypatch):
