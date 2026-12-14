@@ -22,6 +22,8 @@ from .telemetry import event, failure_reason
 
 # Location keys one facts scan computes. A rules change recomputes them over several scans, keeping the rest meanwhile.
 KEYS_PER_SCAN = 50_000
+# More scans than the open index can need, so a scan that keeps finding the same keys due ends with a stop.
+MAX_KEY_SCANS = 100
 BUSY = "Another process is processing index description facts."
 # Backlog projection from the isolated arm at Standard rates, priced at the Batch rate.
 DESCRIPTION_FACTS_COST = Decimal("0.0000903")
@@ -185,6 +187,7 @@ def location_keys_scan(conn, scan_id, opening_ids=None):
 
 
 def refresh_location_keys(opening_ids=None):
+    """Publish one scan's keys. Returns the published scan, or None when a newer scan superseded it."""
     with db(control=True) as conn:
         scan_id = index_store.start_location_keys_scan(conn)
     with db(control=True, read_snapshot=True) as conn:
@@ -193,9 +196,25 @@ def refresh_location_keys(opening_ids=None):
         if index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
             if opening_ids is None:
                 index_store.prune_location_keys(conn)
-            return True
+            return keys
     event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
-    return False
+    return None
+
+
+def catch_up_location_keys():
+    """Publish scheduled scans until one covers every key due. Keys need no paid call, so they never wait on the paid
+    reads, and after a rules or reader change every key is recomputed in one pass instead of KEYS_PER_SCAN an hour.
+    Until then matching keeps the postings without current keys, unfiltered."""
+    try:
+        for _ in range(MAX_KEY_SCANS):
+            # A scan another one superseded published nothing, so the next one reads again.
+            if (keys := refresh_location_keys()) is not None and keys.complete:
+                return
+        event("index_location_keys_failed", level="warn", reason="not_caught_up")
+    except CancelledError:
+        return  # The worker is stopping. The next selection resumes.
+    except Exception as exc:
+        event("index_location_keys_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
 
 
 def process_free_demand(step, step_digest, detail_digest):
@@ -327,9 +346,6 @@ def run_index_facts(*, announce=None, select=False):
             return RETRY
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
-        if not preview and not refresh_location_keys() and announce:
-            if not refresh_location_keys():
-                announce("Another scan superseded both refresh attempts. This run did not publish location keys.")
         report = {
             **description_coverage(sum(counts.values(), Counter())),
             "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
@@ -384,7 +400,15 @@ def submit_reads(client_for, step_digest, backlogs, announce):
 
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when a lost lease cut a step short, or another process held the lease, so the
-    next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that selection."""
+    next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that
+    selection. A selection that ran also catches up the location keys, whatever the paid reads did."""
+    retry = _poll_reads(select)
+    if select and not retry:
+        catch_up_location_keys()
+    return retry
+
+
+def _poll_reads(select):
     try:
         if run_index_facts(select=select) is RETRY:
             return True
@@ -395,5 +419,5 @@ def poll_index_facts(*, select):
               stopping=store.worker_stopping(), at=f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}:{frame.lineno}")
         return True
     except Exception as exc:
-        event("index_facts_failed", level="warn", reason=failure_reason(exc))
+        event("index_facts_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
     return False

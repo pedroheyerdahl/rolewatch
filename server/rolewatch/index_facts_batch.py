@@ -23,6 +23,8 @@ EXPIRY = {"anchor": "created_at", "seconds": 7 * 86400}
 MAX_REQUESTS = 50_000
 GATEWAY_MAX_REQUESTS = 1000  # The gateway's limit for one batch file.
 MAX_BYTES = 180_000_000
+# The gateway refuses an upload over 4 MiB (413), multipart envelope included. About 500 reads.
+GATEWAY_MAX_BYTES = 4_000_000
 # A batch is about 34M input tokens. OpenAI queues up to a billion a day for the reader's model, and the budget's holds
 # bound how many fit at once, so this only caps the files in flight.
 MAX_BATCHES = 12
@@ -109,7 +111,8 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     if provider == ai_route.OPENAI:
         paid_usage.count_response_input(client, description_facts.location_request({"title": "", "description": ""}))
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
-    max_requests = GATEWAY_MAX_REQUESTS if provider == ai_route.GATEWAY else MAX_REQUESTS
+    max_requests, max_bytes = ((GATEWAY_MAX_REQUESTS, GATEWAY_MAX_BYTES) if provider == ai_route.GATEWAY
+                               else (MAX_REQUESTS, MAX_BYTES))
     # One request reads a description for every posting in the batch that has it, as reposts under other titles do.
     # Keyed by the description's digest, so the batch never holds a second copy of every text.
     readers = {}
@@ -149,7 +152,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 if counted.get(key) is None:
                     continue
                 line, cost = request(key, posting, counted[key], provider)
-                if maximum + cost > dollars or len(content) + len(line) > MAX_BYTES:
+                if maximum + cost > dollars or len(content) + len(line) > max_bytes:
                     # A smaller read later in the page may still fit. The rest wait for the next selection.
                     full = True
                     continue
