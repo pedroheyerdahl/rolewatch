@@ -120,6 +120,9 @@ def option(reading: OptionReading, quote) -> WorkOption | None:
         return WorkOption(mode="remote", hiring_area=countries)
     if reading.places and countries is None:
         return None
+    if countries == "anywhere":
+        # A worldwide phrase says where, not how: it may be where a remote role hires.
+        return WorkOption(mode=reading.mode, hiring_area="anywhere")
     sites = [place.words.strip() for place in reading.places]
     if not sites:
         return WorkOption(mode=reading.mode) if reading.mode else None
@@ -164,12 +167,15 @@ def one_remote_option(claims):
     they name different areas the rules report the disagreement. A remote statement that places nothing describes the
     same option and gives way to those that place it."""
     placed = [claim for claim in claims if claim.value.mode == "remote" and claim.value.hiring_area]
+    certain = any(not claim.value.uncertain for claim in placed)
     if not placed:
         return claims
     # Beside a remote option the read placed, a place with no mode does not say where that option hires: it may be an
-    # office of another mode, so it is uncertain. It can keep a job a search could take there, never rule one out.
-    kept = [claim if claim.value.mode else claim.model_copy(update={"value": claim.value.model_copy(
-        update={"uncertain": True})}) for claim in claims if claim.value.mode != "remote"]
+    # office of another mode, so it is uncertain. It can keep a job a search could take there, never rule one out. An
+    # unplaced remote option gives way only to one placed with certainty, never to a pay tier's area.
+    kept = [claim if claim.value.mode or not certain else claim.model_copy(update={"value": claim.value.model_copy(
+        update={"uncertain": True})}) for claim in claims
+        if claim.value.mode != "remote" or not (claim.value.hiring_area or certain)]
     # A pay tier's area is uncertain, so it never joins a certain area that could clear the location flag.
     for group in dict.fromkeys((claim.source, claim.value.uncertain) for claim in placed):
         options = [claim for claim in placed if (claim.source, claim.value.uncertain) == group]

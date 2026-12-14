@@ -39,6 +39,11 @@ def test_a_place_stated_only_as_a_pay_tier_is_uncertain():
     tiers = "Build pipelines.\nRemote (US): $150,000 - $180,000\nRemote (Canada): CA$140,000 - CA$170,000"
     assert ground(("Remote (US): $150,000 - $180,000", "remote", [("US", "US")]), description=tiers) == [
         ("description", {"mode": "remote", "hiring_area": ["US"], "uncertain": True})]
+    # A pay tier's area doesn't stand in for a remote option the posting states without one.
+    assert ground(("Remote (US): $150,000 - $180,000", "remote", [("US", "US")]),
+                  ("fully remote", "remote", []), description=f"{tiers}\nThis role is fully remote.") == [
+        ("description", {"mode": "remote"}),
+        ("description", {"mode": "remote", "hiring_area": ["US"], "uncertain": True})]
     # Beside a certain remote area, the pay tier's stays its own uncertain option.
     assert ground(("Remote (US): $150,000 - $180,000", "remote", [("US", "US")]),
                   ("fully remote within Canada", "remote", [("Canada", "CA")]),
@@ -59,6 +64,9 @@ def test_regions_worldwide_phrases_and_alternatives_make_one_remote_option_per_s
     assert ground(("Remote - Latin America", "remote", [("Latin America", None)]),
                   ("Remote - Worldwide", "remote", [("Worldwide", None)]), location=labels) == [
         ("board_field", {"mode": "remote", "hiring_area": "anywhere"})]
+    # A worldwide place with no mode says where, not how.
+    assert ground(("Remote - Worldwide", None, [("Worldwide", None)]), location=labels) == [
+        ("board_field", {"hiring_area": "anywhere"})]
     # A worldwide phrase doesn't vouch for a place the quote lacks.
     assert ground(("Remote - Worldwide", "remote", [("Worldwide", None), ("Brazil", "BR")]), location=labels) == [
         ("board_field", {"mode": "remote"})]
