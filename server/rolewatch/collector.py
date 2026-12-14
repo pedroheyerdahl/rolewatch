@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlunsplit
 
 from . import source_http
-from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, career, posting_key,
+from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, career, posting_key, stored_inputs,
                      posting_location, validate_source, with_greenhouse_pay, workday)
 from .boards.common import MovingListing, exact_routes, https_parts, plain
 
@@ -283,26 +283,6 @@ def normalize_board_rows(source, rows):
 
 # Raw fields that carry the posting's body. The normalized description owns that text, so a saved posting keeps only
 # the raw fields that facts, location, expiry, pay and identity read.
-BODY_FIELDS = ("content", "description", "descriptionHtml", "descriptionPlain", "descriptionBody",
-               "descriptionBodyPlain", "opening", "openingPlain", "lists", "additional", "additionalPlain", "jobAd",
-               "jobPostingInfo.jobDescription", "jobPosting.description",
-               # Oracle's description sections, and the internal copies of two of them that no reader uses.
-               "requisition.ExternalDescriptionStr", "requisition.ExternalResponsibilitiesStr",
-               "requisition.ExternalQualificationsStr", "requisition.CorporateDescriptionStr",
-               "requisition.InternalResponsibilitiesStr", "requisition.InternalQualificationsStr")
-
-
-def without_body(raw: dict) -> dict:
-    raw = dict(raw)
-    for field in BODY_FIELDS:
-        parent, _, child = field.rpartition(".")
-        if not parent:
-            raw.pop(child, None)
-        elif isinstance(raw.get(parent), dict) and child in raw[parent]:
-            raw[parent] = {key: value for key, value in raw[parent].items() if key != child}
-    return raw
-
-
 TITLE_CHARS = 300  # Real titles we hold run to about 200 characters.
 
 
@@ -329,7 +309,7 @@ def _normalize(source: dict, raw: dict) -> dict:
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
         "salary": salary, "salary_cap": {"currency": cap[0], "annual_maximum": cap[1]} if cap else None,
-        "workplace": workplace, "raw": without_body(raw),
+        "workplace": workplace, "raw": stored_inputs(kind, raw),
     }
 
 

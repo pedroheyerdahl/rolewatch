@@ -404,12 +404,10 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     assert resumed["id"] == interrupted["id"]
 
 
-@pytest.mark.parametrize(("kind", "body_field"), [("personio", "descriptions"), ("recruitee", "requirements")])
-def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
-    disposable_database, monkeypatch, profile, kind, body_field,
-):
+@pytest.mark.parametrize("kind", ["personio", "recruitee"])
+def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(disposable_database, monkeypatch, profile, kind):
     case = next(case for case in ATS_FEEDS if case["kind"] == kind)
-    watched = next(posting for posting in saved_feed(monkeypatch, case) if posting["raw"].get(body_field))
+    watched = saved_feed(monkeypatch, case)[0]
     with store.db(control=True) as conn:
         index_store.register_source(conn, kind, case["board"], watched["company"], "workspace")
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
@@ -417,11 +415,9 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(
     indexed, = index_rows("""SELECT v.posting,v.version,b.facts AS board_facts FROM rolewatch_index.posting_versions v
                              JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              WHERE v.posting->>'key'=%s""", watched["key"])
-    expected = json.loads(json.dumps(watched))
-    expected["raw"].pop(body_field)
-    assert indexed["posting"] == expected
-    assert indexed["version"] == index_version.posting_version(kind, watched) == index_version.posting_version(kind, expected)
-    assert indexed["board_facts"] == index_version.read_board_facts(kind, expected)
+    assert indexed["posting"] == json.loads(json.dumps(watched))
+    assert indexed["version"] == index_version.posting_version(kind, watched)
+    assert indexed["board_facts"] == index_version.read_board_facts(kind, watched)
 
     def ingest(posting):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:

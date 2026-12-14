@@ -293,4 +293,5 @@ ADAPTER = Adapter(
     detail_targets=_listed_pages, fetch_detail=read_page, target_requisition=lambda _source, url: requisition(url),
     salary=schema_salary, new_detail_limit=NEW_PAGES_PER_READ,
     expired=lambda raw: isinstance(raw.get("jobPosting"), dict) and expired(raw["jobPosting"]),
+    stored_fields={"jobPosting": {"validThrough": None}},
 )
