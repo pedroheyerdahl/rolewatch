@@ -401,11 +401,11 @@ def submit_reads(client_for, step_digest, backlogs, announce):
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when a lost lease cut a step short, or another process held the lease, so the
     next poll selects again instead of leaving the reads until the next scheduled selection. A failure waits for that
-    selection. A selection that ran also catches up the location keys, whatever the paid reads did."""
-    retry = _poll_reads(select)
-    if select and not retry:
+    selection. A selection catches up the location keys first: the paid reads can run for an hour, and matching
+    filters by location only through current keys."""
+    if select:
         catch_up_location_keys()
-    return retry
+    return _poll_reads(select)
 
 
 def _poll_reads(select):

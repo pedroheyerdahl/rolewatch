@@ -299,7 +299,7 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))
 
 
-def test_location_keys_catch_up_on_every_selection_even_when_the_paid_reads_fail(boards, monkeypatch, caplog):
+def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards, monkeypatch, caplog):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     step = index_match.fact_steps()[0]
@@ -308,16 +308,18 @@ def test_location_keys_catch_up_on_every_selection_even_when_the_paid_reads_fail
                                    ON (v.opening_id,v.version)=(o.id,o.current_version)""").fetchall():
             store.save_posting_facts(step, description_facts.read_key(row["posting"]), PostingFacts(), conn=conn)
 
+    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys WHERE revision=%s"
+
     def refused(**_):
+        # Paid reads can run for an hour or be cut short by a deploy, so the keys are already current.
+        assert index_rows(current, index_match.location_keys_revision()) == [{"n": 3}]
         raise RuntimeError("The batch upload was refused")
 
     monkeypatch.setattr(index_facts, "run_index_facts", refused)
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
     caplog.clear()
-    # A selection publishes every key due, one scan page after another, after the failed paid step.
+    # A selection publishes every key due, one scan page after another, before the paid step.
     assert not index_facts.poll_index_facts(select=True)
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.location_keys WHERE revision=%s",
-                      index_match.location_keys_revision()) == [{"n": 3}]
     assert {record.error for record in caplog.records if record.message == "index_facts_failed"} == {"RuntimeError"}
 
 
