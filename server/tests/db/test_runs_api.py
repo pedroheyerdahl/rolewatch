@@ -246,6 +246,12 @@ def test_a_waiting_recheck_keeps_only_an_earlier_result_that_confirmed_the_locat
     assert process_next(None)
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert [job["id"] for job in jobs] == ([job_id] if shown else [])
+    # A cancelled recheck brings the earlier result back.
+    rescreen = conn.execute("SELECT id FROM runs WHERE kind='rescreen' AND state='screening'").fetchone()["id"]
+    screening_runs.cancel_run(conn, rescreen)
+    screening_runs.settle_run(conn, rescreen, collected=True)
+    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert [job["id"] for job in jobs] == [job_id]
 
 
 @pytest.mark.parametrize(("note", "restored"), [

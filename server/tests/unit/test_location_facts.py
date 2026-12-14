@@ -23,6 +23,7 @@ def test_options_keep_the_source_their_quote_comes_from():
         ("board_field", {"worksites": ["Atlanta"], "worksite_countries": ["US"], "hiring_area": ["US"]})]
     # A bare country says where, not how.
     assert ground(("Brazil", None, [("Brazil", "BR")]), location="Brazil") == [("board_field", {"hiring_area": ["BR"]})]
+    assert ground(("BR", None, [("BR", "BR")]), location="BR") == [("board_field", {"hiring_area": ["BR"]})]
 
 
 def test_only_quotes_and_places_the_posting_holds_count():

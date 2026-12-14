@@ -163,12 +163,19 @@ def facts_of(state) -> PostingFacts:
     facts = merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
     if (located := stages.get(LOCATION_STAGE)) and located.work_options.claims:
         researched = (stages.get("research_facts") or PostingFacts()).work_options.claims
-        # The location read states no time zones, so a remote option keeps the range the description read gave it.
-        zone = next((claim.value.located_utc_range for claim in facts.work_options.claims
-                     if claim.value.mode == "remote" and claim.value.located_utc_range), None)
-        claims = [claim.model_copy(update={"value": claim.value.model_copy(update={"located_utc_range": zone})})
-                  if zone and claim.value.mode == "remote" and not claim.value.located_utc_range else claim
-                  for claim in located.work_options.claims]
+        # The location read states no time zones, so the remote options the description read with a range stay: one
+        # range joins the read's remote options, and several keep their own options, since the read can't say which
+        # range goes with which.
+        ranged = [claim for claim in facts.work_options.claims
+                  if claim.value.mode == "remote" and claim.value.located_utc_range]
+        zones = {claim.value.located_utc_range for claim in ranged}
+        claims = located.work_options.claims
+        if len(zones) == 1:
+            claims = [claim.model_copy(update={"value": claim.value.model_copy(update={"located_utc_range": [*zones][0]})})
+                      if claim.value.mode == "remote" and not claim.value.located_utc_range else claim
+                      for claim in claims]
+        elif zones:
+            claims = [*ranged, *(claim for claim in claims if claim.value.mode != "remote")]
         facts.work_options = Fact(claims=[*claims, *researched], unread_cause=facts.work_options.unread_cause)
     return facts
 

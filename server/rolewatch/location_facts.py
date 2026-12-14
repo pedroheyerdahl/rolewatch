@@ -123,8 +123,9 @@ def option(reading: OptionReading, quote) -> WorkOption | None:
     sites = [place.words.strip() for place in reading.places]
     if not sites:
         return WorkOption(mode=reading.mode) if reading.mode else None
-    if reading.mode is None and all(country_data.country_code(site, allow_iso_code=False) or country_data.region(site)
-                                       for site in sites):
+    if reading.mode is None and all(country_data.country_code(place.words.strip(), allow_iso_code=False)
+                                       or country_data.region(place.words.strip())
+                                       or place.words.strip().upper() == place.country for place in reading.places):
         # A bare country or region says where, not how: it may be where a remote role hires.
         return WorkOption(hiring_area=countries)
     # A site the posting names without a mode is where the role is worked; its country is the only place it hires.

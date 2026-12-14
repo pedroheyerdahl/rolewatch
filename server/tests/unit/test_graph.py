@@ -592,3 +592,8 @@ def test_the_location_read_keeps_the_time_zones_the_description_states():
          "source": "board_field", "ref": "location_label", "quote": "Atlanta, GA"}]}})
     facts = graph.facts_of({"stages": {"description_facts": described, "location_facts": located}})
     assert [claim.value.located_utc_range for claim in facts.work_options.claims] == [(-5, 1), None]
+    # Several ranges keep their own remote options, since the read can't say which goes with which.
+    described.work_options.claims.append(described.work_options.claims[0].model_copy(update={
+        "value": described.work_options.claims[0].value.model_copy(update={"located_utc_range": (1, 3)})}))
+    facts = graph.facts_of({"stages": {"description_facts": described, "location_facts": located}})
+    assert [claim.value.located_utc_range for claim in facts.work_options.claims] == [(-5, 1), (1, 3), None]
