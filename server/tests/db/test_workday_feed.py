@@ -2,6 +2,7 @@ import json
 from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import psycopg
 import pytest
@@ -31,7 +32,8 @@ def write_feed(path, rows):
     return path
 
 
-def test_only_the_crawl_verifies_an_unplaced_listing_and_search_reuses_the_evidence(disposable_database, monkeypatch):
+@pytest.mark.parametrize("recovers", [True, False])
+def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_database, monkeypatch, recovers):
     row = feed_row("JR1", "Engineer", SLOT)
     row["raw"] = "{}"
     row["locations"] = json.dumps([{"label": "Remote Nationwide", "country_iso": "CA"}])
@@ -50,19 +52,25 @@ def test_only_the_crawl_verifies_an_unplaced_listing_and_search_reuses_the_evide
     assert description_facts.labels(posting) == ["Remote Nationwide"]
 
     description = "Remote workers must live in the United States."
-    info = {"jobReqId": "JR2", "location": "Remote Nationwide", "title": "Engineer",
+    info = {"jobReqId": "JR1", "location": "Remote Nationwide", "title": "Engineer",
             "jobDescription": description, "jobRequisitionLocation": {"country": {"alpha2Code": "US"}}}
-    monkeypatch.setattr(workday, "fetch_json", lambda _: {"jobPostingInfo": info})
+    mismatch = {"jobPostingInfo": {**info, "jobReqId": "JR2"}}
+    last = {"jobPostingInfo": info} if recovers else workday.WorkdayRateLimited(listed["url"], 60, attempted=True)
+    monkeypatch.setattr(workday, "fetch_json", Mock(side_effect=[mismatch, mismatch, last]))
     request = index_store.claim_workday_detail()
     assert index_store.claim_workday_detail() is None
     index_store.finish_workday_detail(request, throttled=0)
-    index_crawl.collect_workday_details(lambda: None, lambda: False)
-    assert index_store.collected_posting(posting) is None
-    with store.db(control=True) as conn:
-        assert conn.execute("UPDATE rolewatch_index.workday_details SET due_at=now() WHERE failures=1").rowcount == 1
-    info["jobReqId"] = "JR1"
+    for failures in (1, 2):
+        index_crawl.collect_workday_details(lambda: None, lambda: False)
+        assert index_store.collected_posting(posting) is None
+        with store.db(control=True) as conn:
+            assert conn.execute("UPDATE rolewatch_index.workday_details SET due_at=now() WHERE failures=%s",
+                                (failures,)).rowcount == 1
     index_crawl.collect_workday_details(lambda: None, lambda: False)
     verified = index_store.collected_posting(posting)
+    if not recovers:
+        assert verified == {**posting, "detail_unavailable": True}
+        return
     assert description_facts.labels(verified) == ["Remote Nationwide\nUS"]
     assert verified["description"] == description
 

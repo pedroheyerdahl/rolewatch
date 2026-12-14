@@ -386,7 +386,8 @@ def collect_workday_details(check_cancelled, stop_when):
         except source_http.ReadStopped:
             return
         except workday.WorkdayRateLimited as exc:
-            index_store.finish_workday_detail(request, throttled=exc.remaining)
+            # A refused request counts. Finding the lane already resting does not.
+            index_store.finish_workday_detail(request, throttled=None if exc.attempted else exc.remaining)
         except (OSError, ValueError, TypeError) as exc:
             event("workday_detail_failed", level="warn", reason=failure_reason(exc))
             index_store.finish_workday_detail(request)

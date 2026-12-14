@@ -916,12 +916,15 @@ It handles up to eight requests at the start of a rolling crawl, between sites
 at most once a minute, and on idle ticks. It honors per-IP cooldowns. A check
 leases a version for two minutes and releases its database connection before
 HTTP. A mismatch or failed read retries after 15 minutes, up to three attempts.
-A throttle waits for the lane and preserves the attempt. A successful page
-serves every account for 15 days or until the board reader changes.
+A refused request counts as an attempt. Waiting for an existing cooldown
+does not. After three failures, screening uses the original feed evidence.
+Surviving matches show as `needs_review` with a reminder to check the opening
+and its hiring area. A successful page serves every account for 15 days or
+until the board reader changes.
 
 While waiting, an assessment checks again after five minutes without using an
-attempt. Check pending rows with `due_at IS NOT NULL` and exhausted reads with
-`failures >= 3` if jobs stay pending. Check the worker's Workday scope and
+attempt. Identify pending rows by `due_at IS NOT NULL` and fallbacks by
+`failures >= 3`. Check the worker's Workday scope and
 `workday_detail_failed` events before retrying. Pausing the Workday scope
 also pauses collection of these pages.
 

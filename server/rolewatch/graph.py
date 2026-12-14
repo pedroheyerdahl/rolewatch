@@ -695,6 +695,11 @@ def card(state, work) -> dict:
         else "unknown" if (not rules.residence or result_of_check.outcome == "excluded"
                            or any(unknown.criterion in LOCATION_CRITERIA for unknown in result_of_check.unknowns))
         else "eligible")
+    if posting.get("detail_unavailable") and decision["outcome"] != "excluded":
+        location = "unknown"
+        decision["outcome"] = "needs_review"
+        notice = "We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location."
+        decision["uncertainties"] = [notice, *decision.get("uncertainties", [])]
     decision["location_scope"] = location
     if location == "excluded":
         decision["remote_evidence"] = decision["evidence"][0]

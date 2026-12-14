@@ -809,7 +809,7 @@ def _listed_keys(conn, source_id):
 
 
 def collected_posting(posting):
-    """Return only complete public inputs. A missing requisition belongs to the Workday crawl."""
+    """Wait for collection, then use the verified page or flag the original listing if retries ran out."""
     version = posting.get(index_version.INDEX_BOARD_VERSION)
     if not version or not workday.needs_detail(posting, posting["board_facts"]):
         return posting
@@ -823,7 +823,7 @@ def collected_posting(posting):
         elif row["fields"] is not None:
             return {**posting, **row["fields"]}
         elif row["due_at"] is None:
-            raise ValueError("Workday could not verify this requisition")
+            return {**posting, "detail_unavailable": True}
     return None
 
 
@@ -847,7 +847,7 @@ def claim_workday_detail():
 
 
 def finish_workday_detail(request, detail=None, *, throttled=None):
-    """Only the current lease can publish. A throttle reschedules without spending an attempt."""
+    """Only the current lease can publish. Waiting for a lane spends no attempt."""
     page = None
     if detail is not None:
         fields = {k: detail[k] for k in ("location", "location_evidence", "workplace", "description", "board_facts")}

@@ -46,7 +46,9 @@ location filtering and skips batch reads for that version. A request for the
 complete posting queues its version once in `rolewatch_index.workday_details`.
 The Workday crawler checks the exact requisition and shares its public fields
 for 15 days. Assessments wait outside the inbox and previews skip pending
-postings. Later searches can use the verified evidence until it expires.
+postings. If verification fails three times, screening uses the original listing
+and flags surviving matches for review. Later searches can use verified
+evidence until it expires.
 The feed vendor’s inferred country never becomes employer evidence.
 
 Each new version gets facts from the board’s fields and an embedding. An
