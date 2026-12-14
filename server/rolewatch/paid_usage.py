@@ -230,6 +230,14 @@ def refuse_during_replay(provider):
         raise PaidCallNeeded(provider)
 
 
+def remaining_daily(conn, workspace, day, name, dollars):
+    """Uncommitted dollars under a named daily limit, including holds still in flight."""
+    row = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars
+        FROM rolewatch_control.daily_budgets WHERE workspace_id=%s AND day=%s AND budget=%s""",
+        (workspace, day, name)).fetchone()
+    return dollars - (row["dollars"] if row else 0)
+
+
 def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):  # noqa: C901
     refuse_during_replay(provider)
     check_worker_stopping()
@@ -293,13 +301,9 @@ def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):  # noq
                                  day, reason=f"shared_{provider}")
         if budget is not None:
             name, dollars = budget
-            if dollars is not None:
-                spent = conn.execute("""SELECT reserved_dollars + spent_dollars AS dollars
-                    FROM rolewatch_control.daily_budgets WHERE workspace_id=%s AND day=%s AND budget=%s""",
-                                     (workspace, day, name)).fetchone()
-                if (spent["dollars"] if spent else 0) + maximum_cost > dollars:
-                    raise PaidUsageLimit(f"The daily {name} budget of ${dollars} is spent. It resumes after midnight UTC.",
-                                         day, reason=f"budget_{name}")
+            if dollars is not None and maximum_cost > remaining_daily(conn, workspace, day, name, dollars):
+                raise PaidUsageLimit(f"The daily {name} budget of ${dollars} is spent. It resumes after midnight UTC.",
+                                     day, reason=f"budget_{name}")
             conn.execute("""INSERT INTO rolewatch_control.daily_budgets(workspace_id,day,budget,reserved_dollars)
                 VALUES (%s,%s,%s,%s) ON CONFLICT (workspace_id,day,budget)
                 DO UPDATE SET reserved_dollars=daily_budgets.reserved_dollars+excluded.reserved_dollars""",

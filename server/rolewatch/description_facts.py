@@ -349,9 +349,9 @@ def _words(words):
 
 
 MODE_TEXT = _words({word for words in posting_facts.MODE_WORDS.values() for word in words})
-# Generic recruiting words select context for the reader. They alone do not reopen a placed worksite.
-_LOCATION_TEXT = _words(LOCATION_PASSAGE_WORDS + posting_facts.RESIDENCY_WORDS)
 _PLACE_TEXT = _words(AREA_WORDS + LOCATION_PASSAGE_WORDS)
+_AREA_TEXT = _words(AREA_WORDS)
+_REGION_TEXT = _words(country_data.REGIONS)
 # Words of a requirement that names who may apply from where: residence, work authorization or citizenship.
 AUTHORIZATION_TEXT = _words(REQUIREMENT_WORDS["work_authorization"] + REQUIREMENT_WORDS["citizenship"])
 RESIDENCE_TEXT = _words(REQUIREMENT_WORDS["residency"])
@@ -367,32 +367,33 @@ def labels(posting):
     return list(dict.fromkeys(quotes))
 
 
-def placed_options(posting) -> list[WorkOption] | None:
-    """The board's offers, or None when a label still needs interpretation."""
+def board_placement(posting) -> Literal["absent", "unplaced", "placed", "complete", "remote"]:
+    """A placed offer has a known area or worksite. A complete offer also states mode and hiring area."""
     options = (posting.get("board_facts") or {}).get("work_options", {})
     offers = [WorkOption.model_validate(c["value"]) for c in options.get("claims", ())]
-    if options.get("unread_cause") or (not offers and labels(posting)):
-        return None
-    if any(not o.hiring_area or o.uncertain or o.mode_unread or o.inferred_site for o in offers):
-        return None
-    return offers
-
-
-def board_placed(posting) -> bool:
-    """A fully placed offer still needs the description checked for alternatives."""
-    offers = placed_options(posting)
-    return bool(offers and all(o.mode for o in offers))
+    if options.get("unread_cause") or any(o.uncertain or o.mode_unread or o.inferred_site
+                                         or not (o.hiring_area or o.worksite_countries) for o in offers):
+        return "unplaced"
+    if not offers:
+        return "unplaced" if labels(posting) else "absent"
+    if not all(o.mode and o.hiring_area for o in offers):
+        return "placed"
+    return "remote" if any(o.mode == "remote" for o in offers) else "complete"
 
 
 def location_silent(posting):
-    """Skip a read only when no label needs interpretation and the description adds no location evidence."""
+    """Read unresolved labels and descriptions that could add a work mode."""
+    placement = board_placement(posting)
     text = posting["description"]
-    offers = placed_options(posting)
-    if offers is None:
+    if placement == "unplaced" or MODE_TEXT.search(text):
         return False
-    sites_only = offers and all(o.worksite_countries and o.mode != "remote" for o in offers)
-    places = _LOCATION_TEXT if sites_only else _PLACE_TEXT
-    return not (MODE_TEXT.search(text) or places.search(text))
+    if placement == "absent":
+        return not _PLACE_TEXT.search(text)
+    # An invitation across a region can widen a remote board location without repeating the mode.
+    if placement == "remote" and _REGION_TEXT.search(text):
+        return not any(_AREA_TEXT.search(text, start, end) and _REGION_TEXT.search(text, start, end)
+                       for start, end in _segments(text))
+    return True
 
 
 def open_remote_hiring_area(board: PostingFacts, location: PostingFacts | None) -> bool:
@@ -459,8 +460,8 @@ def location_request(posting):
     board = labels(posting)
     # Without a label, keep the introduction. An unresolved label needs the full context
     # when a work mode elsewhere in the posting may change how to read it.
-    short = board_placed(posting) or bool(board and not MODE_TEXT.search(posting["title"])
-                                          and not MODE_TEXT.search(posting["description"]))
+    short = board_placement(posting) in ("complete", "remote") or (
+        bool(board) and not MODE_TEXT.search(posting["title"]) and not MODE_TEXT.search(posting["description"]))
     passages = location_passages(posting["description"], short=short)
     return {
         "model": LOCATION_MODEL.split(":", 1)[1],
@@ -505,7 +506,7 @@ def read(posting, step) -> tuple[PostingFacts, Counter]:
 def read_key(posting, step=STEP):
     """One saved read for identical public evidence, regardless of where it was collected."""
     if step == LOCATION_STEP:
-        return digest([posting["title"], labels(posting), posting["description"], board_placed(posting)])
+        return digest([posting["title"], labels(posting), posting["description"], board_placement(posting)])
     return digest([posting["title"], posting["description"]])
 
 

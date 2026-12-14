@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from itertools import batched, islice
@@ -16,6 +17,7 @@ from .config import INDEX_WORKSPACE_ID
 from .telemetry import event
 
 BUDGET = "index_facts"
+DAILY_USD = Decimal("3")  # Within the background share, including active batch holds.
 # Pending batches from schema 67 cite only description text. Retire this decoder
 # when the last outgoing batch has settled, including pre-dispatch reservations.
 DESCRIPTION_ONLY = "eafa08a345cca1d5bbcd92459ad8c1d204bf87f89a8592a769251355e385109e"
@@ -76,6 +78,10 @@ def request(key, posting, input_tokens, provider):
     return line, cost
 
 
+def remaining(conn):
+    return paid_usage.remaining_daily(conn, INDEX_WORKSPACE_ID, datetime.now(UTC).date(), BUDGET, DAILY_USD)
+
+
 def minimum_cost():
     """The maximum output alone is a lower bound on any hold."""
     model = description_facts.LOCATION_MODEL.split(":", 1)[1]
@@ -97,8 +103,10 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     Each page's input counts are saved as they arrive, so a submit cut short by a deploy resumes where it stopped."""
     minimum = minimum_cost()
     with store.db(control=True) as conn:
-        dollars = paid_usage.remaining_background(conn)
+        slice_left = remaining(conn)
+        dollars = min(slice_left, paid_usage.remaining_background(conn))
         if dollars < minimum:
+            event("index_facts_idle", reason="budget_spent", scope=BUDGET if dollars == slice_left else "shared")
             return 0
         in_flight = {key for job in pending(conn) for key in job["items"]}
         # A count belongs to one step's request.
@@ -109,6 +117,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     items, content, maximum, requests = {}, bytearray(), Decimal(0), 0
     max_requests, max_bytes = ((GATEWAY_MAX_REQUESTS, GATEWAY_MAX_BYTES) if provider == ai_route.GATEWAY
                                else (MAX_REQUESTS, MAX_BYTES))
+    budget_limited = False
     candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
         while requests < max_requests and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
@@ -138,6 +147,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 line, cost = request(key, posting, counted[key], provider)
                 if maximum + cost > dollars or len(content) + len(line) > max_bytes:
                     # A smaller read later in the page may still fit. The rest wait for the next selection.
+                    budget_limited |= maximum + cost > dollars
                     full = True
                     continue
                 content.extend(line)
@@ -150,12 +160,17 @@ def submit(client, provider, step_digest, backlogs, claim_id):
             if full:
                 break
     if not items:
+        if budget_limited:
+            event("index_facts_idle", reason="budget_spent", scope=BUDGET if dollars == slice_left else "shared")
+        elif not in_flight:
+            event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
         return 0
     file_id = client.files.create(file=("location.jsonl", bytes(content)), purpose="batch",
                                   **create_options(provider, "expires_after", "rolewatch-file-" + sha256(content).hexdigest())).id
     with store.bind_workspace(INDEX_WORKSPACE_ID), store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
-        hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
+        with paid_usage.daily_budget(BUDGET, DAILY_USD):
+            hold = paid_usage.reserve_call("openai", maximum, count=requests, conn=conn)
         job = conn.execute("""INSERT INTO rolewatch_index.description_batches
                      (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint,provider)
                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",

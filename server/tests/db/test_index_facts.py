@@ -706,15 +706,29 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
     assert sorted(len(PostingFacts.model_validate(value).work_options.claims) for value in facts) == [0, 0, 0, 1, 1]
 
 
-def test_index_reads_stop_at_the_background_share(boards, location_batch, monkeypatch):
-    # Index work stops at $0.00375 of a $0.005 day however large the backlog; accounts keep the rest.
-    monkeypatch.setenv("INFERENCE_DAILY_USD", "0.005")
-    boards.rows[BOARD] = [listing(number, content=f"Build data pipelines {number}.") for number in range(1, 65)]
-    crawl_with_facts()
-    assert 0 < len(location_batch.requests) < 64
-    with store.bind_workspace(INDEX_WORKSPACE_ID), pytest.raises(paid_usage.PaidUsageLimit) as full:
+@pytest.mark.parametrize("ceiling", ["background", "location"])
+def test_index_reads_stop_at_the_smaller_daily_limit(boards, location_batch, monkeypatch, caplog, ceiling):
+    # Leave room for one hold. A search-selected posting wins even when a newer one is waiting.
+    if ceiling == "background":
+        monkeypatch.setenv("INFERENCE_DAILY_USD", "0.005")
+    else:
+        monkeypatch.setenv("INFERENCE_DAILY_USD", "20")
+        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget(index_facts_batch.BUDGET):
+            spent = Decimal("2.997")
+            paid_usage.record_usage(paid_usage.reserve_call("openai", spent), estimated_dollars=spent)
+    boards.rows[BOARD] = [listing(n, title=f"Role {n}", content="Remote work.") for n in (1, 2)]
+    crawl()
+    with store.db(control=True) as conn:
+        row = conn.execute("SELECT id,current_version FROM rolewatch_index.openings WHERE title='Role 1'").fetchone()
+        index_store.demand_reads(conn, [(row["id"], row["current_version"])])
+    assert not index_facts.poll_index_facts(select=True)
+    request, = location_batch.requests
+    assert json.loads(request["body"]["input"][1]["content"])["title"] == "Role 1"
+    assert any(r.message == "index_facts_idle" and r.reason == "budget_spent" for r in caplog.records)
+    with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget(
+            index_facts_batch.BUDGET, index_facts_batch.DAILY_USD), pytest.raises(paid_usage.PaidUsageLimit) as full:
         paid_usage.reserve_call("openai", index_facts_batch.minimum_cost())
-    assert full.value.reason == paid_usage.BACKGROUND_CEILING
+    assert full.value.reason == (paid_usage.BACKGROUND_CEILING if ceiling == "background" else "budget_index_facts")
 
 
 @pytest.mark.parametrize("settlement,spend", [

@@ -566,11 +566,12 @@ def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(m
         assert facts.work_options.state == "unstated"
 
 
-def test_generic_recruiting_language_does_not_reopen_a_placed_worksite():
+def test_a_placed_worksite_only_needs_a_read_when_the_description_names_a_mode():
     board = board_facts("greenhouse", {"location": {"name": "Campinas, Brazil"}}, {})
     posting = {"board_facts": board.model_dump(), "description": "We are hiring experienced candidates."}
     assert description_facts.location_silent(posting)
-    assert not description_facts.location_silent({**posting, "description": "Location: Brazil or Mexico"})
+    assert description_facts.location_silent({**posting, "description": "Location: Brazil or Mexico"})
+    assert not description_facts.location_silent({**posting, "description": "Remote across Latin America."})
 
 
 def test_a_placed_board_offer_reduces_effort_but_still_checks_for_alternatives():

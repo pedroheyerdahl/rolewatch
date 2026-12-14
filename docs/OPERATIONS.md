@@ -122,13 +122,16 @@ least $1 and over twice its median settled spend for the prior seven UTC days.
 
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
-submits a location batch when the background share has room. Each read holds
-its counted input at the highest input rate and the full output limit (8,192
-tokens) at the batch rate. A $15 background allowance fits at most 7,324
-simultaneous reads before input costs. The worker polls every minute, settles
+submits location batches for search-selected postings first. The index charges
+these to `index_facts`, capped at $3 per UTC day inside the existing background
+share. Leave the optional backlog allowance unset for this rollout. Detail
+reads count separately as `index_details` within the same background share.
+Each location read holds its counted input at the highest input rate and
+the full output limit (8,192 tokens) at the Batch rate. The $3 slice fits at
+most 1,464 simultaneous reads before input costs. The worker polls every minute, settles
 to reported usage and reuses released capacity after a successful completion,
 with up to 12 batches in flight. A failed or expired batch waits for the next
-hourly check. Idle outcomes log `index_facts_idle` with a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+hourly check. Exhausting the slice logs `index_facts_idle` with `reason=budget_spent` and `scope=index_facts`. Idle outcomes log a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
 
 #### Index location backlog
 
@@ -139,8 +142,9 @@ refreshing keys or calling the provider. Worker polls process up to 500 demanded
 versions for free, even when new paid reads are disabled or every batch slot is
 full. Demanded versions still waiting for a read can be checked again after an
 hour. Location reads share a key across postings with the same title, board
-labels, clipped description and placement status. The board fully places a job
-when it gives each offer a clear mode and hiring area. Detail reads use just the
+labels, clipped description and placement status. A placed option has a clear
+hiring area or worksite countries. Uncertain offers, unread modes and inferred
+sites still require the reader. Detail reads use just the
 title and description.
 The coverage report separates Workday listings that need the employer page
 (`on_demand`) and computes `unread_share` over the remaining openings.

@@ -25,8 +25,8 @@ KEYS_PER_SCAN = 50_000
 # More scans than the open index can need, so a scan that keeps finding the same keys due ends with a stop.
 MAX_KEY_SCANS = 100
 BUSY = "Another process is processing index description facts."
-# Half the metered cost per synchronous location call on the partial decision replay, at the Batch rate.
-DESCRIPTION_FACTS_COST = Decimal("0.0001625")
+# Batch estimate from the 544-decision replay weighted by the open index effort mix.
+DESCRIPTION_FACTS_COST = Decimal("0.000193")
 RETRY = object()  # run_index_facts returns it when another process held the lease.
 SCAN_WINDOW = index_facts_batch.MAX_BATCHES * 20_000  # Unread versions one selection looks at: a full set of batches.
 DEMAND_PER_POLL = 500
@@ -117,7 +117,7 @@ def read_details(detail, *, funded):
     reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
 
     def read(key, posting):
-        with store.bind_workspace(INDEX_WORKSPACE_ID):
+        with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget("index_details"):
             with store.claim_posting_facts(detail, key):  # A screening or another poll reading it meanwhile wins.
                 if store.saved_posting_facts(detail, key) is None:
                     facts, reading = description_facts.extract(posting, description_facts.STEP)
@@ -280,7 +280,7 @@ def run_index_facts(*, announce=None, select=False):
         raise RuntimeError("Set OPENAI_API_KEY to run the description facts backlog")
     if not announce:
         process_free_demand(step, step_digest, detail_digest)
-    with ProviderClients() as client_for, paid_usage.daily_budget(index_facts_batch.BUDGET):
+    with ProviderClients() as client_for:
         jobs, settled = [], []
         if configured:
             with description_facts_claim() as claim_id:
@@ -301,14 +301,15 @@ def run_index_facts(*, announce=None, select=False):
             capacity = in_flight < index_facts_batch.MAX_BATCHES
             funded = budget > 0 and configured and \
                 paid_usage.remaining_background(conn) >= index_facts_batch.minimum_cost()
+            location_room = funded and index_facts_batch.remaining(conn) >= index_facts_batch.minimum_cost()
             # Even with no budget to read, or batches in flight, each new crawl gets the coverage report.
             # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
             crawl = index_store.latest_crawl(conn)
         room = capacity and funded
         report_due = crawl is not None and not crawl["reported"]
+        if capacity and budget > 0 and configured and not location_room:
+            event("index_facts_idle", reason="budget_spent", scope=index_facts_batch.BUDGET if funded else "shared")
         if not (room or any(settled) or announce or report_due):
-            if capacity and budget > 0 and configured:
-                event("index_facts_idle", reason="budget_spent")
             return
         # A failed or expired batch waits for the next selection rather than resubmitting its reads at once.
         failed = any(status not in (False, "completed") for status in settled)
@@ -319,7 +320,8 @@ def run_index_facts(*, announce=None, select=False):
         with db(control=True) as conn:
             details = read_reuse.uncarried(conn, description_facts.STEP)
         carry_reads(description_facts.STEP, [details], save=not (announce and budget <= 0))
-        if submit or announce:
+        submit_locations = submit and location_room
+        if submit_locations or announce:
             with db(control=True) as conn:
                 # Batches in flight still count as unread, so the window reaches past them to the next reads.
                 # The backlog report counts them all.
@@ -331,8 +333,10 @@ def run_index_facts(*, announce=None, select=False):
             # Resolve clear postings before submitting any model requests.
             silent = settle_silent(backlogs, save=not preview)
         read_details(detail_digest, funded=submit)
-        if submit and any(backlogs) and submit_reads(client_for, step_digest, backlogs, announce) is RETRY:
+        if submit_locations and any(backlogs) and submit_reads(client_for, step_digest, backlogs, announce) is RETRY:
             return RETRY
+        if not (submit_locations or any(settled) or announce or report_due):
+            return
         with db(control=True) as conn:
             counts = coverage_counts(conn, step_digest)
         report = {
@@ -351,7 +355,8 @@ def run_index_facts(*, announce=None, select=False):
             announce(f"{carried:,} earlier location reads {'carried' if budget > 0 else 'would carry'}. "
                      f"{silent:,} clear locations {'settled' if budget > 0 else 'would settle'}. "
                      f"{count:,} location reads due. Estimated full cost "
-                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Background ceiling ${budget:,.2f} a day.")
+                     f"${count * DESCRIPTION_FACTS_COST:,.2f}. Daily location limit ${index_facts_batch.DAILY_USD:.2f} "
+                     f"subject to available background funds (ceiling ${budget:,.2f}).")
         return report
 
 
@@ -364,7 +369,6 @@ def submit_reads(client_for, step_digest, backlogs, announce):
                 announce(BUSY)
                 return None
             return RETRY
-        submitted_any = False
         while True:
             with db(control=True) as conn:
                 if len(index_facts_batch.pending(conn)) >= index_facts_batch.MAX_BATCHES:
@@ -376,15 +380,12 @@ def submit_reads(client_for, step_digest, backlogs, announce):
             try:
                 # OpenAI refusing for billing sends this and later batches to the gateway.
                 submitted = ai_route.run(attempt)
-            except paid_usage.PaidUsageLimit:
+            except paid_usage.PaidUsageLimit as exc:
                 # The reservation rechecks the dollar budget after sizing.
-                event("index_facts_idle", reason="budget_spent")
+                event("index_facts_idle", reason="budget_spent", cause=exc.reason)
                 return
             if submitted == 0:
-                if not submitted_any:
-                    event("index_facts_idle", reason="nothing_fit", due=sum(map(len, backlogs)))
                 return
-            submitted_any = True
 
 
 def poll_index_facts(*, select):
