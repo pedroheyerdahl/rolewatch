@@ -18,7 +18,7 @@ from langgraph.types import Command
 from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field
 
-from . import application_facts, description_facts, employer
+from . import application_facts, description_facts, employer, location_facts
 from .ai_steps import digests, reading_digests
 from .boards.application import Form, read_form
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
@@ -28,6 +28,7 @@ from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
 from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
+from .queues import LOCATION_CRITERIA
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
 from .resume import experience_fact_id, profile_facts
@@ -104,6 +105,8 @@ STAGES = {
     "board_facts": Stage(BOARD_FIELDS),
     "application_facts": Stage(("application_requirements",)),
     "description_facts": Stage(tuple(field for fields in description_facts.STEP_FIELDS.values() for field in fields)),
+    # One model read of the location labels and description, for a posting whose location the rules leave undecided.
+    "location_facts": Stage(("work_options",), rules=LOCATION_CRITERIA),
     # Research looks for what the posting leaves unstated about where the role hires and where the employer is.
     "research_facts": Stage(("employer_hq_country", "work_options"), rules=("residence", "employer_locations")),
 }
@@ -117,7 +120,8 @@ DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_I
 # The stage that reads each kind of source, which names where an exclusion's evidence came from.
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
                  "description": "description_facts", "research": "research_facts"}
-LOCATION_RULES = ("work_arrangements", "residence", "authorized")
+LOCATION_STAGE = "location_facts"
+LOCATION_RULES = STAGES[LOCATION_STAGE].rules
 UNPLACED_REASON = "Rolewatch could not read where this job is worked, so it is held out of your inbox."
 EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
@@ -153,15 +157,25 @@ def unread(name, cause: UnreadCause) -> PostingFacts:
 
 
 def facts_of(state) -> PostingFacts:
-    """Every claim read so far. A field a stage that has not run could supply stays unread with not_run."""
+    """Every claim read so far. A field a stage that has not run could supply stays unread with not_run. Once the
+    location read states work options, they replace the board's and the description's: it read both sources whole,
+    where their rules had left the location undecided. Research still adds the hiring area employer pages state."""
     stages = state.get("stages", {})
-    return merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
+    facts = merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
+    if (located := stages.get(LOCATION_STAGE)) and located.work_options.claims:
+        researched = (stages.get("research_facts") or PostingFacts()).work_options.claims
+        facts.work_options = Fact(claims=[*located.work_options.claims, *researched],
+                                  unread_cause=facts.work_options.unread_cause)
+    return facts
 
 
-def unplaced(result: Check):
-    """The location rules a worksite no place rule reads left undecided: a failed read, never an uncertain posting."""
-    return [unknown for unknown in result.unknowns
-            if unknown.criterion in LOCATION_RULES and unknown.unread_cause == "unplaced"]
+def unplaced(state, result: Check):
+    """The location rules left undecided by a failed read, never an uncertain posting: a worksite no place rule or
+    location read placed, or every location unknown once the location read itself failed."""
+    located = state.get("stages", {}).get(LOCATION_STAGE)
+    failed = located is not None and located.work_options.unread_cause == "read_failed"
+    return [unknown for unknown in result.unknowns if unknown.criterion in LOCATION_RULES
+            and (failed or unknown.unread_cause == "unplaced")]
 
 
 def next_stage(state, result: Check):
@@ -176,12 +190,18 @@ def next_stage(state, result: Check):
     for name in STAGE_ORDER:
         if name in stages:
             continue
+        if name == LOCATION_STAGE:
+            # The rules settle most postings for free. One they leave undecided after the description is read goes to
+            # the location read before anything is shown as uncertain.
+            if FIT_INPUT_STAGE in stages and any(unknown.criterion in LOCATION_RULES for unknown in result.unknowns):
+                return name
+            continue
         rules = STAGES[name].rules
         if name == FIT_INPUT_STAGE or any(set(fields) & set(STAGES[name].fields)
                                           for rule, fields in result.needs.items() if rules is None or rule in rules):
             return name
     # A location no source read is held back without the fit call: showing it would pass a failed read as uncertain.
-    return "publish" if unplaced(result) else "fit"
+    return "publish" if unplaced(state, result) else "fit"
 
 
 def unconfirmed_rules(state):
@@ -199,7 +219,8 @@ def unconfirmed_rules(state):
     return unconfirmed
 
 
-def check_node(state: State) -> Command[Literal["application_facts", "description_facts", "research_facts", "fit",
+def check_node(state: State) -> Command[Literal["application_facts", "description_facts", "location_facts",
+                                                "research_facts", "fit",
                                                 "publish"]]:
     result = check(facts_of(state), settings(state["input"]), unconfirmed_rules(state))
     return Command(update={"check": result}, goto=next_stage(state, result))
@@ -301,6 +322,16 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
         return *saved_read(runtime, step, key, lambda: description_facts.extract(posting, step), posting), []
 
     return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()))
+
+
+def location_stage(state: State, runtime: Runtime[ScreeningAttempt]):
+    posting = state["input"]["posting"]
+
+    def read(_step):
+        return *saved_read(runtime, location_facts.STEP, location_facts.read_key(posting),
+                           lambda: (location_facts.read(posting), None)), []
+
+    return read_stage(state, runtime, LOCATION_STAGE, read)
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
@@ -695,9 +726,10 @@ def card(state, work) -> dict:
     posting, rules, facts = envelope["posting"], settings(envelope), facts_of(state)
     criterion = result_of_check.criterion
     stages = state.get("stages", {})
-    held = unplaced(result_of_check) if result_of_check.outcome == "continue" else []
+    held = unplaced(state, result_of_check) if result_of_check.outcome == "continue" else []
     if work is None and held:
-        for claim in {claim.quote[:120] for unknown in held for claim in unknown.claims}:
+        # A failed location read cites no claim, so it alerts under its own reason.
+        for claim in {claim.quote[:120] for unknown in held for claim in unknown.claims} or {"location read failed"}:
             event("location_unread", level="warn", reason=claim)
         decision = exclusion_card(UNPLACED_REASON, "residence",
                                   cited([claim for unknown in held for claim in unknown.claims], posting),
@@ -749,6 +781,7 @@ def build_graph():
     graph.add_node("board_facts", board_stage)
     graph.add_node("application_facts", application_stage)
     graph.add_node("description_facts", description_stage)
+    graph.add_node("location_facts", location_stage)
     graph.add_node("research_facts", research_stage)
     graph.add_node("check", check_node)
     graph.add_node("fit", fit)

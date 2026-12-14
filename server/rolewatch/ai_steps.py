@@ -46,6 +46,12 @@ STEPS = {
         "description_facts.ZONE_TOKEN", "description_facts.PAY_HEADINGS", "description_facts.PAY_LINE",
         "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
+    "location_facts": (
+        "location_facts.PROMPT", "location_facts.LocationReading", "location_facts.MODEL", "location_facts.EFFORT",
+        "description_facts.LOCATION_HEAD_CHARS", "description_facts.LOCATION_CONTEXT",
+        "description_facts.LOCATION_PASSAGE_WORDS", "description_facts.AREA_WORDS", "posting_facts.MODE_WORDS",
+        "description_facts.ANYWHERE_PHRASES", "countries.REGIONS",
+    ),
     "description_facts": (
         "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
         "description_facts.DETAIL_EFFORT",

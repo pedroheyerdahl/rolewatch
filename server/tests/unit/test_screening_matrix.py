@@ -319,7 +319,8 @@ REMOVED_OPTIONS = {
         ("greenhouse", label("Remote"), "You must work from our office three days a week.", [], "BR",
          ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
                                 "quote": "You must work from our office three days a week."}]),
-        ("continue", None, "fit")),
+        # No source says where the hybrid role is, so the location read runs before the fit step.
+        ("continue", None, "location_facts")),
     # The card shows the option open to the residence, not another the residence rules out.
     "option-open-to-the-residence": (
         ("greenhouse", label("Remote - United States"), "This is a hybrid role in São Paulo, Brazil.",

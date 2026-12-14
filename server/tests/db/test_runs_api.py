@@ -228,6 +228,26 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
 
+@pytest.mark.parametrize(("unknowns", "shown"), [([], True), ([{"criterion": "residence", "fact": "work_options"}], False)])
+def test_a_waiting_recheck_keeps_only_an_earlier_result_that_confirmed_the_location(
+        saves_queue_no_search, api_client, conn, monkeypatch, unknowns, shown):
+    """Newer rules may exclude a job whose location the earlier result left unconfirmed, so it waits out of the inbox."""
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    criteria = {"residence": "BR", "skills": ["Build data platforms"]}
+    assert api_client.put("/api/criteria", json=criteria).status_code == 200
+    initial = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile_data(conn), initial)
+    job_id = store.posting_id(POSTING)
+    record_presence(conn, "recheck-fixture", [job_id])
+    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
+                 (Jsonb({"outcome": "strong", "unknowns": unknowns}), initial))
+    conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial,))
+    assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
+    assert process_next(None)
+    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert [job["id"] for job in jobs] == ([job_id] if shown else [])
+
+
 @pytest.mark.parametrize(("note", "restored"), [
     pytest.param("", False, id="default-reason"),
     pytest.param("I led that work.", True, id="restored-with-note"),

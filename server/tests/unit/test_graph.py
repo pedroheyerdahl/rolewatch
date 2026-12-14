@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from langchain_core.messages import AIMessage
 
-from rolewatch import application_facts, description_facts, employer, graph
+from rolewatch import application_facts, description_facts, employer, graph, location_facts
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
@@ -55,8 +55,16 @@ def model(monkeypatch):
 
 @pytest.fixture
 def reads(monkeypatch):
-    """Counts the description reads, which return the facts a test sets."""
-    seen = {"description": 0, "facts": PostingFacts()}
+    """Counts the description and location reads, which return the facts a test sets."""
+    seen = {"description": 0, "facts": PostingFacts(), "location": 0, "located": PostingFacts()}
+
+    def locate(_posting):
+        seen["location"] += 1
+        if isinstance(seen["located"], Exception):
+            raise seen["located"]
+        return seen["located"]
+
+    monkeypatch.setattr(location_facts, "read", locate)
 
     def extract(_posting, step):
         seen["description"] += 1
@@ -242,7 +250,7 @@ def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     assert result["role_level"] == {"level": "senior", "quote": "Senior hands-on role."}
     assert {(unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]} >= {
         ("residence", "no_reader")}
-    assert (result["model_calls"], reads["description"]) == (3, 2)
+    assert (result["model_calls"], reads["description"], reads["location"]) == (4, 2, 1)
     step, payload = model.calls[0]
     # The fit step judges the work and the profile. Settings `check` decides never reach it.
     assert step == "screening_fit"
@@ -537,3 +545,44 @@ def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():
     original = graph.review_content(body, ignored)
     assert graph.review_content(f"{body}\n{perk}", ignored) == original
     assert graph.review_content(f"Six-month contract for Client Alpha.\n{body}\n{perk}", ignored) != original
+
+
+def located(posting, *options):
+    reading = location_facts.LocationReading.model_validate({"options": [
+        {"quote": quote, "mode": mode, "places": [{"words": words, "country": code} for words, code in places]}
+        for quote, mode, places in options]})
+    return location_facts.ground(reading, posting)
+
+
+@pytest.mark.parametrize(("board", "description", "options", "scope"), [
+    # A description that places the job without a mode word, under a board placeholder.
+    ({"categories": {"location": "Not disclosed"}}, f"{DUTY}\nLocation: Israel",
+     [("Location: Israel", None, [("Israel", "IL")])], "excluded"),
+    # A label with a mode word in a shape no place rule reads.
+    ({"categories": {"location": "Poland (Remote-First)"}}, DUTY,
+     [("Poland (Remote-First)", "remote", [("Poland", "PL")])], "excluded"),
+    # A remote option the description reader tied to an "office" site, beside the board's one German worksite.
+    ({"categories": {"location": "Wuerzburg, Schuererstrasse 5a"}}, f"{DUTY}\nWork from an office or remotely.",
+     [("Wuerzburg, Schuererstrasse 5a", None, [("Wuerzburg", "DE")]),
+      ("Work from an office or remotely.", "remote", [])], "excluded"),
+    # One of a label's options in other words for remote is open to the residence.
+    ({"categories": {"location": "USA - Virtual - Kansas | BRA - Virtual - Brazil"}}, DUTY,
+     [("USA - Virtual - Kansas", "remote", [("USA", "US")]), ("BRA - Virtual - Brazil", "remote", [("Brazil", "BR")])],
+     "eligible"),
+])
+def test_the_location_read_decides_where_the_rules_leave_the_location_undecided(model, reads, board, description,
+                                                                                  options, scope):
+    posting = opening(board, description=description)
+    if "remotely" in description:
+        reads["facts"] = PostingFacts.model_validate({"work_options": claim(
+            {"mode": "remote", "worksites": ["office"]}, "Work from an office or remotely.")})
+    reads["located"] = located(posting, *options)
+    result = screen(posting)["result"]
+    assert (result["location_scope"], reads["location"]) == (scope, 1)
+    assert (model.calls != []) is (scope == "eligible")
+
+
+def test_a_failed_location_read_holds_the_job_out_of_the_inbox(model, reads):
+    reads["located"] = OSError("Luna connection lost")
+    result = screen(opening({"workplaceType": "remote"}), final=True)["result"]
+    assert (result["outcome"], result["location_scope"], model.calls) == ("excluded", "unread", [])

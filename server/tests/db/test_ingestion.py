@@ -630,8 +630,9 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
     first = screen("earlier-policy", profile)
     again = screen("later-policy", profile)
     assert calls == ["screening_fit"]
-    # The first screening reads the description and asks the fit step; the re-screen pays for neither.
-    assert (first["outcome"], first["model_calls"]) == ("strong", 2)
+    # The first screening reads the description and the location it leaves open, and asks the fit step; the re-screen
+    # pays for none of them.
+    assert (first["outcome"], first["model_calls"]) == ("strong", 3)
     assert again == {**first, "model_calls": 0}
     screen("later-policy", {**profile, "facts": [fact, {"id": "more", "text": "Led a data platform team."}]})
     assert calls == ["screening_fit"] * 2

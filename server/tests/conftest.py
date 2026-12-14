@@ -13,7 +13,9 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import api, index_harvest, index_match, index_store, paid_usage, screening_runs, source_http, store
+from rolewatch import (api, index_harvest, index_match, index_store, location_facts, paid_usage, screening_runs,
+                      source_http, store)
+from rolewatch.posting_facts import PostingFacts
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from datetime import UTC
 
@@ -52,6 +54,12 @@ def no_worker_harvest(monkeypatch):
 def no_crawled_feeds(monkeypatch):
     """A crawl would read the public employment-service feeds over the network. A feed test registers its feed."""
     monkeypatch.setattr(index_store, "register_feeds", lambda conn: None)
+
+
+@pytest.fixture(autouse=True)
+def no_location_read(monkeypatch):
+    """The location read is a model call that states nothing here. A test of the read sets its own reply."""
+    monkeypatch.setattr(location_facts, "read", lambda _posting: PostingFacts())
 
 
 @pytest.fixture
