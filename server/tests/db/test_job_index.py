@@ -286,9 +286,9 @@ def test_five_failed_reads_pause_a_source(boards):
             crawl(12 * crawl_number)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": index_store.SOURCE_FAILURE_LIMIT, "state": "paused"}
-    # The alert names the source and its error, so the digest says what stopped and why.
+    # The alert names the source's kind and error, so the digest says what stopped and why.
     assert index_rows("SELECT reason FROM rolewatch_control.stops WHERE kind='index_source_paused'") == [
-        {"reason": f"repeated_failures: greenhouse {BOARD} (OSError)"}]
+        {"reason": "repeated_failures: greenhouse (OSError)"}]
     reads = boards.reads.count(BOARD)
     crawl(60)
     assert boards.reads.count(BOARD) == reads

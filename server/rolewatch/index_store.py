@@ -699,15 +699,16 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 def _pause(conn, source_id, reason="mass_closure_held"):
     # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
-    source = conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now()
-                             WHERE id=%s RETURNING kind,url""", (source_id,)).fetchone()
-    event("index_source_paused", level="warn", reason=_paused_reason(reason, source))
+    kind = conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now()
+                           WHERE id=%s RETURNING kind""", (source_id,)).fetchone()["kind"]
+    event("index_source_paused", level="warn", reason=_paused_reason(reason, kind))
 
 
-def _paused_reason(reason, source, error=None):
-    """The alert names the source and its last error, so the digest says which source stopped and why."""
+def _paused_reason(reason, kind, error=None):
+    """The alert names the source's kind and its error class, so the digest says what stopped and why. Tens of sources
+    can pause in a day, so it counts them per kind and error rather than listing each one."""
     cause = f" ({str(error).split(':', 1)[0]})" if error else ""
-    return f"{reason}: {source['kind']} {source['url']}{cause}"
+    return f"{reason}: {kind}{cause}"
 
 
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
@@ -1144,7 +1145,7 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                               (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)
                               ).fetchone()["paused"]
         if paused:
-            event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source, error))
+            event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
