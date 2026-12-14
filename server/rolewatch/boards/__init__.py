@@ -38,7 +38,7 @@ UNWATCHABLE_KINDS = frozenset({*FEEDS, "jsonld"})
 UNDISCLOSED_EMPLOYER = "Not disclosed"
 # Large employers' career sites throttle shared cloud egress, so their reads go through the egress proxy.
 ENTERPRISE_KINDS = frozenset(kind for kind, adapter in ADAPTERS.items()
-                             if set(adapter.search_domains) & set(source_http.PROXIED_DOMAINS))
+                             if any(map(source_http.proxied, adapter.search_domains)))
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _JOBGETHER_REPOST_BOARDS = frozenset(

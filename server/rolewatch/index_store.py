@@ -699,9 +699,15 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
 
 def _pause(conn, source_id, reason="mass_closure_held"):
     # A pause for review clears the failure count, so the weekly retry of failure-paused sources leaves it alone.
-    conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now() WHERE id=%s",
-                 (source_id,))
-    event("index_source_paused", level="warn", reason=reason)
+    source = conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now()
+                             WHERE id=%s RETURNING kind,url""", (source_id,)).fetchone()
+    event("index_source_paused", level="warn", reason=_paused_reason(reason, source))
+
+
+def _paused_reason(reason, source, error=None):
+    """The alert names the source and its last error, so the digest says which source stopped and why."""
+    cause = f" ({str(error).split(':', 1)[0]})" if error else ""
+    return f"{reason}: {source['kind']} {source['url']}{cause}"
 
 
 def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
@@ -1138,7 +1144,7 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                               (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)
                               ).fetchone()["paused"]
         if paused:
-            event("index_source_paused", level="warn", reason="repeated_failures", kind=source["kind"])
+            event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source, error))
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps

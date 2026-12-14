@@ -182,9 +182,10 @@ def _opener(*handlers):
 
 OPENER = _opener()
 # Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress, and Workday throttles any one IP
-# that reads many tenants. Fixed-IP proxies reach them, and each host keeps one proxy.
+# that reads many tenants. Rippling answers 403 to Railway's shared egress and 200 elsewhere (checked 2026-12-14).
+# Fixed-IP proxies reach them, and each host keeps one proxy.
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
-                   "oraclecloud.com")
+                   "oraclecloud.com", "rippling.com")
 
 
 def proxy_url(line):
@@ -199,10 +200,14 @@ PROXY_OPENERS = tuple(_opener(ProxyHandler({"https": proxy_url(line)}))
                       for line in os.getenv("ROLEWATCH_EGRESS_PROXY_URL", "").split())  # A password may hold a comma.
 
 
+def proxied(host):
+    return any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS)
+
+
 def egress_lane(url):
     """The index of the proxy a host's requests leave through, or None when they leave directly."""
     host = urlsplit(url).hostname or ""
-    if PROXY_OPENERS and any(host == domain or host.endswith("." + domain) for domain in PROXIED_DOMAINS):
+    if PROXY_OPENERS and proxied(host):
         return crc32(host.encode()) % len(PROXY_OPENERS)
     return None
 

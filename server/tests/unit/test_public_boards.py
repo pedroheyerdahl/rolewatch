@@ -1174,10 +1174,9 @@ def test_workday_listing_path_maps_to_the_saved_posting_key():
 
 
 def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
-    from rolewatch.boards import ADAPTERS, ENTERPRISE_KINDS
+    from rolewatch.boards import ENTERPRISE_KINDS
 
-    assert set(source_http.PROXIED_DOMAINS) == {domain for kind in ENTERPRISE_KINDS
-                                                for domain in ADAPTERS[kind].search_domains}
+    assert {"workday", "icims", "oracle", "taleo", "successfactors", "rippling"} == ENTERPRISE_KINDS
     proxies = (object(), object())
     monkeypatch.setattr(source_http, "PROXY_OPENERS", proxies)
     workday_url = "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs"
@@ -1185,6 +1184,9 @@ def test_egress_proxy_carries_only_enterprise_career_hosts(monkeypatch):
     # Every request to a host leaves through the same proxy.
     assert source_http.opener(workday_url) is source_http.opener("https://acme.wd1.myworkdayjobs.com/robots.txt")
     assert source_http.opener("https://jpmc.fa.oraclecloud.com/hcmRestApi/x") in proxies
+    # Rippling's listing and detail hosts both refuse Railway's shared egress.
+    assert source_http.opener("https://api.rippling.com/platform/api/ats/v1/board/acme/jobs") in proxies
+    assert source_http.opener("https://ats.rippling.com/api/v2/board/acme/jobs") in proxies
     assert source_http.opener("https://boards-api.greenhouse.io/v1/boards/acme/jobs") is source_http.OPENER
     assert source_http.opener("https://notoraclecloud.com/") is source_http.OPENER
     lanes = {source_http.egress_lane(f"https://t{n}.wd1.myworkdayjobs.com/") for n in range(20)}
