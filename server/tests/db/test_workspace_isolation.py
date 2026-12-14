@@ -956,8 +956,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     review_version = 'b' * 64
     run_id = uuid4()
     url = 'https://example.test/job?tracking=' + Random(22).randbytes(2100).hex()
-    random = Random(3)
-    lead_url = 'https://careers.example.com/jobs/' + ''.join(chr(random.randrange(0x4e00, 0x9fa0)) for _ in range(878))
     messages = (
         'Daily screening limit reached. Screening resumes at 00:00 UTC.',
         'This workspace reached its daily openai call limit. Try again after midnight UTC.',
@@ -997,8 +995,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
                     ('v2','applied',%s,'queued','{}',NULL,%s,true,now()+interval '1h')
             """, (review_version, run_id, run_id, message))
             conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('waiting','web')")
-            conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-                VALUES (%s,%s,'Engineer','','fixture','unverified')""", (run_id, lead_url))
             conn.execute("""INSERT INTO rolewatch_control.provider_usage
                 (workspace_id,day,provider,estimated_dollars,openai_estimated_dollars,reserved_dollars)
                 VALUES (%s,current_date,'openai',0.5,0.25,0.1)""", (workspace,))
@@ -1042,9 +1038,6 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
         assert client.get('/api/matching', headers=bob).json()['inbox_revision'] == '2'
     with store.bind_workspace(old_workspaces['user_alice']), store.db() as conn:
         assert conn.execute("SELECT max(id) AS id FROM decision_feedback").fetchone()['id'] > 7
-        assert conn.execute("SELECT url,state FROM discovery_leads").fetchall() == [
-            {'url': lead_url, 'state': 'unverified'},
-        ]
     with store.bind_workspace(old_workspaces['user_bob']), store.db() as conn:
         assert conn.execute("SELECT state FROM assessments WHERE version=%s", (review_version,)).fetchone()['state'] == 'review'
 

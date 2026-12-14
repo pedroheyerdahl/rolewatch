@@ -52,5 +52,4 @@ pages again. A read-only approximation on production:
 | Applications with such sightings | about 131 |
 | Applications no source sights, with an exact open index match | 40 (owner's count) |
 
-See Operations for the [hand-over procedure](../../OPERATIONS.md#hand-discovery-jobs-over-to-the-index)
-and [cutover rollback](../../OPERATIONS.md#index-matching).
+The `hand-over-postings` command that linked these jobs to the index was removed with `discovery_leads` at schema 64.

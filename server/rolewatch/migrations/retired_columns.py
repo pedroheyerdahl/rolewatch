@@ -3,7 +3,7 @@
 
 def migrate(conn, _version):
     conn.execute("""
-        DROP TABLE IF EXISTS index_matches;
+        DROP TABLE IF EXISTS index_matches, discovery_leads;
         DROP INDEX IF EXISTS rolewatch_index.posting_versions_read_board;
         ALTER TABLE rolewatch_index.posting_versions DROP COLUMN IF EXISTS board_facts,
             DROP COLUMN IF EXISTS board_facts_revision;
@@ -17,5 +17,6 @@ def migrate(conn, _version):
         ALTER TABLE profile DROP CONSTRAINT IF EXISTS profile_current_employer_locations;
         CREATE INDEX assessments_failed_job ON assessments (workspace_id, job_id) WHERE state='error';
         DROP INDEX IF EXISTS jobs_url;
-        ALTER TABLE jobs DROP COLUMN IF EXISTS url_key
+        ALTER TABLE jobs DROP COLUMN IF EXISTS url_key;
+        DROP FUNCTION IF EXISTS url_digest(text)
     """)
