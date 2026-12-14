@@ -620,7 +620,8 @@ def option(mode, entries_, cites=(), areas=None):
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
                   "worksites": list(dict.fromkeys(sites)),
                   "worksite_countries": list(dict.fromkeys(reached)) if placed else None,
-                  "mode_unread": any(entry.unread_mode or (entry.scanned and mode is None) for entry in entries_)},
+                  "mode_unread": any(entry.unread_mode for entry in entries_),
+                  "inferred_site": mode is None and any(entry.scanned for entry in entries_)},
                  [*cites, *(cite for entry in entries_ for cite in entry.cites)])
 
 

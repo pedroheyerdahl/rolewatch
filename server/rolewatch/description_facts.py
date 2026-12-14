@@ -48,7 +48,7 @@ LOCATION_CACHE_OPTIONS = {"mode": "explicit"}
 # description. On the location benchmark this kept every fact at 38% less cost per read (2026-12-11).
 LOCATION_HEAD_CHARS = 800
 LOCATION_CONTEXT = 2
-LOCATION_PASSAGE_WORDS = ("time zone", "timezone", "time zones", "located", "location", "locations", "based in",
+LOCATION_PASSAGE_WORDS = ("time zone", "timezone", "time zones", "UTC", "GMT", "located", "location", "locations", "based in",
                           "based out", "anywhere", "worldwide", "globally", "countries", "country", "region",
                           "relocate", "relocation")
 # PostgreSQL text and jsonb cannot hold NUL.
@@ -349,8 +349,8 @@ MODE_TEXT = _words({word for words in posting_facts.MODE_WORDS.values() for word
 _LOCATION_TEXT = _words(LOCATION_PASSAGE_WORDS + posting_facts.RESIDENCY_WORDS)
 _PLACE_TEXT = _words(AREA_WORDS + LOCATION_PASSAGE_WORDS)
 # Words of a requirement that names who may apply from where: residence, work authorization or citizenship.
-RESIDENCE_TEXT = _words(REQUIREMENT_WORDS["residency"] + REQUIREMENT_WORDS["work_authorization"]
-                        + REQUIREMENT_WORDS["citizenship"])
+AUTHORIZATION_TEXT = _words(REQUIREMENT_WORDS["work_authorization"] + REQUIREMENT_WORDS["citizenship"])
+RESIDENCE_TEXT = _words(REQUIREMENT_WORDS["residency"])
 _HEADING = re.compile(r"^\s*[\w&/ ,()-]{2,60}:?\s*$")
 
 
@@ -367,13 +367,13 @@ def location_silent(posting):
     """Skip a read only when no label needs interpretation and the description adds no location evidence."""
     text = posting["description"]
     options = (posting.get("board_facts") or {}).get("work_options", {})
-    claims = [claim["value"] for claim in options.get("claims", ())]
-    if options.get("unread_cause") or (not claims and labels(posting)):
+    offers = [WorkOption.model_validate(c["value"]) for c in options.get("claims", ())]
+    if options.get("unread_cause") or (not offers and labels(posting)):
         return False
-    if any(not c.get("hiring_area") or c.get("uncertain") or c.get("mode_unread") for c in claims):
+    if any(not o.hiring_area or o.uncertain or o.mode_unread or o.inferred_site for o in offers):
         return False
-    places = _LOCATION_TEXT if claims and all(c.get("worksite_countries") and c.get("mode") != "remote"
-                                               for c in claims) else _PLACE_TEXT
+    sites_only = offers and all(o.worksite_countries and o.mode != "remote" for o in offers)
+    places = _LOCATION_TEXT if sites_only else _PLACE_TEXT
     return not (MODE_TEXT.search(text) or places.search(text))
 
 
@@ -386,7 +386,7 @@ def open_remote_hiring_area(board: PostingFacts, location: PostingFacts | None) 
 
 def needs_detail_read(description: str) -> bool:
     """Check an unplaced offer for applicant requirements once the posting text is loaded."""
-    return RESIDENCE_TEXT.search(description) is not None and MODE_TEXT.search(description) is None
+    return bool(RESIDENCE_TEXT.search(description) or AUTHORIZATION_TEXT.search(description)) and not MODE_TEXT.search(description)
 
 
 def _segments(text):
@@ -761,8 +761,14 @@ def location_area(places, codes=()):
 
 
 def supported_area(places, area, passage, kept):
-    """When pay was removed, an unrelated sentence cannot vouch for its market."""
-    if not places or passage.split() == kept.split():
+    """Keep a hiring area only when its own evidence survives pay and requirement checks."""
+    if not places or kept is None:
+        return True
+    # Work authorization can imply an area only through the applicant requirements.
+    # It cannot override a saved permission to work in another country.
+    if AUTHORIZATION_TEXT.search(kept) and not RESIDENCE_TEXT.search(kept):
+        return False
+    if passage.split() == kept.split():
         return True
     # ISO codes are case-sensitive. "Join us" cannot corroborate a US salary market.
     if all(in_quote(place, kept, flags=0) for place in places):
@@ -772,8 +778,7 @@ def supported_area(places, area, passage, kept):
 
 
 def work_evidence(quote, description, mode=None):
-    """Return the usable passage and whether it might be a pay tier. Only employer research
-    needs the mode vocabulary. The joint reader already interpreted the quoted wording."""
+    """Keep a quoted mode with its statement when separating work evidence from pay."""
     words = posting_facts.MODE_WORDS[mode] if mode else None
     uncertain, lines = None, set()
     # The quote can appear more than once, as a pay tier and as a statement, so each line it is on is read, and the
@@ -806,9 +811,12 @@ def location_claim(item, description, board):
     if not quote:
         return None, True
     uncertain = False
-    kept = quote
+    kept = None
     if source == "description":
-        kept, uncertain = work_evidence(quote, description)
+        # A heading or another sentence cannot make a mode found only beside pay certain.
+        # The reader can also recognize wording outside the board vocabulary.
+        mode = item.mode if item.mode and states(posting_facts.MODE_WORDS[item.mode], quote) else None
+        kept, uncertain = work_evidence(quote, description, mode)
         if not kept:
             return None, False
     area_quote = None
@@ -816,10 +824,9 @@ def location_claim(item, description, board):
         area_quote = matching_posting_quote(item.area_quote, description)
         if area_quote:
             kept, mixed = work_evidence(area_quote, description)
-            if mixed:
-                kept = ""
+            kept = "" if mixed or not kept else kept
         elif any(item.area_quote in label for label in board):
-            kept = area_quote = item.area_quote
+            area_quote, kept = item.area_quote, None
         else:
             # Keep a verified mode, but do not let the unsupported restriction exclude an opening.
             if not item.mode:
@@ -831,7 +838,7 @@ def location_claim(item, description, board):
         codes = []
     places = item.hiring_area
     area = location_area(places, codes)
-    if not supported_area(places, area, area_quote or quote, kept or ""):
+    if not supported_area(places, area, area_quote or quote, kept):
         places = area = area_quote = None
     sites = [site for site in item.worksites if in_quote(site, quote)]
     if area_quote and area_quote not in quote:
@@ -1083,6 +1090,15 @@ def ground(reading: LocationReading | DetailReading, description: str, board=())
         value = VALUES[name](item, quote, description)
         if value is not None:
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
+    # Office cities listed beside a remote alternative cannot establish its hiring area.
+    # A separate passage or an explicit country on the board still counts.
+    options = found["work_options"]
+    offices = [c.value.worksites for c in options if c.value.mode in ("hybrid", "onsite")
+               and c.value.worksites and not c.value.uncertain]
+    for claim in options:
+        if (offices and claim.value.mode == "remote" and claim.quote in board and not MARKET_NAME.search(claim.quote)
+                and any(written(sites, claim.quote) for sites in offices)):
+            claim.value.hiring_area = None
     # A missing quote may be the pay tier or work option that admits this applicant.
     return PostingFacts(**{
         name: Fact(claims=items, unread_cause="read_failed" if name in ("pay", "work_options") and dropped[name] else None)

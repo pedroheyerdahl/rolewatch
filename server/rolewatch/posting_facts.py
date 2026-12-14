@@ -51,6 +51,8 @@ class WorkOption(BaseModel):
     mode: WorkArrangement | None = None
     # An unfamiliar arrangement can include remote work, even for a known office.
     mode_unread: bool = Field(default=False, exclude_if=lambda value: not value)
+    # A site inferred from a larger label needs the reader to check for another work option.
+    inferred_site: bool = Field(default=False, exclude_if=lambda value: not value)
     hiring_area: list[Country] | Literal["anywhere"] | None = None
     worksites: list[str] = Field(default_factory=list)
     # The countries the worksites are in, when every worksite states its own; None when any does not.

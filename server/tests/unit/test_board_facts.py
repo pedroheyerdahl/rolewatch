@@ -477,6 +477,8 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("World Wide - Remote", [("remote", "anywhere", [])]),
     # Words a label uses for working from home are remote.
     ("Homeworker - UK", [("remote", ["GB"], [])]),
+    ("Boston (Onsite) Preferred, New York (Onsite), or Remote",
+     [("remote", None, ["Boston (Onsite) Preferred, New York (Onsite), or"])]),
     ("USA - Virtual - Kansas | BRA - Virtual - Brazil", [("remote", ["US", "BR"], [])]),
     # A conflicting country in the label prevents an exclusive US hiring area.
     ("USA - Remote | Brazil", [("remote", ["US"], []), (None, ["BR"], [])]),
@@ -786,12 +788,6 @@ def test_a_remote_alternative_can_extend_or_leave_open_the_hiring_area(alternati
     assert claim.value.hiring_area == area
 
 
-def test_office_places_are_never_proposed_as_a_separate_remote_options_hiring_area():
-    raw = {"location": {"name": "Boston (Onsite) Preferred, New York (Onsite), or Remote"}}
-    [claim] = board_facts("greenhouse", raw, POSTING).work_options.claims
-    assert claim.value.mode == "remote" and not claim.value.hiring_area
-
-
 def test_offices_only_supply_missing_locations():
     raw = {"offices": [{"location": "Boston, MA"}], "location": {"name": "Multiple Locations"}}
     assert board_inputs("greenhouse", raw) == raw
@@ -802,7 +798,7 @@ def test_offices_only_supply_missing_locations():
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "c61229252d5cebb830df5b21322e27e1448efac2aead51923a233d84fcbbb6aa"
+READER_DIGEST = "478db311f3fcaa1cc49686d3a302972a3a1a3d1bb3e05eeefc224b757cf725ad"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

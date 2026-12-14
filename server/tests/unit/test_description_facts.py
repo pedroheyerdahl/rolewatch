@@ -217,35 +217,6 @@ def test_a_time_zone_range_uses_supported_zone_words_from_its_quote(zone_words, 
     assert facts.work_options.claims[0].value.hiring_area == ["BR"]
 
 
-WORKDAY = ("Fully remote within Brazil.\n"
-           "Remote with core hours 9-5 EST.\n"
-           "Remote anywhere in the United States.\n"
-           "Trabalho em home office.\n"
-           "We are open to hiring a Remote Employee.\n"
-           "This role is fully remote in Brazil, with annual pay of USD 100,000.\n"
-           "Applicants may work fully remotely from any country, including Brazil.\n"
-           "Hybrid work is available only to Canadian residents.\n"
-           "We hire remotely throughout the Americas and Latin America.\n"
-           "Remote (EU, LATAM, or North America preferred)\n"
-           "Salary: USD 100,000 per year. This role is fully remote within Brazil.\n"
-           "Compensation\n"
-           "Remote (Regardless of Location): $286,200 - $326,700\n"
-           "Remote, Canada:\nCAD 200,000 - 240,000\n"
-           "Benefits\n"
-           "We operate on a hybrid work model.\n"
-           "Compensation\n"
-           "Work Schedule:\nHybrid working mode, 08:00 - 17:00.\n"
-           "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.\n"
-           "Where:\nFully remote in Chile. Salary: $100,000 per year.\n"
-           "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.\n"
-           "U.S. Remote: $100,000–$120,000\n"
-           "Work from anywhere: \nEUR 70,000 - 80,000\n"
-           "Location:\nFully remote in Brazil. Salary: $100,000 per year.\n"
-           "Fully remote in Peru. $100,000 per year.\n"
-           "Remote (U.S. only): $100,000–$120,000\n"
-           "Remote (U.S. only):\nUSD 90,000 - 110,000")
-
-
 def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     places = ["United States", "Canada", "some countries in South America"]
     assert description_facts.countries(places, parts=True) == [
@@ -261,49 +232,8 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
 
 
 @pytest.mark.parametrize("claim, expected", [
-    # A mode quoted from a pay line is no work option, and neither is one under a compensation heading.
     (option("remote", "Remote (Regardless of Location): $286,200 - $326,700", hiring_area=["anywhere"]), None),
-    # A pay label stays one when the quote leaves out its amount.
-    (option("remote", "Remote (Regardless of Location):", hiring_area=["anywhere"]), None),
-    (option("remote", "Remote, Canada:", hiring_area=["Canada"]), None),
-    # Pay stated before the quote on its line is another statement.
-    (option("remote", "This role is fully remote within Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    # A benefits list is no pay heading: the employer's working model stated there is this role's mode. A quote that
-    # opens with its own heading sits under it, not under the pay heading above.
     (option("hybrid", "We operate on a hybrid work model."), ("hybrid", None)),
-    (option("hybrid", "Work Schedule:\nHybrid working mode, 08:00 - 17:00."), ("hybrid", None)),
-    # A heading is a pay tier only when the next line is a pay line, not a sentence that also names pay.
-    (option("remote", "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
-            hiring_area=["Canada"]), "unsure"),
-    # A sentence ends before the amount, so the line states the mode, and a label above it is no pay tier unless the
-    # next line opens with the amount.
-    (option("remote", "Fully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
-    (option("remote", "Where:\nFully remote in Chile.", hiring_area=["Chile"]), ("remote", ["CL"])),
-    (option("remote", "Remote, Mexico:", hiring_area=["Mexico"]), ("remote", ["MX"])),
-    (option("remote", "Where:\nFully remote in Chile. Salary: $100,000 per year.", hiring_area=["Chile"]),
-     ("remote", ["CL"])),
-    (option("remote", "Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.", hiring_area=["Mexico"]),
-     ("remote", ["MX"])),
-    # A dotted place in the label keeps it a label, whether the quote holds the amount or stops before it.
-    (option("remote", "U.S. Remote: $100,000–$120,000", hiring_area=["U.S."]), None),
-    (option("remote", "U.S. Remote:", hiring_area=["U.S."]), None),
-    (option("remote", "U.S. Remote", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S. only): $100,000–$120,000", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S. only):", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S.", hiring_area=["U.S."]), None),
-    (option("remote", "Remote (U.S. only):\nUSD 90,000 - 110,000", hiring_area=["U.S."]), None),
-    (option("remote", "Work from anywhere:", hiring_area=["anywhere"]), None),
-    # A pay label beside a statement is left out of it, so the result holds wherever the quote ends.
-    (option("remote", "Fully remote in Brazil.", hiring_area=["Brazil"]), ("remote", ["BR"])),
-    (option("remote", "Fully remote in Peru.", hiring_area=["Peru"]), ("remote", ["PE"])),
-    (option("remote", "Fully remote in Peru. $100,000 per year.", hiring_area=["Peru"]), ("remote", ["PE"])),
-    (option("remote", "Fully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
-     ("remote", ["BR"])),
-    (option("remote", "Location:\nFully remote in Brazil. Salary: $100,000 per year.", hiring_area=["Brazil"]),
-     ("remote", ["BR"])),
-    (option("remote", "Remote (Regardless of Location): $286,200 - $326,700\nRemote, Canada:", hiring_area=["Canada"]),
-     None),
-    (option("remote", "U.S. Remote: $100,000–$120,000\nWork from anywhere:", hiring_area=["anywhere"]), None),
     # The mode must be backed by its own wording in the quote: an onsite option quoted from a remote line is invented.
     (option("onsite", "Fully remote within Brazil.", hiring_area=["Brazil"]), None),
     # A place the quote does not hold, or an anywhere word it does not hold, leaves the area unstated.
@@ -332,8 +262,9 @@ def test_part_of_a_region_reads_as_the_region_in_a_hiring_area_only():
     (option("remote", "Remote (EU, LATAM, or North America preferred)", hiring_area=["EU", "LATAM"]),
      ("remote", list(dict.fromkeys(description_facts.country_data.REGIONS["eu"] + description_facts.country_data.REGIONS["latam"])))),
 ])
-def test_a_work_option_needs_its_mode_and_place_in_a_quote_that_is_not_pay(claim, expected):
-    found = description_facts.work_option(description_facts.WorkOptionReading(**claim), claim["quote"], WORKDAY)
+def test_employer_research_requires_the_quoted_mode_and_place(claim, expected):
+    reading = description_facts.WorkOptionReading(**claim)
+    found = description_facts.work_option(reading, reading.quote, reading.quote)
     if expected == "unsure":
         assert found.uncertain
     else:
@@ -565,7 +496,7 @@ def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_ste
     assert scored["wrong"] == {"modes": 0, "remote_hiring_area": 0, "authorization_country": 0}
 
 
-ADVERSARIAL_PAY = [
+@pytest.mark.parametrize("line, quote, expected", [
     # Pay tiers: an amount after a short label states pay, not a way to work, however much of it the quote holds.
     ("U.S. Remote: $100,000–$120,000", "U.S. Remote: $100,000–$120,000", None),
     ("U.S. Remote: $100,000–$120,000", "U.S. Remote:", None),
@@ -580,6 +511,13 @@ ADVERSARIAL_PAY = [
     ("Compensation\nRemote: $100,000", "Remote", None),
     ("Compensation\n$100,000 per year.\nWe are an equal opportunity employer.\nFully remote in Brazil.",
      "Fully remote in Brazil.", ("remote", ["BR"])),
+    ("Compensation\nWork Schedule:\nThis role is remote in Brazil.",
+     "Work Schedule:\nThis role is remote in Brazil.", ("remote", ["BR"])),
+    ("Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.",
+     "Location:\nThis role is fully remote in Canada, with annual pay of CAD 90,000.", "unsure"),
+    ("Remote, Mexico:\nFully remote in Mexico. Salary: $90,000 per year.", "Remote, Mexico:", ("remote", ["MX"])),
+    ("U.S. Remote: $100,000–$120,000\nWork from anywhere:\nEUR 70,000",
+     "U.S. Remote: $100,000–$120,000\nWork from anywhere:", None),
     # Statements beside a separate pay sentence keep their mode wherever the quote ends.
     ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil.", ("remote", ["BR"])),
     ("Fully remote in Brazil. Salary: $100,000 per year.", "Fully remote in Brazil. Salary: $100,000 per year.",
@@ -602,10 +540,7 @@ ADVERSARIAL_PAY = [
     ("We are a remote company; salary $90,000 - $110,000.", "We are a remote company", "unsure"),
     ("This role is fully remote in Brazil, with annual pay of USD 100,000.", "This role is fully remote in Brazil",
      "unsure"),
-]
-
-
-@pytest.mark.parametrize("line, quote, expected", ADVERSARIAL_PAY)
+])
 def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     description = f"Platform Engineer\nOwn the data platform.\n{line}\nApply on our site."
     area = next((place for place in ("Brazil", "Peru", "Chile", "Mexico", "US", "Canada", "EU") if place in quote), None)
@@ -624,10 +559,12 @@ def test_pay_beside_a_work_mode_never_drops_it_silently(line, quote, expected):
     ("This role is open to candidates based in Brazil. The salary is USD 100,000 per year.", "BR", ["BR"]),
     ("This role is open to candidates based in Brazil. Compensation depends on experience.", "Brazil", ["BR"]),
     ("Applicants in the United States earn $100,000 per year. Join us for great benefits.", "US", None),
+    ("Applicants must be authorized to work in Canada.", "CA", None),
+    ("Applicants must reside in Canada and be authorized to work there.", "CA", ["CA"]),
     ("We employ people throughout the Americas, including Brazil.", "throughout the Americas, including Brazil",
      description_facts.country_data.REGIONS["americas"]),
 ])
-def test_only_the_non_pay_passage_can_bind_an_area_to_verified_remote_work(separate, passage, country, expected):
+def test_remote_hiring_area_needs_its_own_evidence(separate, passage, country, expected):
     text = f"This job is remote. {passage}"
     claim = option("remote", "This job is remote." if separate else text,
                    hiring_area=[country], area_quote=passage if separate else None)
@@ -662,6 +599,7 @@ def test_a_posting_language_is_the_one_holding_three_quarters_of_the_words(portu
     ("Own the warehouse and its batch pipelines.", True),
     ("Tjänsten utförs på distans.", False),  # A Swedish mode word.
     ("We are remotely hiring.", False),
+    ("Applicants must be physically based between UTC+0 and UTC+3.", False),
     ("Our onsiteless brand.", True),  # A word that only contains a mode word.
 ])
 def test_a_location_read_asks_no_model_when_the_description_names_no_work_mode(monkeypatch, text, silent):

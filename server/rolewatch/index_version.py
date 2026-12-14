@@ -19,7 +19,7 @@ POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "
 # Reads never wait for it: board_facts_of reads a version the refresh has not reached with the running reader.
 # tests/unit/test_board_facts.py fails on any edit to the reader's files until its digest is updated, so each edit
 # decides whether the output changed.
-BOARD_FACTS_REVISION = "c61229252d5cebb830df5b21322e27e1448efac2aead51923a233d84fcbbb6aa"
+BOARD_FACTS_REVISION = "478db311f3fcaa1cc49686d3a302972a3a1a3d1bb3e05eeefc224b757cf725ad"
 # A version's saved board facts, if any, as `b`, beside `v`, its posting_versions row. A version without a row has
 # no facts yet (a trimmed one never gets them).
 BOARD_FACTS_JOIN = """LEFT JOIN rolewatch_index.version_board_facts b

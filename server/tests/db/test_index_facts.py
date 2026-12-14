@@ -350,7 +350,7 @@ def test_index_reads_start_on_their_own_poll_and_retry_a_lost_lease(boards, loca
         assert sum(map(len, select(conn, step, 0))) == 0
         assert sum(map(len, select(conn, step, 1))) == 1
     monkeypatch.setattr(index_facts, "unread_backlogs", lambda *_: pytest.fail("Selected without room for a read"))
-    # A background share below the expected output's cost alone cannot buy a read.
+    # A background share below the maximum output cost cannot buy a read.
     monkeypatch.setenv("INFERENCE_DAILY_USD", ceiling_for_background(index_facts_batch.minimum_cost() - Decimal("0.000001")))
     assert not index_facts.poll_index_facts(select=True)
     monkeypatch.setenv("INFERENCE_DAILY_USD", "4")

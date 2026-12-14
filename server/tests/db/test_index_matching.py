@@ -245,8 +245,11 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     boards.rows[BOARD].append(listing(3, location={"name": "Multiple Locations"}, offices=[{"location": "Boston, MA"}],
                                       content="Build data pipelines. São Paulo-based applicants only."))
     # Identical text and different board labels must never share the same geography.
-    boards.rows[BOARD].extend(listing(i, location={"name": f"Telecommuter {where}"})
+    boards.rows[BOARD].extend(listing(i, title="Data Engineer", location={"name": f"Telecommuter {where}"})
                               for i, where in enumerate(("FL", "Brazil"), 4))
+    # Finding a city in an address prompts a read. It does not promise remote work.
+    address = "Rua das Flores, 10, São Paulo"
+    boards.rows[BOARD].append(listing(6, location={"name": address}))
     crawl(hours=24)
     with store.db(control=True) as conn:
         backlogs = index_facts.unread_backlogs(conn, index_match.fact_steps()[0], 10)
@@ -264,6 +267,7 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
         label, = description_facts.labels(posting)
         mode, code, quote = {
             "Boston, MA": (None, "BR", "São Paulo-based applicants only."),
+            address: (None, "BR", label),
             "Telecommuter FL": ("remote", "US", label),
             "Telecommuter Brazil": ("remote", "BR", label),
         }[label]
@@ -274,16 +278,16 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
 
     monkeypatch.setattr(description_facts, "extract", extract)
     run()
-    assert len(screen()) == 4
+    assert len(screen()) == 5
     jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert {job["title"]: job["fit"]["location"] for job in jobs} == {
-        "Engineer 2": "eligible", "Engineer 3": "unknown", "Engineer 5": "eligible"}
+    assert sorted((job["title"], job["fit"]["location"]) for job in jobs) == [
+        ("Data Engineer", "eligible"), ("Engineer 2", "eligible"), ("Engineer 3", "unknown")]
     assert next(job["location"] for job in jobs if job["title"] == "Engineer 2") == "Remote · Brazil"
     # A new search reuses those reads before ranking, including keys computed before either read existed.
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"]))
-    assert {row["posting"]["title"] for row in kept} == {"Engineer 2", "Engineer 3", "Engineer 5"}
+    assert {row["posting"]["url"] for row in kept} == {f"{ACME_JOB}{i}" for i in (2, 3, 5)}
 
 
 def test_backtest_ranks_strong_positives_without_triage_or_screening(match_search, monkeypatch):
