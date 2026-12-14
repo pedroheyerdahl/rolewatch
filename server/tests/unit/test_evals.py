@@ -207,7 +207,8 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
 
     # A sample keeps each label's share, and pairs only with a baseline of the same sample on the same copy.
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"}})
+    monkeypatch.setattr(screening, "run", lambda case: {"result": {"outcome": "strong"},
+                                                       "stages": {"board_facts": PostingFacts()}})
     run = ["screening", "--dataset", str(tmp_path), "--max-usd", "0", "--sample", "1"]
     assert cli.main([*run, "--out", str(tmp_path / "reports" / "full.json")]) == 0
     assert cli.main([*run, "--baseline", str(tmp_path / "reports" / "full.json"),
@@ -219,6 +220,15 @@ def test_a_decision_set_run_stays_private_and_pairs_only_its_own_sample_and_copy
         cli.main([*run[:-2], "--baseline", str(tmp_path / "reports" / "full.json"),
                   "--out", str(tmp_path / "reports" / "other.json")])
     assert "another sample" in capsys.readouterr().err
+    # Older reports have final decisions but no pre-ranking measurements. Reject them before any live calls.
+    assert sample["quality"]["index_good_checked"] == 1
+    legacy = tmp_path / "reports" / "legacy.json"
+    next(row for row in sample["items"] if row["label"] == "consider").pop("index_location_excluded")
+    legacy.write_text(json.dumps(sample))
+    monkeypatch.setattr(screening, "run", lambda _: pytest.fail("Unmeasured baseline dispatched a screening"))
+    with pytest.raises(SystemExit):
+        cli.main([*run, "--baseline", str(legacy), "--out", str(tmp_path / "reports" / "other.json")])
+    assert "pre-ranking" in capsys.readouterr().err
     # A baseline from another copy of the set, even one with only a new profile, is refused instead of pairing only
     # the cases that happen to agree.
     answers[decision_set.PROFILE] = [{"data": {**DEMO_PROFILE, "headline": "Changed"}}]
@@ -245,6 +255,19 @@ def test_equal_totals_cannot_mask_a_lost_opening_or_a_new_false_positive():
                                      evidence=None, before={}, after={}, case_count=5, challenge_failure=False,
                                      review_workspace=None)
     assert verdict["verdict"] == "reject"
+
+
+def test_repeated_screening_rejects_a_single_divergent_decision(tmp_path, monkeypatch):
+    panel = write_panel(tmp_path / "fixture.json", {"id": "opening"})
+    report = tmp_path / "report.json"
+    outcomes = iter(["strong", "excluded", "strong"])
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setattr(screening, "run", lambda _: {"result": {"outcome": next(outcomes)}})
+    assert cli.main(["screening", "--dataset", str(panel), "--repeat", "3", "--workers", "1",
+                     "--out", str(report)]) == 2
+    saved = json.loads(report.read_text())
+    assert saved["quality"]["unstable_decisions"] == ["opening"]
+    assert saved["gate"]["verdict"] == "reject"
 
 
 def test_comparison_counts_only_pairs_with_two_results():

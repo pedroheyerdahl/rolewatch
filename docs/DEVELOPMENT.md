@@ -95,7 +95,41 @@ on both revisions with the same frozen snapshot and shared reply cache. The repo
 the location filter before ranking using the board and description facts. It scores the graph
 separately including the form, research and fit. Check `comparison.regressions` for individual
 losses even if aggregate counts are unchanged. The index check does not simulate the ranking cut.
-Repeat borderline cases with independent provider reads before promotion.
+Repeat borderline cases with independent provider reads before promotion. Screening rejects
+a repeated case when its outcome, location verdict, pre-ranking decision or exclusion
+criterion changes across successful reads. The report lists the IDs in
+`quality.unstable_decisions`. An incomplete run cannot establish agreement.
+
+A decision baseline must include the location check before ranking. For an older revision
+that lacks this measurement, run the current evaluator against a clean copy of the older
+runtime. From the candidate checkout, with a frozen snapshot at
+`data/evals/screening-decisions` and its shared reply cache at `data/evals/replies`,
+run the following offline comparison. Missing replies make the result incomplete.
+
+```sh
+base=$(git rev-parse origin/main)
+arm=$(mktemp -d "$PWD/data/evals/base.XXXXXXXX")
+python="$PWD/server/.venv/bin/python"
+git archive "$base" server/rolewatch | tar -x -C "$arm"
+git archive HEAD server/rolewatch/evals | tar -x -C "$arm"
+mkdir -p "$arm/data/evals"
+cp -R data/evals/screening-decisions data/evals/replies "$arm/data/evals/"
+(
+  cd "$arm/server" || exit 1
+  GITHUB_SHA="$base" "$python" -m rolewatch.evals screening \
+    --dataset ../data/evals/screening-decisions --replay ../data/evals/replies \
+    --out ../data/evals/baseline.json
+) && (
+  cd server || exit 1
+  "$python" -m rolewatch.evals screening --dataset ../data/evals/screening-decisions \
+    --replay ../data/evals/replies --baseline "$arm/data/evals/baseline.json" \
+    --out ../data/evals/candidate.json --markdown ../data/evals/candidate.md
+)
+```
+
+A replay exits with status 2 for changed cases as well as incomplete coverage.
+The screening CLI also exits with status 2 for decision regressions or inconsistent repeats.
+Check coverage first, then review the individual changes and the gate verdict.
 
 `description_facts` also runs the location benchmark: 259 production and enriched
 postings with corrected work-option labels, read by the location step alone. The

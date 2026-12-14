@@ -20,7 +20,7 @@ from ...text import text_key
 from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
 from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
-from ..scorecard import VISIBLE_OUTCOMES, exceeds_quality_allowance, impact_verdict, measured
+from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, impact_verdict, measured
 from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
@@ -281,6 +281,10 @@ def cases(args):  # noqa: C901
     if decisions:
         if args.workspace is not None or args.current_brief:
             raise ValueError("The decision set uses its saved profile. Omit --workspace and --current-brief.")
+        if args.baseline_report and any(completed(row) and not isinstance(row.get("index_location_excluded"), bool)
+                                        for row in args.baseline_report["items"]):
+            raise ValueError("Missing pre-ranking location measurements. Rerun the baseline with this evaluator "
+                             "on the frozen decision set (docs/DEVELOPMENT.md).")
         panel, profile, rows = None, None, decision_rows(args.dataset)
     elif sample:
         if args.current_brief:
@@ -398,10 +402,15 @@ def score(case, output):
         }
     # Unlike the graph, the index has no form answers or employer research. Check that earlier
     # boundary on the same frozen reads, before a later stage could rescue a lost opening.
-    if case.get("decisions") and "stages" in output:
+    if case.get("decisions") and status == "ok":
         stages = output["stages"]
-        facts = merge(*(stages[name] for name in ("board_facts", "description_facts") if name in stages))
-        keys, _ = eligibility.location_keys(facts)
+        facts = stages["board_facts"]
+        if "description_facts" in stages:
+            facts = merge(facts, stages["description_facts"])
+        # The same evaluator runs against main before the combined location and ranking keys.
+        keys = eligibility.location_keys(facts)
+        if isinstance(keys, tuple):
+            keys = keys[0]
         search = eligibility.search_keys(graph.settings(case["input"]))
         item["index_location_excluded"] = keys is not None and set(keys).isdisjoint(search)
     if case.get("expected") is not None:
@@ -433,6 +442,21 @@ def compare(comparison, baseline, candidate):
 
 
 def summary(rows):
+    quality = screening_quality(rows)
+    if any(row.get("repeat", 1) > 1 for row in rows):
+        # The runner appends #N to each case ID. Ignore wording changes and compare the decisions.
+        runs = {}
+        for row in rows:
+            if completed(row):
+                card = row.get("result") or {}
+                decision = (row["current"], row.get("index_location_excluded"),
+                            card.get("location_scope"), card.get("screening_criterion"))
+                runs.setdefault(row["id"].rsplit("#", 1)[0], set()).add(decision)
+        quality["unstable_decisions"] = sorted(key for key, values in runs.items() if len(values) > 1)
+    return quality
+
+
+def screening_quality(rows):
     if rows and rows[0].get("traffic"):
         quality = [row for row in rows if row["quality"]]
         return {"quality_cases": len(quality), "quality_employers": len({row["group"] for row in quality}),
@@ -476,6 +500,8 @@ def preserved_unknowns(row):
 def markdown_details(report, _amount, _whole):
     quality = report["quality"]
     lines = []
+    if unstable := quality.get("unstable_decisions"):
+        lines.extend(["", "Decisions changed across runs for " + ", ".join(unstable)])
     if regressions := report.get("comparison", {}).get("regressions"):
         lines.extend(["", "### Decision regressions", ""])
         lines.extend(f"- {key} — {reason}" for key, reason in regressions.items())

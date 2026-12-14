@@ -312,6 +312,9 @@ def build_report(header, panel, rows, recorder, target, saved, baseline, evidenc
                                      target=target, review_workspace=review_workspace)
         if evidence is not None:
             report["gate"]["promotion_evidence"] = evidence
+    if quality.get("unstable_decisions"):
+        report.setdefault("gate", {}).update(verdict="reject", component_verdict="reject",
+                                              reason="unstable_decisions")
     return report
 
 
