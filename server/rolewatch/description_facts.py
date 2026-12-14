@@ -729,6 +729,18 @@ def pay_sections(description):
     return found
 
 
+def zone_evidence(words, quote, description):
+    """A detached zone name could be a meeting time. Cite the statement that ties
+    it to residence or the work arrangement before using it as a restriction."""
+    if not words or in_quote(words, quote):
+        return quote
+    for start, end in statements(description):
+        line = description[start:end].strip()
+        if in_quote(words, line) and (RESIDENCE_TEXT.search(line) or MODE_TEXT.search(line) or in_quote("live", line)):
+            return quote + PASSAGE_MARK + line
+    return quote
+
+
 def zone_range(words, quote):
     if not in_quote(words, quote):
         return None
@@ -867,9 +879,7 @@ def location_claim(item, description, board):
     sites = [site for site in item.worksites if in_quote(site, quote)]
     if area_quote and area_quote not in quote:
         quote += PASSAGE_MARK + area_quote
-    # The reader may quote a residence range separately from the work arrangement.
-    if item.zone_words and not in_quote(item.zone_words, quote) and in_quote(item.zone_words, description):
-        quote += PASSAGE_MARK + item.zone_words
+    quote = zone_evidence(item.zone_words, quote, description)
     zone = zone_range(item.zone_words, quote)
     failed = bool(places and not area and not zone)
     if not (mode or area or sites or zone):
