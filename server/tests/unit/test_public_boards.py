@@ -1314,7 +1314,7 @@ def test_forem_export_maps_current_offers_to_le_forem_pages(monkeypatch):
     assert direct["application_url"] is None and direct["company"] == "S.C.T.R."
     assert "Languages:\nFrançais, Anglais, Néerlandais, Roumain" in direct["description"]
     # The feed repeats a town in another case, and names the partner board the offer came from.
-    assert partner["location"] == "BLEGNY" and partner["raw"]["source"] == "Jobat"
+    assert partner["location"] == "BLEGNY"
 
 
 @pytest.mark.parametrize("url", [_JOBSTREAM, _FOREM])

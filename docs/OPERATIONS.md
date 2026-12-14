@@ -856,7 +856,7 @@ worker's environment. It prints a scorecard and saves nothing.
 
 ### Index retention
 
-A posting version stores only the raw payload fields some reader uses (`boards.stored_shape`): its board's fact
+A board read keeps only the raw payload fields some reader uses (`boards.stored_shape`, applied in `collector._normalize`): its board's fact
 mapping, the fields read after storage (`boards.STORED_FIELDS`: employer names, publish dates, pay, locations,
 employment terms, department and team) and any its adapter's own readers add (`Adapter.stored_fields`). The rest
 repeats the description or goes unread, about 400 bytes per version once compressed. A field a mapping starts reading

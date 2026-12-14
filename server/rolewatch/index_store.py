@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_name,
                      is_jobgether_repost_board, posting_key,
-                     stored_inputs, validate_source, with_greenhouse_pay)
+                     validate_source, with_greenhouse_pay)
 from .boards.common import host_of, public_url
 from .config import workday_feed_enabled
 from . import content_hash, description_facts, employer_names, index_version
@@ -548,11 +548,6 @@ def _matching_openings(conn, source_id, posting, keys, feed):
     return matches
 
 
-def _stored_posting(posting, kind):
-    raw = posting.get("raw")
-    return {**posting, "raw": stored_inputs(kind, raw)} if isinstance(raw, dict) else posting
-
-
 def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     """Store a posting as a version of the opening its identity keys resolve to. seen_at is when a daily dataset saw
     it; without it, our own read saw it now. A sighting settles a closure candidate.
@@ -604,7 +599,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
                                   -- Retention trims a closed opening's text; seen again, the posting has it back.
                                   ON CONFLICT (opening_id,version) DO UPDATE SET posting=EXCLUDED.posting
                                   WHERE posting_versions.posting ? 'trimmed'""",
-                               (opening["id"], version, Jsonb(_stored_posting(posting, kind)), source_id,
+                               (opening["id"], version, Jsonb(posting), source_id,
                                 index_version.embedding_key(posting), description_facts.read_key(posting))).rowcount > 0
     # A version saved without facts, or trimmed (which drops them), gets them; saved facts stay for the refresh.
     _write_board_facts(conn, {(opening["id"], version): facts}, first_read=True)
