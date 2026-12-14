@@ -54,12 +54,13 @@ No setting is optional. Each hard setting is compared with one named fact on the
 
 When two sources state different hiring areas for the same option, the option is ruled out only if every stated claim rules it out. Otherwise the opening stays visible with the disagreement shown. A hiring area implied by an authorization question yields to one the posting states outright. A remote option with no stated hiring area, no such question, and no board places in known countries stays visible, with the reason shown. An `onsite_attendance` requirement means the posting has no remote option, and only regular attendance is one: in-person work on a schedule of at least one day a week. Occasional events (work weeks, gatherings, interviews, travel, client visits), attendance that applies only to some applicants or is optional, and questions asked only for information are not requirements. A location whose mode no source states is a worksite of the posting's office mode when hybrid or on-site is the only mode it states. A remote job title with no place, such as "Analyst (Remote)", is an uncertain remote option that takes the board's places: it can keep a job visible with a flag, never hide one. A preference such as "candidates in the US are preferred" never sets a hiring area. A `relocation` requirement is shown under Things to confirm and never excludes on its own.
 
-An unfamiliar arrangement leaves the mode open while a known country still counts. A job-specific
-list of fully located offices can place an otherwise unspecified Greenhouse posting. It cannot
-restrict a separate remote offer. A standalone `Location` field naming a country supplies geography
-when the board gives none, even if the description states no work arrangement. A generic office
-mentioned alongside remote work in prose supplies no remote hiring area. Screening and the card
-use the same evidence when the remote option inherits the board's places.
+An unfamiliar arrangement leaves the mode open while a known country still counts. Each remote
+alternative counts. A country prefix cannot rule out an unresolved alternative. A standalone
+`Location` field naming a country supplies geography even if the description states no arrangement.
+A complete list of Greenhouse offices can place an otherwise unspecified job. A job location field,
+possible residence requirement or separate remote offer takes precedence over that fallback.
+A generic office mentioned alongside remote work in prose supplies no remote hiring area.
+Screening and the card use the same evidence when a remote option inherits the board's places.
 
 ### 2.3 Evidence decides exclusions
 
@@ -68,6 +69,10 @@ A verified opening is screened out only when the posting or a first-party source
 Hiring terms are evaluated as complete work options. Remote eligibility, office attendance, time-zone rules, authorization, employment terms, and pay stay attached to the option they describe, so that a Latin America label is never paired with a hybrid-only schedule and a U.S. pay band is never credited to a Brazil-based contractor.
 
 An unknown records whether the fact is unstated or unread, and why. An unmet need to place a named worksite can hold the job out of the inbox as `location_unread` when no other option keeps it visible. An unspecified hiring area can remain visible under Things to confirm.
+
+While a recheck is queued or running, the inbox hides an older assessment with an unresolved work
+arrangement, residence or authorization question. Confirmed results and manual restores stay visible.
+Cancelling the recheck restores the previous result. Saved application decisions stay in their queues.
 
 A failed read, an exhausted budget, or a provider outage is never evidence against a job. Completed work is saved, the remaining question is shown, and deferred checks resume when capacity returns. A description that failed to read leaves an exclusion it could overturn as a question. One a spending limit deferred overturns nothing, so a clear conflict another source states, such as a board's `Remote (Ukraine)`, still hides the job.
 

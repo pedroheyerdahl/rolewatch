@@ -509,6 +509,8 @@ MODE_SETS = tuple(modes for size in range(1, len(WORK_ARRANGEMENTS) + 1)
                   for modes in combinations(sorted(WORK_ARRANGEMENTS), size))
 NO_RESIDENCE, OTHER_RESIDENCE = "-", "*"
 LOCATION_RULES = (work_arrangements.__name__, residence.__name__)
+# Screening also sees the application form, which the index never reads.
+LOCATION_CRITERIA = (*LOCATION_RULES, authorized.__name__)
 
 
 def _key(modes, residence):

@@ -8,13 +8,13 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from ... import application_facts, description_facts, eligibility, employer, graph
+from ... import application_facts, description_facts, eligibility, employer, graph, index_match
 from ...boards.application import Form
 from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
-from ...posting_facts import merge
+from ...posting_facts import Fact, PostingFacts
 from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
 from ...text import text_key
 from ...store import POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
@@ -33,7 +33,7 @@ EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requ
 MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", "(.+)"))
 # The rules that hide an opening for where it hires or how it is worked. A job declined for its location is handled
 # right when one of them hides it, as well as when it stays visible with a flag.
-LOCATION_CRITERIA = {"residence", "work_arrangements", "authorized", "employer_locations", "exclude_local_payroll"}
+LOCATION_CRITERIA = {*eligibility.LOCATION_RULES, "authorized", "employer_locations", "exclude_local_payroll"}
 # The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
 # judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
 SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_CRITERIA
@@ -400,13 +400,18 @@ def score(case, output):
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
             "profile_question": card.get("profile_question"),
         }
-    # Unlike the graph, the index has no form answers or employer research. Check that earlier
-    # boundary on the same frozen reads, before a later stage could rescue a lost opening.
     if case.get("decisions") and status == "ok":
+        # Replay the first settled index read. Later screening also reads details that may
+        # rescue a posting the index already dropped. No form or research is available yet.
         stages = output["stages"]
-        facts = stages["board_facts"]
+        board = stages["board_facts"]
+        saved = {}
         if "description_facts" in stages:
-            facts = merge(facts, stages["description_facts"])
+            description = stages["description_facts"]
+            saved["location"] = PostingFacts(work_options=description.work_options)
+            if description_facts.needs_detail_read(board, case["input"]["posting"]["description"]):
+                saved["detail"] = description.model_copy(update={"work_options": Fact()})
+        facts = index_match.index_facts(board, saved, "location", "detail")
         # The same evaluator runs against main before the combined location and ranking keys.
         keys = eligibility.location_keys(facts)
         if isinstance(keys, tuple):
@@ -450,7 +455,8 @@ def summary(rows):
             if completed(row):
                 card = row.get("result") or {}
                 decision = (row["current"], row.get("index_location_excluded"),
-                            card.get("location_scope"), card.get("screening_criterion"))
+                            card.get("location_scope"), card.get("screening_criterion"),
+                            flagged(row) if row.get("label") == FLAG else None)
                 runs.setdefault(row["id"].rsplit("#", 1)[0], set()).add(decision)
         quality["unstable_decisions"] = sorted(key for key, values in runs.items() if len(values) > 1)
     return quality

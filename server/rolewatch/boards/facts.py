@@ -263,6 +263,21 @@ def trimmed(value):
     return _TRIMMED.match(value)["core"] or ""
 
 
+def remote_label(label):
+    """A country prefix can place a remote locality. Keep conflicting places for the full reader."""
+    prefix, _, rest = label.partition(" - ")
+    scope = COUNTRIES["alpha3"].get(prefix)
+    if not scope or not (match := _MODE_FIRST.match(rest)) or mode_term(match["mode"]) != "remote":
+        return label
+    detail = trimmed(rest[match.end():])
+    if not detail or names_mode(detail) or _ENTRY_SEPARATOR.search(rest) or _EXCLUSION.search(detail):
+        return label
+    areas, _, reached, _ = located(detail, None)
+    if subdivision_country(detail) != scope and set(areas or reached or scanned_country(detail)) - {scope}:
+        return label
+    return "Remote - " + prefix
+
+
 def label_parts(label):
     """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
     `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
@@ -270,7 +285,8 @@ def label_parts(label):
     `Remote (Austin, TX; Toronto, ON)` reads as `Austin, TX, Remote` and `Toronto, ON, Remote`."""
     for part in filter(str.strip, _entries(label)):
         for side in own_mode_pieces(part, _OR):
-            yield from map(label_part, own_mode_pieces(side, _COMMA))
+            for piece in own_mode_pieces(side, _COMMA):
+                yield label_part(remote_label(piece))
 
 
 def _entries(label):
@@ -598,6 +614,10 @@ def option(mode, entries_, cites=(), areas=None):
     # The countries come from each worksite's own label or board country field, never from another place listed beside
     # it: `Canada | San Francisco, CA` leaves San Francisco unplaced.
     placed = sites and not any(entry.unplaced for entry in entries_)
+    # A separately labelled remote alternative may add a country. A worksite beside a
+    # posting-wide remote field does not override the countries the posting explicitly offers.
+    if "anywhere" not in hiring and any(entry.mode == "remote" and entry.unplaced for entry in entries_):
+        hiring = []
     if any(entry.disputed for entry in entries_):
         hiring, placed = [], False
     return claim({"mode": mode, "hiring_area": "anywhere" if "anywhere" in hiring else list(dict.fromkeys(hiring)) or None,
@@ -798,6 +818,25 @@ def multiple_locations(raw):
     return isinstance(location, dict) and plain(location.get("name")).casefold() == "multiple locations"
 
 
+_RESIDENCY = posting_facts.word_pattern(posting_facts.RESIDENCY_WORDS)
+
+
+def greenhouse_offices(raw):
+    """Only a complete list of qualified addresses can place a multiple-location placeholder."""
+    sites = []
+    for path, office in records(raw, "offices"):
+        address = text(office, "location")
+        if not address or not any(qualifier(piece.strip()) for piece in PLACE_PIECE.split(address)[1:]):
+            return []
+        sites.append(place(path + ".location", address))
+    claims = work_options(sites)
+    if len(claims) != 1 or not claims[0]["value"]["worksite_countries"] or claims[0]["value"]["mode"]:
+        return []
+    # The office list establishes where the sites are, not an attendance requirement.
+    claims[0]["value"].update(mode_unread=True, hiring_area=None)
+    return claims
+
+
 def greenhouse(raw):
     def metadata(names):
         for path, item in records(raw, "metadata"):
@@ -816,24 +855,8 @@ def greenhouse(raw):
 
     def options():
         label = text(child(raw, "location"), "name")
-        stated = work_options([place("location.name", label)],
-                              [mode(path, value) for path, value in metadata(MODE_FIELDS)])
-        # Offices belong to this posting, but never narrow a remote option. Only substitute a complete
-        # list of qualified addresses for an explicit multiple-location placeholder.
-        if stated or not multiple_locations(raw):
-            return stated
-        sites = []
-        for path, office in records(raw, "offices"):
-            address = text(office, "location")
-            if not address or not any(qualifier(piece.strip()) for piece in PLACE_PIECE.split(address)[1:]):
-                return []
-            sites.append(place(path + ".location", address))
-        claims = work_options(sites)
-        if len(claims) != 1 or not claims[0]["value"]["worksite_countries"] or claims[0]["value"]["mode"]:
-            return []
-        # The office list establishes where the sites are, not an attendance requirement.
-        claims[0]["value"].update(mode_unread=True, hiring_area=None)
-        return claims
+        return work_options([place("location.name", label)],
+                            [mode(path, value) for path, value in metadata(MODE_FIELDS)])
 
     return {
         "work_options": options,
@@ -911,23 +934,6 @@ def workday_url_place(url, country=None):
     return Place(", ".join(pieces), (("url", written),), *country_of_field(country)) if pieces else None
 
 
-def workday_place(ref, label, country=None, mode_field=None):
-    """Workday also gives a country, mode and locality in a single field. Keep the original citation.
-    For a remote site the prefix sets its scope even when a subdivision is ambiguous on its own."""
-    site = place(ref, label, country, mode_field)
-    prefix, _, rest = label.partition(" - ")
-    scope = COUNTRIES["alpha3"].get(prefix)
-    if not scope or not (match := _MODE_FIRST.match(rest)) or mode_term(match["mode"]) != "remote":
-        return site
-    detail = trimmed(rest[match.end():])
-    if not detail or names_mode(detail) or _ENTRY_SEPARATOR.search(rest) or _EXCLUSION.search(detail):
-        return site
-    areas, _, reached, _ = located(detail, None)
-    if subdivision_country(detail) != scope and set(areas or reached) - {scope}:
-        return site
-    return replace(site, label="Remote - " + prefix)
-
-
 def workday_(raw, url=None):
     if "jobPostingInfo" not in raw and "place_labels" in raw:
         # Workspace jobs saved before the adapter kept Workday's payload hold only its labels and workplace (1,238 in
@@ -942,9 +948,9 @@ def workday_(raw, url=None):
         ref, alpha2, descriptor = workday_requisition_country(details)
         # With other locations listed, the remote type describes the primary location only.
         country = first((f"jobPostingInfo.{ref}.alpha2Code", alpha2), (f"jobPostingInfo.{ref}.descriptor", descriptor))
-        primary = workday_place("jobPostingInfo.location", text(details, "location"), country,
-                                remote_type if additional else None) or (None if additional else workday_url_place(url, country))
-        others = [workday_place(f"jobPostingInfo.{path}", label)
+        primary = place("jobPostingInfo.location", text(details, "location"), country,
+                        remote_type if additional else None) or (None if additional else workday_url_place(url, country))
+        others = [place(f"jobPostingInfo.{path}", label)
                   for path, label in records(details, "additionalLocations", str)]
         return work_options([primary, *others], [] if additional else [remote_type])
 
@@ -1362,19 +1368,32 @@ def board_facts(kind: str, raw, posting: dict) -> PostingFacts:
             facts[name] = {"unread_cause": "read_failed"}
         except Unattributed:
             facts[name] = {}
-    # A board read that failed may list the residence, so a title never stands in for it.
+    # A failed board read may list the residence, so a title never stands in for it.
     options = facts.setdefault("work_options", {})
     if "unread_cause" not in options:
-        claims = options.get("claims", [])
-        if not any(item["value"].get("worksites") or item["value"].get("hiring_area") for item in claims):
-            claims.extend(location_fields(posting.get("description") or ""))
-        options["claims"] = [*claims, *title_options(plain(posting.get("title")))]
+        try:
+            options["claims"] = posting_locations(kind, raw_fields, posting, options.get("claims", []))
+        except Malformed:
+            facts["work_options"] = {"unread_cause": "read_failed"}
     return PostingFacts.model_validate(facts)
+
+
+def posting_locations(kind, raw, posting, claims):
+    """The job's own locations take precedence over an employer's list of offices."""
+    if not any(item["value"].get("worksites") or item["value"].get("hiring_area") for item in claims):
+        description = posting.get("description") or ""
+        fields = location_fields(description)
+        if fields is not None:
+            claims.extend(fields)
+        elif not claims and kind == "greenhouse" and multiple_locations(raw) and not _RESIDENCY.search(description):
+            # Leave possible residency requirements to the description reader.
+            claims = greenhouse_offices(raw)
+    return [*claims, *title_options(plain(posting.get("title")))]
 
 
 def location_fields(description):
     """An explicit Location field can name a country even when the posting states no work mode.
-    Keep prose for the description reader. A partial list cannot establish a restriction."""
+    None means no field. An incomplete list supplies no restriction and prevents an office fallback."""
     fields = []
     for line in description.splitlines():
         label, colon, value = line.partition(":")
@@ -1383,7 +1402,7 @@ def location_fields(description):
                 return []
             fields.append({"source": "description", "ref": "description", "quote": line.strip(),
                            "value": {"hiring_area": [country]}})
-    return fields
+    return fields or None
 
 
 def title_options(title):

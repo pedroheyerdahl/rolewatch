@@ -257,6 +257,29 @@ def test_equal_totals_cannot_mask_a_lost_opening_or_a_new_false_positive():
     assert verdict["verdict"] == "reject"
 
 
+def test_repeated_flag_cases_must_agree_on_whether_to_flag():
+    rows = [{"id": f"opening#{i}", "repeat": i, "label": "flag", "current": "plausible",
+             "result": {"outcome": "plausible", "requirements_fit": fit}}
+            for i, fit in enumerate(("met", "gaps", "met"), 1)]
+    assert screening.summary(rows)["unstable_decisions"] == ["opening"]
+
+
+@pytest.mark.parametrize("location, country, excluded", [
+    ("Remote", "BR", False), ("Remote", "US", True), ("Remote - US", "BR", True),
+])
+def test_pre_ranking_replay_only_uses_details_the_index_reads(location, country, excluded):
+    text = "Applicants must reside in Brazil." if country == "BR" else "Applicants must reside in the United States."
+    board = PostingFacts.model_validate(posting_board_facts("greenhouse", {"location": {"name": location}}, {}))
+    description = PostingFacts.model_validate({"application_requirements": {"claims": [
+        {"value": {"kind": "residency", "country": country}, "source": "description", "ref": "description", "quote": text},
+    ]}})
+    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
+    case = {"decisions": True, "input": {"posting": {"description": text}, "profile": profile}}
+    stages = {"board_facts": board, "description_facts": description}
+    row = screening.score(case, {"result": {"outcome": "plausible"}, "stages": stages})
+    assert row["index_location_excluded"] is excluded
+
+
 def test_repeated_screening_rejects_a_single_divergent_decision(tmp_path, monkeypatch):
     panel = write_panel(tmp_path / "fixture.json", {"id": "opening"})
     report = tmp_path / "report.json"

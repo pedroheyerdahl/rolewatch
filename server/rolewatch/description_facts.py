@@ -69,8 +69,7 @@ REQUIREMENT_WORDS = {
                            "eligible to work", "right to work", "legally"),
     "citizenship": ("citizen", "citizens", "citizenship", "national"),
     "sponsorship_declined": ("sponsor", "sponsorship"),
-    "residency": ("reside", "resident", "residents", "residing", "residence", "live in", "living in", "based in",
-                  "located in"),
+    "residency": posting_facts.RESIDENCY_WORDS,
     "relocation": ("relocate", "relocation", "move to"),
     "onsite_attendance": posting_facts.MODE_WORDS["onsite"] + ("office", "on-site", "on site"),
 }
@@ -357,15 +356,11 @@ def location_format():
     return {"format": {"type": "json_schema", **schema}}
 
 
-def _words(words):
-    return re.compile(rf"(?<!\w)(?:{'|'.join(sorted(map(re.escape, words), key=len, reverse=True))})(?!\w)", re.I)
-
-
-MODE_TEXT = _words({word for words in posting_facts.MODE_WORDS.values() for word in words})
-_PLACE_TEXT = _words(AREA_WORDS + LOCATION_PASSAGE_WORDS)
+MODE_TEXT = posting_facts.word_pattern({word for words in posting_facts.MODE_WORDS.values() for word in words})
+_PLACE_TEXT = posting_facts.word_pattern(AREA_WORDS + LOCATION_PASSAGE_WORDS)
 # Words of a requirement that names who may apply from where: residence, work authorization or citizenship.
-RESIDENCE_TEXT = _words(REQUIREMENT_WORDS["residency"] + REQUIREMENT_WORDS["work_authorization"]
-                        + REQUIREMENT_WORDS["citizenship"])
+RESIDENCE_TEXT = posting_facts.word_pattern(
+    REQUIREMENT_WORDS["residency"] + REQUIREMENT_WORDS["work_authorization"] + REQUIREMENT_WORDS["citizenship"])
 _HEADING = re.compile(r"^\s*[\w&/ ,()-]{2,60}:?\s*$")
 
 

@@ -25,7 +25,8 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit, supporting_places
+from .eligibility import (LOCATION_CRITERIA, RULE_FACTS, Check, Settings, allowed_modes, check, pay_fit,
+                          supporting_places)
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -117,7 +118,6 @@ DESCRIPTION_RULES = {rule: tuple(fact for fact in fields if fact in STAGES[FIT_I
 # The stage that reads each kind of source, which names where an exclusion's evidence came from.
 SOURCE_STAGES = {"board_field": "board_facts", "application_form": "application_facts",
                  "description": "description_facts", "research": "research_facts"}
-LOCATION_RULES = ("work_arrangements", "residence", "authorized")
 UNPLACED_REASON = "Rolewatch could not read where this job is worked, so it is held out of your inbox."
 EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
@@ -161,7 +161,7 @@ def facts_of(state) -> PostingFacts:
 def unplaced(result: Check):
     """The location rules a worksite no place rule reads left undecided: a failed read, never an uncertain posting."""
     return [unknown for unknown in result.unknowns
-            if unknown.criterion in LOCATION_RULES and unknown.unread_cause == "unplaced"]
+            if unknown.criterion in LOCATION_CRITERIA and unknown.unread_cause == "unplaced"]
 
 
 def next_stage(state, result: Check):
@@ -716,10 +716,10 @@ def card(state, work) -> dict:
         decision = {**work, "screening_stage": "fit"}
     # An exclusion on another setting ends `check` before every location rule has run.
     location = (
-        "excluded" if criterion in LOCATION_RULES
+        "excluded" if criterion in LOCATION_CRITERIA
         else "unread" if held
         else "unknown" if (not rules.residence or result_of_check.outcome == "excluded"
-                           or any(unknown.criterion in LOCATION_RULES for unknown in result_of_check.unknowns))
+                           or any(unknown.criterion in LOCATION_CRITERIA for unknown in result_of_check.unknowns))
         else "eligible")
     decision["location_scope"] = location
     if location == "excluded":
