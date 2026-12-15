@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 
 from .config import exa_api_key
 from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
+from .store import current_workspace_id
 from .source_http import ResponseTooLarge, build_request, read_response
 from .telemetry import stage, event
 
@@ -59,6 +60,9 @@ def post(endpoint, payload, error_type=ExaError, *, step):
             amount = cost.get("total") if isinstance(cost, dict) else None
             if type(amount) in (float, int) and math.isfinite(amount) and amount >= 0:
                 total = amount
+            event("exa_usage", provider="exa", step=step, endpoint=endpoint,
+                  workspace_id=str(current_workspace_id()),
+                  cost_usd=total)
             return result if observer is None else provider_reply(result, started, dollars=total)
         finally:
             if call is not None:

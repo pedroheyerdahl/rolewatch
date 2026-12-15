@@ -178,8 +178,8 @@ def _index_background(workspace, budget):
 
 
 def flex_tier() -> bool:
-    """Whether the next OpenAI call goes to the Flex tier: background work on OpenAI direct, outside replay."""
-    if provider_observer.get() is not None or ai_route.via_gateway():
+    """Whether the next OpenAI call goes to the Flex tier: background work on either route, outside replay."""
+    if provider_observer.get() is not None:
         return False
     return _background_work.get() or _index_background(current_workspace_id(), _daily_budget.get())
 
@@ -413,9 +413,8 @@ class _StructuredOpenAI:
         response_options = {"include_raw": self.include_raw, "prompt_cache_key": key}
         # Bind request options at the chat model, before the raw response wrapper.
         budgeted = model.with_structured_output(self.schema, **self.budgeted_options, **response_options)
-        # The gateway runs every request on the standard tier.
-        flex = budgeted if route else init_chat_model(
-            self.name, timeout=FLEX_TIMEOUT, max_retries=0, **options,
+        flex = init_chat_model(
+            self.name, timeout=FLEX_TIMEOUT, max_retries=0, **options, **route,
         ).with_structured_output(self.schema, **self._tier_options("flex"), **response_options)
         return model.with_structured_output(self.schema, **response_options).configurable_alternatives(
             ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted, budgeted_flex=flex,
@@ -562,10 +561,11 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                     record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
                 if reported:
                     measured.update(input_tokens=input_tokens, output_tokens=output_tokens, dollars=estimated_dollars)
-                    event("openai_input_usage", provider="openai", step=step,
+                    event("openai_input_usage", provider="openai", route=ai_route.current_provider(), step=step,
                           workspace_id=str(call[0]) if call is not None else None, input_tokens=input_tokens,
                           output_tokens=output_tokens,
                           cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
+                          service_tier="flex" if any(kind == "flex" for kind, _ in details) else "default",
                           cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
                           cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
 
@@ -680,6 +680,13 @@ def invoke_openai_responses(body, *, step):
                     tokens = response_usage(answer["usage"])
                     # Price what was asked for: a route such as the gateway can name the same model its own way.
                     dollars = _openai_cost(body["model"], tokens, discounted=answer.get("service_tier") == "flex")
+                    event("openai_input_usage", provider="openai", route=ai_route.current_provider(), step=step,
+                          workspace_id=str(current_workspace_id()),
+                          input_tokens=tokens["input_tokens"], output_tokens=tokens["output_tokens"],
+                          cost_usd=float(dollars) if dollars is not None else None,
+                          cache_read_tokens=tokens["input_token_details"]["cache_read"],
+                          cache_write_tokens=tokens["input_token_details"]["cache_creation"],
+                          service_tier=answer.get("service_tier"))
             except APIStatusError:
                 dollars = Decimal(0)  # OpenAI bills no error response.
                 raise

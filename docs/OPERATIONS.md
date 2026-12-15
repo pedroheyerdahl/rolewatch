@@ -240,11 +240,13 @@ focus-area limits and the country list from `GET /internal/guest-preview`.
 
 Call limits count UTC-day attempts. The coverage audit uses the SerpApi and Adzuna limits. Jev is evaluation-only. OpenAI and Exa use the [dollar ceilings](#daily-inference-ceiling).
 
-Work nobody waits on sends its OpenAI calls on the Flex tier, at Batch prices: scheduled refresh runs and their
-screening, and index work other than shared reads for a non-scheduled screening and guest previews. Searches a person
-starts by saving preferences, re-screens and previews stay on the standard tier. A Flex request Flex has no capacity
-for, or a model without Flex, falls back to the standard tier at once. Calls through the AI Gateway use the standard
-tier, and replays and evaluations never use Flex.
+Work nobody waits on sends its OpenAI calls on the Flex tier, at Batch prices: scheduled refresh runs and re-screens with
+their screening, and index work other than shared reads for a non-scheduled screening and guest previews. Searches a
+person starts by saving preferences and previews stay on the standard tier. A Flex request Flex has no capacity
+for, or a model without Flex, falls back to the standard tier at once. The AI Gateway serves Flex too, at half price. Each
+call is priced at the tier its reply names, and replays and evaluations never use Flex. Every model call logs
+`openai_input_usage` (or `index_location_batch_finished` for Batch) and every Exa search logs `exa_usage`, each with
+its step and cost.
 
 Admin shows workspace activity and matching pass outcomes. Last active updates
 on sign-in or a successful write. Workspace totals start when metering began.

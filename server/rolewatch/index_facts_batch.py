@@ -375,7 +375,7 @@ def collect(client, job, claim_id):
     total, assumed_reads = batch_cost(items, usage, batch.status)
     finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
            sum(item.output_tokens for item in usage.values()))
-    event("index_location_batch_finished", status=batch.status, endpoint=job["endpoint"], seen=len(facts),
+    event("index_location_batch_finished", step=step, status=batch.status, endpoint=job["endpoint"], seen=len(facts),
           reads=len(items), paid_reads=sum(item.reported for item in usage.values()),
           cache_hit_reads=sum(item.cached_tokens > 0 for item in usage.values()), assumed_reads=assumed_reads,
           cost_usd=float(total))
