@@ -196,12 +196,12 @@ def _delete_facts(conn, facts):
 def _excerpt_texts(conn, args):
     """The excerpt each untrimmed version of these families keeps, saved as a text of its own."""
     rows = conn.execute(f"""{FAMILY}
-        SELECT v.opening_id,v.version,v.description_digest
-        FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id
+        SELECT v.opening_id,v.version,'{{}}'::jsonb AS posting,vt.body AS description_body
+        FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id {index_text.TEXT_JOIN}
         WHERE NOT v.posting ? 'trimmed' AND v.description_digest IS NOT NULL AND {UNLABELED} AND {UNTIL_RECORD}""",
                         args).fetchall()
-    texts = index_text.load(conn, (row["description_digest"] for row in rows))
-    excerpts = index_text.save(conn, [texts[bytes(row["description_digest"])][:args["chars"]] for row in rows])
+    excerpts = index_text.save(conn, [row["posting"]["description"][:args["chars"]]
+                                      for row in index_text.describe(conn, rows)])
     return [row["opening_id"] for row in rows], [row["version"] for row in rows], excerpts
 
 

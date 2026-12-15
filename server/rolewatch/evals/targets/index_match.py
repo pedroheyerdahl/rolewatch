@@ -285,11 +285,19 @@ def build(workspace, *, filtered=False):
         if not (brief["titles"] or brief["skills"]):
             raise ValueError("The selected workspace has no target work in its Search Brief.")
         chars = index_version.EMBEDDING_TEXT_CHARS * 2
-        postings = [{"id": row["id"], "title": row["posting"]["title"],
-                     "description": (row["posting"].get("description") or "")[:chars]}
-                    for row in index_text.describe(conn, conn.execute(sql.SQL(
-                        "SELECT id, posting, description_digest FROM ({postings}) p ORDER BY id"
-                    ).format(postings=sql.SQL(index_match.OPEN_POSTINGS))))]
+        postings = []
+        # Streamed and clipped a page at a time: whole descriptions of every open posting don't fit in memory.
+        with conn.cursor("open_postings") as rows:
+            rows.execute(f"""
+                SELECT o.id,jsonb_build_object('title',v.posting->'title') AS posting,vt.body AS description_body
+                FROM rolewatch_index.openings o
+                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                {index_text.TEXT_JOIN}
+                WHERE o.state='open' ORDER BY o.id""")
+            for page in batched(rows, 1000):
+                postings += [{"id": row["id"], "title": row["posting"]["title"],
+                              "description": (row["posting"].get("description") or "")[:chars]}
+                             for row in index_text.describe(conn, page)]
         labels = conn.execute(f"""
             WITH workspace_jobs AS (
                 SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,

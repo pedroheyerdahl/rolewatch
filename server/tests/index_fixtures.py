@@ -60,7 +60,11 @@ def index_rows(sql, *args):
 def index_postings(sql, *args):
     """Rows of posting_versions, each posting with its stored description: the query selects description_digest."""
     with store.db(control=True) as conn:
-        return index_text.describe(conn, conn.execute(sql, args).fetchall())
+        rows = conn.execute(sql, args).fetchall()
+        for row in rows:
+            row["description_body"] = row["description_digest"] and conn.execute(
+                "SELECT body FROM rolewatch_index.texts WHERE digest=%s", (row["description_digest"],)).fetchone()["body"]
+        return index_text.describe(conn, rows)
 
 
 def openings():

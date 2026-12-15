@@ -11,6 +11,12 @@ IN_PLACE_ROWS = 500_000
 
 
 def migrate(conn, _version):
+    # Counted before any lock beyond reading, so a refused release leaves the running one serving.
+    rows = conn.execute(f"""SELECT count(*) AS n FROM (SELECT FROM rolewatch_index.posting_versions
+                            LIMIT {IN_PLACE_ROWS + 1}) v""").fetchone()["n"]
+    if rows > IN_PLACE_ROWS:
+        raise RuntimeError(f"posting_versions holds over {IN_PLACE_ROWS} rows: reload it as OPERATIONS.md "
+                           "describes for 69 → 70.")
     conn.execute("""
         SET LOCAL statement_timeout = '30min';
         CREATE TABLE rolewatch_index.text_dictionaries (
@@ -28,9 +34,6 @@ def migrate(conn, _version):
         ALTER TABLE rolewatch_index.posting_versions
             ADD COLUMN description_digest bytea REFERENCES rolewatch_index.texts;
     """)
-    rows = conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"]
-    if rows > IN_PLACE_ROWS:
-        raise RuntimeError(f"posting_versions holds {rows} rows: reload it as OPERATIONS.md describes for 69 → 70.")
     if rows:
         _convert(conn)
     conn.execute("""

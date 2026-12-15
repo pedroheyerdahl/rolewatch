@@ -216,6 +216,30 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert "data_compliance" not in reopened["posting"]["raw"]
 
 
+def test_migration_and_crawls_keep_versions_of_postings_at_the_description_cap(boards, monkeypatch):
+    cap = index_text.MAX_DESCRIPTION_CHARS
+    boards.rows[BOARD] = [listing(n, content="R" * (cap + n - 2)) for n in (1, 2, 3)]  # under, at and over the cap
+    # As release 69 stored them: whole, with the whole description in the payload.
+    monkeypatch.setattr(index_store, "MAX_DESCRIPTION_CHARS", 2 * cap)
+    crawl()
+    monkeypatch.setattr(index_store, "MAX_DESCRIPTION_CHARS", cap)
+    with store.db(control=True) as conn:
+        for row in index_postings("SELECT opening_id,version,posting,description_digest FROM rolewatch_index.posting_versions"):
+            conn.execute("UPDATE rolewatch_index.posting_versions SET posting=%s WHERE (opening_id,version)=(%s,%s)",
+                         (Jsonb(row["posting"]), row["opening_id"], row["version"]))
+        conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
+        conn.execute("DROP TABLE rolewatch_index.texts, rolewatch_index.text_dictionaries")
+        conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=70")
+    assert store.migrate(provision_local=True) == 1
+    before = index_rows("SELECT opening_id,version,read_digest FROM rolewatch_index.posting_versions ORDER BY 1")
+    crawl(12)
+    assert index_rows("SELECT opening_id,version,read_digest FROM rolewatch_index.posting_versions ORDER BY 1") == before
+    over, = index_postings("""SELECT posting,description_digest,read_digest FROM rolewatch_index.posting_versions
+                              WHERE posting->>'title'='Engineer 3'""")
+    assert over["posting"]["description"] == "R" * cap
+    assert over["read_digest"] == description_facts.read_key(over["posting"])
+
+
 def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(rollback_database, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", rollback_database)
     texts = [f"Role {n}: build pipelines in Python and SQL for team {n % 37}. Remote in Brazil, pay {n * 7} BRL."
@@ -228,8 +252,10 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
             "SELECT digest,body FROM rolewatch_index.texts WHERE digest=ANY(%s)", (digests,))}
         assert {zstandard.get_frame_parameters(body).dict_id for body in bodies.values()} == {dictionary}
         index_text._dictionaries.clear()  # As a fresh process: the dictionary comes from the database.
-        assert index_text.load(conn, [plain, *digests]) == {plain: "Written before any dictionary.",
-                                                            **dict(zip(digests, texts[:50], strict=True))}
+        stored = conn.execute("""SELECT digest,'{}'::jsonb AS posting,body AS description_body
+                                 FROM rolewatch_index.texts WHERE digest=ANY(%s)""", ([plain, *digests],)).fetchall()
+        assert {bytes(row["digest"]): row["posting"]["description"] for row in index_text.describe(conn, stored)} == {
+            plain: "Written before any dictionary.", **dict(zip(digests, texts[:50], strict=True))}
 
 
 def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards):

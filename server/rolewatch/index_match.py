@@ -50,7 +50,7 @@ class RankingCut(Exception):
     """Ranking reached the match's deadline."""
 
 OPEN_POSTINGS = """
-    SELECT o.id, v.version, v.posting, v.description_digest, v.embedding_key
+    SELECT o.id, v.version, v.posting, v.embedding_key
     FROM rolewatch_index.openings o
     JOIN rolewatch_index.posting_versions v
         ON (v.opening_id, v.version) = (o.id, o.current_version)
@@ -205,10 +205,11 @@ def _versions_to_embed(conn, after, model):
     """, (after, EMBEDDING_BATCH))]
     if not ids:
         return [], None
-    return index_text.describe(conn, conn.execute("""
-        SELECT o.id,v.embedding_key,v.posting,v.description_digest
+    return index_text.describe(conn, conn.execute(f"""
+        SELECT o.id,v.embedding_key,v.posting,vt.body AS description_body
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        {index_text.TEXT_JOIN}
         WHERE o.id = ANY(%(ids)s) AND NOT EXISTS (
             SELECT FROM rolewatch_index.embeddings e WHERE e.text_digest=v.embedding_key AND e.model=%(model)s
         )

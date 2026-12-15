@@ -3,7 +3,7 @@
 A version names its text by `posting_versions.description_digest`, so versions, openings and sources that repeat a
 description share one row. Bodies are zstd frames compressed with a dictionary trained on descriptions (about 28% of
 the text on production postings, against about 59% with PostgreSQL's own compression). PostgreSQL cannot read them, so
-code that needs a description selects the digest and fills the text in here. A frame names the dictionary it used, so
+code that needs a description selects the body with its version (TEXT_JOIN) and decodes it here. A frame names the dictionary it used, so
 a newer dictionary never makes older bodies unreadable."""
 from hashlib import sha256
 
@@ -73,23 +73,19 @@ def save(conn, texts) -> list[bytes]:
     return digests
 
 
-def load(conn, digests) -> dict[bytes, str]:
-    """The stored texts of these digests, by digest."""
-    wanted = list({bytes(key) for key in digests if key is not None})
-    if not wanted:
-        return {}
-    return {bytes(row["digest"]): decode(conn, row["body"]) for row in conn.execute(
-        "SELECT digest,body FROM rolewatch_index.texts WHERE digest=ANY(%s)", (wanted,))}
+# Join to a query over posting_versions `v` and select `vt.body AS description_body`, so each version's text comes
+# from the same snapshot as the version: retention may point a version at an excerpt and delete its old text between
+# two statements (index_retention).
+TEXT_JOIN = "LEFT JOIN rolewatch_index.texts vt ON vt.digest=v.description_digest"
 
 
 def describe(conn, rows, key="posting"):
-    """Fill each row's posting with its stored description, from the row's `description_digest`. A trimmed record
-    names no text and keeps none."""
+    """Fill each row's posting with its description, decoded from the row's `description_body` (TEXT_JOIN). A trimmed
+    record names no text and keeps none."""
     rows = list(rows)
-    texts = load(conn, (row["description_digest"] for row in rows))
     for row in rows:
-        if row["description_digest"] is not None:
-            row[key] = {**row[key], "description": texts[bytes(row["description_digest"])]}
+        if (body := row.pop("description_body")) is not None:
+            row[key] = {**row[key], "description": decode(conn, bytes(body))}
     return rows
 
 
