@@ -968,7 +968,7 @@ open. An application whose posting closed shows the date the index closed it. Th
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
 it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
-days; `workday_sites_unread` (checked whether the file is on or off) when a site outside the file goes 36 hours, three slots, without a complete read, whatever stalled it: a blocked IP, the paused Workday scope or failing reads. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
+days; `workday_sites_blocked` (checked whether the file is on or off) when a site outside the file goes 36 hours, three slots, without a complete read. Cloudflare challenges about 90% of our Workday requests, so it normally means the sites wait on Cloudflare's verified-bot review (BotBase, submitted 2026-12-12); a paused Workday scope or failing reads show here too. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
 open until our reads check them. Postings the file closed stay closed until our reads or a file see them again.
 
 To count what a file would add, or import one by hand:
