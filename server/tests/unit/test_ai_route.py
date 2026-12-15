@@ -116,3 +116,14 @@ def test_background_work_uses_flex_on_the_gateway_too(monkeypatch):
     flex = paid_usage._StructuredOpenAI("openai:gpt-6-luna", Reply, "Reply.", 35, False, None,
                                         paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT)
     assert flex.gateway_runnable.alternatives["budgeted_flex"].first.root_client.base_url.host == "ai-gateway.vercel.sh"
+
+
+def test_gateway_chat_input_is_priced_at_the_cache_write_rate_it_is_billed_at():
+    # Measured on the gateway: 1,610 uncached input and 17 output tokens cost $0.000209675 standard, half on Flex.
+    usage = {"input_tokens": 1610, "output_tokens": 17}
+    standard = paid_usage._openai_cost("gpt-6-luna", paid_usage._gateway_billed(usage))
+    assert round(standard, 8) == paid_usage.Decimal("0.00020975")
+    flex = {**usage, "input_token_details": {"flex": 1610}}
+    assert paid_usage._openai_cost("gpt-6-luna", paid_usage._gateway_billed(flex)) == standard / 2
+    cached = {**usage, "input_token_details": {"cache_read": 1000, "cache_creation": 100}}
+    assert paid_usage._gateway_billed(cached) is cached

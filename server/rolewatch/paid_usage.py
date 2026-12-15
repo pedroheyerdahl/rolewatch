@@ -103,6 +103,16 @@ def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, *, cache_
           cache_read_tokens=cache_read, cache_write_tokens=cache_write)
 
 
+def _gateway_billed(tokens):
+    """The AI Gateway bills a chat call's uncached input at the cache-write rate, and LangChain drops the count it
+    reports (cache_creation_input_tokens), so charge the input that was not read from the cache at that rate."""
+    details = tokens.get("input_token_details", {})
+    if any(kind.endswith("cache_creation") for kind in details):
+        return tokens
+    cached = sum(count or 0 for kind, count in details.items() if kind.endswith("cache_read"))
+    return {**tokens, "input_token_details": {**details, "cache_creation": tokens["input_tokens"] - cached}}
+
+
 def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> Decimal | None:
     """Price usage at the model's rates, halved for Batch and Flex. LangChain names Flex usage details with a flex_
     prefix and a flex count, so Flex usage it reports is discounted without being told."""
@@ -561,7 +571,8 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                 details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
                 # Price what was asked for: a route such as the gateway can name the same model its own way.
                 estimates = [cost for name, tokens in usage.usage_metadata.items()
-                             if (cost := _openai_cost(requested or name, tokens)) is not None]
+                             if (cost := _openai_cost(requested or name, _gateway_billed(tokens)
+                                                      if ai_route.via_gateway() else tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
                 if refused and not reported:
                     estimated_dollars = Decimal(0)
