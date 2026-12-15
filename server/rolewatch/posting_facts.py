@@ -100,16 +100,18 @@ PASSAGE_MARK = "\n…\n"
 
 
 def matching_posting_quote(quote: str | None, text: str) -> str | None:
-    """The quote as the text writes it, ignoring case, whitespace and hyphens between words, or None when the text
-    lacks it."""
+    """The quote as the text writes it, ignoring case and the spaces and punctuation between and around its words, or
+    None when the text lacks it."""
     quote = (quote or "").strip()
     if not quote:
         return None
     if quote in text:
         return quote
-    # A model may copy a hyphen as a space, as `fully remote` for `fully-remote`.
-    pattern = r"[\s\-‐–]+".join(re.escape(word) for word in re.split(r"[\s\-‐–]+", quote) if word)
-    match = re.search(pattern, text, re.IGNORECASE)
+    # A model may copy a hyphen as a space, as `fully remote` for `fully-remote`, or drop a bracket, as
+    # `from anywhere.` for `from anywhere).`, which keeps the quote's words.
+    separated = r"[\s\-‐–]+".join(re.escape(word) for word in re.split(r"[\s\-‐–]+", quote) if word)
+    words = r"\W+".join(map(re.escape, re.findall(r"\w+", quote)))
+    match = re.search(separated, text, re.IGNORECASE) or words and re.search(words, text, re.IGNORECASE)
     return match[0] if match else None
 
 

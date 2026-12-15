@@ -176,10 +176,11 @@ def facts_of(state) -> PostingFacts:
     return merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
 
 
-def unplaced(result: Check):
-    """The location rules a worksite no place rule reads left undecided: a failed read, never an uncertain posting."""
-    return [unknown for unknown in result.unknowns
-            if unknown.criterion in LOCATION_CRITERIA and unknown.unread_cause == "unplaced"]
+def unread_location(result: Check):
+    """The location rules a failed read left undecided: a worksite no place rule reads, or a location exclusion that a
+    description read which failed to verify voided. Either is a failed read, never an uncertain posting."""
+    return [unknown for unknown in result.unknowns if unknown.criterion in LOCATION_CRITERIA and unknown.state == "unread"
+            and (unknown.unread_cause == "unplaced" or unknown.unread_cause == "read_failed" and unknown.claims)]
 
 
 def next_stage(state, result: Check):
@@ -199,7 +200,7 @@ def next_stage(state, result: Check):
                                           for rule, fields in result.needs.items() if rules is None or rule in rules):
             return name
     # A location no source read is held back without the fit call: showing it would pass a failed read as uncertain.
-    return "publish" if unplaced(result) else "fit"
+    return "publish" if unread_location(result) else "fit"
 
 
 def unconfirmed_rules(state):
@@ -737,7 +738,7 @@ def card(state, work) -> dict:
     posting, rules, facts = envelope["posting"], settings(envelope), facts_of(state)
     criterion = result_of_check.criterion
     stages = state.get("stages", {})
-    held = unplaced(result_of_check) if result_of_check.outcome == "continue" else []
+    held = unread_location(result_of_check) if result_of_check.outcome == "continue" else []
     if work is None and held:
         for claim in {claim.quote[:120] for unknown in held for claim in unknown.claims}:
             event("location_unread", level="warn", reason=claim)

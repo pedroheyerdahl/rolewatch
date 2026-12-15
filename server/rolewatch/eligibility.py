@@ -93,7 +93,9 @@ def check(facts: PostingFacts, settings: Settings,
                 evidence, unresolved = [], list(widened) or [
                     inconclusive(rule.__name__, "work_options", facts.work_options, fitting)]
         if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
-            unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1]))
+            # The unknown keeps the evidence the failed read voided: a location it voids holds the job out unread.
+            unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1],
+                                    claims=evidence))
             continue
         if evidence:
             return Check(outcome="excluded", criterion=rule.__name__, evidence=evidence, work_options=options)

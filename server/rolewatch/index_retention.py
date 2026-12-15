@@ -7,7 +7,8 @@ The worker runs it daily and saves each run's counts as a scorecard. It removes 
 ROLEWATCH_INDEX_RETENTION=on; until then each daily run is a dry run.
 
 Steps, by how long an opening has been closed:
-- any time: search embeddings no open opening's current posting uses (matching reads only open openings);
+- any time: search embeddings no open opening's current posting uses (matching reads only open openings), and saved
+  reads of a step no current digest or `read_reuse.KEPT` names, three days after they were saved;
 - 14 days: versions no source shows, saved description reads no kept posting shares, and each remaining posting's raw
   board data, board facts and description beyond the excerpt dedup compares;
 - 30 days (the end of dedup's window for closed openings): the excerpt, leaving a small record;
@@ -23,7 +24,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import employer, index_dedup, index_match, index_store, index_version, store
+from . import ai_steps, employer, index_dedup, index_match, index_store, index_version, read_reuse, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -35,6 +36,8 @@ EXCERPT_DAYS = 14
 RECORD_DAYS = index_dedup.DEDUP_CLOSED_DAYS
 DELETE_DAYS = 90
 BATCH = 500
+RETIRED_READ_DAYS = 3
+RETIRED_BATCH = 5000
 EMBEDDING_BATCH = 5000
 
 # Families: a surviving opening and the openings merged into it, which hold only versions no source shows.
@@ -130,6 +133,37 @@ def _drop_embeddings(conn, apply, totals, _bench):
             conn.execute("DELETE FROM rolewatch_index.embeddings WHERE text_digest=ANY(%s)", (row["digests"],))
         _add(totals, "embeddings", row)
         after = row["last"]
+        yield
+
+
+def _drop_retired_reads(conn, apply, totals, _bench):
+    """A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved
+    reads again unless `read_reuse.KEPT` carries them or their model reading still matches. Without this they stay,
+    a full copy of every read per change. Rows are deleted once RETIRED_READ_DAYS old, counted from saved_at, so the grace
+    for a rollback is the row's age, not time since the change."""
+    live = sorted(set(ai_steps.digests().values())
+                  | {kept.step_digest for steps in read_reuse.KEPT.values() for kept in steps})
+    readings = sorted(set(ai_steps.reading_digests(ai_steps.STEPS).values()))
+    after = ("", "")
+    while True:
+        row = conn.execute(f"""
+            WITH batch AS (SELECT step_digest,read_digest,pg_column_size(s.*) AS bytes
+                           FROM rolewatch_index.saved_facts s
+                           WHERE (step_digest,read_digest)>(%(step)s,%(read)s) AND step_digest<>ALL(%(live)s)
+                             AND (reading_digest IS NULL OR reading_digest<>ALL(%(readings)s))
+                             AND saved_at<now()-make_interval(days=>{RETIRED_READ_DAYS})
+                           ORDER BY step_digest,read_digest LIMIT {RETIRED_BATCH})
+            SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes,
+                   (array_agg(step_digest ORDER BY step_digest DESC,read_digest DESC))[1] AS step,
+                   (array_agg(read_digest ORDER BY step_digest DESC,read_digest DESC))[1] AS read,
+                   array_agg(step_digest) AS steps,array_agg(read_digest) AS reads
+            FROM batch""", {"step": after[0], "read": after[1], "live": live, "readings": readings}).fetchone()
+        if not row["rows"]:
+            return
+        if apply:
+            _delete_facts(conn, row)
+        _add(totals, "retired_reads", row)
+        after = (row["step"], row["read"])
         yield
 
 
@@ -245,7 +279,7 @@ def _delete_openings(conn, apply, totals, bench):
         yield
 
 
-STEPS = (_drop_embeddings, _trim_excerpts, _trim_records, _delete_openings)
+STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _delete_openings)
 
 
 def trim(check_stopping, *, apply):

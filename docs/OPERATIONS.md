@@ -126,12 +126,18 @@ submits location batches for search-selected postings first. The index charges
 these to `index_facts`, capped at $1 per UTC day inside the existing background
 share. Leave the optional backlog allowance unset for this rollout. Detail
 reads count separately as `index_details` within the same background share.
-Each location read holds its counted input at the highest input rate and
-the full output limit (8,192 tokens) at the Batch rate. The $1 slice fits at
+A location Batch request can carry two postings from the same priority group
+and reasoning effort. It keeps a full 8,192-token output hold per posting and
+reserves input from the entire request's byte bound. A single posting uses
+its counted input when the provider can count it. All holds use the highest
+input rate at the Batch price. When rolling back to a worker that cannot
+decode paired replies, drain paired batches first, including reservations
+without a provider batch ID. The $1 slice fits at
 most 488 simultaneous reads before input costs. The worker polls every minute, settles
 to reported usage and reuses released capacity after a successful completion,
 with up to 12 batches in flight. A failed or expired batch waits for the next
-hourly check. Exhausting the slice logs `index_facts_idle` with `reason=budget_spent` and `scope=index_facts`. Idle outcomes log a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+hourly check. Exhausting the slice logs `index_facts_idle` with `reason=budget_spent` and `scope=index_facts`. Idle outcomes log a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Batch logs give
+both posting reads and provider requests. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
 
 #### Index location backlog
 
@@ -923,6 +929,11 @@ matches by posting key or identity keys, with its merged openings, and the posti
 name (the worker image carries the labels for this). A posting read again under the same version gets its full text
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
+
+A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
+unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
+those rows (`retired_reads` in the scorecard) once they are three days old, counted from when they were saved, not from the change that retired them. Only reads
+saved less than three days ago are protected; older ones can go at the first sweep after a change. Deleted rows free space inside the table, not on the volume; a table reload returns it.
 
 The daily retention check expires cached employer pages after 15 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next

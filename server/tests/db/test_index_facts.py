@@ -58,6 +58,19 @@ def test_description_facts_lease_recovers_without_releasing_another_worker(conn)
     assert not index_store.claim_description_facts(conn, original)
 
 
+def fixture_location_reading(posting, silent):
+    options = [] if posting["title"] in silent or "remote" not in posting["description"].lower() else [
+        {"mode": "remote", "area_basis": "hiring", "area_quote": None, "zone_quote": None, "countries": [],
+         "hiring_area": ["US", "BR"], "worksites": [], "attendance": None, "zone_words": None,
+         "quote": posting["description"]}]
+    if "labels" not in posting:
+        for option in options:
+            option["hiring_area"] = ["United States", "Brazil"]
+            for field in ("area_basis", "zone_quote", "countries"):
+                del option[field]
+    return {"work_options": options}
+
+
 @pytest.fixture
 def location_batch(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
@@ -69,6 +82,7 @@ def location_batch(monkeypatch):
         silent = set()
         requests = ()
         response_details = {"cached_tokens": 20, "cache_write_tokens": 30}
+        paired_reply_error = None
 
         def __enter__(self):
             self.files = SimpleNamespace(create=self.upload, content=self.outputs)
@@ -113,15 +127,17 @@ def location_batch(monkeypatch):
             for item in reversed(self.requests):
                 body = item["body"]
                 posting = json.loads(body["input"][1]["content"])
-                options = [] if posting["title"] in self.silent or "remote" not in posting["description"].lower() else [
-                    {"mode": "remote", "area_basis": "hiring", "area_quote": None, "zone_quote": None, "countries": [], "hiring_area": ["US", "BR"],
-                     "worksites": [], "attendance": None, "zone_words": None, "quote": posting["description"]}]
-                if "labels" not in posting:
-                    for option in options:
-                        option["hiring_area"] = ["United States", "Brazil"]
-                        for field in ("area_basis", "zone_quote", "countries"):
-                            del option[field]
-                text = json.dumps({"work_options": options})
+                if isinstance(posting, list):
+                    readings = [{"id": entry["id"], **fixture_location_reading(entry, self.silent)} for entry in reversed(posting)]
+                    if self.paired_reply_error == "duplicate":
+                        readings[1]["id"] = readings[0]["id"]
+                    elif self.paired_reply_error == "missing":
+                        readings.pop()
+                    elif self.paired_reply_error == "invalid":
+                        del readings[1]["work_options"]
+                    text = json.dumps({"postings": readings})
+                else:
+                    text = json.dumps(fixture_location_reading(posting, self.silent))
                 completion = {"model": body["model"], "status": "completed",
                               "usage": {"input_tokens": 100, "output_tokens": 200,
                                         "input_tokens_details": self.response_details},
@@ -174,7 +190,9 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 3
 
 
-def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(boards, location_batch, monkeypatch):
+@pytest.mark.parametrize("file_limit,first_reads", [(6000, 1), (9000, 2)], ids=["byte_limited", "paired"])
+def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
+        boards, location_batch, monkeypatch, file_limit, first_reads):
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "gateway-key")
     monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
     opened, created, attempts = [], location_batch.submit, []
@@ -188,8 +206,8 @@ def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
         return created(**options)
 
     monkeypatch.setattr(location_batch, "submit", submit)
-    # The gateway refuses uploads over 4 MiB, so a gateway batch holds only the reads that fit: here one of two.
-    monkeypatch.setattr(index_facts_batch, "GATEWAY_MAX_BYTES", 9000)
+    # The smaller upload limit fits one posting. The larger one can send both in a request.
+    monkeypatch.setattr(index_facts_batch, "GATEWAY_MAX_BYTES", file_limit)
     monkeypatch.setattr(index_facts_batch, "MAX_BATCHES", 1)  # The fake provider stores one upload at a time.
     boards.rows[BOARD] = [listing(1), listing(2)]
     crawl_with_facts()
@@ -202,8 +220,8 @@ def test_a_billing_refusal_sends_the_batch_to_the_gateway_and_collects_it_there(
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == [{"provider": "gateway"}]
     location_batch.terminal = True
     index_facts.run_index_facts()
-    # Different titles require separate reads even when the description matches.
-    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 1
+    # Different titles keep separate read keys even when the description matches.
+    assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == first_reads
     index_facts.run_index_facts()
     assert index_rows("SELECT provider FROM rolewatch_index.description_batches") == []
     assert len(index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")) == 2
@@ -219,11 +237,48 @@ def test_index_reads_run_in_several_batches_at_once(boards, location_batch, monk
     crawl_with_facts()
     batches = index_rows("SELECT items FROM rolewatch_index.description_batches ORDER BY id")
     keys = [key for batch in batches for key in batch["items"]]
-    assert len(batches) == 3 and len(set(keys)) == 3
+    assert [len(batch["items"]) for batch in batches] == [2, 1]
+    assert len(set(keys)) == 3
     # The reads the batches hold are not submitted again while they run.
     location_batch.upload = lambda **_: pytest.fail("Submitted a read a batch already holds")
     assert not index_facts.poll_index_facts(select=True)
-    assert len(index_rows("SELECT id FROM rolewatch_index.description_batches")) == 3
+    assert len(index_rows("SELECT id FROM rolewatch_index.description_batches")) == 2
+
+
+@pytest.mark.parametrize("reply_error", [None, "duplicate", "missing", "invalid"],
+                         ids=["out_of_order", "duplicate", "missing", "invalid"])
+def test_paired_location_batch_matches_each_reply_to_its_posting(
+        boards, location_batch, monkeypatch, caplog, reply_error):
+    descriptions = ["Remote systems in Brazil.", "Remote pipelines in Canada.", "Remote tooling in Chile."]
+    boards.rows[BOARD] = [listing(number, content=description) for number, description in enumerate(descriptions, 1)]
+    location_batch.paired_reply_error = reply_error
+    crawl_with_facts()
+    request, solo = location_batch.requests
+    assert request["body"]["max_output_tokens"] == 2 * description_facts.LOCATION_OUTPUT_LIMIT
+    pair = json.loads(request["body"]["input"][1]["content"])
+    singleton = json.loads(solo["body"]["input"][1]["content"])
+    batch, = index_rows("SELECT items,reading_digest FROM rolewatch_index.description_batches")
+    assert batch["reading_digest"] == index_facts_batch.paired_reading_digest()
+    assert len(batch["items"]) == 3
+    assert [ref[3] for ref in batch["items"].values() if len(ref) == 4] == [request["custom_id"]]
+
+    location_batch.terminal = True
+    monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
+    index_facts.run_index_facts()
+    step = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    rows = index_rows("SELECT read_digest,facts,reading_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", step)
+    assert not index_rows("SELECT id FROM rolewatch_index.description_batches")
+    usage, = index_rows("SELECT spent_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
+    assert usage["spent_dollars"] == 2 * Decimal("0.000054475")
+    settled, = (event for event in caplog.records if event.message == "index_location_batch_finished")
+    assert (settled.reads, settled.requests) == (3, 2)
+
+    expected = {singleton["description"]: reading_digest()}
+    if reply_error != "duplicate":
+        accepted = pair if reply_error is None else pair[1:]
+        expected.update({entry["description"]: index_facts_batch.paired_reading_digest() for entry in accepted})
+    assert {row["facts"]["work_options"]["claims"][0]["quote"]: row["reading_digest"] for row in rows} == expected
+    assert all(store.saved_posting_facts(step, row["read_digest"]) for row in rows)
 
 
 def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand(disposable_database, location_batch):
@@ -255,8 +310,10 @@ def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand
 
     location_batch.silent = {"Engineer 5"}
     index_facts.run_index_facts(announce=lambda _: None)
-    assert [json.loads(item["body"]["input"][1]["content"])["title"] for item in location_batch.requests] == [
-        "Engineer 2", "Engineer 1", "Engineer 5", "Engineer 4", "Engineer 3"]
+    requests = [json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests]
+    postings = [posting for request in requests for posting in (request if isinstance(request, list) else [request])]
+    assert [posting["title"] for posting in postings] == ["Engineer 2", "Engineer 1", "Engineer 5",
+                                                          "Engineer 4", "Engineer 3"]
     location_batch.terminal = True
     summary = index_facts.run_index_facts()
     assert summary["unread_share"] == 0
@@ -692,7 +749,8 @@ def test_index_reads_each_description_once_and_carries_old_detail_replies(boards
     assert index_store.refresh_board_facts() == 1
     assert not index_facts.poll_index_facts(select=True)
     requests = [json.loads(item["body"]["input"][1]["content"]) for item in location_batch.requests]
-    assert sorted(item["description"] for item in requests) == sorted([shared, shared, restricted, quote])
+    postings = [posting for request in requests for posting in (request if isinstance(request, list) else [request])]
+    assert sorted(posting["description"] for posting in postings) == sorted([shared, shared, restricted, quote])
     assert not details
     carried = store.saved_posting_facts(detail, key)
     evidence, = carried.application_requirements.claims
@@ -825,7 +883,8 @@ def test_a_submit_cut_short_by_a_deploy_reuses_its_saved_input_counts(boards, lo
 
     monkeypatch.setattr(location_batch, "count_input", count_shared_request_only)
     assert not index_facts.poll_index_facts(select=True)
-    assert len(location_batch.requests) == 2
+    request, = location_batch.requests
+    assert len(json.loads(request["body"]["input"][1]["content"])) == 2
     # Settling the batch drops its counts.
     location_batch.terminal = True
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
