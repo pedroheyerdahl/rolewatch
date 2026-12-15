@@ -405,8 +405,6 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
 
 def test_a_result_read_while_the_workday_page_loads_stays_shown_until_the_page_rechecks_it(workspace_database,
                                                                                             monkeypatch):
-    with store.db(control=True) as conn:
-        conn.execute("INSERT INTO rolewatch_index.workday_details(version) VALUES ('v1')")
     listing = {"outcome": "needs_review", "location_scope": "unknown", "unknowns": [{"criterion": "residence"}],
                "detail_pending": True}
     with store.db() as conn:
@@ -415,22 +413,20 @@ def test_a_result_read_while_the_workday_page_loads_stays_shown_until_the_page_r
         conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('j','s')")
         conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES ('a1','j','complete',%s,%s)",
                      (Jsonb({"posting": {"index_board_version": "v1"}}), Jsonb(listing)))
-    rescreen = Mock()
-    monkeypatch.setattr(screening_runs, "rescreen_postings", rescreen)
-    with store.db() as conn:
-        assert screening_runs.recheck_workday_pages(conn) == 0
-    with store.db(control=True) as conn:
-        conn.execute("""UPDATE rolewatch_index.workday_details SET page='{"detail_digest":"d1"}',due_at=NULL""")
-    with store.db() as conn:
-        assert screening_runs.recheck_workday_pages(conn) == 1
-        assert rescreen.call_args.args[2] == [{"key": "workday:j"}]
-    with store.db(control=True) as conn:
-        # An expired page is no page to either side: its version carries no state, so nothing rechecks it.
-        conn.execute("UPDATE rolewatch_index.workday_details SET expires_at='epoch'")
-    with store.db() as conn:
-        assert screening_runs.recheck_workday_pages(conn) == 0
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.workday_details SET expires_at=DEFAULT")
+    monkeypatch.setattr(screening_runs, "rescreen_postings", rescreen := Mock())
+
+    def rechecks(page):
+        with store.db(control=True) as conn:
+            conn.execute("DELETE FROM rolewatch_index.workday_details")
+            conn.execute(f"INSERT INTO rolewatch_index.workday_details(version,page,due_at,expires_at) VALUES {page}")
+        with store.db() as conn:
+            return screening_runs.recheck_workday_pages(conn)
+
+    # Still loading, or a page the version can no longer read: nothing to check again.
+    assert rechecks("('v1',NULL,now(),now()+interval '1 day')") == 0
+    assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,'epoch')""") == 0
+    assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,now()+interval '1 day')""") == 1
+    assert rescreen.call_args.args[2] == [{"key": "workday:j"}]
     with store.db() as conn:
         # The recheck carries the page state in its version, and the listing's result stays in the inbox meanwhile.
         conn.execute("INSERT INTO assessments(version,job_id,input) VALUES ('a2','j',%s)",
