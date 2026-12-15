@@ -361,10 +361,13 @@ def recheck_workday_pages(conn):
         JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%s AND d.expires_at>now()
         WHERE a.state='complete' AND a.result ? 'detail_pending' AND {RECHECKABLE} AND {AUTOMATED}
           AND {store.WORKDAY_PAGE_STATE} IS DISTINCT FROM COALESCE(a.input->'posting'->>%s, '')
-          AND {store.WORKDAY_PAGE_STATE} IS NOT NULL""",
-                        (index_version.INDEX_BOARD_VERSION, store.WORKDAY_PAGE)).fetchall()
+          AND {store.WORKDAY_PAGE_STATE} IS NOT NULL
+        FOR UPDATE OF j SKIP LOCKED""", (index_version.INDEX_BOARD_VERSION, store.WORKDAY_PAGE)).fetchall()
     if jobs:
+        # The job rows stay locked, so collection can't move a job between this read and its new version. A recheck
+        # can switch to a version already decided, which no worker completion announces.
         rescreen_postings(conn, profile_data(conn, lock=True), [job["posting"] for job in jobs])
+        mark_inbox_changed(conn)
     return len(jobs)
 
 

@@ -17,8 +17,8 @@ class ProfileChanged(RuntimeError):
     pass
 
 
-def _assessment_version(posting, snapshot):
-    material = store.screening_posting(store.normalize_screening_posting(posting))
+def _assessment_version(posting, snapshot, conn):
+    material = store.screening_posting(store.normalize_screening_posting(posting), conn=conn)
     return store.assessment_version(material, snapshot, store.POLICY)
 
 
@@ -61,8 +61,9 @@ def _reusable_assessments(candidates, snapshot):
     if not candidates:
         return {}
     ids = [row["id"] for row in candidates]
-    versions = [_assessment_version(row["posting"], snapshot) for row in candidates]
     with store.db() as conn:
+        # The version names the Workday page state, as the save path computes it.
+        versions = [_assessment_version(row["posting"], snapshot, conn) for row in candidates]
         return {row["id"]: row for row in conn.execute("""
             SELECT c.id,a.job_id,j.identity_keys,x.opening_id IS NOT NULL AS linked,x.ranked
             FROM unnest(%s::bigint[],%s::text[]) c(id,version)
