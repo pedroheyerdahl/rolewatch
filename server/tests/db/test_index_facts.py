@@ -714,7 +714,7 @@ def test_index_reads_stop_at_the_smaller_daily_limit(boards, location_batch, mon
     else:
         monkeypatch.setenv("INFERENCE_DAILY_USD", "20")
         with store.bind_workspace(INDEX_WORKSPACE_ID), paid_usage.daily_budget(index_facts_batch.BUDGET):
-            spent = Decimal("2.997")
+            spent = index_facts_batch.DAILY_USD - Decimal("0.003")
             paid_usage.record_usage(paid_usage.reserve_call("openai", spent), estimated_dollars=spent)
     boards.rows[BOARD] = [listing(n, title=f"Role {n}", content="Remote work.") for n in (1, 2)]
     crawl()
