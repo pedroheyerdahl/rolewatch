@@ -203,9 +203,11 @@ def retire_assessment_inputs(conn):
 
 
 def maintain_workspace():
+    # A recheck waits for the profile lock, so it holds no lock retirement took.
+    with db() as conn:
+        workday_page_rechecks = screening_runs.recheck_workday_pages(conn)
     with db() as conn:
         assessment_inputs_retired = retire_assessment_inputs(conn)
-        workday_page_rechecks = screening_runs.recheck_workday_pages(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
