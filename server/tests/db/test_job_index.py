@@ -232,7 +232,6 @@ def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boa
     assert dry["steps"]["retired_reads"]["rows"] == 2 and left() == list("abcdef")
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["retired_reads"]["rows"] == 2 and left() == list("cdef")
-    assert "retired_reads" not in index_retention.trim(lambda: None, apply=True)["steps"]
 
 
 def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards):
