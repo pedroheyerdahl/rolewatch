@@ -227,12 +227,16 @@ def _trim_excerpts(conn, apply, totals, bench):
                             WHERE (v.opening_id,v.version)=(d.id,d.version)""", (old["ids"], old["versions"]))
             _delete_facts(conn, facts)
             ids, versions, excerpts = _excerpt_texts(conn, args)
-            conn.execute(f"""{FAMILY}, trimmed AS (
-                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT},description_digest=COALESCE((
-                    SELECT e.digest FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(excerpts)s::bytea[])
-                        e(opening_id,version,digest)
-                    WHERE (e.opening_id,e.version)=(v.opening_id,v.version)),v.description_digest)
+            # A version with text is trimmed only if its excerpt was captured: one merged into the family since stays
+            # whole for a later pass.
+            conn.execute(f"""{FAMILY}, excerpt AS (
+                SELECT * FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(excerpts)s::bytea[]) e(opening_id,version,digest)
+            ), trimmed AS (
+                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT},description_digest=(
+                    SELECT e.digest FROM excerpt e WHERE (e.opening_id,e.version)=(v.opening_id,v.version))
                 FROM family f WHERE v.opening_id=f.id AND NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD}
+                  AND (v.description_digest IS NULL
+                       OR EXISTS (SELECT FROM excerpt e WHERE (e.opening_id,e.version)=(v.opening_id,v.version)))
                 RETURNING v.opening_id,v.version)
                 {DROP_BOARD_FACTS}""", args | {"ids": ids, "versions": versions, "excerpts": excerpts})
         _add(totals, "versions", old)

@@ -14,7 +14,9 @@ aws configure set default.s3.addressing_style virtual
 s3() { aws --endpoint-url "$BACKUP_ENDPOINT" s3 "$@"; }
 get() { s3 cp "s3://$BACKUP_BUCKET/$PREFIX/$1" - --only-show-errors; }
 put() { s3 cp - "s3://$BACKUP_BUCKET/$PREFIX/$1" --expected-size 20000000000 --only-show-errors; }
-has() { s3 ls "s3://$BACKUP_BUCKET/$PREFIX/$1" >/dev/null 2>&1; }
+# What the export holds, listed once: a failed listing stops the script instead of reading as "missing".
+list() { files=$(s3 ls "s3://$BACKUP_BUCKET/$PREFIX/" | awk '{print $NF}') || fail "cannot list the export"; }
+has() { grep -qxF "$1" <<<"$files"; }
 q() { psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -XAtc "$1"; }
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 fail() { log "stopped: $*"; exit 1; }
@@ -30,6 +32,8 @@ if [ "$MODE" = export ]; then
   test "$(schema)" = 69 || fail "export needs schema 69"
   before=$(writes); sleep 70
   test "$(writes)" = "$before" || fail "the index is being written: stop the worker first"
+  # An export that stops part way must not leave an earlier manifest vouching for the parts it replaced.
+  s3 rm "s3://$BACKUP_BUCKET/$PREFIX/manifest" --only-show-errors
   for part in pv samples boards; do
     log "exporting $part"
     file=$part.$([ "$part" = boards ] && echo copy || echo jsonl).zst
@@ -45,6 +49,7 @@ if [ "$MODE" = export ]; then
   log "export done: $(get kept.count) of $(get pv.count) versions kept by the load"
 elif [ "$MODE" = truncate ]; then
   test "$(schema)" = 69 || fail "truncate needs schema 69"
+  list
   for part in manifest pv.count samples.count boards.count kept.count pv.jsonl.zst samples.jsonl.zst boards.copy.zst; do
     has "$part" || fail "the export is missing $part: export again"
   done
@@ -54,6 +59,7 @@ elif [ "$MODE" = truncate ]; then
   log "truncated; now redeploy the API (release 70 migrates the empty table) and run MODE=load"
 elif [ "$MODE" = load ]; then
   test "$(schema)" = 70 || fail "load needs schema 70"
+  list
   ! has loaded || fail "this export was loaded already"
   # Everything an earlier attempt wrote goes, so each attempt starts from the export alone.
   q "SET lock_timeout='60s'; TRUNCATE rolewatch_index.version_board_facts, rolewatch_index.posting_versions,
