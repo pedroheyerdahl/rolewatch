@@ -897,9 +897,9 @@ def screening_profile(profile: dict) -> dict:
     criteria = criteria_from(profile)
     # Retain the null slot in the hash material used by existing assessments.
     criteria["salary_target"] = None
-    # Keep code-only screening settings in the snapshot and assessment version.
-    for field in ("pay_period", "target_levels"):
-        del criteria[field]
+    # Keep the code-only pay period out of the snapshot and assessment version. Target levels stay: the rank step
+    # reads them.
+    del criteria["pay_period"]
     for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)

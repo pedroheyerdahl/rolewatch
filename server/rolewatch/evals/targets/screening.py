@@ -126,11 +126,16 @@ def ranking_summary(rows):
     good = [score(row) for row in visible if row["label"] == GOOD]
     declined = [row for row in visible if row["label"] in (BAD, FLAG)]
     hard = [score(row) for row in declined if row["current"] in ("strong", "plausible")]
-    ordered = sorted(visible, key=lambda row: -score(row))
+    # A repeated run ranks each draw on its own, so a repeated opening fills one slot.
+    draws = {}
+    for row in visible:
+        draws.setdefault(row.get("repeat", 1), []).append(row)
+    ordered = [sorted(rows, key=lambda row: -score(row)) for rows in draws.values()]
     return {"good": len(good), "declined": len(declined), "hard_declined": len(hard),
             "unscored": sum(score(row) < 0 for row in visible),
             "pairwise": pairwise(good, [score(row) for row in declined]), "pairwise_hard": pairwise(good, hard),
-            "top": {str(k): sum(row["label"] == GOOD for row in ordered[:k]) for k in RANKING_TOP}}
+            "top": {str(k): round(sum(row["label"] == GOOD for rows in ordered for row in rows[:k]) / len(ordered), 1)
+                    if ordered else 0 for k in RANKING_TOP}}
 
 
 def replay_summary(rows):

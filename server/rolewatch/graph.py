@@ -227,6 +227,16 @@ def attempt_of(runtime) -> ScreeningAttempt:
     return runtime.context or ScreeningAttempt()
 
 
+def goes_without(error, attempt, *, retry=True):
+    """Whether an attempt goes on without a call that failed, instead of raising so the worker retries or defers it.
+    Only the last attempt goes without a failed read, unless `retry` is off; a guest waiting for results also goes
+    without a call the daily ceiling refused."""
+    if isinstance(error, PaidUsageLimit):
+        return (attempt.show_deferred_facts and error.reason == INFERENCE_CEILING) or not (
+            error.work_deferred or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final))
+    return failure_reason(error) != OPENAI_QUOTA_ERROR and (attempt.final or not retry)
+
+
 def read_stage(state, runtime, name, read, *, parts=None):
     """Read the stage's fact groups independently so a final failure preserves the groups already read."""
     attempt = attempt_of(runtime)
@@ -235,12 +245,11 @@ def read_stage(state, runtime, name, read, *, parts=None):
         try:
             facts, count, problems = read(step)
         except PaidUsageLimit as error:
-            can_continue = attempt.show_deferred_facts and error.reason == INFERENCE_CEILING
-            if not can_continue and (error.work_deferred or (error.reason == MONTHLY_RESERVATION_PENDING and not attempt.final)):
+            if not goes_without(error, attempt):
                 raise
             facts, count, problems = unread_facts(fields, "deferred"), 0, [error.reason]
         except READ_ERRORS as error:
-            if failure_reason(error) == OPENAI_QUOTA_ERROR or not attempt.final and name != "research_facts":
+            if not goes_without(error, attempt, retry=name != "research_facts"):
                 raise
             event("fact_stage_unavailable", level="warn", step=step, reason=failure_reason(error))
             facts = unread_facts(fields, "read_failed")
@@ -693,11 +702,12 @@ def rank(state: State, runtime: Runtime[ScreeningAttempt]):
     attempt.draft_result = card(state, work)
     try:
         score, calls = assess_preference(state["input"])
-    except READ_ERRORS as error:
-        if failure_reason(error) == OPENAI_QUOTA_ERROR or not attempt.final:
+    except (PaidUsageLimit, *READ_ERRORS) as error:
+        if not goes_without(error, attempt):
             raise
-        # The score only orders the inbox, so a last failed attempt shows the opening as fit left it, unscored and last.
-        event("preference_rank_unavailable", level="warn", reason=failure_reason(error))
+        # The score only orders the inbox, so an opening that can't be scored shows as fit left it, unscored and last.
+        event("preference_rank_unavailable", level="warn",
+              reason=error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error))
         return {}
     return {"fit": {**work, "preference_score": score}, "model_calls": state.get("model_calls", 0) + calls}
 

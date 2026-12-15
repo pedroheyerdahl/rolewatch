@@ -85,7 +85,8 @@ def test_target_level_badge_follows_current_settings_for_saved_assessments(saves
         assert api_client.get("/api/jobs/above-target").json()["role_level"] == (
             {**level, "matches_target": staff_matches} if staff_matches is not None else None
         )
-    assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 0
+    # The rank step reads target levels, so a change rescreens once.
+    assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "rescreen"}]
 
 
 def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(api_client, conn, profile):

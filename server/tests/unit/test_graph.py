@@ -352,11 +352,12 @@ def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, mo
     assert "preference_rank" not in [step for step, _ in model.calls]
 
     # A failed score never changes how the opening is shown: earlier attempts retry, the last shows it unscored.
-    monkeypatch.setattr(graph, "assess_preference", Mock(side_effect=OSError("Luna connection lost")))
-    with pytest.raises(OSError):
-        screen(posting, profile, final=False)
-    unscored = screen(posting, profile)["result"]
-    assert unscored["outcome"] == result["outcome"] and "preference_score" not in unscored
+    for failure in (OSError("Luna connection lost"), PaidUsageLimit("held", None, reason=MONTHLY_RESERVATION_PENDING)):
+        monkeypatch.setattr(graph, "assess_preference", Mock(side_effect=failure))
+        with pytest.raises(type(failure)):
+            screen(posting, profile, final=False)
+        unscored = screen(posting, profile)["result"]
+        assert unscored["outcome"] == result["outcome"] and "preference_score" not in unscored
 
 
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
