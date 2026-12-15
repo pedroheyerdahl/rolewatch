@@ -549,15 +549,17 @@ def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():
     assert graph.review_content(f"Six-month contract for Client Alpha.\n{body}\n{perk}", ignored) != original
 
 
-def test_a_fit_reply_saved_under_the_input_the_model_read_is_found_and_saved_again_under_its_key(monkeypatch):
+@pytest.mark.parametrize("earlier_step", [False, True], ids=["read-input", "default-effort-fit"])
+def test_an_earlier_fit_reply_is_found_and_saved_again_under_its_key(monkeypatch, earlier_step):
     from uuid import uuid4
     from rolewatch.content_hash import digest
 
     step = digests(["screening_fit"])["screening_fit"]
+    saved_step = graph.KEPT_REPLIES["screening_fit"][0] if earlier_step else step
     # Saved when the profile and the posting were one input; the profile now goes first, on its own.
     context, data = {"profile_facts": []}, {"title": "Engineer", "company": "BTG Pactual"}
     key_data = {**context, **data, "company": "btgpactual"}
-    saved = {(step, digest({**context, **data})): fit_reply()}
+    saved = {(saved_step, digest({**context, **data})): fit_reply()}
     monkeypatch.setattr(graph, "current_workspace_id", lambda: uuid4())
     monkeypatch.setattr(graph, "saved_reply", lambda *key: saved.get(key))
     monkeypatch.setattr(graph, "save_reply", lambda *key_and_reply: saved.setdefault(key_and_reply[:2], key_and_reply[2]))

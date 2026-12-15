@@ -46,6 +46,8 @@ READ_ERRORS = (APIError, ValueError, ModelRefusalError, LengthFinishReasonError,
 # after a rule, board-fact or unrelated profile change reuses them.
 SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requirement_confirmation",
                                "qualification_confirmation"})
+# Earlier step digests whose saved replies still stand: the fit step before it ran at low effort.
+KEPT_REPLIES = {"screening_fit": ("47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d",)}
 
 
 def invoke_screening(schema, prompt, data, *, step, model, key_data=None, context=None, reasoning_effort=None):
@@ -58,13 +60,17 @@ def invoke_screening(schema, prompt, data, *, step, model, key_data=None, contex
     # A benchmark or replay observes every call, so it always asks the model.
     key = ((digests([step])[step], digest(read if key_data is None else key_data)) if step in SAVED_REPLY_STEPS
            and current_workspace_id() not in (None, INDEX_WORKSPACE_ID) and provider_observer.get() is None else None)
-    if key and (saved := saved_reply(*key)) is not None:
-        return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
-    if key and key[1] != (legacy := digest(read)) and (saved := saved_reply(key[0], legacy)) is not None:
-        # Replies saved before 2026-12-14 are keyed by the input the model read. Each is saved again under the new key
-        # when first used. Unused replies expire after 30 days, and this lookup can go with them, after 2027-01-14.
-        save_reply(*key, saved)
-        return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
+    if key:
+        # Replies saved before 2026-12-14 are keyed by the input the model read, and those saved before 2026-12-15 by
+        # the fit step at default effort, whose replies are kept. Each is saved again under the current key when first
+        # used. Unused replies expire after 30 days, and these lookups can go with them, after 2027-01-14.
+        earlier = [(step_digest, input_digest) for step_digest in (key[0], *KEPT_REPLIES.get(step, ()))
+                   for input_digest in dict.fromkeys((key[1], digest(read)))]
+        for found in earlier:
+            if (saved := saved_reply(*found)) is not None:
+                if found != key:
+                    save_reply(*key, saved)
+                return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
     structured = structured_model(model, schema, prompt, timeout=40, include_raw=True, reasoning_effort=reasoning_effort)
     with stage("model_call", provider="model", step=step):
         reply = invoke_openai(structured, prompt, data, step=step, context=context)
