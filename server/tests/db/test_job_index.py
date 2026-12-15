@@ -14,9 +14,9 @@ from fastapi.testclient import TestClient
 from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
+from rolewatch import (ai_steps, api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
                        index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
-                       screening_runs, source_http, stops, store)
+                       read_reuse, screening_runs, source_http, stops, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -210,6 +210,28 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
     assert reopened["posting"]["description"].endswith("Now hiring.")
     assert "data_compliance" not in reopened["posting"]["raw"]
+
+
+def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards):
+    ensure_search_indexes()
+    current = ai_steps.digests()["description_facts"]
+    kept = next(iter(read_reuse.KEPT.values()))[0].step_digest
+    reading = ai_steps.reading_digests(["description_facts"])["description_facts"]
+    rows = [("retired-old", "a", None, 4), ("retired-old", "b", "stale-reading", 4), ("retired-recent", "c", None, 1),
+            ("retired-carryable", "d", reading, 4), (current, "e", None, 4), (kept, "f", None, 4)]
+    with store.db(control=True) as conn:
+        for step, read, reading_digest, days in rows:
+            conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,saved_at)
+                            VALUES (%s,%s,'{}'::jsonb,%s,now()-make_interval(days=>%s))""",
+                         (step, read, reading_digest, days))
+
+    def left():
+        return sorted(row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts"))
+
+    dry = index_retention.trim(lambda: None, apply=False)
+    assert dry["steps"]["retired_reads"]["rows"] == 2 and left() == list("abcdef")
+    applied = index_retention.trim(lambda: None, apply=True)
+    assert applied["steps"]["retired_reads"]["rows"] == 2 and left() == list("cdef")
 
 
 def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards):
