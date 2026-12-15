@@ -25,6 +25,10 @@ LEASE_DURATION = timedelta(seconds=30)
 CONCURRENT_ASSESSMENTS = 12
 # A person who starts a search watches its first results arrive. After this long the rest is a backlog nobody waits on.
 WATCHED_FOR = timedelta(minutes=15)
+# Whether nobody waits on run `r`'s work, so it may wait for cheaper capacity: a scheduled refresh, a re-screen, an
+# assessment no run owns, or the tail of a search a person started.
+BACKGROUND = f"""(r.id IS NULL OR r.scheduled_for IS NOT NULL OR r.kind='rescreen'
+    OR COALESCE(r.collection_started_at,r.created_at)<now()-interval '{WATCHED_FOR.total_seconds():.0f} seconds')"""
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
@@ -121,12 +125,12 @@ def claim_run(conn, worker_id):
     if candidate is None:
         return None
     # Take a fresh snapshot after locking the workspace, in case another claim just committed.
-    return conn.execute("""
+    return conn.execute(f"""
         UPDATE runs r SET state='running',collection_started_at=COALESCE(r.collection_started_at,now()),
             worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
         WHERE (r.workspace_id,r.id)=(%s,%s)
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        RETURNING r.*,%s::boolean AS first_claim
+        RETURNING r.*,%s::boolean AS first_claim,{BACKGROUND} AS background
     """, (worker_id, LEASE_DURATION, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
 
 
@@ -135,9 +139,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     tasks = conn.execute(f"""
         WITH eligible AS (
             SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,
-                   -- Nobody waits on a scheduled refresh, a re-screen, an assessment no run owns or a long search's tail.
-                   (r.id IS NULL OR r.scheduled_for IS NOT NULL OR r.kind='rescreen'
-                    OR COALESCE(r.collection_started_at,r.created_at)<now()-%(watched)s) AS background
+                   {BACKGROUND} AS background
             FROM assessments a
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
@@ -177,7 +179,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             WHERE id IN (SELECT workspace_id FROM claimed)
         )
         SELECT * FROM claimed ORDER BY position
-    """, {"worker_id": worker_id, "lease": LEASE_DURATION, "watched": WATCHED_FOR,
+    """, {"worker_id": worker_id, "lease": LEASE_DURATION,
           "max_attempts": MAX_ATTEMPTS, "slots": slots, "idle": slots == CONCURRENT_ASSESSMENTS}).fetchall()
     return [{**task, "input": task.pop("screening_input")} for task in tasks]
 
