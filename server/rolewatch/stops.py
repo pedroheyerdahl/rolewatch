@@ -148,9 +148,9 @@ def watch():
         "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
             AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
         # Workday runs read the sites the daily dataset leaves out, each at least daily, so one unread for three slots
-        # since it was added or the dataset stopped covering it means the reads stalled, whether its IP is blocked, the
-        # Workday scope is paused or reads keep failing.
-        "workday_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active'
+        # since it was added or the dataset stopped covering it means the reads stalled. Cloudflare challenges most of
+        # our Workday requests, so the name expects that block (docs/OPERATIONS.md says what else shows here).
+        "workday_sites_blocked": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active'
             AND NOT coalesce(feed_read_at>now()-%(covers)s,false)
             AND greatest(coalesce(last_complete_read,created_at),feed_read_at+%(covers)s)<now()-interval '36 hours')""",
                                  {"covers": index_store.feed_covers()}),

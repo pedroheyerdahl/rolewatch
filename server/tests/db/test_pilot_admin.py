@@ -447,7 +447,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
     assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
-    assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_unread)" in urgent["text"]
+    assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_blocked)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
     assert "(inference_backlog_ended)" in urgent["text"]
@@ -473,7 +473,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(account_exa, 1 accounts: alice@example.test): 1x" in summary["text"]
     assert "(workday rate_limited): 1x" in summary["text"]
     # Urgent stops are emailed right away and never listed in the summary.
-    assert "workday_sites_unread" not in summary["text"] and "exa_billing" not in summary["text"]
+    assert "workday_sites_blocked" not in summary["text"] and "exa_billing" not in summary["text"]
 
 
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
