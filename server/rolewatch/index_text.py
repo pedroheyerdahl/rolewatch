@@ -79,6 +79,11 @@ def save(conn, texts) -> list[bytes]:
 TEXT_JOIN = "LEFT JOIN rolewatch_index.texts vt ON vt.digest=v.description_digest"
 
 
+def body_of(digest):
+    """SQL for the body of the text a workspace row names by `digest`, a column of its query."""
+    return f"(SELECT t.body FROM rolewatch_index.texts t WHERE t.digest={digest})"
+
+
 def describe(conn, rows, key="posting"):
     """Fill each row's posting with its description, decoded from the row's `description_body` (TEXT_JOIN). A trimmed
     record names no text and keeps none."""

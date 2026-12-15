@@ -1029,7 +1029,7 @@ def screening_envelope(posting, profile, *, conn=None):
 # digest, and an index posting's board payload, which its version holds. The publisher stays, since a job keeps the
 # one it was first seen with (ingest_posting). JOB_CONTENT selects both beside `j.posting`, and job_postings puts
 # them back.
-JOB_TEXT = "(SELECT t.body FROM rolewatch_index.texts t WHERE t.digest=j.description_digest)"
+JOB_TEXT = index_text.body_of("j.description_digest")
 JOB_RAW = f"""CASE WHEN j.posting ? '{index_version.INDEX_BOARD_VERSION}' THEN (SELECT found.raw FROM ({
     index_version.workspace_version("v.posting->'raw' AS raw", f"j.posting->>'{index_version.INDEX_BOARD_VERSION}'",
                                     "j.posting->>'key'")}) found) END"""

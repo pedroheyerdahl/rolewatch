@@ -35,7 +35,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
@@ -512,7 +512,7 @@ def detail(job_id: str):
 def job_detail(conn, job_id):
     job = conn.execute(
         f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES},
-                   (SELECT t.body FROM rolewatch_index.texts t WHERE t.digest=j.description_digest) AS description,
+                   {JOB_TEXT} AS description,
                    j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
                    CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
