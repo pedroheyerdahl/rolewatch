@@ -95,9 +95,9 @@ def observe_provider_call(provider, step, request, maximum_cost, invoke):
     return provider_observer.get()(provider, step, request, maximum_cost, live_call)
 
 
-def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, *, cache_read, cache_write):
+def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, route, *, cache_read, cache_write):
     """One cost event per OpenAI-model call, so spend can be summed by step, route and tier."""
-    event("openai_input_usage", provider="openai", ai_route=ai_route.served_provider(), step=step,
+    event("openai_input_usage", provider="openai", ai_route=route, step=step,
           workspace_id=str(current_workspace_id()), input_tokens=input_tokens, output_tokens=output_tokens,
           cost_usd=float(dollars) if dollars is not None else None, service_tier=tier,
           cache_read_tokens=cache_read, cache_write_tokens=cache_write)
@@ -582,6 +582,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                     measured.update(input_tokens=input_tokens, output_tokens=output_tokens, dollars=estimated_dollars)
                     log_openai_usage(step, input_tokens, output_tokens, estimated_dollars,
                                      "flex" if any(kind == "flex" for kind, _ in details) else "default",
+                                     ai_route.served_provider(),
                                      cache_read=sum(count for kind, count in details if kind.endswith("cache_read")),
                                      cache_write=sum(count for kind, count in details if kind.endswith("cache_creation")))
 
@@ -697,7 +698,7 @@ def invoke_openai_responses(body, *, step):
                     # Price what was asked for: a route such as the gateway can name the same model its own way.
                     dollars = _openai_cost(body["model"], tokens, discounted=answer.get("service_tier") == "flex")
                     log_openai_usage(step, tokens["input_tokens"], tokens["output_tokens"], dollars,
-                                     answer.get("service_tier"), cache_read=tokens["input_token_details"]["cache_read"],
+                                     answer.get("service_tier"), ai_route.current_provider(), cache_read=tokens["input_token_details"]["cache_read"],
                                      cache_write=tokens["input_token_details"]["cache_creation"])
             except APIStatusError:
                 dollars = Decimal(0)  # OpenAI bills no error response.
