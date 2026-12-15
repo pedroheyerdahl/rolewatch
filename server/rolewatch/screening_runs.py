@@ -356,17 +356,22 @@ def prepare_search_rechecks(conn, run, ids):
 def recheck_workday_pages(conn):
     """Check again each automatic result read from a Workday listing whose requisition page has since arrived or run
     out of retries. The page state is part of the posting's version, so each job is checked once per change."""
-    jobs = conn.execute(f"""SELECT j.posting FROM assessments a
+    due = f"""FROM assessments a
         JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-        JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%s AND d.expires_at>now()
+        JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%(version)s AND d.expires_at>now()
         WHERE a.state='complete' AND a.result ? 'detail_pending' AND {RECHECKABLE} AND {AUTOMATED}
-          AND {store.WORKDAY_PAGE_STATE} IS DISTINCT FROM COALESCE(a.input->'posting'->>%s, '')
-          AND {store.WORKDAY_PAGE_STATE} IS NOT NULL
-        FOR UPDATE OF j SKIP LOCKED""", (index_version.INDEX_BOARD_VERSION, store.WORKDAY_PAGE)).fetchall()
+          AND {store.WORKDAY_PAGE_STATE} IS DISTINCT FROM COALESCE(a.input->'posting'->>%(page)s, '')
+          AND {store.WORKDAY_PAGE_STATE} IS NOT NULL"""
+    keys = {"version": index_version.INDEX_BOARD_VERSION, "page": store.WORKDAY_PAGE}
+    if not conn.execute(f"SELECT 1 {due} LIMIT 1", keys).fetchone():
+        return 0
+    # Lock in matching's order, the profile before its jobs. Locked jobs can't move between this read and their new
+    # version, and one another writer holds waits for the next pass.
+    profile = profile_data(conn, lock=True)
+    jobs = conn.execute(f"SELECT j.posting {due} FOR UPDATE OF j SKIP LOCKED", keys).fetchall()
     if jobs:
-        # The job rows stay locked, so collection can't move a job between this read and its new version. A recheck
-        # can switch to a version already decided, which no worker completion announces.
-        rescreen_postings(conn, profile_data(conn, lock=True), [job["posting"] for job in jobs])
+        rescreen_postings(conn, profile, [job["posting"] for job in jobs])
+        # A recheck can switch to a version already decided, which no worker completion announces.
         mark_inbox_changed(conn)
     return len(jobs)
 
