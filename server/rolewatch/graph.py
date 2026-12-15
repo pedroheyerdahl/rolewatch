@@ -175,8 +175,8 @@ def facts_of(state) -> PostingFacts:
 def unread_location(result: Check):
     """The location rules a failed read left undecided: a worksite no place rule reads, or a location exclusion that a
     description read which failed to verify voided. Either is a failed read, never an uncertain posting."""
-    return [unknown for unknown in result.unknowns if unknown.criterion in LOCATION_CRITERIA and (
-        unknown.unread_cause == "unplaced" or unknown.unread_cause == "read_failed" and unknown.claims)]
+    return [unknown for unknown in result.unknowns if unknown.criterion in LOCATION_CRITERIA and unknown.state == "unread"
+            and (unknown.unread_cause == "unplaced" or unknown.unread_cause == "read_failed" and unknown.claims)]
 
 
 def next_stage(state, result: Check):

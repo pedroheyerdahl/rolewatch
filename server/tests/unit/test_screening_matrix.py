@@ -242,8 +242,9 @@ POSTINGS = {
      "unknown"),
     # A read that failed to verify voids the board's exclusion, and the job is held out unread, never shown.
     ("Onsite - Austin, TX", "Remote within Brazil.", remote("Fully remote within Brazil.", "BR"), "unread"),
+    # A remote option whose area failed to verify is an uncertain option that fits, so the job stays shown.
     ("Onsite - Austin, TX", "Remote within Brazil.", remote("Remote", "BR") | {"area_quote": "Only in Brazil"},
-     "unread"),
+     "unknown"),
 ])
 def test_uncertain_or_failed_location_evidence_cannot_exclude_at_either_filter(board, text, option, scope):
     result, card, board_read, description, *_ = run("greenhouse", label(board), text, [option], "BR", ["remote"])
