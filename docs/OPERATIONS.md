@@ -919,8 +919,8 @@ the embedding pass builds; retention waits for it.
 
 A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
-those rows (`retired_reads` in the scorecard) once they are three days old, counted from when they were saved, not from the change that retired them. A rollback
-soon after a change finds them; one after three days of their age may not. Deleted rows free space inside the table, not on the volume; a table reload returns it.
+those rows (`retired_reads` in the scorecard) once they are three days old, counted from when they were saved, not from the change that retired them. Only reads
+saved less than three days ago are protected; older ones can go at the first sweep after a change. Deleted rows free space inside the table, not on the volume; a table reload returns it.
 
 The daily retention check expires cached employer pages after 15 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
