@@ -1,6 +1,6 @@
 """Submit and settle the index's asynchronous location reads."""
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -9,7 +9,6 @@ from decimal import Decimal
 from hashlib import sha256
 from itertools import batched, islice
 from time import monotonic
-from typing import Literal
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
@@ -57,7 +56,7 @@ def location_reading_digest():
 
 
 def paired_reading_digest():
-    # Only the batch envelope changes. Store the decoded options under the ordinary reading digest.
+    # The paired prompt has its own provenance even though its decoded options use the ordinary schema.
     return sha256((location_reading_digest() + PAIRED_ARRANGEMENT_RULE + PAIRED_INSTRUCTIONS).encode()).hexdigest()
 
 
@@ -347,12 +346,9 @@ class DescriptionOnlyReading(BaseModel):
     work_options: list[DescriptionOption]
 
 
-class PairedLocationOptionGroup(description_facts.LocationReading):
-    id: Literal[1, 2]
-
-
 class PairedLocationReading(BaseModel):
-    postings: list[PairedLocationOptionGroup]
+    # A malformed sibling must not stop validation of an independently identified posting.
+    postings: list[object]
 
 
 def reply_reading(body, *, schema):
@@ -418,11 +414,22 @@ def readings_for_request(body, schema, leader, readers, *, paired):
         reading = reply_reading(body, schema=schema)
         return dict.fromkeys(readers, reading) if reading is not None else {}
     reading = reply_reading(body, schema=PairedLocationReading)
-    if reading is None or sorted(entry.id for entry in reading.postings) != [1, 2]:
+    if reading is None:
         return {}
     other = next(reader for reader in readers if reader != leader)
     keys = {1: leader, 2: other}
-    return {keys[entry.id]: schema(work_options=entry.work_options) for entry in reading.postings}
+    entries = [(entry.get("id"), entry) for entry in reading.postings
+               if isinstance(entry, dict) and type(entry.get("id")) is int]
+    counts = Counter(number for number, _ in entries)
+    results = {}
+    for number, entry in entries:
+        if number not in keys or counts[number] != 1:
+            continue
+        try:
+            results[keys[number]] = schema.model_validate(entry)
+        except ValidationError:
+            continue
+    return results
 
 
 def collect(client, job, claim_id):
@@ -484,12 +491,18 @@ def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         step_digest, reading_digest = job["step_digest"], job["reading_digest"]
+        paired_keys = set()
+        singleton_digest = reading_digest
         if reading_digest == paired_reading_digest():
-            reading_digest = location_reading_digest()
+            singleton_digest = location_reading_digest()
+            for key, ref in job["items"].items():
+                if len(ref) > 3:
+                    paired_keys.update((key, ref[3]))
         for page in batched(facts.items(), 500):
             with conn.pipeline():
                 for key, (posting, reading) in page:
-                    saved = (reading_digest, reading) if reading_digest else None
+                    digest = reading_digest if key in paired_keys else singleton_digest
+                    saved = (digest, reading) if digest else None
                     store.save_posting_facts(step_digest, key, posting, saved, conn=conn, replace=False)
         call = INDEX_WORKSPACE_ID, job["hold_day"], "openai", job["hold_dollars"], (BUDGET, job["hold_dollars"])
         paid_usage.record_usage(call, estimated_dollars=cost, input_tokens=input_tokens, output_tokens=output_tokens,

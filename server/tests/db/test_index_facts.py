@@ -82,7 +82,7 @@ def location_batch(monkeypatch):
         silent = set()
         requests = ()
         response_details = {"cached_tokens": 20, "cache_write_tokens": 30}
-        repeat_reply_id = False
+        paired_reply_error = None
 
         def __enter__(self):
             self.files = SimpleNamespace(create=self.upload, content=self.outputs)
@@ -129,8 +129,12 @@ def location_batch(monkeypatch):
                 posting = json.loads(body["input"][1]["content"])
                 if isinstance(posting, list):
                     readings = [{"id": entry["id"], **fixture_location_reading(entry, self.silent)} for entry in reversed(posting)]
-                    if self.repeat_reply_id:
+                    if self.paired_reply_error == "duplicate":
                         readings[1]["id"] = readings[0]["id"]
+                    elif self.paired_reply_error == "missing":
+                        readings.pop()
+                    elif self.paired_reply_error == "invalid":
+                        del readings[1]["work_options"]
                     text = json.dumps({"postings": readings})
                 else:
                     text = json.dumps(fixture_location_reading(posting, self.silent))
@@ -241,35 +245,40 @@ def test_index_reads_run_in_several_batches_at_once(boards, location_batch, monk
     assert len(index_rows("SELECT id FROM rolewatch_index.description_batches")) == 2
 
 
-@pytest.mark.parametrize("repeat_reply_id", [False, True], ids=["out_of_order", "duplicate"])
+@pytest.mark.parametrize("reply_error", [None, "duplicate", "missing", "invalid"],
+                         ids=["out_of_order", "duplicate", "missing", "invalid"])
 def test_paired_location_batch_matches_each_reply_to_its_posting(
-        boards, location_batch, monkeypatch, caplog, repeat_reply_id):
-    descriptions = ["Remote role building systems in Brazil.", "Remote role building pipelines in Canada."]
+        boards, location_batch, monkeypatch, caplog, reply_error):
+    descriptions = ["Remote systems in Brazil.", "Remote pipelines in Canada.", "Remote tooling in Chile."]
     boards.rows[BOARD] = [listing(number, content=description) for number, description in enumerate(descriptions, 1)]
-    location_batch.repeat_reply_id = repeat_reply_id
+    location_batch.paired_reply_error = reply_error
     crawl_with_facts()
-    request, = location_batch.requests
+    request, solo = location_batch.requests
     assert request["body"]["max_output_tokens"] == 2 * description_facts.LOCATION_OUTPUT_LIMIT
+    pair = json.loads(request["body"]["input"][1]["content"])
+    singleton = json.loads(solo["body"]["input"][1]["content"])
     batch, = index_rows("SELECT items,reading_digest FROM rolewatch_index.description_batches")
     assert batch["reading_digest"] == index_facts_batch.paired_reading_digest()
-    assert len(batch["items"]) == 2
+    assert len(batch["items"]) == 3
     assert [ref[3] for ref in batch["items"].values() if len(ref) == 4] == [request["custom_id"]]
 
     location_batch.terminal = True
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     index_facts.run_index_facts()
-    rows = index_rows("SELECT facts,reading_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s",
-                      digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP])
+    step = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    rows = index_rows("SELECT read_digest,facts,reading_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", step)
     assert not index_rows("SELECT id FROM rolewatch_index.description_batches")
     usage, = index_rows("SELECT spent_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
-    assert usage["spent_dollars"] == Decimal("0.000054475")
+    assert usage["spent_dollars"] == 2 * Decimal("0.000054475")
     settled, = (event for event in caplog.records if event.message == "index_location_batch_finished")
-    assert (settled.reads, settled.requests) == (2, 1)
-    if repeat_reply_id:
-        assert not rows
-    else:
-        assert {row["reading_digest"] for row in rows} == {reading_digest()}
-        assert {row["facts"]["work_options"]["claims"][0]["quote"] for row in rows} == set(descriptions)
+    assert (settled.reads, settled.requests) == (3, 2)
+
+    expected = {singleton["description"]: reading_digest()}
+    if reply_error != "duplicate":
+        accepted = pair if reply_error is None else pair[1:]
+        expected.update({entry["description"]: index_facts_batch.paired_reading_digest() for entry in accepted})
+    assert {row["facts"]["work_options"]["claims"][0]["quote"]: row["reading_digest"] for row in rows} == expected
+    assert all(store.saved_posting_facts(step, row["read_digest"]) for row in rows)
 
 
 def test_index_reads_missing_board_facts_before_board_tags_that_prose_can_expand(disposable_database, location_batch):
