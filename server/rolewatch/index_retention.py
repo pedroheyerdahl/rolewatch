@@ -311,10 +311,11 @@ def _drop_texts(conn, apply, totals, _bench):
         if row["last"] is None:
             return
         if apply and row["rows"]:
-            # A crawl may have saved one of these texts again since the batch was read.
-            conn.execute("""DELETE FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT EXISTS (
-                                SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)""",
-                         (row["digests"],))
+            # A crawl may have saved one of these texts again since the batch was read, or hold it to (index_text.save).
+            conn.execute("""DELETE FROM rolewatch_index.texts WHERE digest IN (
+                                SELECT digest FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT EXISTS (
+                                    SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)
+                                FOR UPDATE SKIP LOCKED)""", (row["digests"],))
         _add(totals, "texts", row)
         after = row["last"]
         yield

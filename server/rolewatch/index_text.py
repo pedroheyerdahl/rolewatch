@@ -26,7 +26,10 @@ def digest(text: str) -> bytes:
 
 def add_dictionary(dictionary_id, body):
     """Remember a dictionary read some other way, as an evaluation reading production through the SQL gateway."""
-    _dictionaries[dictionary_id] = zstandard.ZstdCompressionDict(bytes(body))
+    dictionary = zstandard.ZstdCompressionDict(bytes(body))
+    # Prepared once: unprepared, each new compressor digests the whole dictionary again (about 7 ms per text).
+    dictionary.precompute_compress(level=LEVEL)
+    _dictionaries[dictionary_id] = dictionary
 
 
 def _dictionary(conn, dictionary_id):
@@ -56,8 +59,10 @@ def decode(conn, body) -> str:
 def save(conn, texts) -> list[bytes]:
     """Store the texts not stored yet and return each one's digest, in order."""
     digests = [digest(text) for text in texts]
+    # The lock keeps retention (index_retention._drop_texts) from deleting a reused text before this transaction
+    # points a version at it.
     stored = {bytes(row["digest"]) for row in conn.execute(
-        "SELECT digest FROM rolewatch_index.texts WHERE digest=ANY(%s)", (list(set(digests)),))}
+        "SELECT digest FROM rolewatch_index.texts WHERE digest=ANY(%s) FOR KEY SHARE", (list(set(digests)),))}
     new = {key: text for key, text in zip(digests, texts, strict=True) if key not in stored}
     if new:
         compress = compressor(conn).compress
