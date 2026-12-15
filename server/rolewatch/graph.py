@@ -91,6 +91,7 @@ class ScreeningAttempt:
     # Only the last attempt turns a failed fact read into an unread fact. Earlier attempts raise, and the worker retries.
     final: bool = True
     saved_facts: FactStore | None = None
+    saved_facts_only: bool = False
     read_form: Callable[[str], Form] = read_form
     research: Callable[..., tuple[tuple[dict, ...] | None, str | None]] = employer.research
     # A guest waiting for results can use the facts already available when a public read is deferred.
@@ -247,12 +248,16 @@ def saved_read(runtime, step, read_digest, read, posting=None):
     """The facts the step saved for this input, or a new read that is saved for every workspace. `read` returns the
     facts and the model's reading when the step keeps it. A step that reads the posting's text passes the posting, so
     an earlier read it still holds carries. Returns the facts and the number of model calls made."""
-    store = attempt_of(runtime).saved_facts
+    attempt = attempt_of(runtime)
+    store = attempt.saved_facts
     step_digest = digests([step])[step]
+    if store and (saved := store.load(step_digest, read_digest)) is not None:
+        return saved, 0
+    if attempt.saved_facts_only:
+        fields = description_facts.STEP_FIELDS.get(step, STAGES["application_facts"].fields)
+        return unread_facts(fields, "deferred"), 0
     if not store:
         return read()[0], 1
-    if (saved := store.load(step_digest, read_digest)) is not None:
-        return saved, 0
     with store.claim(step_digest, read_digest):
         # Another assessment may have saved this read while this one waited.
         if (saved := store.load(step_digest, read_digest)) is not None:

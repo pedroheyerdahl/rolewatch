@@ -1,4 +1,5 @@
 """Local HTTP interface for Rolewatch."""
+import asyncio
 import time
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
@@ -1607,18 +1608,28 @@ def guest_preview_options():
 
 
 @app.post("/internal/guest-preview")
-def guest_matches(request: GuestPreviewRequest, http: Request):
+async def guest_matches(request: GuestPreviewRequest, http: Request):
+    progress = guest_preview.PreviewProgress(request.preview_id)
     with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
+        # Shield the lease owner from HTTP cancellation. It releases the lease after its current reads settle.
+        task = asyncio.create_task(run_in_threadpool(guest_preview.preview, request.answers, progress))
+        task.add_done_callback(lambda finished: finished.exception() if not finished.cancelled() else None)
         try:
-            preview_id, matches = guest_preview.preview(request.answers, request.preview_id)
+            preview_id, matches = await asyncio.wait_for(asyncio.shield(task), guest_preview.RESPONSE_SECONDS)
         except guest_preview.PreviewInProgress:
             http.state.reason = "guest_preview_in_progress"
             return Response(status_code=409)
         except guest_preview.PreviewExpired:
             http.state.reason = "guest_preview_expired"
             return Response(status_code=410)
+        except TimeoutError:
+            progress.timed_out = True
+            preview_id, matches = progress.preview_id, progress.matches
     if matches is None:
         return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)
+    if progress.timed_out and not matches:
+        http.state.reason = "timeout"
+        return JSONResponse({"preview_id": str(preview_id) if preview_id else None}, status_code=504)
     return {"preview_id": preview_id, "matches": matches}
 
 

@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -1552,9 +1552,9 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert response.status_code == 200
     preview_id = response.json()["preview_id"]
     matches = response.json()["matches"]
-    # The US-only opening never reaches screening. The unread one stays, flagged, and the Brazil one is not.
+    # Confirmed Brazil ranks first, the unread opening stays flagged, and the US-only opening is excluded.
     assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
-        ("Engineer 2", None, True), ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False)]
+        ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False), ("Engineer 2", None, True)]
     # With the work they want described, signing up starts the account's first search.
     with store.db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_control.guest_previews
@@ -1571,14 +1571,14 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
 
-@pytest.mark.parametrize(("stop_at_deadline", "last_screened"), [
-    pytest.param(False, 8, id="filled"),
-    pytest.param(True, 6, id="time-limit"),
+@pytest.mark.parametrize(("stop_at_deadline", "last_screened", "expected"), [
+    pytest.param(False, 10, [10, 9, 6], id="best-of-all-screened"),
+    pytest.param(True, 6, [6], id="time-limit"),
 ])
-def test_guest_preview_keeps_screening_after_five_exclusions(boards, monkeypatch, stop_at_deadline, last_screened):
+def test_guest_preview_shows_best_screened_matches(boards, monkeypatch, stop_at_deadline, last_screened, expected):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     with store.db(control=True) as conn:
-        for number in range(1, 10):
+        for number in range(1, 11):
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     if stop_at_deadline:
@@ -1588,12 +1588,17 @@ def test_guest_preview_keeps_screening_after_five_exclusions(boards, monkeypatch
     screened = []
     excluded_titles = {f"Data Engineer {number}" for number in range(1, 6)}
 
-    def screen(envelope):
+    def screen(envelope, *, saved_facts_only):
         title = envelope["posting"]["title"]
         screened.append(title)
+        assert saved_facts_only == (title not in excluded_titles)
         if title in excluded_titles:
             return graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", [])
-        return {"outcome": "strong"}
+        if title == "Data Engineer 10":
+            return {"outcome": "strong", "location_scope": "eligible"}
+        if title == "Data Engineer 9":
+            return {"outcome": "strong", "location_scope": "unknown"}
+        return {"outcome": "plausible"}
 
     monkeypatch.setattr(guest_preview, "_screen", screen)
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
@@ -1605,9 +1610,65 @@ def test_guest_preview_keeps_screening_after_five_exclusions(boards, monkeypatch
 
     assert response.status_code == 200
     assert [card["title"] for card in response.json()["matches"]] == [
-        f"Data Engineer {number}" for number in range(6, last_screened + 1)
+        f"Data Engineer {number}" for number in expected
     ]
-    assert sorted(screened) == [f"Data Engineer {number}" for number in range(1, last_screened + 1)]
+    assert len(screened) == last_screened
+    assert set(screened) == {f"Data Engineer {number}" for number in range(1, last_screened + 1)}
+    with store.db(control=True) as conn:
+        assert not conn.execute("SELECT 1 FROM rolewatch_index.read_demand LIMIT 1").fetchone()
+
+
+@pytest.mark.parametrize("match_ready", [False, True], ids=["retryable-timeout", "partial-matches"])
+def test_guest_preview_responds_before_slow_screening_and_preserves_its_lease(boards, monkeypatch, match_ready):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setattr(guest_preview, "RESPONSE_SECONDS", 1)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    with store.db(control=True) as conn:
+        for number in (1, 2):
+            list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
+    slow_started, finish, settled = Event(), Event(), Event()
+
+    def screen(envelope, *, saved_facts_only):
+        assert not saved_facts_only
+        if envelope["posting"]["title"] == "Data Engineer 1":
+            return {"outcome": "strong"} if match_ready else None
+        slow_started.set()
+        assert finish.wait(timeout=10)
+        return {"outcome": "strong"}
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    preview = guest_preview.preview
+
+    def track_settlement(answers, progress):
+        result = preview(answers, progress)
+        settled.set()
+        return result
+
+    monkeypatch.setattr(api.app.router, "lifespan_context", test_lifespan)
+    monkeypatch.setattr(guest_preview, "preview", track_settlement)
+    monkeypatch.setattr(guest_preview, "_screen", screen)
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        with TestClient(api.app) as client:
+            answers = {"titles": ["Data Engineer"], "residence": "BR"}
+            response = client.post("/internal/guest-preview", json={"answers": answers})
+            try:
+                assert slow_started.is_set()
+                assert response.status_code == (200 if match_ready else 504)
+                if match_ready:
+                    assert [card["title"] for card in response.json()["matches"]] == ["Data Engineer 1"]
+                preview_id = response.json()["preview_id"]
+                assert client.post("/internal/guest-preview", json={"answers": answers, "preview_id": preview_id}
+                                   ).status_code == 409
+            finally:
+                finish.set()
+                assert settled.wait(timeout=5)
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT match_lease_expires_at FROM rolewatch_control.guest_previews WHERE id=%s",
+                            (preview_id,)).fetchone()["match_lease_expires_at"] is None
 
 
 def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, monkeypatch):
@@ -1690,11 +1751,10 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
     matching, finish = Event(), Event()
     calls = []
 
-    def screen(criteria, _profile):
+    def screen(criteria, _profile, _progress):
         calls.append(criteria["titles"])
         matching.set()
         assert finish.wait(timeout=10)
-        return []
 
     monkeypatch.setattr(guest_preview, "_screen_best", screen)
     request = {"preview_id": str(preview_id), "answers": {"titles": ["Data Engineer"], "residence": "BR"}}

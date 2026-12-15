@@ -93,11 +93,6 @@ export const previewMessages = {
   'Show my matches': ['Ver minhas vagas', 'Ver mis vacantes'],
   'Finding your best matches…': ['Buscando suas melhores vagas…', 'Buscando tus mejores empleos…'],
   'Your best matches today': ['Suas melhores vagas hoje', 'Tus mejores empleos de hoy'],
-  'We matched your answers against every open job in our index that can hire in {country} and read the top 5 closely. Here are the best.':
-    [
-      'Comparamos suas respostas com todas as vagas abertas do nosso índice que podem contratar em {country} e lemos as 5 primeiras com atenção. Estas são as melhores.',
-      'Comparamos tus respuestas con todos los empleos abiertos de nuestro índice que pueden contratar en {country} y leímos los 5 primeros con atención. Estos son los mejores.',
-    ],
   '{company} doesn’t say clearly where it hires. We kept it and flagged it so you can check.': [
     '{company} não deixa claro onde contrata. Mantivemos a vaga e marcamos para você conferir.',
     '{company} no deja claro dónde contrata. Mantuvimos el empleo y lo marcamos para que lo revises.',
@@ -137,10 +132,10 @@ export const previewMessages = {
     'Nenhuma vaga combina bem ainda',
     'Ningún empleo encaja bien todavía',
   ],
-  'None of today’s open jobs that can hire in {country} passed a close read for these titles. A related title or more work setups usually find more.':
+  'We didn’t find a close match for these titles in {country}. A related title or more work setups may help.':
     [
-      'Nenhuma vaga aberta hoje que pode contratar em {country} passou na leitura atenta para esses cargos. Um cargo parecido ou mais formatos de trabalho costumam encontrar mais.',
-      'Ningún empleo abierto hoy que puede contratar en {country} pasó la lectura atenta para estos puestos. Un puesto parecido o más modalidades de trabajo suelen encontrar más.',
+      'Não encontramos uma vaga que combine bem com esses cargos em {country}. Um cargo parecido ou mais formatos de trabalho podem ajudar.',
+      'No encontramos un empleo que encaje bien con estos puestos en {country}. Un puesto similar o más modalidades de trabajo pueden ayudar.',
     ],
   'Edit job titles': ['Editar cargos', 'Editar puestos'],
   'Add hybrid and on-site': ['Incluir híbrido e presencial', 'Incluir híbrido y presencial'],

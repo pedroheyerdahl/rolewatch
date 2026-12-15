@@ -446,12 +446,6 @@ export function GuestPreview({
       {step === 'results' && matches.length > 0 && (
         <section>
           {question('Your best matches today')}
-          <p>
-            {t(
-              'We matched your answers against every open job in our index that can hire in {country} and read the top 5 closely. Here are the best.',
-              { country },
-            )}
-          </p>
           <ol className="guest-matches" role="list">
             {matches.map((match, index) => (
               <li key={index}>
@@ -505,7 +499,7 @@ export function GuestPreview({
           {question('Nothing fits closely yet')}
           <p>
             {t(
-              'None of today’s open jobs that can hire in {country} passed a close read for these titles. A related title or more work setups usually find more.',
+              'We didn’t find a close match for these titles in {country}. A related title or more work setups may help.',
               { country },
             )}
           </p>
