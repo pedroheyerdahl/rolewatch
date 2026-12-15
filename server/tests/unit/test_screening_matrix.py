@@ -237,14 +237,18 @@ POSTINGS = {
 }
 
 
-@pytest.mark.parametrize("board,text,option", [
-    ("Remote", "Fully remote within the US (salary $100,000 per year).", remote("Fully remote within the US", "US")),
-    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Fully remote within Brazil.", "BR")),
-    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Remote", "BR") | {"area_quote": "Only in Brazil"}),
+@pytest.mark.parametrize("board,text,option,scope", [
+    ("Remote", "Fully remote within the US (salary $100,000 per year).", remote("Fully remote within the US", "US"),
+     "unknown"),
+    # A read that failed to verify voids the board's exclusion, and the job is held out unread, never shown.
+    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Fully remote within Brazil.", "BR"), "unread"),
+    # A remote option whose area failed to verify is an uncertain option that fits, so the job stays shown.
+    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Remote", "BR") | {"area_quote": "Only in Brazil"},
+     "unknown"),
 ])
-def test_uncertain_or_failed_location_evidence_cannot_exclude_at_either_filter(board, text, option):
+def test_uncertain_or_failed_location_evidence_cannot_exclude_at_either_filter(board, text, option, scope):
     result, card, board_read, description, *_ = run("greenhouse", label(board), text, [option], "BR", ["remote"])
-    assert result.outcome == "continue" and card["location_scope"] == "unknown"
+    assert result.outcome == "continue" and card["location_scope"] == scope
     facts = index_match.index_facts(board_read, description, PostingFacts())
     assert graph.check(facts, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
 

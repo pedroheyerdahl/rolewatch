@@ -161,6 +161,17 @@ def test_claims_keep_only_quotes_from_the_description_and_normalize_countries():
     assert facts.work_options.unread_cause == "read_failed"
 
 
+def test_an_area_quote_that_drops_a_bracket_still_grounds():
+    description = "- On-site role in our Almaty office (we will relocate you from anywhere)."
+    reading = empty_reading(work_options=[option(
+        "onsite", "On-site role in our Almaty office", hiring_area=["anywhere"], countries=["KZ"],
+        worksites=["Almaty office"], area_quote="we will relocate you from anywhere.")])
+    facts, dropped = description_facts.ground(reading, description)
+    onsite, = facts.work_options.claims
+    assert (onsite.value.mode, onsite.value.uncertain, onsite.value.worksite_countries) == ("onsite", False, ["KZ"])
+    assert (dropped, facts.work_options.unread_cause) == ({}, None)
+
+
 def test_a_partly_unmapped_hiring_area_leaves_the_read_incomplete():
     description = "Fully remote within Brazil or Patagonia."
     reading = empty_reading(work_options=[option("remote", description, hiring_area=["BR", "ZZ"])])
