@@ -22,7 +22,7 @@ STEPS = {
     "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL",
                      "title_triage.TITLE_TRIAGE_BATCH"),
     "screening_fit": (
-        "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL",
+        "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL", "graph.FIT_EFFORT",
         "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE",
     ),
     "preference_confirmation": (

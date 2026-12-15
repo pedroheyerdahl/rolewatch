@@ -503,11 +503,15 @@ def completion_usage(completion) -> UsageMetadata | None:
     return usage
 
 
-def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C901
+def invoke_openai(model, prompt: str, payload: str | dict, *, step, context: dict | None = None):  # noqa: C901
+    """`context` is input that many calls share, such as one account's profile. It goes in its own instruction message
+    before the payload, where the provider's cache ends a prefix, so calls that share it read it from the cache."""
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-    messages = [("system", prompt), ("human", content)]
+    shared = json.dumps(context, ensure_ascii=False) if context is not None else None
+    messages = [("system", prompt), *([("system", shared)] if shared is not None else []), ("human", content)]
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
-    input_bound = len(prompt.encode()) + len(content.encode()) + 2 * OPENAI_SCHEMA_BYTE_LIMIT
+    input_bound = (len(prompt.encode()) + len(content.encode()) + len((shared or "").encode())
+                   + 2 * OPENAI_SCHEMA_BYTE_LIMIT)
     if isinstance(model, _StructuredOpenAI):
         requested = model.name.partition(":")[2]
         priced_models = (requested,)
@@ -599,7 +603,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
             "raised": raised,
         }
 
-    request = {"prompt": prompt, "payload": content, "schema": _serialized_schema(model.schema),
+    request = {"prompt": prompt, **({"context": shared} if shared is not None else {}), "payload": content, "schema": _serialized_schema(model.schema),
                "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw,
                **model.budgeted_options}
     reply = observe_provider_call("openai", step, request, maximum_cost, live_call)
