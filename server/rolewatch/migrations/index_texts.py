@@ -39,26 +39,32 @@ def migrate(conn, _version):
     """)
 
 
-def _convert(conn):
+def save_texts(conn, rows):
+    """Store each row's description (`title`, `description`) and return its digest and, for a description longer than
+    screening reads, the read key of the cut text the index keeps, as the index cuts new ones. The production reload
+    (OPERATIONS.md, 69 → 70) stores its rows through this too."""
     from .. import description_facts  # It imports the store, which imports this module.
+    texts = [row["description"][:MAX_DESCRIPTION_CHARS] for row in rows]
+    return [(digest, description_facts.read_key({"title": row["title"], "description": text})
+             if len(text) < len(row["description"]) else None)
+            for row, text, digest in zip(rows, texts, index_text.save(conn, texts), strict=True)]
+
+
+def _convert(conn):
     index_text.train(conn, [row["text"] for row in conn.execute(f"""
         SELECT left(posting->>'description',{MAX_DESCRIPTION_CHARS}) AS text
         FROM rolewatch_index.posting_versions WHERE jsonb_typeof(posting->'description')='string'
         ORDER BY random() LIMIT {index_text.TRAINING_SAMPLES}""")])
     conn.execute("""CREATE TEMP TABLE version_texts (opening_id bigint, version text, digest bytea, read_digest text)
                     ON COMMIT DROP""")
-    # Descriptions longer than screening reads are cut, as the index cuts new ones, and their read key follows.
     with conn.cursor("version_texts") as rows:
         rows.execute("""SELECT opening_id,version,posting->>'title' AS title,posting->>'description' AS description
                         FROM rolewatch_index.posting_versions WHERE jsonb_typeof(posting->'description')='string'""")
         for page in batched(rows, 1000):
-            texts = [row["description"][:MAX_DESCRIPTION_CHARS] for row in page]
-            digests = index_text.save(conn, texts)
+            saved = save_texts(conn, page)
             with conn.cursor().copy("COPY version_texts FROM STDIN") as copy:
-                for row, text, digest in zip(page, texts, digests, strict=True):
-                    cut = len(text) < len(row["description"])
-                    copy.write_row((row["opening_id"], row["version"], digest, description_facts.read_key(
-                        {"title": row["title"], "description": text}) if cut else None))
+                for row, (digest, read_digest) in zip(page, saved, strict=True):
+                    copy.write_row((row["opening_id"], row["version"], digest, read_digest))
     conn.execute("""
         UPDATE rolewatch_index.posting_versions v
         SET posting=v.posting-'description',description_digest=t.digest,read_digest=COALESCE(t.read_digest,v.read_digest)

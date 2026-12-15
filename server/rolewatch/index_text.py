@@ -9,8 +9,8 @@ from hashlib import sha256
 
 import zstandard
 
-# Postings longer than this are cut where they enter the index and a workspace, matching the live page cap in
-# exa_client, so every reader of a posting reads the same text.
+# Postings longer than this are cut where they enter the index and a workspace, so every reader of a posting reads
+# the same text.
 MAX_DESCRIPTION_CHARS = 60_000
 LEVEL = 9
 DICTIONARY_BYTES = 1 << 20
