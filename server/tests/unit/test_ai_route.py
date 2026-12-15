@@ -1,4 +1,6 @@
 import httpx
+from contextvars import ContextVar
+
 import pytest
 from openai import APIStatusError
 
@@ -127,3 +129,14 @@ def test_gateway_chat_input_is_priced_at_the_cache_write_rate_it_is_billed_at():
     assert paid_usage._openai_cost("gpt-6-luna", paid_usage._gateway_billed(flex)) == standard / 2
     cached = {**usage, "input_token_details": {"cache_read": 1000, "cache_creation": 100}}
     assert paid_usage._gateway_billed(cached) is cached
+
+
+def test_a_call_is_settled_on_the_route_that_served_it(monkeypatch):
+    # Another call opens the gateway window while this one runs on OpenAI direct.
+    def call():
+        monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+        return "ok"
+
+    monkeypatch.setattr(ai_route, "_served_route", ContextVar("served", default=None))
+    ai_route.run(call)
+    assert ai_route.via_gateway() and ai_route.served_provider() == ai_route.OPENAI

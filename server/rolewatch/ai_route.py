@@ -23,6 +23,8 @@ _gateway_until = 0.0
 _paused_until = 0.0
 # The route of the attempt run() is making, so the call and its refusal handling agree on one route.
 _attempt_route = ContextVar("ai_route_attempt", default=None)
+# The route of the last attempt a call in this context finished, so settlement prices the route that served it.
+_served_route = ContextVar("ai_route_served", default=None)
 
 
 def fallback_enabled() -> bool:
@@ -36,6 +38,12 @@ def via_gateway() -> bool:
 
 def current_provider() -> str:
     return GATEWAY if via_gateway() else OPENAI
+
+
+def served_provider() -> str:
+    """The route that served this context's last call, whatever the gateway window says now."""
+    route = _served_route.get()
+    return current_provider() if route is None else GATEWAY if route else OPENAI
 
 
 def provider_options(provider) -> dict:
@@ -82,6 +90,7 @@ def _attempt(call, gateway):
         return call()
     finally:
         _attempt_route.reset(token)
+        _served_route.set(gateway)
 
 
 def _pause_on_billing(error, *, last_route):

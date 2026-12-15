@@ -97,7 +97,7 @@ def observe_provider_call(provider, step, request, maximum_cost, invoke):
 
 def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, *, cache_read, cache_write):
     """One cost event per OpenAI-model call, so spend can be summed by step, route and tier."""
-    event("openai_input_usage", provider="openai", ai_route=ai_route.current_provider(), step=step,
+    event("openai_input_usage", provider="openai", ai_route=ai_route.served_provider(), step=step,
           workspace_id=str(current_workspace_id()), input_tokens=input_tokens, output_tokens=output_tokens,
           cost_usd=float(dollars) if dollars is not None else None, service_tier=tier,
           cache_read_tokens=cache_read, cache_write_tokens=cache_write)
@@ -572,7 +572,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                 # Price what was asked for: a route such as the gateway can name the same model its own way.
                 estimates = [cost for name, tokens in usage.usage_metadata.items()
                              if (cost := _openai_cost(requested or name, _gateway_billed(tokens)
-                                                      if ai_route.via_gateway() else tokens)) is not None]
+                                                      if ai_route.served_provider() == ai_route.GATEWAY else tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
                 if refused and not reported:
                     estimated_dollars = Decimal(0)
