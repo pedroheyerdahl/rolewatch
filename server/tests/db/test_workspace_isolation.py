@@ -7,7 +7,8 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
-from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation, LockNotAvailable
+from psycopg.errors import (CheckViolation, ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation,
+                            LockNotAvailable)
 from psycopg.types.json import Jsonb
 
 from tests.search_fixtures import expire_claims, ingest_fixture, process_next, record_absences, record_presence, refresh_index, run_issues
@@ -788,6 +789,11 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
                      (screening_runs.MAX_ATTEMPTS, exhausted_search))
         conn.execute("UPDATE runs SET state='screening' WHERE id IN (%s,%s)", (screening, exhausted_search))
         previous = conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall()
+        # A job the index holds, saved with a copy of its board payload.
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('indexed','Engineer','Example','https://example.test/indexed','v',%s)""",
+                     (Jsonb({"index_board_version": "1", "description": "From the index.",
+                             "raw": {"id": "1", "publisher": {"name": "Board"}}}),))
         applications = conn.execute("SELECT id,job_id,status FROM application_events").fetchall()
 
     with store.db(control=True) as old_worker:
@@ -805,7 +811,16 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         assert not conn.execute("""SELECT 1 FROM assessments a JOIN jobs j ON j.id=a.job_id
             WHERE a.input->'posting' ? 'description' OR j.posting ? 'description'
                OR a.description_digest IS DISTINCT FROM j.description_digest""").fetchone()
-        assert conn.execute("SELECT count(*) FROM rolewatch_index.texts").fetchone() == {"count": 1}
+        assert conn.execute("SELECT count(*) FROM rolewatch_index.texts").fetchone() == {"count": 2}
+        # The index job leaves its payload to its version and keeps the publisher it was first seen with.
+        assert conn.execute("SELECT posting,description_digest FROM jobs WHERE id='indexed'").fetchone() == {
+            "posting": {"index_board_version": "1", "raw": {"publisher": {"name": "Board"}}},
+            "description_digest": index_text.digest("From the index.")}
+        # A release from before the upgrade cannot save a copy again.
+        with pytest.raises(CheckViolation), conn.transaction():
+            conn.execute("""UPDATE jobs SET posting=posting || '{"description":"copy"}' WHERE id='indexed'""")
+        with pytest.raises(CheckViolation), conn.transaction():
+            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,description}','"copy"')""")
         assert store.screening_inputs(conn, conn.execute(
             f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body,result
                 FROM assessments a ORDER BY version""").fetchall()) == previous

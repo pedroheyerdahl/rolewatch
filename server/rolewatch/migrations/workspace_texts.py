@@ -68,7 +68,6 @@ def migrate(conn, _version):
 def _store_texts(conn):
     for table, description in DESCRIPTIONS.items():
         with conn.cursor(f"{table}_texts") as rows:
-            rows.itersize = 1000
             # OFFSET 0 has each row's digest computed once, before the join: joined on the expression, a plan that
             # misjudges the texts table hashes every description again for each stored text.
             rows.execute(f"""SELECT d.text FROM (
