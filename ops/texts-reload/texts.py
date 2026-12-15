@@ -1,9 +1,9 @@
 """Move posting descriptions into the shared text store (migration 70) by reloading posting_versions.
 
-    python texts.py export    # posting_versions as CSV on stdout: description split out, plus a `kept` flag
+    python texts.py pv        # posting_versions as CSV on stdout: description split out, plus a `kept` flag
     python texts.py samples   # 20,000 random descriptions as CSV, to train the zstd dictionary
     python texts.py boards    # board facts of versions still in use (current or listed), as CSV
-    python texts.py load SAMPLES_FILE < pv.csv   # into the emptied, migrated table; progress on stderr
+    python texts.py load SAMPLES_FILE < pv.csv   # into the emptied, migrated tables; progress on stderr
 
 The export is the full table, so it is also the backup: posting || {"description": description} gives each row back.
 `kept` is false for old versions of open jobs that nothing uses (Pedro, Dec 15): not the opening's current version,
@@ -79,12 +79,9 @@ def rows(stream):
 
 def load(samples_file):
     with connect() as conn:
-        if conn.execute("SELECT EXISTS (SELECT FROM rolewatch_index.posting_versions) AS any").fetchone()["any"]:
-            raise SystemExit("posting_versions is not empty: truncate it before loading.")
-        if conn.execute("SELECT NOT EXISTS (SELECT FROM rolewatch_index.text_dictionaries) AS none").fetchone()["none"]:
-            with open(samples_file, encoding="utf-8", newline="") as samples:
-                log(f"dictionary {index_text.train(conn, [row[0] for row in csv.reader(samples)])}")
-            conn.commit()
+        with open(samples_file, encoding="utf-8", newline="") as samples:
+            log(f"dictionary {index_text.train(conn, [row[0] for row in csv.reader(samples)])}")
+        conn.commit()
         loaded = cut = 0
         counts = {"t": 0, "f": 0}
 
@@ -114,7 +111,7 @@ def load(samples_file):
 
 def main():
     mode = sys.argv[1]
-    if mode == "export":
+    if mode == "pv":
         copy_out(sql.SQL(EXPORT).format(pinned=sql.Literal(bench_digests())))
     elif mode == "samples":
         copy_out(SAMPLES)
