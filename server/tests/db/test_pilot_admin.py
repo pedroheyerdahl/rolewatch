@@ -774,7 +774,9 @@ def test_local_provider_usage_is_metered_without_monthly_cap(conn, monkeypatch, 
         {"provider": "openai", "calls": 1, "estimated_dollars": Decimal("0.0002"), "input_tokens": 1000,
          "output_tokens": 200, "reserved_dollars": 0},
     ]
-    assert "private job search" not in capsys.readouterr().out
+    logged = capsys.readouterr().out
+    assert "private job search" not in logged
+    assert logged.count('"exa_usage"') == 2 and logged.count('"openai_input_usage"') == 1  # Each call logs its step cost.
 
     monkeypatch.setenv("INFERENCE_DAILY_USD", "6.001")  # Today's $6.0002 leaves no room for a $0.007 search.
     with pytest.raises(exa_client.ExaError) as limited:

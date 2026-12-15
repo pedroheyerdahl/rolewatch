@@ -320,7 +320,7 @@ def maintenance_tick():
 def run_claimed(run, submit_watch=None):
     with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
-          background_work(run["scheduled_for"] is not None),
+          background_work(run["scheduled_for"] is not None or run["kind"] == "rescreen"),
           context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
         event("run_claimed", kind=run["kind"],
               queue_age_ms=max(0, round((datetime.now(UTC) - run["created_at"]).total_seconds() * 1000)))
@@ -541,9 +541,9 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
             with db(control=True) as conn:
                 tasks = screening_runs.claim_assessments(conn, worker_id, slots)
             for task in tasks:
-                # Nobody waits on a scheduled refresh, so its screening runs on the Flex tier.
+                # Nobody waits on a scheduled refresh or a re-screen, so their screening runs on the Flex tier.
                 with (bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])),
-                      background_work(task["scheduled"])):
+                      background_work(task["scheduled"] or task["run_kind"] == "rescreen")):
                     future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
                 active_assessments.add(future)
                 if task["attempt"] == screening_runs.MAX_ATTEMPTS:
