@@ -432,6 +432,24 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
         assert post.call_count == 2
 
 
+@pytest.mark.parametrize("change", [
+    "UPDATE runs SET scheduled_for=now()", "UPDATE runs SET kind='rescreen'", "UPDATE assessments SET run_id=NULL",
+])
+def test_screening_nobody_waits_on_is_claimed_as_background_work(workspace_database, profile, change):
+    from tests.search_fixtures import POSTING
+
+    posting = {**POSTING, "url": f"https://jobs.lever.co/background-fixture/{uuid4()}"}
+    with store.db() as conn:
+        run = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, posting, profile, run)
+        record_presence(conn, "fixture", [store.posting_id(posting)])
+        screening_runs.settle_run(conn, run, collected=True)
+        conn.execute(change)
+    with store.db(control=True) as conn:
+        task, = screening_runs.claim_assessments(conn, uuid4())
+    assert task["background"] is True
+
+
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
     from rolewatch import employer
     from tests.search_fixtures import POSTING

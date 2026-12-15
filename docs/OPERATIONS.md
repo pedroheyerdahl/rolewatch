@@ -261,7 +261,8 @@ for, or a model without Flex, falls back to the standard tier at once and logs `
 Gateway serves Flex too, at half price, but only from OpenAI: its Bedrock and Azure endpoints for the same model bill the
 standard price and share no prompt cache, and the gateway moves a request to them without saying so when OpenAI is at
 capacity. Each chat and Responses request sent to the gateway therefore names OpenAI as its only provider, so a
-refusal reaches the fallback above instead. Each call is priced at the tier its reply names, and replays and evaluations never use Flex. Every model call logs
+refusal reaches the fallback above instead. Each call is priced at the tier its reply names, and replays and
+evaluations never use Flex. Every model call logs
 `openai_input_usage` (or `index_location_batch_finished` for Batch) and every Exa search logs `exa_usage`, each with
 its step and cost.
 
