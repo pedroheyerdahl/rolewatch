@@ -174,7 +174,8 @@ def _screen_best(criteria, profile, progress):
     best = []
     screened = 0
     with guest_spend():
-        candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS)
+        candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS,
+                                       queue_fact_reads=False)
         for start, batch in enumerate(batched(candidates, PARALLEL)):
             if progress.timed_out or monotonic() >= deadline:
                 progress.timed_out = True

@@ -374,12 +374,9 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
             rows = index_match.match(workspace, brief, settings, limit=2)
             assert [(row["id"], row["version"]) for row in rows] == refs
             hydrate.assert_called_once_with(ANY, refs)
-            if workspace is None:
-                demand.assert_not_called()
-            else:
-                demand.assert_called_once_with(ANY, refs, detail=[])
+            demand.assert_called_once_with(ANY, refs, detail=[])
     assert index_rows("SELECT opening_id,version FROM rolewatch_index.read_demand ORDER BY opening_id") == [
-        {"opening_id": opening, "version": version} for opening, version in expected[1:]
+        {"opening_id": opening, "version": version} for opening, version in expected
     ]
 
     monkeypatch.setattr(index_match, "query_vectors", unexpected)

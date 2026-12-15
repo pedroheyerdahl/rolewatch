@@ -518,7 +518,7 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
                     return
 
 
-def match(workspace, brief, settings, *, limit=None, rank_seconds=None):
+def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fact_reads=True):
     """Return the ranked postings that pass eligibility in one read snapshot."""
     limit = MATCH_CANDIDATES if limit is None else limit
     rank_seconds = MATCH_SECONDS if rank_seconds is None else rank_seconds
@@ -531,7 +531,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None):
     vectors = query_vectors(brief)
     steps = fact_steps()
     candidates, unread = [], []
-    detail_candidates = set() if workspace is not None else None
+    detail_candidates = set() if queue_fact_reads else None
     with db(control=True, read_snapshot=True) as conn:
         cut = []
 
@@ -548,7 +548,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None):
             for ref, result, needs_location in checked_openings(
                     conn, until_cut(ordered_candidates(conn, vectors, settings, limit, excluded)), settings, steps,
                     limit=limit, detail_candidates=detail_candidates):
-                if workspace is not None and needs_location:
+                if queue_fact_reads and needs_location:
                     unread.append(ref)
                 if result.outcome == "continue":
                     candidates.append(ref)
@@ -560,7 +560,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None):
                   candidates=len(candidates), limit=limit)
         postings = index_store.match_postings(conn, candidates)
     if detail_candidates is not None:
-        # Signed-in matching prioritizes future reads. Guest ranking is request-scoped.
+        # Prioritize unread postings surfaced by searches that request follow-up reads.
         detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
                       and description_facts.needs_detail_read(row["posting"]["description"])]
         if unread or detail_due:
