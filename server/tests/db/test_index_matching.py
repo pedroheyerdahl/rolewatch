@@ -260,6 +260,7 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     monkeypatch.setattr(worker, "ScreeningAttempt", lambda **kw: graph.ScreeningAttempt(
         **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Builds pipelines."), None, 0))
+    monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
 
     def extract(posting, step):
         if step == description_facts.STEP:

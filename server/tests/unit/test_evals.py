@@ -52,10 +52,13 @@ def read_description(monkeypatch, facts=None):
 
 
 def observed_reply(reply):
+    """The test's reply for each screening call, and a fixed score for the rank step after it."""
     def invoke(model, prompt, request, *, step, context=None):
+        answer = (lambda: {"parsed": {"score": 50}, "raw": None}) if step == "preference_rank" else (
+            lambda: reply(model, prompt, request, step=step))
         return paid_usage.observe_provider_call(
             "openai", step, {"model": "fixture", "prompt": prompt, "context": context, "payload": request}, 0.1,
-            lambda: {**reply(model, prompt, request, step=step), "dollars": 0.02, "latency_ms": 25},
+            lambda: {**answer(), "dollars": 0.02, "latency_ms": 25},
         )
 
     return invoke
@@ -431,11 +434,12 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
     baseline.write_text(capsys.readouterr().out)
     assert json.loads(baseline.read_text())["coverage"]["completed"] == 2
 
-    monkeypatch.setattr("sys.argv", [*args, "--baseline", str(baseline), "--max-calls", "1"])
+    # Each case makes a fit call and a rank call.
+    monkeypatch.setattr("sys.argv", [*args, "--baseline", str(baseline), "--max-calls", "2"])
     assert cli.main() == 2
     candidate = json.loads(capsys.readouterr().out)
     assert candidate["gate"]["verdict"] == "inconclusive"
-    assert candidate["cost"]["live_calls"] == 1
+    assert candidate["cost"]["live_calls"] == 2
     assert candidate["items"][1]["error"] == "call_budget_exhausted"
     assert set(candidate["comparison"]["summary"]) == {"case_count", "comparable", "unavailable", "by_status"}
     assert "completed 1 · comparable 1" in markdown.read_text()
@@ -562,7 +566,7 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
     monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, step: {"raw": None, "parsed": {
         "outcome": "needs_review", "reason": "The role matches the search brief.", "primary_work": "target",
         "requirements_fit": "unknown", "central_duty": duty, "uncertainties": [], "evidence": []}}))
-    args = ["screening", "--dataset", str(dataset), "--max-calls", "1"]
+    args = ["screening", "--dataset", str(dataset), "--max-calls", "2"]
     assert cli.main([*args, "--out", str(baseline)]) == 0
     assert json.loads(baseline.read_text())["quality"]["missed_conflicts"] == [case["id"]]
     read.work_options = Fact(claims=[Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description",
@@ -708,8 +712,9 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
         live.append(model.name)
         usage = {"input_tokens": 600, "output_tokens": 200, "total_tokens": 800}
         config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = usage
+        parsed = {"score": 50} if model.schema is graph.PreferenceRank else choices
         return {"raw": AIMessage(content="", usage_metadata=usage),
-                "parsed": model.schema.model_validate(choices), "parsing_error": None}
+                "parsed": model.schema.model_validate(parsed), "parsing_error": None}
 
     monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", invoke)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
@@ -719,7 +724,8 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert cli.main([*base, f"--{capture_mode}", str(directory), "--max-usd", "1",
                      "--set", f"graph.FIT_MODEL={model}", "--out", str(baseline)]) == 0
     recorded = json.loads(baseline.read_text())
-    assert live == [model]
+    # The fit step and the rank step after it.
+    assert live == [model, graph.RANK_MODEL]
     assert recorded["cost"]["estimated_spend_usd"] > 0
 
     monkeypatch.delenv("OPENAI_API_KEY")
@@ -735,7 +741,7 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert recorded["cost"]["usd"] == replayed["cost"]["usd"]
     assert recorded["latency"]["item"] == replayed["latency"]["item"]
     assert replayed["cost"]["estimated_spend_usd"] == 0
-    assert live == [model]
+    assert live == [model, graph.RANK_MODEL]
 
     changed = json.loads(baseline.read_text())
     changed["items"][0]["result"]["reason"] = "Different supported reason."
@@ -891,6 +897,7 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
     read_description(monkeypatch)
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("strong", "Relevant work."), None, 0))
+    monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
 
     dispatched = []
 

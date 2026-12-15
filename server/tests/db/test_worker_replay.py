@@ -179,7 +179,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
 import os
 from contextlib import nullcontext
 from time import sleep
-from rolewatch import description_facts, store, worker
+from rolewatch import description_facts, graph, store, worker
 from rolewatch.posting_facts import PostingFacts
 
 def collect(_source):
@@ -200,6 +200,7 @@ worker.index_crawl.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
 description_facts.extract = lambda _posting, _step: (PostingFacts(), {})
+graph.assess_preference = lambda _envelope: (50, 0)
 with store.db(control=True) as conn:
     conn.execute('INSERT INTO worker_ready VALUES (%s)', (os.getpid(),))
 while True:
@@ -530,11 +531,11 @@ def remote_option(quote, hiring_area):
     ("board_pay", ["description_location", "description_facts"], "excluded", "complete"),
     ("board_location", ["description_location", "description_facts"], "excluded", "complete"),
     ("description_location", ["description_location", "description_facts"], "excluded", "complete"),
-    ("retain", ["description_location", "description_facts", "screening_fit"], "plausible", "complete"),
-    ("retain_cached_location", ["description_facts", "screening_fit"], "plausible", "complete"),
+    ("retain", ["description_location", "description_facts", "screening_fit", "preference_rank"], "plausible", "complete"),
+    ("retain_cached_location", ["description_facts", "screening_fit", "preference_rank"], "plausible", "complete"),
     ("other_work", ["description_location", "description_facts", "screening_fit"], "excluded", "complete"),
     ("research", ["description_location", "description_facts", "eligibility_research", "research_facts",
-                  "screening_fit"], "plausible", "complete"),
+                  "screening_fit", "preference_rank"], "plausible", "complete"),
     ("daily_limit", ["description_location", "description_facts", "screening_fit"], None, "queued"),
     ("description_error", ["description_location", "description_facts"], None, "queued"),
     ("fit_interrupted", ["description_location", "description_facts", "screening_fit"], None, "queued"),
@@ -585,6 +586,8 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
             parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Headquartered in Brazil."}]}
         elif step == "research_facts":
             parsed = {"headquarters": {"quote": "Headquartered in Brazil.", "country": "Brazil", "source": 0}}
+        elif step == "preference_rank":
+            parsed = {"score": 50}
         else:
             assert step == "screening_fit"
             if path == "daily_limit" and seen.count(step) == 1:
@@ -628,7 +631,8 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         retry = assess_next()
         assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
         # The description read is saved for every workspace, so only a failed read is made again.
-        assert seen == [*steps, *(["description_facts"] if path == "description_error" else []), "screening_fit"]
+        assert seen == [*steps, *(["description_facts"] if path == "description_error" else []), "screening_fit",
+                        "preference_rank"]
         with store.db() as conn:
             saved = conn.execute("SELECT state,result FROM assessments").fetchone()
         assert saved["state"] == "complete"
@@ -662,6 +666,7 @@ def screening_replay(monkeypatch, postings, *, headers=None, profile=DEMO_PROFIL
     # The stand-in reads any text, so no description is silent here.
     monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
+    monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
     monkeypatch.setattr(index_crawl, "collect", lambda _source, **_kw: postings)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
@@ -746,6 +751,8 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
 
     def invoke_openai(_model, _prompt, _data, *, step, context=None):
         paid(step)
+        if step == "preference_rank":
+            return {"parsed": {"score": 50}, "raw": None, "parsing_error": None}
         return {"parsed": {"outcome": "plausible", "reason": "The role's primary work was read.",
                            "evidence": [{"quote": ROUTE_DUTY, "fact_ids": ["agents"]}], "uncertainties": [],
                            "primary_work": "target", "requirements_fit": "gaps", "central_duty": ROUTE_DUTY,

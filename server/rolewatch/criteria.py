@@ -29,6 +29,8 @@ STAGE_FIELDS = {
     "title_triage": ("titles", "skills", "avoid"),
     # The fit step judges the work and the profile. `check` applies every other setting in code.
     "fit": ("titles", "skills", "avoid", "avoid_required_duties", "languages", "missing_skills"),
+    # The rank step orders the openings screening keeps by the wanted kind of role, work and level.
+    "ranking": ("titles", "skills", "avoid", "avoid_required_duties", "target_levels"),
 }
 # Each saved setting: the eligibility.py rule that checks it, or the step outside the funnel that owns it,
 # and the PostingFacts fields it is compared with.
@@ -51,7 +53,7 @@ SETTING_FACTS = {
     "missing_skills": ("fit", ()),
     "skills": ("fit", ()),
     "avoid": ("fit", ()),
-    "target_levels": ("ranking", ("role_level",)),
+    "target_levels": ("ranking", ()),
     "titles": ("title_triage", ()),
 }
 TITLE_REVIEW_RULES = (

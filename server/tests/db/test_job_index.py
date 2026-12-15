@@ -1538,6 +1538,7 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
         pytest.fail("Matching was funded, but there is no budget left for a model call")
 
     monkeypatch.setattr(index_match, "query_vectors", query_vectors)
+    monkeypatch.setattr(graph, "assess_preference", lambda envelope: (int(envelope["posting"]["title"][-1]), 0))
     monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: nullcontext(
         SimpleNamespace(responses=SimpleNamespace(create=unexpected_dispatch))))
     monkeypatch.setattr(paid_usage, "count_response_input", lambda *_: 4096)
@@ -1595,10 +1596,11 @@ def test_guest_preview_shows_best_screened_matches(boards, monkeypatch, stop_at_
         if title in excluded_titles:
             return graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", [])
         if title == "Data Engineer 10":
-            return {"outcome": "strong", "location_scope": "eligible"}
+            return {"outcome": "strong", "location_scope": "eligible", "preference_score": 90}
         if title == "Data Engineer 9":
-            return {"outcome": "strong", "location_scope": "unknown"}
-        return {"outcome": "plausible"}
+            return {"outcome": "strong", "location_scope": "unknown", "preference_score": 80}
+        # Equal scores keep the index's order.
+        return {"outcome": "plausible", "preference_score": 50}
 
     monkeypatch.setattr(guest_preview, "_screen", screen)
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
@@ -1706,7 +1708,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens
         if model.schema is description_facts.DetailReading:
             return detail
-        parsed = fit if model.schema is graph.FitAssessment else confirmation
+        parsed = {graph.FitAssessment: fit, graph.PreferenceRank: graph.PreferenceRank(score=60)}.get(model.schema, confirmation)
         return {"parsed": parsed, "raw": None, "parsing_error": None}
 
     monkeypatch.setattr(index_match, "query_vectors", query_vectors)
@@ -1729,7 +1731,8 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         assert response.json()["preview_id"] == previews[-1]
 
     # The second guest reuses public facts and makes new private calls. The denied preview dispatches neither.
-    assert calls == [description_facts.DetailReading, *([graph.FitAssessment, graph.ConflictConfirmation] * 2)]
+    assert calls == [description_facts.DetailReading,
+                     *([graph.FitAssessment, graph.ConflictConfirmation, graph.PreferenceRank] * 2)]
     model_cost = paid_usage._openai_cost(graph.FIT_MODEL.partition(":")[2], tokens)
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM screening_replies").fetchone()["n"] == 0
@@ -1738,11 +1741,11 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         assert (criteria["titles"], criteria["skills"]) == (answers["titles"], answers["skills"])
         assert [tuple(row.values()) for row in conn.execute("""SELECT budget, spent_dollars, reserved_dollars
             FROM rolewatch_control.daily_budgets WHERE workspace_id=%s ORDER BY budget""", (INDEX_WORKSPACE_ID,))] == [
-            ("guest_preview", 3 * matching_cost + 4 * model_cost, 0), ("shared_reads", model_cost, 0)]
+            ("guest_preview", 3 * matching_cost + 6 * model_cost, 0), ("shared_reads", model_cost, 0)]
         assert [tuple(row.values()) for row in conn.execute("""SELECT provider, calls, estimated_dollars,
             reserved_dollars, unreported_dollars FROM rolewatch_control.provider_usage
             WHERE workspace_id=%s ORDER BY provider""", (INDEX_WORKSPACE_ID,))] == [
-            ("embedding", 3, 3 * matching_cost, 0, 0), ("openai", 5, 5 * model_cost, 0, 0)]
+            ("embedding", 3, 3 * matching_cost, 0, 0), ("openai", 7, 7 * model_cost, 0, 0)]
 
 
 def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatch):

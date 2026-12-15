@@ -66,6 +66,8 @@ def search_stack(api_client, conn, monkeypatch, search_connections):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
         if schema is title_triage.TitleTriage:
             return SimpleNamespace(invoke=lambda _, **_config: reply({"excluded": []}))
+        if schema is graph.PreferenceRank:
+            return SimpleNamespace(invoke=lambda _, **_config: reply({"score": 50}))
         assert schema is graph.FitAssessment
         return SimpleNamespace(invoke=lambda _, **_config: reply({
             "outcome": "plausible", "reason": "Check the work against your experience.",

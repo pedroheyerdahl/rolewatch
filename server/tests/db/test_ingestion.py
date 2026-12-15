@@ -446,6 +446,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     # The description states nothing about location, so only the fit step calls the model.
     monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
+    monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
     }).status_code == 200
@@ -609,6 +610,8 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
 
     def invoke(_model, _prompt, _payload, *, step, context=None):
         calls.append(step)
+        if step == "preference_rank":
+            return {"parsed": {"score": 80}, "parsing_error": None, "raw": None}
         return {"parsed": dict(outcome="strong", reason="The work matches.", uncertainties=[],
                                evidence=[{"quote": POSTING["description"], "fact_ids": [fact["id"]]}],
                                primary_work="target", requirements_fit="met", central_duty=POSTING["description"]),
@@ -634,12 +637,13 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
 
     first = screen("earlier-policy", profile)
     again = screen("later-policy", profile)
-    assert calls == ["screening_fit"]
-    # The first screening reads location, details and fit; the re-screen pays for neither.
-    assert (first["outcome"], first["model_calls"]) == ("strong", 3)
+    assert calls == ["screening_fit", "preference_rank"]
+    # The first screening reads location, details, fit and rank; the re-screen pays for none.
+    assert (first["outcome"], first["model_calls"], first["preference_score"]) == ("strong", 4, 80)
     assert again == {**first, "model_calls": 0}
+    # The rank step doesn't read profile facts, so only the fit step asks again.
     screen("later-policy", {**profile, "facts": [fact, {"id": "more", "text": "Led a data platform team."}]})
-    assert calls == ["screening_fit"] * 2
+    assert calls == ["screening_fit", "preference_rank", "screening_fit"]
 
 
 def test_refresh_reuses_grounded_exclusions_after_profile_edit(

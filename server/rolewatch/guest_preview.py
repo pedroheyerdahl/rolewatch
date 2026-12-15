@@ -152,17 +152,6 @@ def _screen(envelope, *, saved_facts_only=False):
         return attempt.draft_result
 
 
-def _fit_rank(result):
-    """Compare screened fit and verified terms, with index order breaking ties."""
-    return (
-        {"strong": 2, "plausible": 1}.get(result["outcome"], 0),
-        result.get("primary_work") == "target",
-        {"met": 2, "gaps": 1}.get(result.get("requirements_fit"), 0),
-        result.get("location_scope") == "eligible",
-        result.get("pay_fit") in ("at_or_above_minimum", "preferred_currency"),
-    )
-
-
 def _screen_best(criteria, profile, progress):
     """Return the best screened candidates found within the preview limits."""
     if progress.timed_out:
@@ -202,7 +191,8 @@ def _screen_best(criteria, profile, progress):
                           outcome=result["outcome"] if result else "unavailable",
                           reason=result.get("screening_criterion") if result else None)
                     if result and result["outcome"] != "excluded":
-                        best.append((_fit_rank(result), -rank, _card(envelope["posting"], result)))
+                        # The rank step's score orders matches, with index order breaking ties. One left unscored goes last.
+                        best.append((result.get("preference_score", -1), -rank, _card(envelope["posting"], result)))
                         best.sort(reverse=True)
                         del best[SHOWN:]
                         progress.matches = [card for _, _, card in best]
