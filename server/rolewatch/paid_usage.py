@@ -95,12 +95,22 @@ def observe_provider_call(provider, step, request, maximum_cost, invoke):
     return provider_observer.get()(provider, step, request, maximum_cost, live_call)
 
 
-def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, *, cache_read, cache_write):
+def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, route, *, cache_read, cache_write):
     """One cost event per OpenAI-model call, so spend can be summed by step, route and tier."""
-    event("openai_input_usage", provider="openai", ai_route=ai_route.current_provider(), step=step,
+    event("openai_input_usage", provider="openai", ai_route=route, step=step,
           workspace_id=str(current_workspace_id()), input_tokens=input_tokens, output_tokens=output_tokens,
           cost_usd=float(dollars) if dollars is not None else None, service_tier=tier,
           cache_read_tokens=cache_read, cache_write_tokens=cache_write)
+
+
+def _gateway_billed(tokens):
+    """The AI Gateway bills a chat call's uncached input at the cache-write rate, and LangChain drops the count it
+    reports (cache_creation_input_tokens), so charge the input that was not read from the cache at that rate."""
+    details = tokens.get("input_token_details", {})
+    if any(kind.endswith("cache_creation") for kind in details):
+        return tokens
+    cached = sum(count or 0 for kind, count in details.items() if kind.endswith("cache_read"))
+    return {**tokens, "input_token_details": {**details, "cache_creation": tokens["input_tokens"] - cached}}
 
 
 def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> Decimal | None:
@@ -565,7 +575,8 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step, context: dic
                 details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
                 # Price what was asked for: a route such as the gateway can name the same model its own way.
                 estimates = [cost for name, tokens in usage.usage_metadata.items()
-                             if (cost := _openai_cost(requested or name, tokens)) is not None]
+                             if (cost := _openai_cost(requested or name, _gateway_billed(tokens)
+                                                      if ai_route.served_provider() == ai_route.GATEWAY else tokens)) is not None]
                 estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
                 if refused and not reported:
                     estimated_dollars = Decimal(0)
@@ -575,6 +586,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step, context: dic
                     measured.update(input_tokens=input_tokens, output_tokens=output_tokens, dollars=estimated_dollars)
                     log_openai_usage(step, input_tokens, output_tokens, estimated_dollars,
                                      "flex" if any(kind == "flex" for kind, _ in details) else "default",
+                                     ai_route.served_provider(),
                                      cache_read=sum(count for kind, count in details if kind.endswith("cache_read")),
                                      cache_write=sum(count for kind, count in details if kind.endswith("cache_creation")))
 
@@ -690,7 +702,7 @@ def invoke_openai_responses(body, *, step):
                     # Price what was asked for: a route such as the gateway can name the same model its own way.
                     dollars = _openai_cost(body["model"], tokens, discounted=answer.get("service_tier") == "flex")
                     log_openai_usage(step, tokens["input_tokens"], tokens["output_tokens"], dollars,
-                                     answer.get("service_tier"), cache_read=tokens["input_token_details"]["cache_read"],
+                                     answer.get("service_tier"), ai_route.current_provider(), cache_read=tokens["input_token_details"]["cache_read"],
                                      cache_write=tokens["input_token_details"]["cache_creation"])
             except APIStatusError:
                 dollars = Decimal(0)  # OpenAI bills no error response.
