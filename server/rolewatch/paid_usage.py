@@ -95,6 +95,14 @@ def observe_provider_call(provider, step, request, maximum_cost, invoke):
     return provider_observer.get()(provider, step, request, maximum_cost, live_call)
 
 
+def log_openai_usage(step, input_tokens, output_tokens, dollars, tier, *, cache_read, cache_write):
+    """One cost event per OpenAI-model call, so spend can be summed by step, route and tier."""
+    event("openai_input_usage", provider="openai", route=ai_route.current_provider(), step=step,
+          workspace_id=str(current_workspace_id()), input_tokens=input_tokens, output_tokens=output_tokens,
+          cost_usd=float(dollars) if dollars is not None else None, service_tier=tier,
+          cache_read_tokens=cache_read, cache_write_tokens=cache_write)
+
+
 def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> Decimal | None:
     """Price usage at the model's rates, halved for Batch and Flex. LangChain names Flex usage details with a flex_
     prefix and a flex count, so Flex usage it reports is discounted without being told."""
@@ -561,13 +569,10 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):  # noqa: C9
                     record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
                 if reported:
                     measured.update(input_tokens=input_tokens, output_tokens=output_tokens, dollars=estimated_dollars)
-                    event("openai_input_usage", provider="openai", route=ai_route.current_provider(), step=step,
-                          workspace_id=str(call[0]) if call is not None else None, input_tokens=input_tokens,
-                          output_tokens=output_tokens,
-                          cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
-                          service_tier="flex" if any(kind == "flex" for kind, _ in details) else "default",
-                          cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
-                          cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
+                    log_openai_usage(step, input_tokens, output_tokens, estimated_dollars,
+                                     "flex" if any(kind == "flex" for kind, _ in details) else "default",
+                                     cache_read=sum(count for kind, count in details if kind.endswith("cache_read")),
+                                     cache_write=sum(count for kind, count in details if kind.endswith("cache_creation")))
 
     if observer is None:
         return invoke()
@@ -680,13 +685,9 @@ def invoke_openai_responses(body, *, step):
                     tokens = response_usage(answer["usage"])
                     # Price what was asked for: a route such as the gateway can name the same model its own way.
                     dollars = _openai_cost(body["model"], tokens, discounted=answer.get("service_tier") == "flex")
-                    event("openai_input_usage", provider="openai", route=ai_route.current_provider(), step=step,
-                          workspace_id=str(current_workspace_id()),
-                          input_tokens=tokens["input_tokens"], output_tokens=tokens["output_tokens"],
-                          cost_usd=float(dollars) if dollars is not None else None,
-                          cache_read_tokens=tokens["input_token_details"]["cache_read"],
-                          cache_write_tokens=tokens["input_token_details"]["cache_creation"],
-                          service_tier=answer.get("service_tier"))
+                    log_openai_usage(step, tokens["input_tokens"], tokens["output_tokens"], dollars,
+                                     answer.get("service_tier"), cache_read=tokens["input_token_details"]["cache_read"],
+                                     cache_write=tokens["input_token_details"]["cache_creation"])
             except APIStatusError:
                 dollars = Decimal(0)  # OpenAI bills no error response.
                 raise
