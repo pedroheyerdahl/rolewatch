@@ -215,10 +215,11 @@ def match_search(boards, monkeypatch):
                         SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "strong"}}))
     profile = {"facts": [], "criteria": {"titles": ["Engineer"], "skills": ["Build pipelines"], "residence": "BR"}}
 
-    def run(kind="live"):
+    def run(kind="live", *, scheduled_for=None):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-            run_id = store.enqueue_run(conn, kind)
+            run_id = (store.enqueue_run(conn, kind) if scheduled_for is None else
+                      screening_runs.queue_match(conn, refreshed_at=scheduled_for))
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
         assert claimed["id"] == run_id
@@ -234,6 +235,51 @@ def match_search(boards, monkeypatch):
         return tasks
 
     return run, profile, screen
+
+
+def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(match_search, monkeypatch):
+    run, profile, screen = match_search
+    run()
+    assert len(screen()) == 3
+    profile["criteria"]["skills"] = ["Design event pipelines", "Build dashboards"]
+    missing = Mock(side_effect=paid_usage.PaidCallNeeded("openai", "screening_fit"))
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=missing))
+    refresh = run("search", scheduled_for=SLOT)
+    assert missing.call_count == 3
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert conn.execute("UPDATE assessments SET attempts=1 WHERE run_id=%s", (refresh,)).rowcount == 3
+        conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (refresh,))
+
+    replay = worker.replay_rechecks
+
+    def cancel_after_matching(run, tried):
+        replay(run, tried)
+        with store.db() as conn:
+            screening_runs.cancel_run(conn, run["id"])
+
+    monkeypatch.setattr(worker, "replay_rechecks", cancel_after_matching)
+    monkeypatch.setattr(index_cascade, "candidate_limit", lambda: 1)
+    missing.reset_mock()
+    # Reordering preferences requests a match while keeping the saved screening versions.
+    criteria = profile["criteria"] | {"skills": list(reversed(profile["criteria"]["skills"]))}
+    client = TestClient(api.app)
+    assert client.put("/api/criteria", json=criteria).status_code == 200
+    with store.db(control=True) as conn:
+        requested = screening_runs.claim_run(conn, uuid4())
+        assert requested["requested"]
+    worker.run_claimed(requested)
+    missing.assert_not_called()
+    with store.db(control=True) as conn:
+        (first,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
+        assert (first["run_id"], first["attempt"], first["requested"]) == (refresh, 2, True)
+        assert first["background"] is False
+        (second,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
+        assert second["background"] is True
+    ranked = SimpleNamespace(invoke=Mock(return_value={"result": {"outcome": "strong", "preference_score": 84}}))
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        worker.assess(first, ranked)
+    ranked.invoke.assert_called_once()
+    assert first["job_id"] in {job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]}
 
 
 def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_inbox(match_search, boards, monkeypatch):
@@ -675,7 +721,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN location_digest")
         conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
         conn.execute("ALTER TABLE jobs DROP COLUMN description_digest, DROP CONSTRAINT jobs_description_is_a_text")
-        conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest,
+        conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest, DROP COLUMN priority_requested,
                             DROP CONSTRAINT assessments_description_is_a_text""")
         conn.execute("DROP TABLE rolewatch_index.texts, rolewatch_index.text_dictionaries")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")

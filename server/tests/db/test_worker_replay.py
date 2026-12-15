@@ -447,7 +447,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     owner = uuid4()
     with store.db(control=True) as conn:
         original, = screening_runs.claim_assessments(conn, owner)
-        assert original["scheduled"] is False
+        assert original["background"] is False
         conn.execute("UPDATE assessments SET lease_expires_at=now()+interval '1 second'")
         screening_runs.renew_leases(conn, owner)
         assert conn.execute("SELECT lease_expires_at>now()+interval '25 seconds' AS renewed "
@@ -470,7 +470,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
 
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
-    assert replacement["scheduled"] is True
+    assert replacement["background"] is True
     assert replacement["claim_id"] != original["claim_id"]
     assert not exa_transport.requests
     with store.db() as conn:
@@ -701,7 +701,8 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
                 f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body
                     FROM assessments a WHERE job_id=%s""", (job_id,)).fetchall())
             # Board facts read under an earlier policy may be stale. The upgrade reads them again from the job.
-            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,board_facts}','{}')
+            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,board_facts}','{}'),
+                                                   priority_requested=true
                             WHERE job_id=%s""", (job_id,))
             screening_runs.settle_run(conn, run_id, collected=True)
 
@@ -714,6 +715,7 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             queued = next(a for a in assessments if a["version"] != prior["version"])
             assert saved["state"] == "superseded"
             assert queued["state"] == "queued" and queued["run_id"] == run_id
+            assert queued["priority_requested"]
             assert queued["current_version"] == store.assessment_version(
                 prior["input"]["posting"], current_profile, store.POLICY,
             ) == queued["version"]
