@@ -154,7 +154,7 @@ def _drop_retired_reads(conn, apply, totals, _bench):
                            ORDER BY step_digest,read_digest LIMIT {RETIRED_BATCH})
             SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes,
                    (array_agg(step_digest ORDER BY step_digest DESC,read_digest DESC))[1] AS step,
-                   max(read_digest) FILTER (WHERE step_digest=(SELECT max(step_digest) FROM batch)) AS read,
+                   (array_agg(read_digest ORDER BY step_digest DESC,read_digest DESC))[1] AS read,
                    array_agg(step_digest) AS steps,array_agg(read_digest) AS reads
             FROM batch""", {"step": after[0], "read": after[1], "live": live, "readings": readings}).fetchone()
         if not row["rows"]:
