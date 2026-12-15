@@ -311,11 +311,16 @@ def _drop_texts(conn, apply, totals, _bench):
         if row["last"] is None:
             return
         if apply and row["rows"]:
-            # A crawl may have saved one of these texts again since the batch was read, or hold it to (index_text.save).
-            conn.execute("""DELETE FROM rolewatch_index.texts WHERE digest IN (
-                                SELECT digest FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT EXISTS (
-                                    SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)
-                                FOR UPDATE SKIP LOCKED)""", (row["digests"],))
+            # A crawl holding one of these texts to reuse it (index_text.save) keeps it. The reference check runs again
+            # after the lock, in a new statement, so it also sees a crawl that saved the text since the batch was read.
+            locked = [r["digest"] for r in conn.execute("""SELECT digest FROM rolewatch_index.texts WHERE digest=ANY(%s)
+                                                          FOR UPDATE SKIP LOCKED""", (row["digests"],))]
+            row = conn.execute("""WITH deleted AS (
+                DELETE FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT EXISTS (
+                    SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)
+                RETURNING pg_column_size(t.body) AS bytes)
+                SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes,%s::bytea AS last FROM deleted""",
+                               (locked, row["last"])).fetchone()
         _add(totals, "texts", row)
         after = row["last"]
         yield
