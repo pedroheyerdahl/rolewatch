@@ -1,5 +1,7 @@
 """Submit and settle the index's asynchronous location reads."""
 import json
+from collections import defaultdict
+from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -7,6 +9,7 @@ from decimal import Decimal
 from hashlib import sha256
 from itertools import batched, islice
 from time import monotonic
+from typing import Literal
 
 from openai import APIStatusError, NotFoundError
 from psycopg.types.json import Jsonb
@@ -36,15 +39,35 @@ MAX_BATCHES = 12
 COUNT_CONCURRENCY = 48
 RENEW_SECONDS = 60
 
+PAIRED_ARRANGEMENT_RULE = (
+    "Only report hiring evidence for this position. Working from home counts as a remote option. "
+    "If hybrid and fully remote language conflict for this vacancy, quote both when no mandatory schedule "
+    "resolves the conflict. A clear role-specific hybrid requirement or required in-person schedule takes "
+    "precedence over a general remote benefit. A hybrid mix of duties does not establish an office schedule."
+)
+PAIRED_INSTRUCTIONS = (
+    "\nRead each numbered posting independently. Return one result per posting, with its id and work_options. "
+    "Use only the labels and description belonging to that id when interpreting the vacancy or quoting evidence."
+)
+
+
+def location_reading_digest():
+    step = description_facts.LOCATION_STEP
+    return ai_steps.reading_digests([step])[step]
+
+
+def paired_reading_digest():
+    # Only the batch envelope changes. Store the decoded options under the ordinary reading digest.
+    return sha256((location_reading_digest() + PAIRED_ARRANGEMENT_RULE + PAIRED_INSTRUCTIONS).encode()).hexdigest()
+
 
 def pending(conn):
     """The batches in flight, oldest first."""
     return conn.execute("SELECT * FROM rolewatch_index.description_batches ORDER BY id").fetchall()
 
 
-def count(client, provider, key, posting):
+def count(client, provider, key, body):
     """The provider's count of the read's input tokens, or None when it rejects the request. The gateway cannot count."""
-    body = read_body(posting, provider)
     if provider == ai_route.GATEWAY:
         return paid_usage.response_input_bound(body)
     try:
@@ -69,9 +92,34 @@ def read_body(posting, provider):
     return gateway_body(body) if provider == ai_route.GATEWAY else body
 
 
-def request(key, posting, input_tokens, provider):
+def paired_body(first, second):
+    body = deepcopy(first)
+    developer = body["input"][0]["content"][0]
+    original = developer["text"]
+    rule = description_facts.LOCATION_ARRANGEMENT_RULE
+    if rule not in original:
+        raise ValueError("The paired location reader needs the location prompt's arrangement rule.")
+    prompt = original.replace(rule, PAIRED_ARRANGEMENT_RULE) + PAIRED_INSTRUCTIONS
+    developer["text"] = prompt
+    if "prompt_cache_key" in body:
+        body["prompt_cache_key"] = "rolewatch-" + sha256(prompt.encode()).hexdigest()[:24]
+    body["input"][1]["content"] = json.dumps([
+        {"id": number, **json.loads(single["input"][1]["content"])}
+        for number, single in enumerate((first, second), 1)
+    ], ensure_ascii=False)
+    schema = body["text"]["format"]["schema"]
+    schema["properties"]["id"] = {"type": "integer", "enum": [1, 2]}
+    schema["required"].insert(0, "id")
+    body["text"]["format"].update(name="DescriptionLocations", schema={
+        "type": "object", "properties": {"postings": {"type": "array", "items": schema}},
+        "required": ["postings"], "additionalProperties": False,
+    })
+    body["max_output_tokens"] *= 2
+    return body
+
+
+def request(key, body, input_tokens):
     """One batch line and its hold at the highest input rate and maximum output."""
-    body = read_body(posting, provider)
     cost = paid_usage.response_maximum_cost(body, input_tokens) * paid_usage.OPENAI_BATCH_RATE
     line = (json.dumps({"custom_id": key, "method": "POST", "url": description_facts.LOCATION_ENDPOINT,
                         "body": body}, ensure_ascii=False) + "\n").encode()
@@ -93,6 +141,27 @@ def create_options(provider, expiry_name, key):
     if provider == ai_route.GATEWAY:
         return {"extra_headers": {"Idempotency-Key": key}}
     return {expiry_name: EXPIRY}
+
+
+def location_pairs(ready, priorities):
+    """Pair postings within the same backlog and reasoning setting."""
+    groups = defaultdict(list)
+    for key, ref, body in ready:
+        groups[(priorities[key], body["reasoning"]["effort"])].append((key, ref, body))
+    return {first[0]: tail[0] for group in groups.values() for first, *tail in batched(group, 2) if tail}
+
+
+def pack_request(key, body, counted, follower, dollars_left, bytes_left):
+    if follower is not None:
+        other_key, _, other_body = follower
+        combined = paired_body(body, other_body)
+        # The singleton count cache belongs to singleton requests.
+        input_bound = max(paid_usage.response_input_bound(combined), counted[key], counted[other_key])
+        line, cost = request(key, combined, input_bound)
+        if cost <= dollars_left and len(line) <= bytes_left:
+            return line, cost, follower
+    line, cost = request(key, body, counted[key])
+    return line, cost, None
 
 
 def submit(client, provider, step_digest, backlogs, claim_id):
@@ -118,19 +187,22 @@ def submit(client, provider, step_digest, backlogs, claim_id):
     max_requests, max_bytes = ((GATEWAY_MAX_REQUESTS, GATEWAY_MAX_BYTES) if provider == ai_route.GATEWAY
                                else (MAX_REQUESTS, MAX_BYTES))
     budget_limited = False
-    candidates = ((key, ref) for backlog in backlogs for key, ref in backlog.items() if key not in in_flight)
+    candidates = ((key, ref, priority) for priority, backlog in enumerate(backlogs)
+                  for key, ref in backlog.items() if key not in in_flight)
     with ThreadPoolExecutor(max_workers=COUNT_CONCURRENCY) as counters:
         while requests < max_requests and dollars - maximum >= minimum and (page := list(islice(candidates, 250))):
             store.check_worker_stopping()
-            keys = [key for key, _ in page]
+            priorities = {key: priority for key, _, priority in page}
+            keys = list(priorities)
             with store.db(control=True) as conn:
                 index_store.renew_description_facts(conn, claim_id)
-                postings = index_store.postings_for_facts(conn, (ref for _, ref in page), active=True, board=True)
+                postings = index_store.postings_for_facts(conn, (ref for _, ref, _ in page), active=True, board=True)
                 # The selection ran without the lease, so another process may have read some of these since.
                 read = index_store.saved_reads(conn, step_digest, keys)
                 counted = index_store.counted_input_tokens(conn, step_digest, keys)
-            ready = [(key, ref, postings[ref]) for key, ref in page if ref in postings and key not in read]
-            uncounted = [(key, posting) for key, _, posting in ready if key not in counted]
+            ready = [(key, ref, read_body(postings[ref], provider))
+                     for key, ref, _ in page if ref in postings and key not in read]
+            uncounted = [(key, body) for key, _, body in ready if key not in counted]
             if uncounted:
                 counts = dict(zip((key for key, _ in uncounted),
                                   counters.map(lambda item: count(client, provider, *item), uncounted), strict=True))
@@ -140,11 +212,14 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                     if provider == ai_route.OPENAI:
                         index_store.save_input_tokens(conn, step_digest, counts)
                 counted |= counts
+            valid = [(key, ref, body) for key, ref, body in ready if counted.get(key) is not None]
+            pairs = location_pairs(valid, priorities)
             full = False
-            for key, ref, posting in ready:
-                if counted.get(key) is None:
+            for key, ref, body in valid:
+                if key in items:
                     continue
-                line, cost = request(key, posting, counted[key], provider)
+                line, cost, follower = pack_request(key, body, counted, pairs.get(key),
+                                                     dollars - maximum, max_bytes - len(content))
                 if maximum + cost > dollars or len(content) + len(line) > max_bytes:
                     # A smaller read later in the page may still fit. The rest wait for the next selection.
                     budget_limited |= maximum + cost > dollars
@@ -153,6 +228,9 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                 content.extend(line)
                 maximum += cost
                 items[key] = [*ref, str(cost)]
+                if follower is not None:
+                    other_key, other_ref, _ = follower
+                    items[other_key] = [*other_ref, "0", key]
                 requests += 1
                 if requests == max_requests:
                     full = True
@@ -175,7 +253,7 @@ def submit(client, provider, step_digest, backlogs, claim_id):
                      (input_file_id,hold_day,hold_dollars,step_digest,reading_digest,items,endpoint,provider)
                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                            (file_id, hold[1], maximum, step_digest,
-                            ai_steps.reading_digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP],
+                            paired_reading_digest() if requests < len(items) else location_reading_digest(),
                             Jsonb(items), description_facts.LOCATION_ENDPOINT, provider)).fetchone()
     dispatch(client, job, claim_id)
     event("index_location_batch_submitted", reads=len(items), requests=requests, hold_usd=float(maximum))
@@ -269,6 +347,14 @@ class DescriptionOnlyReading(BaseModel):
     work_options: list[DescriptionOption]
 
 
+class PairedLocationOptionGroup(description_facts.LocationReading):
+    id: Literal[1, 2]
+
+
+class PairedLocationReading(BaseModel):
+    postings: list[PairedLocationOptionGroup]
+
+
 def reply_reading(body, *, schema):
     """Decode with the submitting release's format, even across a worker restart."""
     text = paid_usage.response_text(body)
@@ -327,10 +413,23 @@ def batch_postings(conn, items, *, board):
     return found
 
 
+def readings_for_request(body, schema, leader, readers, *, paired):
+    if not paired or len(readers) != 2:
+        reading = reply_reading(body, schema=schema)
+        return dict.fromkeys(readers, reading) if reading is not None else {}
+    reading = reply_reading(body, schema=PairedLocationReading)
+    if reading is None or sorted(entry.id for entry in reading.postings) != [1, 2]:
+        return {}
+    other = next(reader for reader in readers if reader != leader)
+    keys = {1: leader, 2: other}
+    return {keys[entry.id]: schema(work_options=entry.work_options) for entry in reading.postings}
+
+
 def collect(client, job, claim_id):
     step = description_facts.LOCATION_STEP
     description_only = job["reading_digest"] in (None, DESCRIPTION_ONLY)
-    if not description_only and job["reading_digest"] != ai_steps.reading_digests([step])[step]:
+    paired = job["reading_digest"] == paired_reading_digest()
+    if not description_only and not paired and job["reading_digest"] != location_reading_digest():
         raise RuntimeError("Unknown location batch format. Leaving the reservation pending for a compatible worker.")
     schema = DescriptionOnlyReading if description_only else description_facts.LocationReading
     if job["batch_id"] is None:
@@ -342,7 +441,7 @@ def collect(client, job, claim_id):
 
     facts, usage = {}, {}
     items = job["items"]
-    # Only the outgoing reader can have several saved keys for one request.
+    # A request uses the leader key. The other key can be ordered differently by JSONB.
     followers = {}
     for key, ref in items.items():
         followers.setdefault(ref[3] if len(ref) > 3 else key, []).append(key)
@@ -360,14 +459,13 @@ def collect(client, job, claim_id):
             store.check_worker_stopping()
             row = json.loads(line)
             key = row.get("custom_id")
-            if key not in items or key in usage:
+            if key not in followers or key in usage:
                 continue
             body = (row.get("response") or {}).get("body") or {}
             if result := result_usage(row):
                 usage[key] = result
-            if (reading := reply_reading(body, schema=schema)) is None:
-                continue
-            for reader in followers.get(key, ()):
+            readings = readings_for_request(body, schema, key, followers[key], paired=paired)
+            for reader, reading in readings.items():
                 ref = tuple(items[reader][:2])
                 if ref not in postings:
                     raise RuntimeError("Missing posting for a paid location read. Keeping its pending reservation.")
@@ -376,7 +474,7 @@ def collect(client, job, claim_id):
     finish(job, claim_id, facts, total, sum(item.input_tokens for item in usage.values()),
            sum(item.output_tokens for item in usage.values()))
     event("index_location_batch_finished", step=step, status=batch.status, endpoint=job["endpoint"], seen=len(facts),
-          reads=len(items), paid_reads=sum(item.reported for item in usage.values()),
+          reads=len(items), requests=len(followers), paid_reads=sum(item.reported for item in usage.values()),
           cache_hit_reads=sum(item.cached_tokens > 0 for item in usage.values()), assumed_reads=assumed_reads,
           cost_usd=float(total))
     return batch.status
@@ -386,6 +484,8 @@ def finish(job, claim_id, facts, cost, input_tokens, output_tokens):
     with store.db(control=True) as conn:
         index_store.renew_description_facts(conn, claim_id)
         step_digest, reading_digest = job["step_digest"], job["reading_digest"]
+        if reading_digest == paired_reading_digest():
+            reading_digest = location_reading_digest()
         for page in batched(facts.items(), 500):
             with conn.pipeline():
                 for key, (posting, reading) in page:
