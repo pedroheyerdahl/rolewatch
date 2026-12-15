@@ -744,7 +744,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
         paid(step)
         return PostingFacts(), {}
 
-    def invoke_openai(_model, _prompt, _data, *, step):
+    def invoke_openai(_model, _prompt, _data, *, step, context=None):
         paid(step)
         return {"parsed": {"outcome": "plausible", "reason": "The role's primary work was read.",
                            "evidence": [{"quote": ROUTE_DUTY, "fact_ids": ["agents"]}], "uncertainties": [],

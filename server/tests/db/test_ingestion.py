@@ -503,9 +503,12 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
         identity = json.loads(identity)
         for option in ("max_completion_tokens", "service_tier"):
             assert identity[option] == request[option]
-    system, user = request["messages"]
+    # The profile goes in its own instruction message ahead of the posting, so it caches across the account's openings.
+    system, candidate, user = request["messages"]
+    assert candidate["role"] == "system"
     assert request["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
-    payload = json.loads(user["content"])
+    payload = json.loads(candidate["content"])
+    assert set(json.loads(user["content"])) == {"title", "company", "description"}
     # Where the role hires and pay are checked in code, so the fit step sees only the work and the profile.
     assert payload["search_criteria"]["skills"] == ["Build production agent systems"]
     assert "residence_country" not in payload and "salary_minimum" not in payload["search_criteria"]
@@ -557,7 +560,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
     limit = PaidUsageLimit("Daily AI spending limit", date(2050, 1, 1), reason=INFERENCE_CEILING)
     checks = []
 
-    def invoke(schema, _prompt, _payload, *, step, model, key_data=None):
+    def invoke(schema, _prompt, _payload, *, step, model, key_data=None, **_options):
         checks.append(step)
         if schema is graph.FitAssessment:
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
@@ -604,7 +607,7 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
     posting = {**POSTING, "description": f"{POSTING['description']}\nReference {uuid4()}."}
     calls = []
 
-    def invoke(_model, _prompt, _payload, *, step):
+    def invoke(_model, _prompt, _payload, *, step, context=None):
         calls.append(step)
         return {"parsed": dict(outcome="strong", reason="The work matches.", uncertainties=[],
                                evidence=[{"quote": POSTING["description"], "fact_ids": [fact["id"]]}],
@@ -667,7 +670,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
-    def screen(_schema, _prompt, data, *, step, model, key_data=None):
+    def screen(_schema, _prompt, data, *, step, model, key_data=None, **_options):
         if step == "qualification_confirmation":
             assert data["quote"] == requirement
             assert data["profile_facts"] == [missing_experience]
