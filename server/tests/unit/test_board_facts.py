@@ -799,7 +799,7 @@ def test_offices_only_supply_missing_locations():
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "ad9ff46faf98e32a004fe5f355083896085aa75e58bcd791294034ac8ed46a4b"
+READER_DIGEST = "89598852438fb781b69f09804f89bad0744e9c3eb818015f55d3647406e507e7"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

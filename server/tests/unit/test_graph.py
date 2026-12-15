@@ -130,16 +130,21 @@ def test_a_board_pay_conflict_stands_only_when_the_description_sets_no_range_for
         assert model.calls == []
 
 
-@pytest.mark.parametrize(("offered", "outcome"), [(None, "excluded"), ("remote", "strong")])
+@pytest.mark.parametrize(("offered", "outcome"), [(None, "excluded"), ("remote", "strong"), ("failed", "excluded")])
 def test_a_board_location_conflict_stands_only_when_the_description_offers_no_other_option(model, reads, offered,
                                                                                            outcome):
-    """A board that lists only an on-site office excludes a remote search, unless the description offers remote."""
-    if offered:
+    """A board that lists only an on-site office excludes a remote search, unless the description offers remote. A
+    description read that failed to verify may hide that option, so the job is held out unread, never shown."""
+    if offered == "remote":
         reads["facts"] = PostingFacts.model_validate({"work_options": claim(
             {"mode": "remote", "hiring_area": ["BR"]}, "Fully remote work from Brazil is also open.")})
+    if offered == "failed":
+        reads["facts"] = PostingFacts.model_validate({"work_options": {"claims": [], "unread_cause": "read_failed"}})
     result = screen(opening({"workplaceType": "onsite", "categories": {"location": "Toronto, Canada"}}))["result"]
     assert (result["outcome"], reads["description"]) == (outcome, 2)
-    if outcome == "excluded":
+    if offered == "failed":
+        assert (result["location_scope"], model.calls) == ("unread", [])
+    elif outcome == "excluded":
         assert (result["screening_criterion"], result["screening_stage"]) == ("work_arrangements", "board_facts")
         assert result["remote_evidence"]["quote"] == "onsite\nToronto, Canada"
         assert model.calls == []
