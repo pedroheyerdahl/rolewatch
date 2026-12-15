@@ -358,7 +358,7 @@ def recheck_workday_pages(conn):
     out of retries. The page state is part of the posting's version, so each job is checked once per change."""
     jobs = conn.execute(f"""SELECT j.posting FROM assessments a
         JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-        JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%s
+        JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%s AND d.expires_at>now()
         WHERE a.state='complete' AND a.result ? 'detail_pending' AND {RECHECKABLE} AND {AUTOMATED}
           AND {store.WORKDAY_PAGE_STATE} IS DISTINCT FROM COALESCE(a.input->'posting'->>%s, '')
           AND {store.WORKDAY_PAGE_STATE} IS NOT NULL""",

@@ -424,6 +424,14 @@ def test_a_result_read_while_the_workday_page_loads_stays_shown_until_the_page_r
     with store.db() as conn:
         assert screening_runs.recheck_workday_pages(conn) == 1
         assert rescreen.call_args.args[2] == [{"key": "workday:j"}]
+    with store.db(control=True) as conn:
+        # An expired page is no page to either side: its version carries no state, so nothing rechecks it.
+        conn.execute("UPDATE rolewatch_index.workday_details SET expires_at='epoch'")
+    with store.db() as conn:
+        assert screening_runs.recheck_workday_pages(conn) == 0
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.workday_details SET expires_at=DEFAULT")
+    with store.db() as conn:
         # The recheck carries the page state in its version, and the listing's result stays in the inbox meanwhile.
         conn.execute("INSERT INTO assessments(version,job_id,input) VALUES ('a2','j',%s)",
                      (Jsonb({"posting": {"index_board_version": "v1", store.WORKDAY_PAGE: "d1"}}),))
