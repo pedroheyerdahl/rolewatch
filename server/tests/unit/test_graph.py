@@ -202,6 +202,22 @@ def test_a_board_location_conflict_stands_when_a_spending_limit_defers_the_descr
     assert (result["outcome"], result["screening_criterion"]) == ("excluded", "residence")
 
 
+def test_saved_facts_only_reuses_location_and_skips_a_missing_detail_read(model, reads):
+    quote = "Work remotely from Brazil."
+    location = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": ["BR"]}, quote)})
+    location_digest = digests([description_facts.LOCATION_STEP])[description_facts.LOCATION_STEP]
+    facts = graph.FactStore(
+        load=lambda digest, _key: location if digest == location_digest else None,
+        save=lambda *_: pytest.fail("the saved-facts-only attempt should not write shared facts"),
+    )
+
+    result = screen(opening(description=f"{quote} {DUTY}"), saved_facts=facts, saved_facts_only=True)["result"]
+
+    assert reads["description"] == 0
+    assert result["work_location"]["places"] == ["Brazil"]
+    assert [step for step, _ in model.calls] == ["screening_fit"]
+
+
 def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, reads):
     """Only the fact the description failed to read waits. Its other facts still exclude."""
     reads["facts"] = PostingFacts.model_validate({

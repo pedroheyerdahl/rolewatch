@@ -212,9 +212,14 @@ background share.
 Where signup is open, the landing button opens `/preview`. A visitor gives up to
 five job titles, optional skills or focus areas, a country, work setups and an
 optional minimum pay. Résumé import leaves one title slot open for editing. The
-API matches the answers against the job index, screens the best
-5 openings and shows up to 3. Location checks run first, and an opening whose
-location is unclear stays in with a flag. Guests never see posting links.
+API ranks the job index once and screens up to 65 candidates in pairs within
+its time and spend limits. It shows the 3 best screened results by fit and
+verified terms, using index order to break ties. Candidate outcomes and the
+search's stop reason appear in the API logs. The first 5 candidates can fetch
+missing shared facts. Later candidates use saved facts, and guest ranking does
+not enqueue the index's background fact reads. Location checks run first, and
+an opening whose location is unclear stays in with a flag. Guests never see
+posting links.
 
 Guest work is billed to the index workspace under `GUEST_PREVIEW_DAILY_USD`.
 Description reads count as shared reads, because every account reuses them.
@@ -232,9 +237,11 @@ described the work they want; otherwise the account confirms it first.
 The browser gets its preview cookie before starting a match. Starting a résumé
 upload or match refreshes the preview's one-day retention period. A match takes
 a database lease. An expired preview needs a fresh ID before matching again.
-A duplicate attempt returns 409. The lease clears when the match finishes and
-expires after ten minutes if the API stops first. The web reads the title and
-focus-area limits and the country list from `GET /internal/guest-preview`.
+A duplicate attempt returns 409. At 95 seconds the API returns the cards already
+screened, or a retryable timeout if none are ready. The lease clears when
+in-flight work finishes and expires after ten minutes if the API stops first.
+The web reads the title and focus-area limits and the country list from
+`GET /internal/guest-preview`.
 
 ### Provider limits and usage
 

@@ -518,9 +518,10 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
                     return
 
 
-def match(workspace, brief, settings, *, limit=None):
+def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fact_reads=True):
     """Return the ranked postings that pass eligibility in one read snapshot."""
     limit = MATCH_CANDIDATES if limit is None else limit
+    rank_seconds = MATCH_SECONDS if rank_seconds is None else rank_seconds
     if limit <= 0:
         return []
     excluded = []
@@ -529,7 +530,8 @@ def match(workspace, brief, settings, *, limit=None):
             excluded = index_store.decided_openings(conn)
     vectors = query_vectors(brief)
     steps = fact_steps()
-    candidates, unread, detail_candidates = [], [], set()
+    candidates, unread = [], []
+    detail_candidates = set() if queue_fact_reads else None
     with db(control=True, read_snapshot=True) as conn:
         cut = []
 
@@ -541,12 +543,12 @@ def match(workspace, brief, settings, *, limit=None):
             except RankingCut:
                 cut.append(True)
 
-        token = _deadline.set(monotonic() + MATCH_SECONDS)
+        token = _deadline.set(monotonic() + rank_seconds)
         try:
             for ref, result, needs_location in checked_openings(
                     conn, until_cut(ordered_candidates(conn, vectors, settings, limit, excluded)), settings, steps,
                     limit=limit, detail_candidates=detail_candidates):
-                if needs_location:
+                if queue_fact_reads and needs_location:
                     unread.append(ref)
                 if result.outcome == "continue":
                     candidates.append(ref)
@@ -554,13 +556,14 @@ def match(workspace, brief, settings, *, limit=None):
             _deadline.reset(token)
         if cut:
             # Screen what was found rather than hold the snapshot. The next search ranks again.
-            event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=MATCH_SECONDS,
+            event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=rank_seconds,
                   candidates=len(candidates), limit=limit)
         postings = index_store.match_postings(conn, candidates)
-    detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
-                  and description_facts.needs_detail_read(row["posting"]["description"])]
-    if unread or detail_due:
-        # Read locations in demand before the backlog.
-        with db(control=True) as conn:
-            index_store.demand_reads(conn, unread, detail=detail_due)
+    if detail_candidates is not None:
+        # Prioritize unread postings surfaced by searches that request follow-up reads.
+        detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
+                      and description_facts.needs_detail_read(row["posting"]["description"])]
+        if unread or detail_due:
+            with db(control=True) as conn:
+                index_store.demand_reads(conn, unread, detail=detail_due)
     return postings
