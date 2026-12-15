@@ -18,13 +18,14 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
-                     url_identity_key, validate_source, with_greenhouse_pay, workday)
+                     url_identity_key, validate_source, workday)
 from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
+from . import index_text
 from .index_text import MAX_DESCRIPTION_CHARS
 from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
@@ -32,9 +33,10 @@ from .migrations import (companies_to_cover, consolidate, continuous_matching, c
                          job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, retired_columns, run_steps, saved_facts, saved_replies,
                          screening_funnel,
-                         slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue)
+                         slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue,
+                         workspace_texts)
 from .posting_facts import PostingFacts
-from .queues import PROFILE_DIGEST, SCREENING_INPUT
+from .queues import PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT
 from .employer_names import employer_key
 from .text import text_key
 
@@ -67,7 +69,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
               (67, job_index.resume_held_boards), (68, index_facts.location_digest),
-              (69, index_facts.workday_page_rechecks), (70, index_texts.migrate))
+              (69, index_facts.workday_page_rechecks), (70, index_texts.migrate),
+              (71, workspace_texts.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -570,20 +573,20 @@ def matching_repost(conn, posting, listed_urls, opening_id, display_company, cla
         return workplace, {place.strip() for place in (location or "").split("|")}
 
     location = location_terms(posting)
-    rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting,
+    rows = conn.execute(f"""SELECT id,status,url,posting->>'key' AS key,posting,{JOB_CONTENT},
         (NOT (j.id=ANY(%(claimed)s)) AND
          NOT ({INDEX_IDENTITY_CONFLICT})) AS reusable
         FROM jobs j
         WHERE duplicate_of IS NULL AND lower(company)=ANY(%(companies)s) AND lower(title)=lower(%(title)s)
-          AND md5(posting->>'description')=md5(%(description)s)
+          AND description_digest=%(digest)s
         ORDER BY (status='Not applied yet'), (status <> ALL(%(stages)s)), id""",
-        {**posting, "companies": [posting["company"].lower(), display_company.lower()],
-         "opening": opening_id, "stages": list(APPLIED_STATUSES), "claimed": list(claimed)})
+        {"title": posting["title"], "digest": index_text.digest(posting["description"]),
+         "companies": [posting["company"].lower(), display_company.lower()],
+         "opening": opening_id, "stages": list(APPLIED_STATUSES), "claimed": list(claimed)}).fetchall()
     replacement = None
-    for row in rows:
+    for row in job_postings(conn, rows):
         ad = row["posting"]
-        if (ad["description"] != posting["description"]
-                or review_fingerprint({**ad, "company": posting["company"]}) != fingerprint
+        if (review_fingerprint({**ad, "company": posting["company"]}) != fingerprint
                 or location_terms(ad) != location):
             continue
         if row["url"] in listed_urls:
@@ -923,24 +926,36 @@ def assessment_version(posting, profile, policy):
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
-    """Queue the assessment with references to the saved profile and any index board facts."""
+    """Queue the assessment with references to the saved profile, the description's text, which the job it screens
+    already names, and any index board facts."""
     posting = envelope["posting"]
-    if index_version.INDEX_BOARD_VERSION in posting:
-        envelope = {**envelope, "posting": {key: value for key, value in posting.items() if key != "board_facts"}}
+    left_out = {"description", "board_facts"} if index_version.INDEX_BOARD_VERSION in posting else {"description"}
+    description = posting.get("description")
+    envelope = {**envelope, "posting": {key: value for key, value in posting.items() if key not in left_out}}
     profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
     return conn.execute(
         f"""WITH profile AS (
                INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s) ON CONFLICT DO NOTHING
            )
-           INSERT INTO assessments(version,job_id,run_id,input)
-           VALUES (%(version)s,%(job_id)s,%(run_id)s,%(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}))
+           INSERT INTO assessments(version,job_id,run_id,input,description_digest)
+           VALUES (%(version)s,%(job_id)s,%(run_id)s,
+                   %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s)
            ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
-               input=COALESCE(assessments.input,excluded.input)
+               input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest
            WHERE assessments.state=ANY(%(retryable)s) RETURNING version""",
         {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
          "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
+         "description": None if description is None else index_text.digest(description),
          "retryable": list(RETRYABLE_ASSESSMENT_STATES)},
     ).fetchone() is not None
+
+
+def screening_inputs(conn, rows, key="input"):
+    """Put the description back in each row's saved input, selected with SCREENING_INPUT and SCREENING_TEXT."""
+    for row in rows:
+        if (body := row.pop("description_body")) is not None:
+            row[key]["posting"]["description"] = index_text.decode(conn, bytes(body))
+    return rows
 
 
 def board_kind(posting, lead):
@@ -957,28 +972,10 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
     if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
         if board is None or reread:
-            # The posting's key finds the version's row by primary key, and a version moved to another opening by a
-            # merge, or whose key the board no longer lists, by the version alone, read by the running reader whether
-            # or not the refresh reached it. A snapshot queued without a version, or whose version is gone, reads the
-            # version the key now shows.
-            row = conn.execute(f"""
-                SELECT * FROM (
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 0 AS rank, v.version AS board_version
-                    FROM rolewatch_index.posting_presence p
-                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,%(version)s)
-                    {index_version.BOARD_FACTS_JOIN}
-                    WHERE p.posting_key=%(key)s
-                    UNION ALL
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 1, v.version FROM rolewatch_index.version_board_facts b
-                    JOIN rolewatch_index.posting_versions v USING (version,opening_id)
-                    WHERE b.version=%(version)s
-                    UNION ALL
-                    SELECT {index_version.BOARD_FACTS_COLUMNS}, 2, NULL FROM rolewatch_index.posting_presence p
-                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-                    {index_version.BOARD_FACTS_JOIN}
-                    WHERE p.posting_key=%(key)s) found
-                ORDER BY rank LIMIT 1""", {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
-                                           "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
+            row = conn.execute(
+                index_version.workspace_version(index_version.BOARD_FACTS_COLUMNS, "%(version)s", "%(key)s"),
+                {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
+                 "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
             if row is None:
                 raise BoardFactsUnavailable(
                     f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
@@ -1028,35 +1025,64 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
+# A job row keeps its posting without what the index stores once: the description, a shared text the row names by
+# digest, and an index posting's board payload, which its version holds. The publisher stays, since a job keeps the
+# one it was first seen with (ingest_posting). JOB_CONTENT selects both beside `j.posting`, and job_postings puts
+# them back.
+JOB_TEXT = "(SELECT t.body FROM rolewatch_index.texts t WHERE t.digest=j.description_digest)"
+JOB_RAW = f"""CASE WHEN j.posting ? '{index_version.INDEX_BOARD_VERSION}' THEN (SELECT found.raw FROM ({
+    index_version.workspace_version("v.posting->'raw' AS raw", f"j.posting->>'{index_version.INDEX_BOARD_VERSION}'",
+                                    "j.posting->>'key'")}) found) END"""
+JOB_CONTENT = f"{JOB_TEXT} AS description_body, {JOB_RAW} AS index_raw"
+
+
+def job_postings(conn, rows):
+    """Complete each row's `posting`, selected with JOB_CONTENT. An index posting whose version and key the index no
+    longer holds has no board payload."""
+    for row in index_text.describe(conn, rows):
+        if isinstance(raw := row.pop("index_raw"), dict):
+            row["posting"]["raw"] = raw | row["posting"].get("raw", {})
+    return rows
+
+
+def stored_posting(posting):
+    stored = {key: value for key, value in posting.items() if key != "description"}
+    if index_version.INDEX_BOARD_VERSION in stored and "raw" in stored:
+        raw = stored.pop("raw")
+        if isinstance(raw, dict) and raw.get("publisher"):
+            stored["raw"] = {"publisher": raw["publisher"]}
+    return stored
+
+
+# The publish date a board payload states, kept on the job row: an index posting's payload stays with its version.
+PUBLISHED_AT = "COALESCE(%(raw)s::jsonb->>'publishedAt', %(raw)s::jsonb->>'first_published')"
+PUBLISHED = f"posting_published=COALESCE({PUBLISHED_AT},posting_published)"
+JOB_CHANGED = """(posting IS DISTINCT FROM %(posting)s OR description_digest IS DISTINCT FROM %(description)s
+    OR review_fingerprint IS DISTINCT FROM %(fingerprint)s)"""
+
+
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa: C901
     """Insert one assessment per material version and profile/policy context."""
     posting = normalize_screening_posting(posting)
     board = posting.pop("board_facts", None)
-    raw = posting.get("raw") or {}
-    lead = ats_lead(posting.get("url", ""))
-    kind = board_kind(posting, lead)
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
-                                     posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
-                                     posting#>>'{raw,updated_at}' AS revision,
-                                     (posting->'raw') ? 'pay_input_ranges' AS pay_checked,
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
-    if (kind == "greenhouse" and current and lead and ats_lead(current["url"]) == lead
-            and current["pay_checked"] and "pay_input_ranges" not in raw
-            and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
-        posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
-                                      salary=current["salary"] or posting["salary"])
-        raw = posting["raw"]
     fingerprint = review_fingerprint(posting)
     employer = posting_employer_key(posting)
     if current and current["status"] != "Not applied yet":
         posting = posting | {"url": current["url"], "application_url": current["application_url"]}
-        conn.execute("""UPDATE jobs SET title=%s,company=%s,employer_key=%s,posting=%s,review_fingerprint=%s
-                      WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)
-                        AND NOT (posting @> '{"tracker_import":true}')""",
-                     (posting["title"], posting["company"], employer, Jsonb(posting), fingerprint, job_id, Jsonb(posting),
-                      fingerprint))
+    stored = stored_posting(posting)
+    description, = index_text.save(conn, [posting["description"]])
+    job = {"id": job_id, "title": posting["title"], "company": posting["company"], "employer": employer,
+           "url": posting["url"], "posting": Jsonb(stored), "description": description,
+           "raw": Jsonb(posting.get("raw")), "fingerprint": fingerprint}
+    if current and current["status"] != "Not applied yet":
+        conn.execute(f"""UPDATE jobs SET title=%(title)s,company=%(company)s,employer_key=%(employer)s,
+                             posting=%(posting)s,description_digest=%(description)s,{PUBLISHED},
+                             review_fingerprint=%(fingerprint)s
+                         WHERE id=%(id)s AND {JOB_CHANGED} AND NOT (posting @> '{{"tracker_import":true}}')""", job)
         return False
     envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
     material, profile = envelope["posting"], envelope["profile"]
@@ -1068,13 +1094,11 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         updates = {key: value for key, value in links.items() if current[key] != value}
         review_changed = current["review_fingerprint"] != fingerprint
-        pay_changed = kind == "greenhouse" and "pay_input_ranges" in raw and (
-            not current["pay_checked"] or current["revision"] != raw.get("updated_at"))
-        if pay_changed or (review_changed and "raw" in posting):
-            updates["raw"] = raw
+        if review_changed and "raw" in stored:
+            updates["raw"] = stored["raw"]
         if updates or review_changed:
-            conn.execute("UPDATE jobs SET url=%s,posting=posting || %s,review_fingerprint=%s WHERE id=%s",
-                         (posting["url"], Jsonb(updates), fingerprint, job_id))
+            conn.execute(f"""UPDATE jobs SET url=%(url)s,posting=posting || %(updates)s,{PUBLISHED},
+                                 review_fingerprint=%(fingerprint)s WHERE id=%(id)s""", job | {"updates": Jsonb(updates)})
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
         if existing:
             retry = existing["state"] in RETRYABLE_ASSESSMENT_STATES and queue_assessment(conn, version, job_id, run_id, envelope)
@@ -1084,13 +1108,15 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
     if current:
         current_version = current["current_version"]
         previous_version = current["previous_assessment_version"]
-        previous = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,state,result FROM assessments a
+        previous = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body,
+                                           state,result FROM assessments a
                                     WHERE job_id=%s AND version IN (%s,%s)
                                     AND (input->>'policy'=%s OR review IS NOT NULL)
                                     AND state IN ('queued','running','complete','review')
                                     ORDER BY (version=%s) DESC LIMIT 1""",
                                 (job_id, current_version, previous_version, POLICY, current_version)).fetchone()
         if previous:
+            screening_inputs(conn, [previous])
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             try:
                 old_posting = with_board_facts(old_posting, conn=conn)
@@ -1116,17 +1142,20 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
                 if (previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))
                         == screening_content(material, employer)):
-                    conn.execute("""UPDATE jobs SET company=%s,url=%s,posting=%s,review_fingerprint=%s
-                                    WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
-                                 (posting["company"], posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting),
-                                  fingerprint))
+                    conn.execute(f"""UPDATE jobs SET company=%(company)s,url=%(url)s,posting=%(posting)s,{PUBLISHED},
+                                         review_fingerprint=%(fingerprint)s
+                                     WHERE id=%(id)s AND {JOB_CHANGED}""", job)
                     return False
     conn.execute(
-        """INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,review_fingerprint)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+        f"""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,description_digest,
+                             posting_published,review_fingerprint)
+           VALUES (%(id)s,%(title)s,%(company)s,%(employer)s,%(url)s,%(version)s,%(posting)s,%(description)s,
+                   {PUBLISHED_AT},%(fingerprint)s)
            ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
            employer_key=excluded.employer_key,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
+           description_digest=excluded.description_digest,
+           posting_published=COALESCE(excluded.posting_published,jobs.posting_published),
            review_fingerprint=excluded.review_fingerprint,
            previous_assessment_version=COALESCE((
                SELECT a.version FROM assessments a WHERE a.version=jobs.current_version
@@ -1135,8 +1164,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
                          AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",
-        (job_id, posting["title"], posting["company"], employer, posting["url"], version,
-         Jsonb(posting), fingerprint),
+        job | {"version": version},
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
     if inserted:

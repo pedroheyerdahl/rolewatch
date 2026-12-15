@@ -13,10 +13,10 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import expire_claims, ingest_fixture, process_next, record_absences, record_presence, refresh_index, run_issues
 
 from rolewatch import screening_runs
-from rolewatch import api, index_crawl, pilot, store, worker
+from rolewatch import api, index_crawl, index_text, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.employer_names import employer_key
-from rolewatch.queues import SCREENING_INPUT
+from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
                                   daily_budget, record_usage, reserve_call)
 from datetime import UTC
@@ -103,6 +103,10 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
     posting = {'company': 'Example', 'title': 'Engineer', 'key': 'web:first',
                'url': 'https://example.test/jobs/first', 'description': 'First posting'}
     other = {**posting, 'key': 'web:second', 'url': 'https://example.test/jobs/second'}
+    # The description both workspaces name is one shared text, stored already as an index posting's is. Two workspaces
+    # saving the same new text at once is the one case where the second waits for the first.
+    with store.db(control=True) as conn:
+        index_text.save(conn, [posting['description']])
 
     with store.bind_workspace(alice), store.db() as first:
         assert ingest_fixture(first, posting, profile, store.enqueue_run(first, 'live'))[1]
@@ -735,19 +739,22 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
 def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrated_database, local_workspace, monkeypatch):
     from tests.search_fixtures import POSTING
 
-    def queue_with_profile(conn, version, job_id, run_id, envelope):
-        # Inputs carried a copy of the profile before migration 25.
-        return conn.execute("INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s) RETURNING version",
-                            (version, job_id, run_id, Jsonb(envelope))).fetchone() is not None
+    profile = {"facts": [], "languages": []}
+
+    def save_posting(conn, posting, run_id):
+        # As the first releases stored a posting: whole on its job, and with the profile in its assessment's input.
+        job_id = store.posting_id(posting)
+        version = store.assessment_version(posting, profile, store.POLICY)
+        conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,%s,%s,%s,%s,%s)",
+                     (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
+        conn.execute("INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)",
+                     (version, job_id, run_id, Jsonb({"posting": posting, "profile": profile, "policy": store.POLICY})))
+        return job_id
 
     with monkeypatch.context() as version_nine:
         version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
         assert store.migrate(provision_local=True) == 2
-    # Today's writer saves each job's employer key, a column migration 53 adds, so it is there only while it writes.
-    with store.db(control=True) as conn:
-        conn.execute("ALTER TABLE jobs ADD COLUMN employer_key text")
-    with store.db() as conn, monkeypatch.context() as old_inputs:
-        old_inputs.setattr(store, "queue_assessment", queue_with_profile)
+    with store.db() as conn:
         collecting = store.enqueue_run(conn, "live")
         queued = store.enqueue_run(conn, "search")
         scheduled_for = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 hour'
@@ -764,11 +771,9 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         conn.execute("""INSERT INTO run_steps(run_id,step_id,position,name,state,payload)
             VALUES (%s,'done',1,'Finished board','ok','{"saved":true}')""", (collecting,))
         screening_runs.save_run_step(conn, collecting, "interrupted", "Provider call", state="running")
-        profile = {"facts": [], "languages": []}
         for status in ("running", "exhausted", "complete", "review"):
             posting = {**POSTING, "key": f"fixture:{status}", "url": f"https://example.test/{status}"}
-            assert store.version_posting(conn, posting, profile, screening)
-            job_id = store.posting_id(posting)
+            job_id = save_posting(conn, posting, screening)
             if status == "complete":
                 store.record_status(conn, job_id, "Submitted")
             attempts = screening_runs.MAX_ATTEMPTS if status == "exhausted" else 1
@@ -778,14 +783,12 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         # A search whose only assessment is exhausted finishes during the upgrade.
         exhausted_search = store.enqueue_run(conn, "search")
         posting = {**POSTING, "key": "fixture:exhausted-only", "url": "https://example.test/exhausted-only"}
-        assert store.version_posting(conn, posting, profile, exhausted_search)
+        save_posting(conn, posting, exhausted_search)
         conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s",
                      (screening_runs.MAX_ATTEMPTS, exhausted_search))
         conn.execute("UPDATE runs SET state='screening' WHERE id IN (%s,%s)", (screening, exhausted_search))
         previous = conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall()
         applications = conn.execute("SELECT id,job_id,status FROM application_events").fetchall()
-    with store.db(control=True) as conn:
-        conn.execute("ALTER TABLE jobs DROP COLUMN employer_key")
 
     with store.db(control=True) as old_worker:
         old_worker.execute("SELECT pg_advisory_lock(111918)")
@@ -798,8 +801,14 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
     assert store.migrate(provision_local=True) == len(store.MIGRATIONS) - 2
     assert store.migrate(provision_local=True) == 0
     with store.db() as conn:
-        assert conn.execute(f"SELECT version,{SCREENING_INPUT} AS input,result FROM assessments a ORDER BY version"
-                            ).fetchall() == previous
+        # Each description is stored once, as a shared text the job and its assessment name.
+        assert not conn.execute("""SELECT 1 FROM assessments a JOIN jobs j ON j.id=a.job_id
+            WHERE a.input->'posting' ? 'description' OR j.posting ? 'description'
+               OR a.description_digest IS DISTINCT FROM j.description_digest""").fetchone()
+        assert conn.execute("SELECT count(*) FROM rolewatch_index.texts").fetchone() == {"count": 1}
+        assert store.screening_inputs(conn, conn.execute(
+            f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body,result
+                FROM assessments a ORDER BY version""").fetchall()) == previous
         assert not conn.execute("SELECT 1 FROM assessments WHERE input ? 'profile'").fetchone()
         assert conn.execute("SELECT id,job_id,status FROM application_events").fetchall() == applications
         assert conn.execute("SELECT step_id,state FROM run_steps ORDER BY position").fetchall() == [

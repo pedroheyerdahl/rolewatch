@@ -4,8 +4,8 @@ import random
 from collections import Counter
 from datetime import timedelta, UTC
 
-from ..queues import SCREENING_INPUT
-from ..store import identity_keys
+from ..queues import SCREENING_INPUT, SCREENING_TEXT
+from ..store import identity_keys, screening_inputs
 from ..text import text_key
 from .recordings import private_path, write_json
 
@@ -28,7 +28,7 @@ WITH first_queued AS (
            CASE WHEN a.state<>'error' THEN (a.result->>'model_calls')::int>0 END AS used_model,
            COALESCE(a.review IS NOT NULL OR a.result->>'reviewed_by_user'='true',false) AS reviewed,
            (jsonb_typeof(a.input->'posting')='object' AND jsonb_typeof({SCREENING_INPUT}->'profile')='object'
-            AND NULLIF(btrim(a.input#>>'{{posting,description}}'),'') IS NOT NULL) IS TRUE AS replayable,
+            AND a.description_digest<>sha256('')) IS TRUE AS replayable,
            COALESCE(NULLIF(a.input#>>'{{posting,company}}',''),j.company) AS employer,
            j.identity_keys, j.url, j.title, j.company, j.posting->>'key' AS posting_key,
            j.posting->>'application_url' AS application_url,
@@ -46,9 +46,8 @@ FROM history
 ORDER BY id
 """
 
-SAVED_CASES = rf"""
-SELECT a.version AS id, {SCREENING_INPUT} AS input, a.result,
-       md5(btrim(regexp_replace(lower(a.input#>>'{{posting,description}}'),'\s+',' ','g'))) AS description_digest,
+SAVED_CASES = f"""
+SELECT a.version AS id, {SCREENING_INPUT} AS input, {SCREENING_TEXT} AS description_body, a.result,
        (SELECT to_jsonb(d) - 'workspace_id' - 'job_id' FROM decision_feedback d
         WHERE d.job_id=a.job_id AND d.created_at <= %(end)s ORDER BY d.created_at DESC,d.id DESC LIMIT 1
        ) AS user_decision,
@@ -124,13 +123,16 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
 
     eligible = groups["eligible"]
     traffic = random.Random(seed).sample(eligible, min(size, len(eligible)))
-    saved = {case["id"]: case for case in conn.execute(SAVED_CASES, {"ids": [row["id"] for row in traffic], "end": end})}
+    saved = {case["id"]: case for case in screening_inputs(
+        conn, conn.execute(SAVED_CASES, {"ids": [row["id"] for row in traffic], "end": end}).fetchall())}
     employers = Counter()
     descriptions, quality, cases = set(), [], []
     quality_exclusions = Counter()
     for row in traffic:
         case = saved[row["id"]]
-        employer, description = row["employer"], case["description_digest"]
+        # The same text, whatever its case and spacing.
+        description = " ".join(((case["input"] or {}).get("posting", {}).get("description") or "").lower().split())
+        employer = row["employer"]
         exclusion = (
             "missing_input" if not row["replayable"] else "repeated_description" if description in descriptions
             else "employer_cap" if employers[employer] >= 3 else None

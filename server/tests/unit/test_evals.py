@@ -163,6 +163,7 @@ def decision_answers(monkeypatch, tmp_path):
                                            posting["description"].encode())).decode()}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
+    monkeypatch.setattr(decision_set, "decided_jobs", lambda _workspace: answers[decision_set.JOBS])
     forms = iter([{"state": "unread", "cause": "read_failed", "url": posting["url"]}] + [
         {"state": "read", "url": posting["url"], "questions": []}] * 20)
     reads = []
@@ -895,9 +896,9 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     posting = on_board({"title": "Data Engineer", "company": "Example", "url": "https://example.test/jobs/1",
                         "description": DUTY})
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["BR"]}}
-    row = {"version": "history-item", "label": "consider", "stratum": "inbox",
+    row = {"version": "history-item", "label": "consider", "stratum": "inbox", "description_body": None,
            "input": {"posting": posting, "profile": profile}}
-    conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [row]))
+    conn = SimpleNamespace(execute=lambda query: SimpleNamespace(fetchall=lambda: [{**row}]))
     monkeypatch.setattr(screening, "replay_workspace_id", lambda value: workspace)
     monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
     read_description(monkeypatch)

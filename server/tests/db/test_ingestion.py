@@ -9,14 +9,15 @@ import pytest
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import POSTING, claim_test_assessments, expire_claims, ingest_fixture, process_next, record_presence
+from tests.search_fixtures import (POSTING, claim_test_assessments, expire_claims, ingest_fixture, job_posting, process_next,
+                                   record_presence, screening_inputs, stored_job)
 
 from rolewatch import screening_runs
 from rolewatch import worker
 from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_DESCRIPTION_CHARS,
-    enqueue_run, identity_keys, posting_id, record_status, review_fingerprint, version_posting,
+    enqueue_run, identity_keys, posting_id, record_status, review_fingerprint, stored_posting, version_posting,
 )
 
 
@@ -194,17 +195,15 @@ def test_shortlink_refresh_preserves_the_saved_application(conn, profile, saved_
 
 
 def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, profile):
-    from psycopg.types.json import Jsonb
 
     job_id = posting_id(POSTING)
     snapshot = {**POSTING, "title": "Original role title", "salary": "$120k", "tracker_import": True}
-    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-                    VALUES (%s,%s,%s,%s,'saved',%s,'Submitted')""",
-                 (job_id, snapshot["title"], snapshot["company"], snapshot["url"], Jsonb(snapshot)))
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status)
+                    VALUES (%s,%s,%s,%s,'saved',%s,%s,'Submitted')""",
+                 (job_id, snapshot["title"], snapshot["company"], snapshot["url"], *stored_job(conn, snapshot)))
     assert ingest_fixture(conn, POSTING, profile, enqueue_run(conn, "live")) == (job_id, False)
-    assert conn.execute("SELECT title,posting FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
-        "title": "Original role title", "posting": snapshot,
-    }
+    assert conn.execute("SELECT title FROM jobs WHERE id=%s", (job_id,)).fetchone() == {"title": "Original role title"}
+    assert job_posting(conn, job_id) == snapshot
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
@@ -220,8 +219,7 @@ def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(con
     assert queued and canonical == posting_id(first)
     # Same record, but the changed content from the surviving source re-screens it.
     assert ingest_fixture(conn, second, profile, run) == (canonical, True)
-    stored = conn.execute("SELECT url,posting->>'description' AS description FROM jobs WHERE id=%s",
-                          (canonical,)).fetchone()
+    stored = job_posting(conn, canonical)
     assert stored["url"] == second["url"] and stored["description"] == second["description"]
 
 
@@ -256,7 +254,8 @@ def test_a_rescreen_counts_a_posting_whose_board_facts_are_unreadable_and_queues
 
     unread = {**POSTING, "key": "greenhouse:fixture:unread", "url": "https://example.test/unread",
               index_version.INDEX_BOARD_VERSION: "gone"}
-    assert screening_runs.rescreen_postings(conn, profile, [unread, POSTING]) == 1
+    jobs = [{"posting": posting, "description_body": None, "index_raw": None} for posting in (unread, POSTING)]
+    assert screening_runs.rescreen_postings(conn, profile, jobs) == 1
     deferred, = (record for record in caplog.records if record.message == "rescreen_deferred")
     assert deferred.reason == "1 of 2 jobs"
 
@@ -298,11 +297,16 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
+    # The board's publish date is kept on the job, and stays when a later payload states none.
+    revised = {**posting, "raw": {"categories": {"team": "Governance"}, "publishedAt": "2025-01-07",
+                                  "first_published": "2025-01-01"}}
+    assert not version_posting(conn, revised, profile, run)
     revised = {**posting, "raw": {"categories": {"team": "Governance"}}}
     assert not version_posting(conn, revised, profile, run)
-    saved = conn.execute("SELECT review_fingerprint,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
-    assert saved["posting"]["raw"]["categories"]["team"] == "Governance"
-    assert saved["review_fingerprint"] == review_fingerprint(saved["posting"])
+    saved = job_posting(conn, job_id)
+    assert saved["raw"]["categories"]["team"] == "Governance"
+    assert conn.execute("SELECT review_fingerprint,posting_published FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
+        "review_fingerprint": review_fingerprint(saved), "posting_published": "2025-01-07"}
 
 
 @pytest.mark.parametrize("previous_state", ["queued", "cancelled", "error"])
@@ -441,7 +445,6 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
     from langchain_openai import ChatOpenAI
     from rolewatch import description_facts, graph, paid_usage, store
     from rolewatch.posting_facts import PostingFacts
-    from rolewatch.queues import SCREENING_INPUT
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     # The description states nothing about location, so only the fit step calls the model.
@@ -489,7 +492,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
         assert process_next(pool)
 
     if recorded:
-        saved, = conn.execute(f"SELECT {SCREENING_INPUT} AS input FROM assessments a WHERE job_id=%s", (job_id,)).fetchall()
+        saved, = ({"input": saved} for saved in screening_inputs(conn, "a.job_id=%s", job_id))
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         with paid_usage.replay_provider_calls(replay, providers={"openai"}):
             output = worker.SCREENING_GRAPH.invoke(saved)
@@ -838,7 +841,7 @@ def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
     record_presence(conn, 'native-board', [posting_id(ats)])
     resolved, queued = ingest_fixture(conn, web, {'facts': [], 'languages': []}, run)
     assert resolved == posting_id(ats) and not queued
-    assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (resolved,)).fetchone()['posting']['description'] == 'Native content'
+    assert job_posting(conn, resolved)['description'] == 'Native content'
     conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (resolved,))
     assert ingest_fixture(conn, web, {'facts': [], 'languages': []}, run) == (resolved, False)
 
@@ -858,9 +861,8 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
     assert ingest_fixture(conn, ats, profile, run)[0] == canonical
     record_presence(conn, 'native-board', [canonical])
     assert ingest_fixture(conn, web, profile, run) == (canonical, False)
-    saved = conn.execute('''SELECT a.input->'posting' AS posting FROM jobs j
-                            JOIN assessments a ON a.version=j.current_version WHERE j.id=%s''',
-                         (canonical,)).fetchone()['posting']
+    saved, = screening_inputs(conn, 'a.version=(SELECT current_version FROM jobs WHERE id=%s)', canonical)
+    saved = saved['posting']
     assert saved['key'] == web['key']
     assert saved['description'] == ats['description']
     options = PostingFacts.model_validate(saved['board_facts']).work_options.claims
@@ -903,7 +905,7 @@ def test_web_refresh_keeps_publisher_evidence_for_the_same_posting_url(conn, pro
     run = enqueue_run(conn, "search")
     job_id, _ = ingest_fixture(conn, original, profile, run)
     assert ingest_fixture(conn, incoming, profile, run)[0] == job_id
-    saved = conn.execute("SELECT posting FROM jobs WHERE id=%s", (job_id,)).fetchone()["posting"]
+    saved = job_posting(conn, job_id)
     assert saved["description"] == incoming["description"]
     assert saved["raw"]["publisher"] == original["raw"]["publisher"]
 
@@ -953,9 +955,7 @@ def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn, pro
     record_status(conn, job_id, "Submitted")
     description = "The recruiter updated the requirements."
     assert ingest_fixture(conn, posting | {"description": description}, profile, run) == (job_id, False)
-    assert conn.execute("SELECT posting->>'description' AS description FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
-        "description": description,
-    }
+    assert job_posting(conn, job_id)["description"] == description
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):
@@ -964,11 +964,11 @@ def test_worker_recovery_requeues_interrupted_work_only(conn):
 
     posting = {**POSTING, "key": "fixture:recovery", "url": "https://example.test/recovery", "location": "Hong Kong"}
     job_id = posting_id(posting)
-    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                    VALUES (%s,%s,%s,%s,'saved-result',%s)""",
-                 (job_id, posting["title"], posting["company"], posting["url"], Jsonb(posting)))
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest)
+                    VALUES (%s,%s,%s,%s,'saved-result',%s,%s)""",
+                 (job_id, posting["title"], posting["company"], posting["url"], *stored_job(conn, posting)))
     record_presence(conn, "recovery-fixture", [job_id])
-    data = Jsonb({"posting": posting, "profile": {}, "mode": "model", "policy": "old-policy"})
+    data = Jsonb({"posting": stored_posting(posting), "profile": {}, "mode": "model", "policy": "old-policy"})
     conn.execute("""INSERT INTO assessments(version,job_id,state,input,result) VALUES
                     ('saved-result',%s,'complete',%s,%s), ('interrupted',%s,'running',%s,NULL)""",
                  (job_id, data, Jsonb({"outcome": "strong"}), job_id, data))
@@ -989,9 +989,6 @@ def test_oversized_posting_description_is_truncated_before_screening(conn, profi
     run_id = enqueue_run(conn, "live")
     posting = {**POSTING, "description": "Own production agent workflows. " + "x" * 200_000}
     assert version_posting(conn, posting, profile, run_id)
-    stored = conn.execute("SELECT current_version, posting->>'description' AS description FROM jobs WHERE id=%s",
-                          (posting_id(posting),)).fetchone()
-    assert len(stored["description"]) == MAX_DESCRIPTION_CHARS
-    envelope = conn.execute("SELECT input FROM assessments WHERE version=%s",
-                            (stored["current_version"],)).fetchone()["input"]
+    assert len(job_posting(conn, posting_id(posting))["description"]) == MAX_DESCRIPTION_CHARS
+    envelope, = screening_inputs(conn, "a.job_id=%s", posting_id(posting))
     assert len(envelope["posting"]["description"]) == MAX_DESCRIPTION_CHARS

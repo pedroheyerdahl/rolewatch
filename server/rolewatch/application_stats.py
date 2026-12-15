@@ -10,6 +10,7 @@ from psycopg import connect
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from . import index_text
 from .config import OPENAI_MODEL, model_configured
 from .content_hash import digest
 from .paid_usage import invoke_openai, structured_model
@@ -28,7 +29,7 @@ FIT_RANK = {"missing": 0, "partial": 1, "documented": 2}
 BATCH_SIZE = 4
 REASONING_EFFORT = "none"
 APPLICATION_JOBS = f"""
-    SELECT j.id, j.title, j.company, j.status, j.posting->>'description' AS description,
+    SELECT j.id, j.title, j.company, j.status, j.description_digest,
         reset.event_id AS reset_id
     FROM jobs j
     CROSS JOIN LATERAL (
@@ -43,11 +44,12 @@ APPLICATION_EVENTS = """
 """
 APPLICATION_PERIOD = "(%(cutoff)s::date IS NULL OR h.applied_at >= (%(cutoff)s::date::timestamp AT TIME ZONE 'UTC'))"
 SKILL_POSTINGS = f"""
-    SELECT c.id, c.title, c.company, h.applied_at, c.description, r.revision, a.skills
+    SELECT c.id, c.title, c.company, h.applied_at, c.description_digest, r.revision, a.skills
     FROM ({APPLICATION_JOBS}) c
     CROSS JOIN LATERAL (SELECT min(e.recorded_at) AS applied_at {APPLICATION_EVENTS}) h
     CROSS JOIN LATERAL (
-        SELECT CASE WHEN btrim(c.description)<>'' THEN md5(c.description) END AS revision
+        -- A posting without text has nothing to analyze.
+        SELECT CASE WHEN c.description_digest<>sha256('') THEN encode(c.description_digest,'hex') END AS revision
     ) r
     LEFT JOIN application_skill_analysis a ON a.job_id=c.id AND a.fingerprint=%(fingerprint)s || r.revision
     WHERE {APPLICATION_PERIOD}
@@ -218,10 +220,12 @@ def skill_report(conn, days: Days):
 
 def pending_postings(conn, days: Days, fingerprint):
     cutoff = cutoff_date(days, datetime.now(UTC).date())
-    return conn.execute(f"""SELECT id, title, description, revision FROM ({SKILL_POSTINGS}) postings
+    rows = conn.execute(f"""SELECT id, title, revision, t.body AS description FROM ({SKILL_POSTINGS}) postings
+        JOIN rolewatch_index.texts t ON t.digest=postings.description_digest
         WHERE revision IS NOT NULL AND skills IS NULL
         ORDER BY applied_at DESC NULLS LAST, id LIMIT %(limit)s""",
         {"cutoff": cutoff, "fingerprint": fingerprint, "limit": BATCH_SIZE + 1}).fetchall()
+    return [{**row, "description": index_text.decode(conn, bytes(row["description"]))} for row in rows]
 
 
 def analyze_postings(jobs, facts, missing):
@@ -265,7 +269,7 @@ def save_skill_results(conn, jobs, fingerprint, findings):
         if job["id"] not in findings:
             continue
         saved += conn.execute("""INSERT INTO application_skill_analysis (job_id, fingerprint, skills)
-            SELECT id, %s, %s FROM jobs WHERE id=%s AND md5(posting->>'description')=%s
+            SELECT id, %s, %s FROM jobs WHERE id=%s AND encode(description_digest,'hex')=%s
             FOR SHARE
             ON CONFLICT (workspace_id,job_id) DO UPDATE SET fingerprint=excluded.fingerprint, skills=excluded.skills
             WHERE application_skill_analysis.fingerprint IS DISTINCT FROM excluded.fingerprint""",

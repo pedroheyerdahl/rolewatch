@@ -19,13 +19,12 @@ def ranked_jobs(conn):
     ]
     conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('rank-test','Rank test','custom','https://example.com')")
     for day, (job_id, outcome, role, requirements, location, pay, score) in enumerate(versions, start=1):
-        posting = {"raw": {"publishedAt": f"2025-01-{day:02d}"}}
         result = {"outcome": outcome, **{key: value for key, value in (
             ("primary_work", role), ("requirements_fit", requirements), ("location_scope", location), ("pay_fit", pay),
             ("preference_score", score),
         ) if value is not None}}
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-            VALUES (%s,%s,'Assessment ranking fixture','',%s,%s)""", (job_id, job_id, job_id, Jsonb(posting)))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,posting_published)
+            VALUES (%s,%s,'Assessment ranking fixture','',%s,'{}',%s)""", (job_id, job_id, job_id, f"2025-01-{day:02d}"))
         conn.execute("""INSERT INTO assessments(version,job_id,input,state,result)
             VALUES (%s,%s,'{}','complete',%s)""", (job_id, job_id, Jsonb(result)))
         conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'rank-test')", (job_id,))
@@ -60,14 +59,8 @@ def test_recommended_orders_by_preference_score_before_paginating(api_client, ra
 
 
 def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, ranked_jobs):
-    conn.execute(
-        "UPDATE jobs SET posting = %s WHERE id = 'legacy-plausible'",
-        (Jsonb({"raw": {"first_published": "2025-01-07"}}),),
-    )
-    conn.execute(
-        "UPDATE jobs SET posting = %s WHERE id = 'above-target'",
-        (Jsonb({"raw": {"publishedAt": "invalid", "first_published": "2025-01-08"}}),),
-    )
+    conn.execute("UPDATE jobs SET posting_published='2025-01-07' WHERE id='legacy-plausible'")
+    conn.execute("UPDATE jobs SET posting_published='invalid' WHERE id='above-target'")
     response = api_client.get("/api/jobs/browse", params={
         "queue": "review", "q": "Assessment ranking fixture", "limit": 2, "sort": "newest",
     })
