@@ -52,9 +52,9 @@ def read_description(monkeypatch, facts=None):
 
 
 def observed_reply(reply):
-    def invoke(model, prompt, request, *, step):
+    def invoke(model, prompt, request, *, step, context=None):
         return paid_usage.observe_provider_call(
-            "openai", step, {"model": "fixture", "prompt": prompt, "payload": request}, 0.1,
+            "openai", step, {"model": "fixture", "prompt": prompt, "context": context, "payload": request}, 0.1,
             lambda: {**reply(model, prompt, request, step=step), "dollars": 0.02, "latency_ms": 25},
         )
 
@@ -189,6 +189,9 @@ def test_decision_set_follows_decisions(tmp_path, monkeypatch):
     # A skip because the job closed says nothing about fit, so the job leaves the set.
     answers[decision_set.REASONS][1] = {"id": "unclear", "decision": 5, "reason": "job-closed"}
     assert "unclear" not in {case["id"] for case in decision_set.refresh(tmp_path, workspace)["cases"]}
+    # An applied job the owner drops for breaking their own settings stays out of later refreshes.
+    assert "imported" not in {case["id"] for case in decision_set.refresh(tmp_path, workspace, ["imported"])["cases"]}
+    assert "imported" not in {case["id"] for case in decision_set.refresh(tmp_path, workspace)["cases"]}
     # A later refresh drops a withdrawn decision, follows a changed one, and keeps the frozen text.
     answers[decision_set.JOBS] = [{**job, "posting": bare} for job in jobs[:2]]
     answers[decision_set.JOBS][0]["status"] = "Decided not to apply"

@@ -40,8 +40,8 @@ class Model:
     def __init__(self, reply=None, *, confirmed=True):
         self.reply, self.confirmed, self.calls = reply or fit_reply(), confirmed, []
 
-    def __call__(self, schema, _prompt, data, *, step, model=None, key_data=None):
-        self.calls.append((step, data))
+    def __call__(self, schema, _prompt, data, *, step, model=None, key_data=None, context=None, reasoning_effort=None):
+        self.calls.append((step, {**(context or {}), **data}))
         parsed = self.reply if schema is graph.FitAssessment else {"confirmed": self.confirmed}
         return {"parsed": parsed, "raw": None}
 
@@ -554,14 +554,16 @@ def test_a_fit_reply_saved_under_the_input_the_model_read_is_found_and_saved_aga
     from rolewatch.content_hash import digest
 
     step = digests(["screening_fit"])["screening_fit"]
-    data = {"title": "Engineer", "company": "BTG Pactual"}
-    key_data = {**data, "company": "btgpactual"}
-    saved = {(step, digest(data)): fit_reply()}
+    # Saved when the profile and the posting were one input; the profile now goes first, on its own.
+    context, data = {"profile_facts": []}, {"title": "Engineer", "company": "BTG Pactual"}
+    key_data = {**context, **data, "company": "btgpactual"}
+    saved = {(step, digest({**context, **data})): fit_reply()}
     monkeypatch.setattr(graph, "current_workspace_id", lambda: uuid4())
     monkeypatch.setattr(graph, "saved_reply", lambda *key: saved.get(key))
     monkeypatch.setattr(graph, "save_reply", lambda *key_and_reply: saved.setdefault(key_and_reply[:2], key_and_reply[2]))
     monkeypatch.setattr(graph, "invoke_openai", lambda *_args, **_kwargs: pytest.fail("A saved reply was paid for again."))
 
-    reply = graph.invoke_screening(graph.FitAssessment, "", data, step="screening_fit", model=None, key_data=key_data)
+    reply = graph.invoke_screening(graph.FitAssessment, "", data, step="screening_fit", model=None, key_data=key_data,
+                                   context=context)
     assert reply == {"parsed": fit_reply(), "raw": None, "parsing_error": None, "saved": True}
     assert saved[(step, digest(key_data))] == fit_reply()

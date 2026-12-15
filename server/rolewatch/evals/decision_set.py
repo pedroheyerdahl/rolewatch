@@ -5,7 +5,8 @@ the screening rules keep visible with a flag: a missing skill, and a location or
 The build reads production through ops/prod-sql.sh. Running it again follows the decisions as they stand: it adds new
 ones, updates labels, and drops withdrawn ones, while a frozen case keeps its posting, its application form and,
 while its decision stands, its label. A decision with no posting text, in the job or the job index, is counted but
-not frozen.
+not frozen. An applied job the owner rules out of the set with --drop, because it breaks their own settings, stays out
+of every later refresh.
 """
 import argparse
 import json
@@ -88,16 +89,18 @@ def frozen_form(posting, saved):
     return read_form(posting.get("application_url") or posting["url"])
 
 
-def refresh(path, workspace):
-    """Return the set at `path` rebuilt from production, keeping the postings already frozen."""
+def refresh(path, workspace, drop=()):
+    """Return the set at `path` rebuilt from production, keeping the postings already frozen. Jobs in `drop`, and
+    those dropped before, are left out."""
     path = private_path(path)
     saved = path / "decisions.json"
-    frozen = {}
+    frozen, dropped = {}, set(drop)
     if saved.exists():
         data = json.loads(saved.read_text(encoding="utf-8"))
         if data.get("version") != DECISIONS_VERSION or data["workspace"] != str(workspace):
             raise ValueError("The saved decision set is for another workspace or version.")
         frozen = {case["id"]: case for case in data["cases"]}
+        dropped.update(data.get("dropped", []))
     profile = prod_rows(PROFILE, workspace)[0]["data"]
     jobs = prod_rows(JOBS, workspace)
     skips = {row["id"]: row for row in prod_rows(REASONS, workspace)}
@@ -106,7 +109,7 @@ def refresh(path, workspace):
     cases, missing_text, missing_applied = [], 0, 0
     for job in jobs:
         skip = skips.get(job["id"], {})
-        if job["status"] == "Decided not to apply" and skip.get("reason") == CLOSED_REASON:
+        if job["status"] == "Decided not to apply" and skip.get("reason") == CLOSED_REASON or job["id"] in dropped:
             continue
         kept = frozen.get(job["id"], {})
         posting = kept.get("posting") or (
@@ -130,7 +133,7 @@ def refresh(path, workspace):
             case["application"] = form
     data = {"version": DECISIONS_VERSION, "workspace": str(workspace),
             "built_at": datetime.now(UTC).isoformat(), "missing_text": missing_text,
-            "missing_applied": missing_applied, "profile": screening_profile(profile), "cases": cases}
+            "missing_applied": missing_applied, "dropped": sorted(dropped), "profile": screening_profile(profile), "cases": cases}
     write_json(saved, data, rows=True)
     return data
 
@@ -160,15 +163,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, metavar="DIR", help="Under data/evals/.")
     parser.add_argument("--workspace", type=UUID, required=True)
+    parser.add_argument("--drop", action="append", default=[], metavar="JOB_ID",
+                        help="Leave out an applied job that breaks your own settings, now and in later refreshes.")
     args = parser.parse_args(argv)
     try:
-        data = refresh(args.out, args.workspace)
+        data = refresh(args.out, args.workspace, args.drop)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     counts = {label: sum(case["label"] == label for case in data["cases"]) for label in (GOOD, BAD, FLAG)}
     applied = sum(case["status"] in APPLIED_STATUSES for case in data["cases"])
     print(json.dumps({"cases": len(data["cases"]), **counts, "without_text": data["missing_text"],
-                      "applied": applied, "applied_without_text": data["missing_applied"]}))
+                      "applied": applied, "applied_without_text": data["missing_applied"], "dropped": len(data["dropped"])}))
     return 0
 
 
