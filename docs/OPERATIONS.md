@@ -123,12 +123,12 @@ least $1 and over twice its median settled spend for the prior seven UTC days.
 Index location reads need a worker key with Files and Batches read/write access.
 The worker checks for unread postings every hour, independent of crawls, and
 submits location batches for search-selected postings first. The index charges
-these to `index_facts`, capped at $3 per UTC day inside the existing background
+these to `index_facts`, capped at $1 per UTC day inside the existing background
 share. Leave the optional backlog allowance unset for this rollout. Detail
 reads count separately as `index_details` within the same background share.
 Each location read holds its counted input at the highest input rate and
-the full output limit (8,192 tokens) at the Batch rate. The $3 slice fits at
-most 1,464 simultaneous reads before input costs. The worker polls every minute, settles
+the full output limit (8,192 tokens) at the Batch rate. The $1 slice fits at
+most 488 simultaneous reads before input costs. The worker polls every minute, settles
 to reported usage and reuses released capacity after a successful completion,
 with up to 12 batches in flight. A failed or expired batch waits for the next
 hourly check. Exhausting the slice logs `index_facts_idle` with `reason=budget_spent` and `scope=index_facts`. Idle outcomes log a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
