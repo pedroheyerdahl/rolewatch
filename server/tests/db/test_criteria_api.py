@@ -374,6 +374,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     monkeypatch.setattr(description_facts, "extract", reads)
     monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
     monkeypatch.setattr(graph, "assess_fit", lambda *_: (graph.result("plausible", "The work matches the brief."), None, 0))
+    monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
 
     def screen():
         task, = claim_test_assessments(conn)

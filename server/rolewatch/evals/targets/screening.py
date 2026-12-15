@@ -104,6 +104,41 @@ def application_coverage(rows):
             "kept": sum(all(row["current"] in VISIBLE_OUTCOMES for row in runs) for runs in passed)}
 
 
+# Top-ranked slots counted for the ranking hit rate: about a first screen and a first session of the inbox.
+RANKING_TOP = (10, 25)
+
+
+def pairwise(positives, negatives):
+    """How often a wanted opening ranks above an unwanted one, ties counting half: 0.5 is a coin flip."""
+    if not positives or not negatives:
+        return None
+    wins = sum((p > n) + (p == n) / 2 for p in positives for n in negatives)
+    return round(wins / (len(positives) * len(negatives)), 3)
+
+
+def ranking_summary(rows):
+    """Recommended order over the decided openings screening keeps visible: applied and restored ones against
+    declined ones. Hard negatives are declined openings screening still rated strong or plausible."""
+    visible = [row for row in rows if row["current"] in VISIBLE_OUTCOMES and not row.get("index_location_excluded")]
+    # An opening the rank step could not score goes last, as in the inbox.
+    def score(row):
+        return row.get("preference_score", -1)
+    good = [score(row) for row in visible if row["label"] == GOOD]
+    declined = [row for row in visible if row["label"] in (BAD, FLAG)]
+    hard = [score(row) for row in declined if row["current"] in ("strong", "plausible")]
+    # A repeated run ranks each draw on its own, so a repeated opening fills one slot.
+    # A draw with no visible opening counts as one with no good opening on top.
+    draws = {row.get("repeat", 1): [] for row in rows}
+    for row in visible:
+        draws[row.get("repeat", 1)].append(row)
+    ordered = [sorted(draw, key=lambda row: -score(row)) for draw in draws.values()]
+    return {"good": len(good), "declined": len(declined), "hard_declined": len(hard),
+            "unscored": sum(score(row) < 0 for row in visible),
+            "pairwise": pairwise(good, [score(row) for row in declined]), "pairwise_hard": pairwise(good, hard),
+            "top": {str(k): round(sum(row["label"] == GOOD for draw in ordered for row in draw[:k]) / len(ordered), 1)
+                    if ordered else 0 for k in RANKING_TOP}}
+
+
 def replay_summary(rows):
     comparable = [row for row in rows if row["current"] in OUTCOMES]
     considered = [row for row in comparable if row["label"] == "consider"]
@@ -126,7 +161,7 @@ def replay_summary(rows):
             "comparable_flag": len(flags),
             "current_flag_hidden": sum(row["current"] == "excluded" and not flagged(row) for row in flags),
             "comparable": len(comparable), "unavailable": len(rows) - len(comparable),
-            "history_size": len(rows)}
+            "history_size": len(rows), "ranking": ranking_summary(comparable)}
 
 
 def frozen(envelope):
@@ -328,7 +363,7 @@ def cases(args):  # noqa: C901
         panel = None
 
     # A fixture holds its form and first-party pages. Saved traffic reads them again.
-    steps, providers = (*FACT_STEPS, *FIT_STEPS), ("openai",)
+    steps, providers = (*FACT_STEPS, *FIT_STEPS, "preference_rank"), ("openai",)
     if panel is None:
         steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form", "workday")
         if exa_configured():
@@ -425,6 +460,8 @@ def score(case, output):
     item.update(status=status, current=decision["outcome"] if status == "ok" else "unavailable")
     if status == "ok":
         card = output["result"]
+        if "preference_score" in card:
+            item["preference_score"] = card["preference_score"]
         item["screening_features"] = {
             "recommended": (card["outcome"] in ("strong", "plausible") and card.get("location_scope") != "excluded"
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
@@ -566,6 +603,11 @@ def markdown_details(report, _amount, _whole):
             if row.get("label") == "skip" and (reason := row.get("reason")):
                 total, gone = by_reason.get(reason, (0, 0))
                 by_reason[reason] = (total + 1, gone + (row["current"] == "excluded"))
+        if (ranking := quality.get("ranking")) and ranking["good"]:
+            top = " · ".join(f"top {k}: {good} good" for k, good in ranking["top"].items())
+            lines.extend(["", f"**Ranking** · applied above declined {ranking['pairwise']} · above hard declined "
+                          f"{ranking['pairwise_hard']} · {top} · {ranking['good']} good, {ranking['declined']} declined "
+                          f"({ranking['hard_declined']} hard) visible, {ranking['unscored']} unscored"])
         if by_reason:
             lines.extend(["", "| Declined reason | Removed |", "| --- | ---: |"])
             lines.extend(f"| {reason} | {gone} of {total} |" for reason, (total, gone) in sorted(by_reason.items()))

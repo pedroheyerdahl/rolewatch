@@ -25,6 +25,10 @@ STEPS = {
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL", "graph.FIT_EFFORT",
         "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE",
     ),
+    "preference_rank": (
+        "graph.RANK_PROMPT", "graph.PreferenceRank", "graph.RANK_MODEL", "graph.RANK_EFFORT",
+        "graph.RANK_DESCRIPTION_CHARS",
+    ),
     "preference_confirmation": (
         "graph.PREFERENCE_CONFLICT_PROMPT", "graph.ConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),

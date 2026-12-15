@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import date
 
 import pytest
+from unittest.mock import Mock
 from langchain_core.messages import AIMessage
 
 from rolewatch import application_facts, description_facts, employer, graph
@@ -35,14 +36,15 @@ def fit_reply(**fields):
 
 
 class Model:
-    """Replies for the fit step and its confirmations, recording each call's step and payload."""
+    """Replies for the fit step, its confirmations and the rank step, recording each call's step and payload."""
 
     def __init__(self, reply=None, *, confirmed=True):
         self.reply, self.confirmed, self.calls = reply or fit_reply(), confirmed, []
 
     def __call__(self, schema, _prompt, data, *, step, model=None, key_data=None, context=None, reasoning_effort=None):
         self.calls.append((step, {**(context or {}), **data}))
-        parsed = self.reply if schema is graph.FitAssessment else {"confirmed": self.confirmed}
+        parsed = (self.reply if schema is graph.FitAssessment else {"score": 70} if schema is graph.PreferenceRank
+                  else {"confirmed": self.confirmed})
         return {"parsed": parsed, "raw": None}
 
 
@@ -215,7 +217,7 @@ def test_saved_facts_only_reuses_location_and_skips_a_missing_detail_read(model,
 
     assert reads["description"] == 0
     assert result["work_location"]["places"] == ["Brazil"]
-    assert [step for step, _ in model.calls] == ["screening_fit"]
+    assert [step for step, _ in model.calls] == ["screening_fit", "preference_rank"]
 
 
 def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, reads):
@@ -273,7 +275,7 @@ def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     assert result["role_level"] == {"level": "senior", "quote": "Senior hands-on role."}
     assert {(unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]} >= {
         ("residence", None)}
-    assert (result["model_calls"], reads["description"]) == (3, 2)
+    assert (result["model_calls"], reads["description"]) == (4, 2)
     step, payload = model.calls[0]
     # The fit step judges the work and the profile. Settings `check` decides never reach it.
     assert step == "screening_fit"
@@ -332,6 +334,32 @@ def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, r
         (unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]}
 
 
+def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, monkeypatch):
+    """Recommended orders by the rank step's score. It reads what the person wants, not where or how they can work,
+    and an opening the funnel hides is never scored."""
+    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
+    posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
+                      description=DUTY + " " * graph.RANK_DESCRIPTION_CHARS + "Benefits.")
+    result = screen(posting, profile)["result"]
+    step, payload = model.calls[-1]
+    assert (step, result["preference_score"]) == ("preference_rank", 70)
+    assert payload["preferences"]["target_levels"] == ["senior"] and "work_arrangements" not in payload["preferences"]
+    assert payload["description"] == posting["description"][:graph.RANK_DESCRIPTION_CHARS]
+
+    model.calls.clear()
+    hidden = screen(opening({"workplaceType": "onsite", "categories": {"location": "Austin, TX"}}), profile)["result"]
+    assert hidden["outcome"] == "excluded" and "preference_score" not in hidden
+    assert "preference_rank" not in [step for step, _ in model.calls]
+
+    # A failed score never changes how the opening is shown: earlier attempts retry, the last shows it unscored.
+    for failure in (OSError("Luna connection lost"), PaidUsageLimit("held", None, reason=MONTHLY_RESERVATION_PENDING)):
+        monkeypatch.setattr(graph, "assess_preference", Mock(side_effect=failure))
+        with pytest.raises(type(failure)):
+            screen(posting, profile, final=False)
+        unscored = screen(posting, profile)["result"]
+        assert unscored["outcome"] == result["outcome"] and "preference_score" not in unscored
+
+
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     saved = {}
     store = graph.FactStore(lambda step, key: saved.get((step, key)),
@@ -342,7 +370,7 @@ def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     changed = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["staff_principal"]}}
     second = screen(posting, changed, saved_facts=store)
     assert reads["description"] == 2
-    assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (3, 1)
+    assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (4, 2)
     assert second["result"]["role_level"]["level"] == "senior"
 
 
@@ -460,7 +488,8 @@ def test_a_fit_exclusion_applies_only_once_confirmed_against_its_quote(
     result = screen(posting, profile)["result"]
     assert result["outcome"] == expected
     proposed = kind == "required_duty"
-    assert [step for step, _ in replies.calls] == ["screening_fit", *(["preference_confirmation"] if proposed else [])]
+    assert [step for step, _ in replies.calls] == ["screening_fit", *(["preference_confirmation"] if proposed else []),
+                                                   *(["preference_rank"] if expected != "excluded" else [])]
     flag = "The posting requires Cloud Platform, which you listed under Skills you don’t have."
     assert (flag in result["uncertainties"]) == (preference == "cloud platform")
     if expected == "excluded":

@@ -15,8 +15,8 @@ def test_each_saved_setting_has_a_fact_and_rule_or_an_owner():
     for setting, (rule, fields) in SETTING_FACTS.items():
         assert rule in NON_FUNNEL_OWNERS or rule in RULE_NAMES, f"{setting} names a missing rule: {rule}"
         assert set(fields) <= PostingFacts.model_fields.keys(), f"{setting} names a missing fact"
-    fit = {setting for setting, (owner, _) in SETTING_FACTS.items() if owner == "fit"}
-    assert fit <= set(STAGE_FIELDS["fit"])
+    for step in ("fit", "ranking"):
+        assert {setting for setting, (owner, _) in SETTING_FACTS.items() if owner == step} <= set(STAGE_FIELDS[step])
 
 
 def test_saved_criteria_replace_the_defaults():
