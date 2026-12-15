@@ -14,7 +14,8 @@ DIGEST = "CASE WHEN jsonb_typeof({0})='string' THEN sha256(convert_to({0}#>>'{{}
 
 
 def migrate(conn, _version):
-    conn.execute("SET LOCAL statement_timeout = '30min'")
+    # Each statement is seconds to a few minutes on production; one that runs longer than this is not going to plan.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
     # Most texts are stored before the tables lock, so requests wait only for the rewrite.
     _store_texts(conn)
     conn.execute("LOCK TABLE jobs, assessments IN ACCESS EXCLUSIVE MODE")
@@ -67,9 +68,13 @@ def migrate(conn, _version):
 def _store_texts(conn):
     for table, description in DESCRIPTIONS.items():
         with conn.cursor(f"{table}_texts") as rows:
-            rows.execute(f"""SELECT {description}#>>'{{}}' AS text FROM {table}
-                             WHERE jsonb_typeof({description})='string' AND NOT EXISTS (
-                SELECT FROM rolewatch_index.texts t WHERE t.digest={DIGEST.format(description)})""")
+            rows.itersize = 1000
+            # OFFSET 0 has each row's digest computed once, before the join: joined on the expression, a plan that
+            # misjudges the texts table hashes every description again for each stored text.
+            rows.execute(f"""SELECT d.text FROM (
+                    SELECT {description}#>>'{{}}' AS text,{DIGEST.format(description)} AS digest FROM {table}
+                    WHERE jsonb_typeof({description})='string' OFFSET 0) d
+                WHERE NOT EXISTS (SELECT FROM rolewatch_index.texts t WHERE t.digest=d.digest)""")
             for page in batched(rows, 1000):
                 index_text.save(conn, [row["text"] for row in page])
 

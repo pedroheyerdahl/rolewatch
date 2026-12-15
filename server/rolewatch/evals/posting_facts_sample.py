@@ -31,12 +31,12 @@ REVIEW_ROWS = 60
 # Current postings: still on a watched board, with a board payload and a finished screening of the version the job
 # holds now. A refresh that changed the posting moves current_version before its screening completes, so a job in
 # that window is left out rather than paired with the verdict on its previous version.
-CURRENT_POSTINGS = """
-SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, j.posting - 'raw' AS posting,
-       j.posting->'raw' AS raw, split_part(j.posting->>'key', ':', 1) AS kind, a.version, a.result
+CURRENT_POSTINGS = f"""
+SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, j.posting, {store.JOB_CONTENT},
+       split_part(j.posting->>'key', ':', 1) AS kind, a.version, a.result
 FROM jobs j
 JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version AND a.state='complete'
-WHERE j.duplicate_of IS NULL AND jsonb_typeof(j.posting->'raw')='object'
+WHERE j.duplicate_of IS NULL
   AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
   AND EXISTS (SELECT 1 FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board)
   AND (%(workspaces)s::uuid[] IS NULL OR j.workspace_id=ANY(%(workspaces)s::uuid[]))
@@ -145,7 +145,8 @@ def build(conn, destination, *, workspaces, size, seed):
     sample_path, review_path = destination / "sample.json", destination / "review.csv"
     if sample_path.exists() or review_path.exists():
         raise ValueError("A sample already exists at this destination. Choose a new --build directory.")
-    rows = list(conn.execute(CURRENT_POSTINGS, {"workspaces": workspaces or None}))
+    rows = store.job_postings(conn, conn.execute(CURRENT_POSTINGS, {"workspaces": workspaces or None}).fetchall())
+    rows = [{**row, "raw": row["posting"].pop("raw")} for row in rows if isinstance(row["posting"].get("raw"), dict)]
     if len(rows) < 150:
         raise ValueError(f"Only {len(rows)} current postings have a saved board payload. At least 150 are needed.")
     cases = []
