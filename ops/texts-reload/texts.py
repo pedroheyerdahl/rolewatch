@@ -1,16 +1,15 @@
 """Move posting descriptions into the shared text store (migration 70) by reloading posting_versions.
 
-    python texts.py pv        # posting_versions as CSV on stdout: description split out, plus a `kept` flag
-    python texts.py samples   # 20,000 random descriptions as CSV, to train the zstd dictionary
-    python texts.py boards    # board facts of versions still in use (current or listed), as CSV
-    python texts.py load SAMPLES_FILE < pv.csv   # into the emptied, migrated tables; progress on stderr
+    python texts.py pv        # posting_versions as JSON lines on stdout: description split out, plus a `kept` flag
+    python texts.py samples   # 20,000 random descriptions as JSON lines, to train the zstd dictionary
+    python texts.py boards    # board facts of versions still in use (current or listed), as COPY text
+    python texts.py load SAMPLES_FILE < pv.jsonl   # into the emptied, migrated tables; progress on stderr
 
 The export is the full table, so it is also the backup: posting || {"description": description} gives each row back.
 `kept` is false for old versions of open jobs that nothing uses (Pedro, Dec 15): not the opening's current version,
 no posting_presence row on it, seen more than 3 days ago, and its read_digest not pinned by the location benchmark.
 The load leaves those out, stores each distinct description once through index_text (the code the index runs), cuts
 descriptions longer than MAX_DESCRIPTION_CHARS and recomputes their read key through migration 70's save_texts."""
-import csv
 import json
 import os
 import sys
@@ -19,14 +18,11 @@ from itertools import batched
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
-
 from rolewatch import index_text
 from rolewatch.index_retention import bench_digests
 from rolewatch.index_text import MAX_DESCRIPTION_CHARS
 from rolewatch.migrations.index_texts import save_texts
 
-NULL = r"\N"
-csv.field_size_limit(sys.maxsize)
 COLUMNS = ("opening_id", "version", "posting", "description", "source_id", "seen_at", "embedding_key", "read_digest",
            "kept")
 EXPORT = """COPY (
@@ -61,26 +57,33 @@ def connect():
 
 
 def copy_out(query):
-    writer = csv.writer(sys.stdout, lineterminator="\n")
+    """Each row as a JSON array on its own line: lossless for NULL and any text."""
     n = 0
     with connect() as conn, conn.cursor() as cur, cur.copy(query) as copy:
         for row in iter(copy.read_row, None):
-            writer.writerow([NULL if value is None else value for value in row])
+            print(json.dumps(row, ensure_ascii=False))
             n += 1
             if n % 250000 == 0:
                 log(f"{n} rows")
     log(f"done: {n} rows")
 
 
+def copy_raw(query):
+    """PostgreSQL's own COPY text, for loading back with COPY as it is."""
+    with connect() as conn, conn.cursor() as cur, cur.copy(query) as copy:
+        for block in copy:
+            sys.stdout.buffer.write(block)
+
+
 def rows(stream):
-    for values in csv.reader(stream):
-        yield dict(zip(COLUMNS, (None if value == NULL else value for value in values), strict=True))
+    for line in stream:
+        yield dict(zip(COLUMNS, json.loads(line), strict=True))
 
 
 def load(samples_file):
     with connect() as conn:
-        with open(samples_file, encoding="utf-8", newline="") as samples:
-            log(f"dictionary {index_text.train(conn, [row[0] for row in csv.reader(samples)])}")
+        with open(samples_file, encoding="utf-8") as samples:
+            log(f"dictionary {index_text.train(conn, [json.loads(line)[0] for line in samples])}")
         conn.commit()
         loaded = cut = 0
         counts = {"t": 0, "f": 0}
@@ -116,7 +119,7 @@ def main():
     elif mode == "samples":
         copy_out(SAMPLES)
     elif mode == "boards":
-        copy_out(BOARDS)
+        copy_raw(BOARDS)
     elif mode == "load":
         load(sys.argv[2])
     else:

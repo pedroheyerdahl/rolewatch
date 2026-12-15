@@ -22,8 +22,9 @@ T=${TEXTS:-/usr/local/bin/texts.py}
 schema() { q "SELECT max(version) FROM rolewatch_control.schema_migrations"; }
 # Rows the index schema has written. Only index writers change it; statistics reach it within a second of a commit.
 writes() { q "SELECT sum(n_tup_ins+n_tup_upd+n_tup_del) FROM pg_stat_user_tables WHERE schemaname='rolewatch_index'"; }
-rows() { python -c 'import csv,sys; csv.field_size_limit(sys.maxsize); print(sum(1 for _ in csv.reader(sys.stdin)))'; }
-kept() { python -c 'import csv,sys; csv.field_size_limit(sys.maxsize); print(sum(r[-1]=="t" for r in csv.reader(sys.stdin)))'; }
+# One row per line in every export (JSON lines, or COPY text for board facts); a kept version's line ends with "t"].
+rows() { wc -l | tr -d ' '; }
+kept() { grep -c '"t"]$' || true; }
 
 if [ "$MODE" = export ]; then
   test "$(schema)" = 69 || fail "export needs schema 69"
@@ -31,19 +32,20 @@ if [ "$MODE" = export ]; then
   test "$(writes)" = "$before" || fail "the index is being written: stop the worker first"
   for part in pv samples boards; do
     log "exporting $part"
-    python $T "$part" | zstd -3 -T0 -q | put "$part.csv.zst"
-    n=$(get "$part.csv.zst" | zstd -dcq | rows); printf '%s' "$n" | put "$part.count"
+    file=$part.$([ "$part" = boards ] && echo copy || echo jsonl).zst
+    python $T "$part" | zstd -3 -T0 -q | put "$file"
+    n=$(get "$file" | zstd -dcq | rows); printf '%s' "$n" | put "$part.count"
     log "verified $part: $n rows in the bucket"
   done
   test "$(get pv.count)" = "$(q "SELECT count(*) FROM rolewatch_index.posting_versions")" || fail "pv count differs"
   test "$(get samples.count)" -gt 0 || fail "no dictionary samples"
-  get pv.csv.zst | zstd -dcq | kept | put kept.count
+  get pv.jsonl.zst | zstd -dcq | kept | put kept.count
   test "$(writes)" = "$before" || fail "the index was written during the export: export again"
   printf '%s' "$before" | put manifest
   log "export done: $(get kept.count) of $(get pv.count) versions kept by the load"
 elif [ "$MODE" = truncate ]; then
   test "$(schema)" = 69 || fail "truncate needs schema 69"
-  for part in manifest pv.count samples.count boards.count kept.count pv.csv.zst samples.csv.zst boards.csv.zst; do
+  for part in manifest pv.count samples.count boards.count kept.count pv.jsonl.zst samples.jsonl.zst boards.copy.zst; do
     has "$part" || fail "the export is missing $part: export again"
   done
   test "$(writes)" = "$(get manifest)" || fail "the index was written since the export: export again"
@@ -58,9 +60,9 @@ elif [ "$MODE" = load ]; then
      rolewatch_index.texts, rolewatch_index.text_dictionaries;
      DROP INDEX IF EXISTS rolewatch_index.posting_versions_embedding_key, rolewatch_index.posting_versions_read_digest,
      rolewatch_index.posting_versions_description_digest"
-  get samples.csv.zst | zstd -dcq > /tmp/samples.csv
+  get samples.jsonl.zst | zstd -dcq > /tmp/samples.jsonl
   log "loading posting_versions and texts"
-  get pv.csv.zst | zstd -dcq | python $T load /tmp/samples.csv
+  get pv.jsonl.zst | zstd -dcq | python $T load /tmp/samples.jsonl
   log "indexing"
   q "SET maintenance_work_mem='1GB'; SET statement_timeout=0;
      CREATE INDEX posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key);
@@ -68,8 +70,8 @@ elif [ "$MODE" = load ]; then
      CREATE INDEX posting_versions_description_digest ON rolewatch_index.posting_versions (description_digest);"
   # Every exported board fact belongs to a version the load keeps; the foreign key holds that.
   log "loading version_board_facts"
-  get boards.csv.zst | zstd -dcq | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Xc \
-    "\\copy rolewatch_index.version_board_facts (version,opening_id,revision,facts,location_digest) FROM STDIN WITH (FORMAT csv, NULL '\\N')"
+  get boards.copy.zst | zstd -dcq | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Xc \
+    "\\copy rolewatch_index.version_board_facts (version,opening_id,revision,facts,location_digest) FROM STDIN"
   q "SET statement_timeout=0; ANALYZE rolewatch_index.posting_versions; ANALYZE rolewatch_index.texts;
      ANALYZE rolewatch_index.version_board_facts"
   # Acceptance: the worker starts only on a complete index.
