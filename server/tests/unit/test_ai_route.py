@@ -102,3 +102,17 @@ def test_an_attempt_keeps_its_route_when_the_gateway_window_ends_mid_call(monkey
         ai_route.run(call)
     # The refusal came from the gateway it was sent to, the last route, so later calls pause.
     assert routes == [ai_route.GATEWAY_URL] and ai_route.paused_seconds() > 0
+
+
+def test_background_work_uses_flex_on_the_gateway_too(monkeypatch):
+    monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+    assert ai_route.via_gateway()
+    assert not paid_usage.flex_tier()
+    with paid_usage.background_work():
+        assert paid_usage.flex_tier()
+    class Reply(paid_usage.BaseModel):
+        text: str
+
+    flex = paid_usage._StructuredOpenAI("openai:gpt-6-luna", Reply, "Reply.", 35, False, None,
+                                        paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT)
+    assert flex.gateway_runnable.alternatives["budgeted_flex"].first.root_client.base_url.host == "ai-gateway.vercel.sh"
