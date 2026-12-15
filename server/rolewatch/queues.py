@@ -80,8 +80,11 @@ INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN {INBOX_OUTCOMES}))"""
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
-# A cancelled recheck or a manual restore keeps the previous result.
+# A cancelled recheck or a manual restore keeps the previous result. While a recheck runs, an earlier result shows
+# unless it left the job's location unconfirmed, except one read from the listing while the employer's page loaded:
+# that is the job's flagged result until the recheck with the page finishes.
 SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT IN ('queued','running')
+    OR a.result ? 'detail_pending'
     OR COALESCE({LOCATION_SCOPE}='eligible', NOT EXISTS (
         SELECT FROM jsonb_array_elements(a.result->'unknowns') u
         WHERE u->>'criterion' IN {LOCATION_CRITERIA})))"""

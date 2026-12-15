@@ -76,3 +76,13 @@ def location_digest(conn, _version):
         );
         CREATE INDEX IF NOT EXISTS workday_details_due ON rolewatch_index.workday_details(due_at) WHERE due_at IS NOT NULL;
     """)
+
+
+def workday_page_rechecks(conn, _version):
+    # A result screened before its Workday page arrived is checked again once the page lands. Each account finds its
+    # own such results, and the page state that settles them, without a scan of every assessment.
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS assessments_detail_pending ON assessments(workspace_id)
+            WHERE state='complete' AND result ? 'detail_pending';
+        GRANT SELECT (version, page, due_at, expires_at) ON rolewatch_index.workday_details TO rolewatch_workspace;
+    """)

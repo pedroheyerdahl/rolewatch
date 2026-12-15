@@ -171,10 +171,6 @@ def assess(task, graph, *, replay=False):
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"], replay=replay)):
             posting = index_store.collected_posting(task["input"]["posting"])
-            if posting is None:
-                with db() as conn:
-                    screening_runs.wait_for_collection(conn, task)
-                return
             output = graph.invoke({"input": {**task["input"], "posting": posting}}, context=attempt)
             with db() as conn:
                 screening_runs.finish_assessment(conn, task, output["result"], issues=attempt.issues)
@@ -209,6 +205,7 @@ def retire_assessment_inputs(conn):
 def maintain_workspace():
     with db() as conn:
         assessment_inputs_retired = retire_assessment_inputs(conn)
+        workday_page_rechecks = screening_runs.recheck_workday_pages(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
@@ -219,7 +216,7 @@ def maintain_workspace():
     event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
-          assessment_inputs_retired=assessment_inputs_retired)
+          assessment_inputs_retired=assessment_inputs_retired, workday_page_rechecks=workday_page_rechecks)
 
 
 def queue_policy_rechecks():
