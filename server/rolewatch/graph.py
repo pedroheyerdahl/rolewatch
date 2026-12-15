@@ -689,8 +689,16 @@ def rank(state: State, runtime: Runtime[ScreeningAttempt]):
     work = state["fit"]
     if work["outcome"] == "excluded":
         return {}
-    attempt_of(runtime).draft_result = card(state, work)
-    score, calls = assess_preference(state["input"])
+    attempt = attempt_of(runtime)
+    attempt.draft_result = card(state, work)
+    try:
+        score, calls = assess_preference(state["input"])
+    except READ_ERRORS as error:
+        if failure_reason(error) == OPENAI_QUOTA_ERROR or not attempt.final:
+            raise
+        # The score only orders the inbox, so a last failed attempt shows the opening as fit left it, unscored and last.
+        event("preference_rank_unavailable", level="warn", reason=failure_reason(error))
+        return {}
     return {"fit": {**work, "preference_score": score}, "model_calls": state.get("model_calls", 0) + calls}
 
 

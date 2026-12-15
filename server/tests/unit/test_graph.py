@@ -3,12 +3,12 @@ from contextlib import contextmanager
 from datetime import date
 
 import pytest
+from unittest.mock import Mock
 from langchain_core.messages import AIMessage
 
 from rolewatch import application_facts, description_facts, employer, graph
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
-from rolewatch.criteria import criteria_from, stage_brief
 from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.store import posting_board_facts
@@ -334,7 +334,7 @@ def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, r
         (unknown["criterion"], unknown["unread_cause"]) for unknown in result["unknowns"]}
 
 
-def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads):
+def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, monkeypatch):
     """Recommended orders by the rank step's score. It reads what the person wants, not where or how they can work,
     and an opening the funnel hides is never scored."""
     profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
@@ -343,14 +343,20 @@ def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads):
     result = screen(posting, profile)["result"]
     step, payload = model.calls[-1]
     assert (step, result["preference_score"]) == ("preference_rank", 70)
-    assert payload["preferences"] == stage_brief(criteria_from(profile), "ranking")
-    assert payload["preferences"]["target_levels"] == ["senior"]
+    assert payload["preferences"]["target_levels"] == ["senior"] and "work_arrangements" not in payload["preferences"]
     assert payload["description"] == posting["description"][:graph.RANK_DESCRIPTION_CHARS]
 
     model.calls.clear()
     hidden = screen(opening({"workplaceType": "onsite", "categories": {"location": "Austin, TX"}}), profile)["result"]
     assert hidden["outcome"] == "excluded" and "preference_score" not in hidden
     assert "preference_rank" not in [step for step, _ in model.calls]
+
+    # A failed score never changes how the opening is shown: earlier attempts retry, the last shows it unscored.
+    monkeypatch.setattr(graph, "assess_preference", Mock(side_effect=OSError("Luna connection lost")))
+    with pytest.raises(OSError):
+        screen(posting, profile, final=False)
+    unscored = screen(posting, profile)["result"]
+    assert unscored["outcome"] == result["outcome"] and "preference_score" not in unscored
 
 
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):

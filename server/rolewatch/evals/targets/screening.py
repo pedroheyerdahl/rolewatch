@@ -121,14 +121,15 @@ def ranking_summary(rows):
     declined ones. Hard negatives are declined openings screening still rated strong or plausible."""
     visible = [row for row in rows if row["current"] in VISIBLE_OUTCOMES and not row.get("index_location_excluded")]
     # An opening the rank step could not score goes last, as in the inbox.
-    score = {id(row): row.get("preference_score", -1) for row in visible}
-    good = [score[id(row)] for row in visible if row["label"] == GOOD]
+    def score(row):
+        return row.get("preference_score", -1)
+    good = [score(row) for row in visible if row["label"] == GOOD]
     declined = [row for row in visible if row["label"] in (BAD, FLAG)]
-    hard = [score[id(row)] for row in declined if row["current"] in ("strong", "plausible")]
-    ordered = sorted(visible, key=lambda row: -score[id(row)])
+    hard = [score(row) for row in declined if row["current"] in ("strong", "plausible")]
+    ordered = sorted(visible, key=lambda row: -score(row))
     return {"good": len(good), "declined": len(declined), "hard_declined": len(hard),
-            "unscored": sum(score[id(row)] < 0 for row in visible),
-            "pairwise": pairwise(good, [score[id(row)] for row in declined]), "pairwise_hard": pairwise(good, hard),
+            "unscored": sum(score(row) < 0 for row in visible),
+            "pairwise": pairwise(good, [score(row) for row in declined]), "pairwise_hard": pairwise(good, hard),
             "top": {str(k): sum(row["label"] == GOOD for row in ordered[:k]) for k in RANKING_TOP}}
 
 
@@ -356,7 +357,7 @@ def cases(args):  # noqa: C901
         panel = None
 
     # A fixture holds its form and first-party pages. Saved traffic reads them again.
-    steps, providers = (*FACT_STEPS, *FIT_STEPS), ("openai",)
+    steps, providers = (*FACT_STEPS, *FIT_STEPS, "preference_rank"), ("openai",)
     if panel is None:
         steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form", "workday")
         if exa_configured():
