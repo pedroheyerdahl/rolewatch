@@ -23,6 +23,7 @@ dependencies = [
   "rapidfuzz>=3.14,<4",
   "cleanco>=2.3,<3",
   "cryptography>=50,<51",
+  "zstandard>=0.25,<1",
 ]
 
 [dependency-groups]

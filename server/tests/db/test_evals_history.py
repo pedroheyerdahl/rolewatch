@@ -250,8 +250,9 @@ def test_decision_set_reads_the_latest_skip_of_a_job(conn):
 
 
 def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
+    import base64
     from psycopg.types.json import Jsonb
-    from rolewatch import store
+    from rolewatch import index_text, store
     from rolewatch.evals import decision_set
 
     # The build reads production as a role that sees every workspace and the job index.
@@ -273,8 +274,8 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
     opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
                               VALUES ('{url:acme.example/1}','Job','1') RETURNING id""").fetchone()["id"]
     conn.execute("""INSERT INTO rolewatch_index.posting_versions
-                        (opening_id,version,posting,source_id,seen_at,embedding_key,read_digest)
-                    VALUES (%s,'1',%s,%s,now(),'','')""", (opening, Jsonb({"description": "Indexed text."}), source))
+                        (opening_id,version,posting,description_digest,source_id,seen_at,embedding_key,read_digest)
+                    VALUES (%s,'1','{}',%s,%s,now(),'','')""", (opening, *index_text.save(conn, ["Indexed text."]), source))
 
     def rows(query):
         return conn.execute(query.replace("%(workspace)s", f"'{store.current_workspace_id()}'")).fetchall()
@@ -282,6 +283,6 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
     assert [row["id"] for row in rows(decision_set.JOBS)] == ["applied", "restored", "stage-unknown", "tracked"]
     assert {row["id"]: row["scope"] for row in rows(decision_set.SCOPES)} == dict.fromkeys(
         ("applied", "restored", "stage-unknown", "tracked"), "unknown")
-    assert [(row["id"], row["posting"]["description"]) for row in rows(decision_set.INDEXED)] == [
-        ("tracked", "Indexed text.")]
+    assert [(row["id"], index_text.decode(conn, base64.b64decode(row["description"])))
+            for row in rows(decision_set.INDEXED)] == [("tracked", "Indexed text.")]
     assert len(rows(decision_set.PROFILE)) == 1

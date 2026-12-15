@@ -15,7 +15,7 @@ from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
 from rolewatch import (ai_steps, api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
-                       index_dedup, index_match, index_retention, index_store, index_version, paid_usage, pilot,
+                       index_dedup, index_match, index_retention, index_store, index_text, index_version, paid_usage, pilot,
                        read_reuse, screening_runs, source_http, stops, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
@@ -26,7 +26,7 @@ from rolewatch.evals.targets import screening
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.index_fixtures import (
-    ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_rows, list_posting, listing, openings,
+    ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_postings, index_rows, list_posting, listing, openings,
     ranked_scores, workday_posting,
 )
 from tests.saved_feeds import ATS_FEEDS, saved_feed
@@ -146,9 +146,9 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
                         WHERE opening_id=%s""", (ids["Engineer 5"],))
         shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
                                      SELECT read_digest FROM rolewatch_index.posting_versions
-                                     WHERE opening_id=%s AND posting->>'description' NOT LIKE '%%Now hiring.')
+                                     WHERE opening_id=%s AND description_digest=%s)
                                  WHERE opening_id=%s RETURNING read_digest""",
-                              (ids["Engineer 2"], ids["Engineer 1"])).fetchone()["read_digest"]
+                              (ids["Engineer 2"], index_text.digest(long_text.strip()), ids["Engineer 1"])).fetchone()["read_digest"]
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
@@ -168,7 +168,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     dry = index_retention.trim(lambda: None, apply=False)
     assert versions() == before
     assert {step: total["rows"] for step, total in dry["steps"].items()} == {
-        "embeddings": 4, "versions": 1, "saved_facts": 4, "excerpts": 1, "records": 1, "openings": 1}
+        "embeddings": 4, "versions": 1, "saved_facts": 4, "excerpts": 1, "records": 1, "openings": 1, "texts": 0}
 
     monkeypatch.setenv("ROLEWATCH_INDEX_RETENTION", "off")
     with monkeypatch.context() as cache:
@@ -183,12 +183,15 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
+    # Engineer 2's last text gave way to its excerpt; the first text stays with the postings that share it.
+    assert applied["steps"]["texts"]["rows"] == 1
     assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
         ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
     assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
-    excerpt, = index_rows("""SELECT v.posting,b.revision AS board_revision FROM rolewatch_index.posting_versions v
+    excerpt, = index_postings("""SELECT v.posting,v.description_digest,b.revision AS board_revision
+                             FROM rolewatch_index.posting_versions v
                              LEFT JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
     assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
@@ -196,15 +199,15 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert excerpt["board_revision"] is None
 
     # Past dedup's window only a record stays.
-    record, = index_rows("""SELECT v.posting FROM rolewatch_index.posting_versions v
+    record, = index_rows("""SELECT v.description_digest FROM rolewatch_index.posting_versions v
                             JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 4'""")
-    assert "description" not in record["posting"]
+    assert record["description_digest"] is None
 
     # Listed again with the same text, the posting gets its full text back.
     boards.rows[BOARD] = [listing(1, content=long_text),
                          listing(2, content=long_text + " Now hiring.", data_compliance=[])] + stay
     crawl(36)
-    reopened, = index_rows("""SELECT o.state,v.posting FROM rolewatch_index.openings o
+    reopened, = index_postings("""SELECT o.state,v.posting,v.description_digest FROM rolewatch_index.openings o
                               JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                               WHERE o.title='Engineer 2'""")
     assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
@@ -434,7 +437,8 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(disp
         index_store.register_source(conn, kind, case["board"], watched["company"], "workspace")
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     crawl()
-    indexed, = index_rows("""SELECT v.posting,v.version,b.facts AS board_facts FROM rolewatch_index.posting_versions v
+    indexed, = index_postings("""SELECT v.posting,v.description_digest,v.version,b.facts AS board_facts
+                             FROM rolewatch_index.posting_versions v
                              JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              WHERE v.posting->>'key'=%s""", watched["key"])
     assert indexed["posting"] == json.loads(json.dumps(watched))
@@ -661,7 +665,7 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
 
     assert store.migrate() == sum(number > 34 for number, _ in store.MIGRATIONS)
     assert all(row["read_digest"] == description_facts.read_key(row["posting"])
-               for row in index_rows("SELECT posting,read_digest FROM rolewatch_index.posting_versions"))
+               for row in index_postings("SELECT posting,description_digest,read_digest FROM rolewatch_index.posting_versions"))
     # The Workday file migration leaves the postings saved before it to our reads.
     assert index_rows("SELECT feed_owned FROM rolewatch_index.posting_presence") == [{"feed_owned": False}]
     index_store.activate_board_facts_reader()

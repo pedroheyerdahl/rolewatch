@@ -670,6 +670,7 @@ apply to the documented target schema and release.
 | 65 → 66 | Resume the JobTech and Rippling sources that failures paused before their fixes (the JobTech snapshot download, Rippling through the egress proxy). Their next crawl reads them; JobTech's first read is the full snapshot (about 215 MB). No lock beyond a row update. |
 | 66 → 67 | Resume the boards a large drop paused for review (about 320 on production, December 14). Their next complete reads hold the drop and then confirm it, as watched boards already did. Drain the old worker and any running `python -m rolewatch.index_crawl` before the API applies it, since old code can still pause a board for review and nothing resumes that pause afterwards. A row update. |
 | 67 → 68 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
+| 69 → 70 | Shared description texts. Each description moves out of the version payload into `rolewatch_index.texts`, stored once per distinct text as a zstd frame compressed with a dictionary trained on descriptions ([`index_text`](../server/rolewatch/index_text.py)); versions point at it by `description_digest`. Descriptions are cut at 60,000 characters, as workspace jobs are, and a cut version's read key follows. Converting in place writes every version again beside the old rows, so the migration refuses a table over 500,000 versions. On production, stop the worker, export `posting_versions` and `version_board_facts` to the backup bucket and verify them, truncate both and commit, deploy (the migration then runs on the empty table), and load the export through the same conversion. The index returns no postings between the truncate and the load. |
 
 
 ## Backups and recovery
@@ -922,9 +923,10 @@ would write about 9 GB to reclaim about 1 GB. A later table reload applies it.
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
 opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
-board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`). At 30
-days, the end of dedup's window, the excerpt goes and a small record stays (`'record'`). At 90 days the opening, the
-openings merged into it, and every row naming them are deleted. Never trimmed: an opening a workspace job links to or
+board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`): the
+version then points at the excerpt, stored as a text of its own. At 30 days, the end of dedup's window, the excerpt
+goes and a small record without text stays (`'record'`). At 90 days the opening, the openings merged into it, and every
+row naming them are deleted. Each run then deletes the description texts no version names any more. Never trimmed: an opening a workspace job links to or
 matches by posting key or identity keys, with its merged openings, and the postings the location benchmark's labels
 name (the worker image carries the labels for this). A posting read again under the same version gets its full text
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index

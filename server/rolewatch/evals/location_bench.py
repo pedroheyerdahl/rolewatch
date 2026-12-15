@@ -8,7 +8,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .. import store
+from .. import index_text, store
 from ..index_retention import LABELS
 from .recordings import private_path, write_json
 
@@ -16,12 +16,12 @@ from .recordings import private_path, write_json
 
 def build(conn, destination):
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
-    postings = {row["text_digest"]: row for row in conn.execute("""
+    postings = {row["text_digest"]: row["posting"] for row in index_text.describe(conn, conn.execute("""
         SELECT DISTINCT ON (text_digest) v.read_digest AS text_digest,
-               v.posting->>'title' AS title, v.posting->>'description' AS description
+               jsonb_build_object('title', v.posting->'title') AS posting, v.description_digest
         FROM rolewatch_index.posting_versions v
         WHERE v.read_digest=ANY(%s) ORDER BY text_digest, v.opening_id""",
-        ([case["text_digest"] for case in labels["cases"]],))}
+        ([case["text_digest"] for case in labels["cases"]],)))}
     cases = []
     for case in labels["cases"]:
         posting = postings.get(case["text_digest"])

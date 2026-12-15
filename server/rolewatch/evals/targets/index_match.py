@@ -13,7 +13,7 @@ from openai import RateLimitError
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from ... import eligibility, index_cascade, index_match, index_store, index_version, store
+from ... import eligibility, index_cascade, index_match, index_store, index_text, index_version, store
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...posting_facts import PostingFacts
@@ -284,10 +284,12 @@ def build(workspace, *, filtered=False):
         brief = stage_brief(criteria, "index_match")
         if not (brief["titles"] or brief["skills"]):
             raise ValueError("The selected workspace has no target work in its Search Brief.")
-        postings = conn.execute(sql.SQL("""
-            SELECT id, posting->>'title' AS title, left(coalesce(posting->>'description', ''), %s) AS description
-            FROM ({postings}) p ORDER BY id
-        """).format(postings=sql.SQL(index_match.OPEN_POSTINGS)), (index_version.EMBEDDING_TEXT_CHARS * 2,)).fetchall()
+        chars = index_version.EMBEDDING_TEXT_CHARS * 2
+        postings = [{"id": row["id"], "title": row["posting"]["title"],
+                     "description": (row["posting"].get("description") or "")[:chars]}
+                    for row in index_text.describe(conn, conn.execute(sql.SQL(
+                        "SELECT id, posting, description_digest FROM ({postings}) p ORDER BY id"
+                    ).format(postings=sql.SQL(index_match.OPEN_POSTINGS))))]
         labels = conn.execute(f"""
             WITH workspace_jobs AS (
                 SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,

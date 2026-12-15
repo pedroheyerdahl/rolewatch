@@ -15,7 +15,7 @@ from rolewatch import (
     ai_route, countries, description_facts, index_crawl, index_facts_batch, index_match, index_store, index_version, paid_usage, read_reuse,
     store,
 )
-from rolewatch import index_facts
+from rolewatch import index_facts, index_text
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.facts import board_facts
 from rolewatch.config import BACKGROUND_SHARE, INDEX_WORKSPACE_ID
@@ -154,7 +154,7 @@ def location_batch(monkeypatch):
 
 def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards, location_batch, monkeypatch):
     title = "Same content across two postings"
-    content = "Remote role. " + "X" * store.MAX_POSTING_DESCRIPTION_CHARS
+    content = "Remote role. " + "X" * store.MAX_DESCRIPTION_CHARS
     boards.rows[BOARD] = [listing(i, title=title, content=content) for i in (1, 2)]
     location_batch.silent = {title}
     # Even provider I/O that needs a database transaction works with one pooled connection.
@@ -162,7 +162,7 @@ def test_index_facts_reuses_content_and_rereads_after_step_digest_changes(boards
     with store.connection_pool(max_size=1) as pool, store.bind_connection_pool(pool):
         crawl_with_facts()
     request, = location_batch.requests
-    assert json.loads(request["body"]["input"][1]["content"])["description"] == content[:store.MAX_POSTING_DESCRIPTION_CHARS]
+    assert json.loads(request["body"]["input"][1]["content"])["description"] == content[:store.MAX_DESCRIPTION_CHARS]
     assert not index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")
     # The submitted version moved to another opening during the provider call.
     with store.db(control=True) as conn:
@@ -826,7 +826,7 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
         conn.execute("UPDATE rolewatch_index.description_batches SET batch_id=NULL")
         if description_only:
             old_key = conn.execute("""SELECT read_digest FROM rolewatch_index.posting_versions
-                                      WHERE posting->>'description'=%s""", (first,)).fetchone()["read_digest"]
+                                      WHERE description_digest=%s""", (index_text.digest(first),)).fetchone()["read_digest"]
             conn.execute("""UPDATE rolewatch_index.description_batches SET step_digest=%s,
                              reading_digest=%s,items=jsonb_build_object(%s::text,items->%s)""",
                          ("0" * 64, index_facts_batch.DESCRIPTION_ONLY, old_key, location_batch.requests[0]["custom_id"]))

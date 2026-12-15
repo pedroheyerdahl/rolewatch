@@ -84,7 +84,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         reader.assert_not_called()
     with store.db(control=True) as conn:  # Until the refresh saves them, the new reader reads the saved payload.
         assert next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == replacement
-        assert reader.call_args.args[2]["description"] == "Build streaming pipelines."
+        assert reader.call_args.args[2]["title"] == "Engineer 1"
         matched = index_store.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
         assert matched[index_version.INDEX_BOARD_VERSION] == row["version"]
         assert PostingFacts.model_validate(matched["board_facts"]) == replacement
