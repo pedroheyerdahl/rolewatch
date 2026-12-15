@@ -107,6 +107,7 @@ def test_an_attempt_keeps_its_route_when_the_gateway_window_ends_mid_call(monkey
 
 
 def test_background_work_uses_flex_on_the_gateway_too(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-direct-key")
     monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
     assert ai_route.via_gateway()
     assert not paid_usage.flex_tier()

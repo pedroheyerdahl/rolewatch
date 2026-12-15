@@ -15,9 +15,10 @@ from ...content_hash import digest
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...posting_facts import Fact, PostingFacts
-from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SKIPPED
+from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
 from ...text import text_key
-from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, posting_board_facts, profile_data, with_board_facts
+from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, posting_board_facts, profile_data, screening_inputs,
+                      with_board_facts)
 from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import stored_form
 from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, impact_verdict, measured
@@ -50,10 +51,11 @@ WITH decisions AS (
          AND e.status<>'Not applied yet') AS decided_at
  FROM jobs j WHERE {CANONICAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
 )
-SELECT d.label, screening.stratum, screening.version, screening.input, screening.result AS original_result
+SELECT d.label, screening.stratum, screening.version, screening.input, screening.description_body,
+       screening.result AS original_result
 FROM decisions d
 JOIN LATERAL (
-   SELECT a.version, {SCREENING_INPUT} AS input, a.result,
+   SELECT a.version, {SCREENING_INPUT} AS input, {SCREENING_TEXT} AS description_body, a.result,
           CASE WHEN COALESCE(a.result->>'location_scope', a.input->'posting'->>'location_scope')='excluded'
                  OR a.result->>'outcome'='excluded' THEN 'excluded' ELSE 'inbox' END AS stratum
    FROM assessments a JOIN runs r ON r.id=a.run_id
@@ -354,7 +356,7 @@ def cases(args):  # noqa: C901
     else:
         workspace = replay_workspace_id(args.workspace)
         with bind_workspace(workspace), db() as conn:
-            rows = conn.execute(REPLAY_ROWS).fetchall()
+            rows = screening_inputs(conn, conn.execute(REPLAY_ROWS).fetchall())
             profile = profile_data(conn) if args.current_brief else None
         # Saved decisions are workspace data, so the runner keeps the reports under data/evals/.
         rows = [{**row, "private": True} for row in rows_with_board_facts(workspace, rows)]

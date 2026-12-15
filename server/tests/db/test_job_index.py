@@ -154,9 +154,13 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        # An application pins Engineer 3.
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}','Submitted')""", (f"{ACME_JOB}3",))
+        # An application pins Engineer 3. Its job and a saved screening each name a text no version names.
+        own = index_text.save(conn, ["A text the job saved.", "A text its screening read."])
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status)
+                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}',%s,'Submitted')""",
+                     (f"{ACME_JOB}3", own[0]))
+        conn.execute("""INSERT INTO assessments(version,job_id,state,input,description_digest)
+                        VALUES ('v0','three','superseded','{}',%s)""", (own[1],))
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('three',%s)", (ids["Engineer 3"],))
 
     def versions():
@@ -186,6 +190,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert applied["steps"]["openings"]["rows"] == 1
     # Engineer 2's last text gave way to its excerpt; the first text stays with the postings that share it.
     assert applied["steps"]["texts"]["rows"] == 1
+    assert len(index_rows("SELECT FROM rolewatch_index.texts WHERE digest=ANY(%s)", own)) == 2
     assert {key: n for key, n in versions().items() if key[0] in ENGINEERS} == {
         ("Engineer 1", None): 1, ("Engineer 2", "excerpt"): 1, ("Engineer 3", None): 1, ("Engineer 4", "record"): 1}
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.
@@ -228,9 +233,12 @@ def test_migration_and_crawls_keep_versions_of_postings_at_the_description_cap(b
             conn.execute("UPDATE rolewatch_index.posting_versions SET posting=%s WHERE (opening_id,version)=(%s,%s)",
                          (Jsonb(row["posting"]), row["opening_id"], row["version"]))
         conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
+        conn.execute("ALTER TABLE jobs DROP COLUMN description_digest, DROP CONSTRAINT jobs_description_is_a_text")
+        conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest,
+                            DROP CONSTRAINT assessments_description_is_a_text""")
         conn.execute("DROP TABLE rolewatch_index.texts, rolewatch_index.text_dictionaries")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=70")
-    assert store.migrate(provision_local=True) == 1
+    assert store.migrate(provision_local=True) == 2
     before = index_rows("SELECT opening_id,version,read_digest FROM rolewatch_index.posting_versions ORDER BY 1")
     crawl(12)
     assert index_rows("SELECT opening_id,version,read_digest FROM rolewatch_index.posting_versions ORDER BY 1") == before

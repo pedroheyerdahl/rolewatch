@@ -1,5 +1,6 @@
 """Shared predicates for jobs and assessment queues."""
 
+from . import index_text
 from .boards import CASE_INSENSITIVE_KINDS
 from .eligibility import LOCATION_CRITERIA
 
@@ -62,6 +63,8 @@ PROFILE_DIGEST = "encode(sha256(convert_to(({})::text,'UTF8')),'hex')"
 # The input the screening graph reads: the saved envelope with its profile.
 SCREENING_INPUT = """(a.input - 'profile_digest' || jsonb_build_object('profile', (
     SELECT p.profile FROM screening_profiles p WHERE p.workspace_id=a.workspace_id AND p.digest=a.input->>'profile_digest')))"""
+# The body of the posting description that input leaves out, a shared text (store.screening_inputs puts it back).
+SCREENING_TEXT = index_text.body_of("a.description_digest")
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NOT_BLOCKED = """NOT EXISTS (
     SELECT FROM employer_exclusions e WHERE e.key=j.employer_key

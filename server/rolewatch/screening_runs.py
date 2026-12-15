@@ -10,7 +10,7 @@ from . import index_version, store
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
-                     INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, SCREENING_INPUT, TO_REVIEW)
+                     INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, SCREENING_INPUT, SCREENING_TEXT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
@@ -173,7 +173,8 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             FROM batch b
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
-            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.background,b.position
+            RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,
+                      b.attempts+1 AS attempt,b.recheck,b.background,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
@@ -181,7 +182,12 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
         SELECT * FROM claimed ORDER BY position
     """, {"worker_id": worker_id, "lease": LEASE_DURATION,
           "max_attempts": MAX_ATTEMPTS, "slots": slots, "idle": slots == CONCURRENT_ASSESSMENTS}).fetchall()
-    return [{**task, "input": task.pop("screening_input")} for task in tasks]
+    return _claimed(conn, tasks)
+
+
+def _claimed(conn, tasks):
+    return [{**task, "input": task.pop("screening_input")}
+            for task in store.screening_inputs(conn, tasks, key="screening_input")]
 
 
 def renew_leases(conn, worker_id):
@@ -352,9 +358,9 @@ def prepare_search_rechecks(conn, run, ids):
     # Decisions and settings can change between selection and each batch.
     check_run_cancelled(conn, run["id"], lock=True)
     profile = profile_data(conn, lock=True)
-    jobs = conn.execute(f"""SELECT j.posting {CURRENT_OPEN_ASSESSMENTS} AND j.id=ANY(%s) AND a.state='cancelled'""",
-                        (ids,)).fetchall()
-    queued = queue_postings(conn, [job["posting"] for job in jobs], profile, run["id"])
+    jobs = conn.execute(f"""SELECT j.posting,{store.JOB_CONTENT} {CURRENT_OPEN_ASSESSMENTS}
+                            AND j.id=ANY(%s) AND a.state='cancelled'""", (ids,)).fetchall()
+    queued = queue_postings(conn, jobs, profile, run["id"])
     if queued:
         record_run_progress(conn, run["id"], new_versions=queued)
 
@@ -374,9 +380,9 @@ def recheck_workday_pages(conn):
     # Lock in matching's order, the profile before its jobs. Locked jobs can't move between this read and their new
     # version, and one another writer holds waits for the next pass.
     profile = profile_data(conn, lock=True)
-    jobs = conn.execute(f"SELECT j.posting {due} FOR UPDATE OF j SKIP LOCKED", keys).fetchall()
+    jobs = conn.execute(f"SELECT j.posting,{store.JOB_CONTENT} {due} FOR UPDATE OF j SKIP LOCKED", keys).fetchall()
     if jobs:
-        rescreen_postings(conn, profile, [job["posting"] for job in jobs])
+        rescreen_postings(conn, profile, jobs)
         # A recheck can switch to a version already decided, which no worker completion announces.
         mark_inbox_changed(conn)
     return len(jobs)
@@ -398,9 +404,9 @@ def queue_policy_recheck(conn):
 
 def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     check_run_cancelled(conn, run_id, lock=True)
-    jobs = conn.execute(f"""SELECT j.id,j.posting FROM jobs j WHERE {RECHECKABLE} AND j.id>%s
+    jobs = conn.execute(f"""SELECT j.id,j.posting,{store.JOB_CONTENT} FROM jobs j WHERE {RECHECKABLE} AND j.id>%s
                             ORDER BY j.id LIMIT %s""", (after, limit)).fetchall()
-    queue_postings(conn, [job["posting"] for job in jobs], profile, run_id)
+    queue_postings(conn, jobs, profile, run_id)
     if jobs:
         mark_inbox_changed(conn)
     return (jobs[-1]["id"] if jobs else after), len(jobs)
@@ -410,7 +416,7 @@ def claim_replays(conn, run, tried, limit):
     """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
     waits in the queue. `tried` lists the versions a replay already sent back."""
     check_run_cancelled(conn, run["id"], lock=True)
-    return [{**task, "input": task.pop("screening_input")} for task in conn.execute(f"""
+    return _claimed(conn, conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
@@ -420,8 +426,8 @@ def claim_replays(conn, run, tried, limit):
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
             lease_expires_at=clock_timestamp()+%s
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
-        RETURNING a.*,{SCREENING_INPUT} AS screening_input,a.attempts+1 AS attempt
-    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall()]
+        RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,a.attempts+1 AS attempt
+    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall())
 
 
 def release_replay(conn, task):
@@ -438,28 +444,28 @@ def finish_rescreen(conn, run_id, seen):
     settle_run(conn, run_id, collected=True)
 
 
-def queue_postings(conn, postings, profile, run_id):
-    """Version each posting for screening in this run, and return how many assessments it queued. A posting whose
-    board facts the index can't give, its version and key both gone, keeps its saved result and is counted in an
-    alert, so it blocks no other posting."""
+def queue_postings(conn, jobs, profile, run_id):
+    """Version each job's posting, selected with store.JOB_CONTENT, for screening in this run, and return how many
+    assessments it queued. A posting whose board facts the index can't give, its version and key both gone, keeps
+    its saved result and is counted in an alert, so it blocks no other posting."""
     queued = deferred = 0
-    for posting in postings:
+    for job in store.job_postings(conn, jobs):
         try:
             with conn.transaction():
-                queued += version_posting(conn, posting, profile, run_id)
+                queued += version_posting(conn, job["posting"], profile, run_id)
         except store.BoardFactsUnavailable:
             deferred += 1
     if deferred:
-        event("rescreen_deferred", level="warn", reason=f"{deferred} of {len(postings)} jobs")
+        event("rescreen_deferred", level="warn", reason=f"{deferred} of {len(jobs)} jobs")
     return queued
 
 
-def rescreen_postings(conn, profile, postings):
-    """Queue a rescreen run that assesses these postings now, and return how many assessments it queued."""
+def rescreen_postings(conn, profile, jobs):
+    """Queue a rescreen run that assesses these jobs' postings now, and return how many assessments it queued."""
     run_id = enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
-    queued = queue_postings(conn, postings, profile, run_id)
-    finish_rescreen(conn, run_id, len(postings))
+    queued = queue_postings(conn, jobs, profile, run_id)
+    finish_rescreen(conn, run_id, len(jobs))
     return queued
 
 
@@ -484,12 +490,12 @@ def retry_failed_rescreen(conn):
 
 
 def _rescreen_question_jobs(conn, profile, fact_id):
-    jobs = conn.execute(f"""SELECT j.posting
+    jobs = conn.execute(f"""SELECT j.posting,{store.JOB_CONTENT}
         FROM jobs j JOIN assessments a ON a.version=j.current_version
         WHERE {CANONICAL_JOB} AND {CURRENT_PROFILE_QUESTION} AND {QUESTION_FACT_ID}=%s
         ORDER BY j.id""", (fact_id,)).fetchall()
     if jobs:
-        rescreen_postings(conn, profile, [job["posting"] for job in jobs])
+        rescreen_postings(conn, profile, jobs)
 
 
 def settle_run(conn, run_id, *, collected=False, notify=True):
@@ -555,6 +561,7 @@ def prepare_assessment(conn, task):
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
         snapshot = task["input"]
         same_policy = snapshot.get("policy") == store.POLICY
+        # Only a posting the index does not hold reads its board facts from its job, which keeps that payload.
         job = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
         posting = store.with_board_facts(snapshot["posting"], job, reread=not same_policy, conn=conn)
         profile = snapshot["profile"] if same_policy else store.screening_profile(snapshot["profile"])

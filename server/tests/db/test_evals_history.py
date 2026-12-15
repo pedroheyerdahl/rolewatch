@@ -1,4 +1,8 @@
 from datetime import UTC
+
+from tests.search_fixtures import job_posting, stored_input, stored_job
+
+
 def test_replay_selects_the_latest_retained_screening_before_each_decision(conn):
     from uuid import uuid4
     from psycopg.types.json import Jsonb
@@ -13,14 +17,15 @@ def test_replay_selects_the_latest_retained_screening_before_each_decision(conn)
     jobs = [(f'consider-{suffix}', 'Rejected'), (f'skip-{suffix}', 'Decided not to apply'),
             (f'import-{suffix}', 'Interviewing'), (f'undecided-{suffix}', 'Not applied yet')]
     for job, status in jobs:
-        conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting,status) VALUES (%s,'Job','Acme','',%s,%s,%s)",
-                     (job, f'{job}-new', Jsonb(posting), status))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status)
+                        VALUES (%s,'Job','Acme','',%s,%s,%s,%s)""", (job, f'{job}-new', *stored_job(conn, posting), status))
     for job, outcome in [(jobs[0][0], 'excluded'), (jobs[1][0], 'strong')]:
         conn.execute("INSERT INTO application_events(job_id,status,recorded_at) VALUES (%s,%s,'2025-02-01')",
                      (job, 'Submitted' if job == jobs[0][0] else 'Decided not to apply'))
         for run, version, current_outcome in [(old_run, f'{job}-old', outcome), (new_run, f'{job}-new', 'plausible'), (link_run, f'{job}-link', 'plausible')]:
-            conn.execute("INSERT INTO assessments(version,job_id,run_id,input,state,result) VALUES (%s,%s,%s,%s,'complete',%s)",
-                         (version, job, run, Jsonb({'posting': posting, 'profile': {}, 'mode': 'model'}),
+            conn.execute("""INSERT INTO assessments(version,job_id,run_id,input,description_digest,state,result)
+                            VALUES (%s,%s,%s,%s,%s,'complete',%s)""",
+                         (version, job, run, *stored_input(conn, {'posting': posting, 'profile': {}, 'mode': 'model'}),
                           Jsonb({'outcome': current_outcome})))
     retired_run = uuid4()
     conn.execute("INSERT INTO runs(id,kind,created_at) VALUES (%s,'search','2025-01-20')", (retired_run,))
@@ -59,8 +64,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     store.record_status(conn, job_id, "Submitted")
     changed = _normalize(board, {**raw, "descriptionPlain": "Build a different platform."})
     assert not store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
-    current = conn.execute("SELECT posting->>'description' AS description FROM jobs WHERE id=%s", (job_id,)).fetchone()
-    assert current["description"] == "Build a different platform."
+    assert job_posting(conn, job_id)["description"] == "Build a different platform."
 
     seen = []
     workspace = store.current_workspace_id()
@@ -133,9 +137,9 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
                    "application_url": "https://example.com/apply", "title": "Engineer",
                    "company": employer, "description": description or job}
         envelope = {"posting": posting, "profile": {"facts": []}, "policy": "historical"}
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                        VALUES (%s,'Engineer',%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                     (job, employer, posting["url"], version, Jsonb(posting)))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest)
+                        VALUES (%s,'Engineer',%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                     (job, employer, posting["url"], version, *stored_job(conn, posting)))
         state = "queued" if queued else "error" if failed else "superseded" if retired else "complete"
         result = {"outcome": "excluded"}
         if not retired:
@@ -144,13 +148,14 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
         profile_digest = PROFILE_DIGEST.format("%(profile)s::jsonb")
         conn.execute(f"""INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s)
                          ON CONFLICT DO NOTHING""", {"profile": Jsonb(envelope["profile"])})
-        conn.execute(f"""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
+        saved, text = stored_input(conn, {key: value for key, value in envelope.items() if key != "profile"})
+        conn.execute(f"""INSERT INTO assessments(version,job_id,run_id,state,input,description_digest,result,attempts)
                          VALUES (%(version)s,%(job)s,%(run)s,%(state)s,
                                  CASE WHEN %(retired)s THEN NULL
                                       ELSE %(input)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}) END,
-                                 %(result)s,%(attempts)s)""",
+                                 CASE WHEN NOT %(retired)s THEN %(text)s::bytea END,%(result)s,%(attempts)s)""",
                      {"version": version, "job": job, "run": run, "state": state, "retired": retired,
-                      "input": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
+                      "input": saved, "text": text,
                       "profile": Jsonb(envelope["profile"]), "result": result, "attempts": int(not queued)})
         return envelope
 
@@ -250,7 +255,7 @@ def test_decision_set_reads_the_latest_skip_of_a_job(conn):
     assert [row["decision"] for row in conn.execute(query) if row["id"] == "reskipped"] == [latest]
 
 
-def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
+def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn, monkeypatch):
     import base64
     from psycopg.types.json import Jsonb
     from rolewatch import index_text, store
@@ -260,10 +265,11 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
     conn.execute("RESET ROLE")
 
     def job(job_id, status, description, keys=(), restore=None):
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,identity_keys,
-                                         restore_override)
-                        VALUES (%s,'Job','Acme','','v',%s,%s,%s,%s)""",
-                     (job_id, Jsonb({"description": description}), status, list(keys), restore and Jsonb(restore)))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status,
+                                         identity_keys,restore_override)
+                        VALUES (%s,'Job','Acme','','v',%s,%s,%s,%s,%s)""",
+                     (job_id, *stored_job(conn, {"description": description}), status, list(keys),
+                      restore and Jsonb(restore)))
 
     job("applied", "Submitted", "Build pipelines.")
     job("stage-unknown", "Stage unknown", "Build pipelines.")
@@ -281,7 +287,10 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn):
     def rows(query):
         return conn.execute(query.replace("%(workspace)s", f"'{store.current_workspace_id()}'")).fetchall()
 
-    assert [row["id"] for row in rows(decision_set.JOBS)] == ["applied", "restored", "stage-unknown", "tracked"]
+    monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: rows(query))
+    assert [(job["id"], job["posting"]) for job in decision_set.decided_jobs(None)] == [
+        ("applied", {"description": "Build pipelines."}), ("restored", {"description": "Build pipelines."}),
+        ("stage-unknown", {"description": "Build pipelines."}), ("tracked", {"description": ""})]
     assert {row["id"]: row["scope"] for row in rows(decision_set.SCOPES)} == dict.fromkeys(
         ("applied", "restored", "stage-unknown", "tracked"), "unknown")
     assert [(row["id"], index_text.decode(conn, base64.b64decode(row["description"])))

@@ -198,7 +198,7 @@ def retire_assessment_inputs(conn):
               AND NOT COALESCE(a.result ? 'review_question',false)
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
-        UPDATE assessments a SET input=NULL FROM obsolete o WHERE a.version=o.version
+        UPDATE assessments a SET input=NULL,description_digest=NULL FROM obsolete o WHERE a.version=o.version
     """, (ASSESSMENT_INPUT_RETIRE_BATCH_SIZE,)).rowcount
 
 

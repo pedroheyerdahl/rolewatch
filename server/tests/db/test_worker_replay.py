@@ -19,12 +19,14 @@ from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
-from tests.search_fixtures import POSTING, cancel_search, ingest_fixture, match_runs, process_next, record_presence, start_search
+from tests.search_fixtures import (POSTING, cancel_search, ingest_fixture, job_posting, match_runs, process_next, record_presence,
+                                   start_search)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import api, description_facts, exa_client, graph, index_crawl, index_match, index_store, store, title_triage, worker
+from rolewatch import (api, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, store,
+                       title_triage, worker)
 from rolewatch.posting_facts import PostingFacts
-from rolewatch.queues import SCREENING_INPUT
+from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
 from rolewatch.config import OPENAI_MODEL
 from rolewatch.paid_usage import INFERENCE_CEILING, PaidUsageLimit, replay_provider_calls
 from tests.screening_cases import DEMO_PROFILE, screening_postings
@@ -713,8 +715,9 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             run_id = store.enqueue_run(conn, "rescreen")
             assert store.version_posting(conn, POSTING, DEMO_PROFILE, run_id)
             record_presence(conn, "fixture", [job_id])
-            prior = conn.execute(f"SELECT version,{SCREENING_INPUT} AS input FROM assessments a WHERE job_id=%s",
-                                 (job_id,)).fetchone()
+            prior, = store.screening_inputs(conn, conn.execute(
+                f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body
+                    FROM assessments a WHERE job_id=%s""", (job_id,)).fetchall())
             # Board facts read under an earlier policy may be stale. The upgrade reads them again from the job.
             conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,board_facts}','{}')
                             WHERE job_id=%s""", (job_id,))
@@ -1005,7 +1008,7 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
         cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
-            posting = conn.execute("SELECT posting FROM jobs WHERE id=%s", (old["job_id"],)).fetchone()["posting"]
+            posting = job_posting(conn, old["job_id"])
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
             new_run = store.enqueue_run(conn, "live")
@@ -1020,13 +1023,15 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
 
         worker.maintain_workspace()
         with store.db() as conn:
-            assert conn.execute("SELECT run_id,state,input FROM assessments WHERE version=%s",
+            assert conn.execute("SELECT run_id,state,input,description_digest FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone() == {
-                "run_id": old["run_id"], "state": "cancelled", "input": None,
+                "run_id": old["run_id"], "state": "cancelled", "input": None, "description_digest": None,
             }
             assert store.version_posting(conn, posting, store.profile_data(conn), new_run)
-            assert conn.execute("SELECT state,input FROM assessments WHERE version=%s",
-                                (old["version"],)).fetchone() == {"state": "queued", "input": old["input"]}
+            assert conn.execute("SELECT state,input,description_digest FROM assessments WHERE version=%s",
+                                (old["version"],)).fetchone() == {
+                "state": "queued", "input": old["input"], "description_digest": index_text.digest(posting["description"]),
+            }
 
 
 @pytest.mark.parametrize("late", [False, True])

@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
-from . import application_stats, guest_preview, resume, screening_runs, stops, web_bot_auth
+from . import application_stats, guest_preview, index_text, resume, screening_runs, stops, web_bot_auth
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
@@ -35,7 +35,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
@@ -254,8 +254,9 @@ SKIP_REASON = f"""(
 )"""
 SALARY = """COALESCE(CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
               THEN j.posting->>'salary' END,
-              CASE WHEN strpos(j.posting->>'description', NULLIF(a.result->>'published_pay_quote', '')) > 0
-                   THEN a.result->>'published_pay_quote' END)"""
+              -- A quote is the pay of the text its result read.
+              CASE WHEN a.description_digest=j.description_digest
+                   THEN NULLIF(a.result->>'published_pay_quote', '') END)"""
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
@@ -510,7 +511,8 @@ def detail(job_id: str):
 
 def job_detail(conn, job_id):
     job = conn.execute(
-        f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, j.posting->>'description' AS description,
+        f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES},
+                   {JOB_TEXT} AS description,
                    j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
                    CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
@@ -544,6 +546,8 @@ def job_detail(conn, job_id):
     if not job:
         return None
     result = job.pop("result")
+    if job["description"] is not None:
+        job["description"] = index_text.decode(conn, bytes(job["description"]))
     if not job["posting_status"]:
         job["posting_closed_at"] = None  # Only an application whose posting closed shows the date.
     fingerprint = job.pop("review_fingerprint")

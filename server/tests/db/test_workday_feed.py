@@ -427,7 +427,7 @@ def test_a_result_read_while_the_workday_page_loads_stays_shown_until_the_page_r
     assert rechecks("('v1',NULL,now(),now()+interval '1 day')") == 0
     assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,'epoch')""") == 0
     assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,now()+interval '1 day')""") == 1
-    assert rescreen.call_args.args[2] == [{"key": "workday:j"}]
+    assert [job["posting"] for job in rescreen.call_args.args[2]] == [{"key": "workday:j"}]
     with store.db() as conn:
         # The recheck carries the page state in its version, and the listing's result stays in the inbox meanwhile.
         conn.execute("INSERT INTO assessments(version,job_id,input) VALUES ('a2','j',%s)",

@@ -4,16 +4,16 @@ from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
-from psycopg.types.json import Jsonb
 
 from rolewatch import api, application_stats, store
 from rolewatch.content_hash import digest
+from tests.search_fixtures import stored_job
 
 
 def add_job(conn, job_id, *, title="Data Engineer", status=None, description="Build pipelines in Python."):
-    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-        VALUES (%s,%s,'Example','https://example.test',%s,%s,%s)""",
-        (job_id, title, digest(job_id), Jsonb({"description": description}), status or "Not applied yet"))
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status)
+        VALUES (%s,%s,'Example','https://example.test',%s,%s,%s,%s)""",
+        (job_id, title, digest(job_id), *stored_job(conn, {"description": description}), status or "Not applied yet"))
     if status is None:
         store.record_status(conn, job_id, "Submitted")
 
@@ -127,7 +127,8 @@ def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(c
     assert api_client.post(url).json() == {"saved": 3, "more": False}
     python = next(skill for skill in api_client.get(url).json()["all"]["skills"] if skill["id"] == "python")
     assert (python["fit"], python["profile_evidence"]) == ("missing", [])
-    conn.execute("UPDATE jobs SET posting=%s WHERE id='j1'", (Jsonb({"description": "Build pipelines in Go."}),))
+    conn.execute("UPDATE jobs SET description_digest=%s WHERE id='j1'",
+                 stored_job(conn, {"description": "Build pipelines in Go."})[1:])
     assert api_client.get(url).json()["all"]["analyzed"] == 2
 
 
