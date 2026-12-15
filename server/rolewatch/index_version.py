@@ -30,6 +30,32 @@ _STALE_BOARD = "b.revision IS DISTINCT FROM %(board_revision)s"
 BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT ({_STALE_BOARD}) THEN b.facts END AS board_facts,
     CASE WHEN {_STALE_BOARD} THEN v.posting END AS board_posting,
     CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
+
+
+def workspace_version(columns, version, key):
+    """A query for `columns` of the index version a workspace posting names by `version` and `key` (SQL expressions),
+    as `v` with its saved board facts `b`: the key's opening finds the version's row by primary key, and a version
+    moved to another opening by a merge, or whose key the board no longer lists, by the version alone. A posting
+    saved without a version, or whose version is gone, reads the version the key now shows, as `board_version`
+    NULL."""
+    return f"""SELECT * FROM (
+        SELECT {columns}, 0 AS rank, v.version AS board_version
+        FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,{version})
+        {BOARD_FACTS_JOIN}
+        WHERE p.posting_key={key}
+        UNION ALL
+        SELECT {columns}, 1, v.version FROM rolewatch_index.version_board_facts b
+        JOIN rolewatch_index.posting_versions v USING (version,opening_id)
+        WHERE b.version={version}
+        UNION ALL
+        SELECT {columns}, 2, NULL FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        {BOARD_FACTS_JOIN}
+        WHERE p.posting_key={key}) found
+    ORDER BY rank LIMIT 1"""
+
+
 _SAVED_FACT_DEFAULTS = PostingFacts().model_dump(mode="json", exclude_computed_fields=True)
 
 

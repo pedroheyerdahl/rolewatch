@@ -674,6 +674,9 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN location_digest")
         conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
+        conn.execute("ALTER TABLE jobs DROP COLUMN description_digest, DROP CONSTRAINT jobs_description_is_a_text")
+        conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest,
+                            DROP CONSTRAINT assessments_description_is_a_text""")
         conn.execute("DROP TABLE rolewatch_index.texts, rolewatch_index.text_dictionaries")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
     assert store.migrate(provision_local=True) == len([step for step in store.MIGRATIONS if step[0] >= 60])

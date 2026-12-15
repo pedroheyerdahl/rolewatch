@@ -13,7 +13,7 @@ Steps, by how long an opening has been closed:
   board data, board facts and description beyond the excerpt dedup compares;
 - 30 days (the end of dedup's window for closed openings): the excerpt, leaving a small record;
 - 90 days: the opening, the openings merged into it, and every row that names them;
-- any time: stored description texts no version names any more.
+- any time: stored description texts no version, workspace job or saved assessment input names any more.
 
 Never trimmed: an opening a workspace job links to or matches (applications, decisions and the decision set), with
 the openings merged into it, and the posting texts the location benchmark's labels name."""
@@ -299,8 +299,16 @@ def _delete_openings(conn, apply, totals, bench):
         yield
 
 
+# A text some version, workspace job or saved assessment input still names. The two workspace tables also hold it
+# by foreign key, so a delete that raced one of them fails instead of leaving a job without its text.
+NAMED = """(EXISTS (SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)
+    OR EXISTS (SELECT FROM jobs j WHERE j.description_digest=t.digest)
+    OR EXISTS (SELECT FROM assessments a WHERE a.description_digest=t.digest))"""
+
+
 def _drop_texts(conn, apply, totals, _bench):
-    """Texts no version names any more, once retention trimmed or deleted every version that did."""
+    """Texts nothing names any more, once retention trimmed or deleted every version that did and no workspace job
+    or assessment input reads them."""
     after = b""
     while True:
         row = conn.execute(f"""
@@ -308,7 +316,7 @@ def _drop_texts(conn, apply, totals, _bench):
                            LIMIT {TEXT_BATCH}),
             unused AS (SELECT t.digest,pg_column_size(t.body) AS bytes FROM batch b
                        JOIN rolewatch_index.texts t USING (digest)
-                       WHERE NOT EXISTS (SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=b.digest))
+                       WHERE NOT {NAMED})
             SELECT (SELECT digest FROM batch ORDER BY digest DESC LIMIT 1) AS last,count(*) AS rows,coalesce(sum(bytes),0) AS bytes,
                    array_agg(digest) AS digests
             FROM unused""", {"after": after}).fetchone()
@@ -319,9 +327,8 @@ def _drop_texts(conn, apply, totals, _bench):
             # after the lock, in a new statement, so it also sees a crawl that saved the text since the batch was read.
             locked = [r["digest"] for r in conn.execute("""SELECT digest FROM rolewatch_index.texts WHERE digest=ANY(%s)
                                                           FOR UPDATE SKIP LOCKED""", (row["digests"],))]
-            row = conn.execute("""WITH deleted AS (
-                DELETE FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT EXISTS (
-                    SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)
+            row = conn.execute(f"""WITH deleted AS (
+                DELETE FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT {NAMED}
                 RETURNING pg_column_size(t.body) AS bytes)
                 SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes,%s::bytea AS last FROM deleted""",
                                (locked, row["last"])).fetchone()

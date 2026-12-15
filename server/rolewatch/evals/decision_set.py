@@ -19,7 +19,8 @@ from uuid import UUID
 
 from .. import index_text, queues
 from ..index_store import WORKSPACE_OPENINGS
-from ..store import APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, PROFILE_DATA, screening_profile, with_board_facts
+from ..store import (APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_RAW, JOB_TEXT, PROFILE_DATA, job_postings,
+                     screening_profile, with_board_facts)
 from .posting_facts_sample import read_form
 from .recordings import private_path, write_json
 
@@ -32,13 +33,15 @@ CLOSED_REASON = "job-closed"
 # time could not place the location behind a location reason. Only a clear conflict is a reason to hide.
 FLAG_REASONS = {"missing-skills"}
 LOCATION_REASONS = {"country-restriction", "not-remote"}
-JSON_COLUMNS = {"posting", "data"}
+JSON_COLUMNS = {"posting", "data", "index_raw"}
 FORM_READERS = 8
 
 DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
   AND ({queues.DECIDED} OR j.restore_override IS NOT NULL)"""
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
-JOBS = f"SELECT j.id, j.status, j.posting FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"
+# Each job's posting with what its row leaves to the index (store.JOB_CONTENT); the gateway passes bytes as base64.
+JOBS = f"""SELECT j.id, j.status, j.posting, encode({JOB_TEXT}, 'base64') AS description_body, {JOB_RAW} AS index_raw
+FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"""
 REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, id AS decision, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, decision_feedback.id DESC
@@ -50,22 +53,28 @@ SCOPES = f"""SELECT j.id, COALESCE({queues.LOCATION_SCOPE}, a.input->'posting'->
 INDEXED = f"""
 WITH workspace_jobs AS (
  SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key FROM jobs j
- WHERE {DECIDED_JOBS} AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
+ WHERE {DECIDED_JOBS} AND (j.description_digest IS NULL OR j.description_digest=sha256(''))
 )
 SELECT m.job_id AS id, pv.posting, encode(t.body, 'base64') AS description FROM ({WORKSPACE_OPENINGS}) m
 JOIN rolewatch_index.openings o ON o.id=m.opening_id
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
 JOIN rolewatch_index.texts t ON t.digest=pv.description_digest
 """
-# Index texts are compressed with these (index_text); the gateway passes bytes as base64.
+# Texts are compressed with these (index_text).
 DICTIONARIES = "SELECT id, encode(body, 'base64') AS body FROM rolewatch_index.text_dictionaries"
 PROFILE = f"{PROFILE_DATA} WHERE workspace_id=%(workspace)s"
 
 
+def decided_jobs(workspace):
+    """Each decided job with its whole posting."""
+    jobs = prod_rows(JOBS, workspace)
+    for job in jobs:
+        job["description_body"] = job["description_body"] and base64.b64decode(job["description_body"])
+    return job_postings(None, jobs)
+
+
 def indexed_postings(workspace):
     """The index's current posting of each decided job that keeps no text of its own, where it has a description."""
-    for row in prod_rows(DICTIONARIES, workspace):
-        index_text.add_dictionary(int(row["id"]), base64.b64decode(row["body"]))
     postings = {}
     for row in prod_rows(INDEXED, workspace):
         description = index_text.decode(None, base64.b64decode(row["description"]))
@@ -83,7 +92,7 @@ def prod_rows(query, workspace):
     for row in rows:
         # The gateway returns jsonb columns as text.
         for key in JSON_COLUMNS.intersection(row):
-            row[key] = json.loads(row[key])
+            row[key] = row[key] and json.loads(row[key])
     return rows
 
 
@@ -117,7 +126,9 @@ def refresh(path, workspace, drop=()):
         frozen = {case["id"]: case for case in data["cases"]}
         dropped.update(data.get("dropped", []))
     profile = prod_rows(PROFILE, workspace)[0]["data"]
-    jobs = prod_rows(JOBS, workspace)
+    for row in prod_rows(DICTIONARIES, workspace):
+        index_text.add_dictionary(int(row["id"]), base64.b64decode(row["body"]))
+    jobs = decided_jobs(workspace)
     skips = {row["id"]: row for row in prod_rows(REASONS, workspace)}
     scopes = {row["id"]: row["scope"] for row in prod_rows(SCOPES, workspace)}
     indexed = indexed_postings(workspace)

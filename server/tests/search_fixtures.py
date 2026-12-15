@@ -6,9 +6,11 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, description_facts, graph, index_cascade, index_crawl, screening_runs, source_http, store, title_triage, worker
+from rolewatch import (api, description_facts, graph, index_cascade, index_crawl, index_text, screening_runs, source_http, store,
+                       title_triage, worker)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
+from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
 
 
 @pytest.fixture
@@ -78,6 +80,33 @@ def search_stack(api_client, conn, monkeypatch, search_connections):
     monkeypatch.setattr(graph, "structured_model", review)
     monkeypatch.setattr(description_facts, "extract", lambda _posting, _step: (PostingFacts(), {}))
     return api_client, None
+
+
+def stored_job(conn, posting):
+    """A posting as a job row keeps it: the values of its `posting` and `description_digest` columns."""
+    description, = index_text.save(conn, [posting["description"]])
+    return Jsonb(store.stored_posting(posting)), description
+
+
+def stored_input(conn, envelope):
+    """A screening input as an assessment row keeps it: the values of its `input` and `description_digest` columns."""
+    description, = index_text.save(conn, [envelope["posting"]["description"]])
+    posting = {key: value for key, value in envelope["posting"].items() if key != "description"}
+    return Jsonb({**envelope, "posting": posting}), description
+
+
+def job_posting(conn, job_id):
+    """A job's whole posting, as screening reads it."""
+    row, = store.job_postings(conn, conn.execute(
+        f"SELECT j.posting,{store.JOB_CONTENT} FROM jobs j WHERE j.id=%s", (job_id,)).fetchall())
+    return row["posting"]
+
+
+def screening_inputs(conn, where, *values):
+    """The whole saved inputs of the assessments `a` that `where` selects."""
+    return [row["input"] for row in store.screening_inputs(conn, conn.execute(
+        f"SELECT {SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body FROM assessments a WHERE {where}",
+        values).fetchall())]
 
 
 def expire_claims(conn):
