@@ -6,12 +6,14 @@ from unittest.mock import Mock
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, store,
-                       workday_feed)
+from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, screening_runs,
+                       store, workday_feed)
 from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
 from rolewatch.config import LOCAL_WORKSPACE_ID
+from rolewatch.queues import JOBS, TO_REVIEW
 from tests.index_fixtures import SLOT, WVU_SITES, claim, index_rows, list_posting, openings, workday_posting
 
 
@@ -46,8 +48,9 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     settings = Settings(residence="BR", work_arrangements=["remote"])
     match, = index_match.match(None, {}, settings)
     posting = store.screening_posting(match["posting"])
-    assert index_store.collected_posting(posting) is None
-    assert index_store.collected_posting(posting) is None
+    pending = {**posting, "detail_pending": True}
+    assert index_store.collected_posting(posting) == pending
+    assert index_store.collected_posting(posting) == pending
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     assert description_facts.labels(posting) == ["Remote Nationwide"]
 
@@ -62,15 +65,23 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     index_store.finish_workday_detail(request, throttled=0)
     for failures in (1, 2):
         index_crawl.collect_workday_details(lambda: None, lambda: False)
-        assert index_store.collected_posting(posting) is None
+        assert index_store.collected_posting(posting) == pending
         with store.db(control=True) as conn:
             assert conn.execute("UPDATE rolewatch_index.workday_details SET due_at=now() WHERE failures=%s",
                                 (failures,)).rowcount == 1
     index_crawl.collect_workday_details(lambda: None, lambda: False)
     verified = index_store.collected_posting(posting)
+    # The page's arrival, or the end of its retries, makes a new version that checks a pending result again.
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
+                     (LOCAL_WORKSPACE_ID,))
+        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        page = store.screening_posting(match["posting"], conn=conn)[store.WORKDAY_PAGE]
     if not recovers:
-        assert verified == {**posting, "detail_unavailable": True}
+        assert (verified, page) == ({**posting, "detail_unavailable": True}, "unavailable")
         return
+    assert page == description_facts.read_key(verified)
     assert description_facts.labels(verified) == ["Remote Nationwide\nUS"]
     assert verified["description"] == description
 
@@ -390,3 +401,36 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
                      (closed,))
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert api.job_detail(conn, "nurse")["posting_closed_at"].date().isoformat() == "2026-12-01"
+
+
+def test_a_result_read_while_the_workday_page_loads_stays_shown_until_the_page_rechecks_it(workspace_database,
+                                                                                            monkeypatch):
+    listing = {"outcome": "needs_review", "location_scope": "unknown", "unknowns": [{"criterion": "residence"}],
+               "detail_pending": True}
+    with store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES ('j','Engineer','Acme','https://example.test/j','a1','{"key":"workday:j"}')""")
+        conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('j','s')")
+        conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES ('a1','j','complete',%s,%s)",
+                     (Jsonb({"posting": {"index_board_version": "v1"}}), Jsonb(listing)))
+    monkeypatch.setattr(screening_runs, "rescreen_postings", rescreen := Mock())
+
+    def rechecks(page):
+        with store.db(control=True) as conn:
+            conn.execute("DELETE FROM rolewatch_index.workday_details")
+            conn.execute(f"INSERT INTO rolewatch_index.workday_details(version,page,due_at,expires_at) VALUES {page}")
+        with store.db() as conn:
+            return screening_runs.recheck_workday_pages(conn)
+
+    # Still loading, or a page the version can no longer read: nothing to check again.
+    assert rechecks("('v1',NULL,now(),now()+interval '1 day')") == 0
+    assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,'epoch')""") == 0
+    assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,now()+interval '1 day')""") == 1
+    assert rescreen.call_args.args[2] == [{"key": "workday:j"}]
+    with store.db() as conn:
+        # The recheck carries the page state in its version, and the listing's result stays in the inbox meanwhile.
+        conn.execute("INSERT INTO assessments(version,job_id,input) VALUES ('a2','j',%s)",
+                     (Jsonb({"posting": {"index_board_version": "v1", store.WORKDAY_PAGE: "d1"}}),))
+        conn.execute("UPDATE jobs SET current_version='a2',previous_assessment_version='a1'")
+        assert conn.execute(f"SELECT a.version {JOBS} WHERE {TO_REVIEW}").fetchall() == [{"version": "a1"}]
+        assert screening_runs.recheck_workday_pages(conn) == 0

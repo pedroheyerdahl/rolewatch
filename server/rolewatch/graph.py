@@ -711,10 +711,15 @@ def card(state, work) -> dict:
         else "unknown" if (not rules.residence or result_of_check.outcome == "excluded"
                            or any(unknown.criterion in LOCATION_CRITERIA for unknown in result_of_check.unknowns))
         else "eligible")
-    if posting.get("detail_unavailable") and decision["outcome"] != "excluded":
+    if posting.get("detail_pending"):
+        # Read from the listing while the employer's page loads; the result is checked again once it lands.
+        decision["detail_pending"] = True
+    if (posting.get("detail_unavailable") or posting.get("detail_pending")) and decision["outcome"] != "excluded":
         location = "unknown"
         decision["outcome"] = "needs_review"
-        notice = "We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location."
+        notice = ("We’re still loading the employer’s posting. Its location will be checked once it arrives."
+                  if posting.get("detail_pending") else
+                  "We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location.")
         decision["uncertainties"] = [notice, *decision.get("uncertainties", [])]
     decision["location_scope"] = location
     if location == "excluded":

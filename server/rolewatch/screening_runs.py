@@ -6,7 +6,7 @@ from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from . import store
+from . import index_version, store
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
@@ -353,6 +353,29 @@ def prepare_search_rechecks(conn, run, ids):
         record_run_progress(conn, run["id"], new_versions=queued)
 
 
+def recheck_workday_pages(conn):
+    """Check again each automatic result read from a Workday listing whose requisition page has since arrived or run
+    out of retries. The page state is part of the posting's version, so each job is checked once per change."""
+    due = f"""FROM assessments a
+        JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
+        JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%(version)s AND d.expires_at>now()
+        WHERE a.state='complete' AND a.result ? 'detail_pending' AND {RECHECKABLE} AND {AUTOMATED}
+          AND {store.WORKDAY_PAGE_STATE} IS DISTINCT FROM COALESCE(a.input->'posting'->>%(page)s, '')
+          AND {store.WORKDAY_PAGE_STATE} IS NOT NULL"""
+    keys = {"version": index_version.INDEX_BOARD_VERSION, "page": store.WORKDAY_PAGE}
+    if not conn.execute(f"SELECT 1 {due} LIMIT 1", keys).fetchone():
+        return 0
+    # Lock in matching's order, the profile before its jobs. Locked jobs can't move between this read and their new
+    # version, and one another writer holds waits for the next pass.
+    profile = profile_data(conn, lock=True)
+    jobs = conn.execute(f"SELECT j.posting {due} FOR UPDATE OF j SKIP LOCKED", keys).fetchall()
+    if jobs:
+        rescreen_postings(conn, profile, [job["posting"] for job in jobs])
+        # A recheck can switch to a version already decided, which no worker completion announces.
+        mark_inbox_changed(conn)
+    return len(jobs)
+
+
 def queue_policy_recheck(conn):
     """Queue a rescreen when an automatic result in effect was decided under an earlier policy, unless one waits. The
     rescreen re-decides each job from its saved answers, so only jobs the new rules need a paid read or reply for
@@ -393,14 +416,6 @@ def claim_replays(conn, run, tried, limit):
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,a.attempts+1 AS attempt
     """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall()]
-
-
-def wait_for_collection(conn, task):
-    """A pending source read spends no assessment attempt, including during a saved-only replay."""
-    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
-                    attempts=%s,retry_at=now()+interval '5 minutes',error='Awaiting Workday requisition'
-                    WHERE version=%s AND claim_id=%s AND state='running'""",
-                 (task["attempt"] - 1, task["version"], task["claim_id"]))
 
 
 def release_replay(conn, task):

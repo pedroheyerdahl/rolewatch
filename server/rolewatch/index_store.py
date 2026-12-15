@@ -22,7 +22,8 @@ from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
 from .screening_runs import LEASE_DURATION
-from .store import APPLICATION_STAGES, MAX_POSTING_DESCRIPTION_CHARS, add_source, check_worker_stopping, db, identity_keys
+from .store import (APPLICATION_STAGES, MAX_POSTING_DESCRIPTION_CHARS, WORKDAY_PAGE, add_source,
+                    check_worker_stopping, db, identity_keys)
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -803,7 +804,9 @@ def _listed_keys(conn, source_id):
 
 
 def collected_posting(posting):
-    """Wait for collection, then use the verified page or flag the original listing if retries ran out."""
+    """Use the verified page, or flag the listing while the page is pending or once retries ran out. A result screened
+    while pending is checked again when the page lands (screening_runs.recheck_workday_pages)."""
+    posting = {key: value for key, value in posting.items() if key != WORKDAY_PAGE}
     version = posting.get(index_version.INDEX_BOARD_VERSION)
     if not version or not workday.needs_detail(posting, posting["board_facts"]):
         return posting
@@ -818,7 +821,7 @@ def collected_posting(posting):
             return {**posting, **row["fields"]}
         elif row["due_at"] is None:
             return {**posting, "detail_unavailable": True}
-    return None
+    return {**posting, "detail_pending": True}
 
 
 def claim_workday_detail():

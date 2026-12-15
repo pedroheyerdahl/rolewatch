@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
-                     url_identity_key, validate_source, with_greenhouse_pay)
+                     url_identity_key, validate_source, with_greenhouse_pay, workday)
 from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
@@ -65,7 +65,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
               (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
-              (67, job_index.resume_held_boards), (68, index_facts.location_digest))
+              (67, job_index.resume_held_boards), (68, index_facts.location_digest),
+              (69, index_facts.workday_page_rechecks))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -1002,8 +1003,25 @@ def normalize_screening_posting(posting):
 def screening_posting(posting, *, conn=None):
     # Raw ATS representations include display markup and volatile fetch metadata. The employer key only finds the job's
     # employer, which its company already names.
-    material = {key: value for key, value in posting.items() if key not in ("raw", "employer_key")}
-    return with_board_facts(material, posting, conn=conn)
+    material = {key: value for key, value in posting.items() if key not in ("raw", "employer_key", WORKDAY_PAGE)}
+    return with_workday_page(with_board_facts(material, posting, conn=conn), conn)
+
+
+# The state of the requisition page an unplaced Workday listing waits for: its digest once it arrived, or
+# "unavailable" once retries ran out. A result screened while it was pending is checked again when it changes.
+WORKDAY_PAGE = "workday_page"
+WORKDAY_PAGE_STATE = """CASE WHEN d.page IS NOT NULL THEN d.page->>'detail_digest'
+                             WHEN d.due_at IS NULL THEN 'unavailable' END"""
+
+
+def with_workday_page(material, conn):
+    if conn is None or index_version.INDEX_BOARD_VERSION not in material \
+            or not workday.needs_detail(material, material["board_facts"]):
+        return material
+    row = conn.execute(f"""SELECT {WORKDAY_PAGE_STATE} AS state FROM rolewatch_index.workday_details d
+                           WHERE d.version=%s AND d.expires_at>now()""",
+                       (material[index_version.INDEX_BOARD_VERSION],)).fetchone()
+    return {**material, WORKDAY_PAGE: row["state"]} if row and row["state"] else material
 
 
 def screening_envelope(posting, profile, *, conn=None):

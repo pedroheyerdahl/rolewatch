@@ -143,8 +143,6 @@ def _screen(envelope, *, saved_facts_only=False):
         research=lambda _posting, **_needs: (None, None))
     try:
         posting = index_store.collected_posting(envelope["posting"])
-        if posting is None:
-            return None
         return SCREENING_GRAPH.invoke({"input": {**envelope, "posting": posting}}, context=attempt)["result"]
     except PaidUsageLimit:
         raise
