@@ -127,14 +127,15 @@ def ranking_summary(rows):
     declined = [row for row in visible if row["label"] in (BAD, FLAG)]
     hard = [score(row) for row in declined if row["current"] in ("strong", "plausible")]
     # A repeated run ranks each draw on its own, so a repeated opening fills one slot.
-    draws = {}
+    # A draw with no visible opening counts as one with no good opening on top.
+    draws = {row.get("repeat", 1): [] for row in rows}
     for row in visible:
-        draws.setdefault(row.get("repeat", 1), []).append(row)
-    ordered = [sorted(rows, key=lambda row: -score(row)) for rows in draws.values()]
+        draws[row.get("repeat", 1)].append(row)
+    ordered = [sorted(draw, key=lambda row: -score(row)) for draw in draws.values()]
     return {"good": len(good), "declined": len(declined), "hard_declined": len(hard),
             "unscored": sum(score(row) < 0 for row in visible),
             "pairwise": pairwise(good, [score(row) for row in declined]), "pairwise_hard": pairwise(good, hard),
-            "top": {str(k): round(sum(row["label"] == GOOD for rows in ordered for row in rows[:k]) / len(ordered), 1)
+            "top": {str(k): round(sum(row["label"] == GOOD for draw in ordered for row in draw[:k]) / len(ordered), 1)
                     if ordered else 0 for k in RANKING_TOP}}
 
 
