@@ -917,6 +917,11 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
+A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
+unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
+those rows (`retired_reads` in the scorecard) three days after they were saved, so a rollback within three days still
+finds them. Deleted rows free space inside the table, not on the volume; a table reload returns it.
+
 The daily retention check expires cached employer pages after 15 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
 hour and reports `index_retention_overdue` when an existing scorecard is two days old.
