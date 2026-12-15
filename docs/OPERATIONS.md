@@ -254,8 +254,9 @@ The web reads the title and focus-area limits and the country list from
 Call limits count UTC-day attempts. The coverage audit uses the SerpApi and Adzuna limits. Jev is evaluation-only. OpenAI and Exa use the [dollar ceilings](#daily-inference-ceiling).
 
 Work nobody waits on sends its OpenAI calls on the Flex tier, at Batch prices: scheduled refresh runs and re-screens with
-their screening, and index work other than shared reads for a non-scheduled screening and guest previews. Searches a
-person starts by saving preferences and previews stay on the standard tier. A Flex request Flex has no capacity
+their screening, and index work other than shared reads for a non-scheduled screening and guest previews. A search a
+person starts by saving preferences screens on the standard tier for its first 15 minutes, while they watch results
+arrive, and the rest of its queue on Flex. Previews stay on the standard tier. A Flex request Flex has no capacity
 for, or a model without Flex, falls back to the standard tier at once and logs `flex_unavailable` with its step. The AI
 Gateway serves Flex too, at half price, but only from OpenAI: its Bedrock and Azure endpoints for the same model bill the
 standard price and share no prompt cache, and the gateway moves a request to them without saying so when OpenAI is at

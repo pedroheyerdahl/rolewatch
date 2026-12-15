@@ -545,9 +545,8 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
             with db(control=True) as conn:
                 tasks = screening_runs.claim_assessments(conn, worker_id, slots)
             for task in tasks:
-                # Nobody waits on a scheduled refresh, a re-screen or an assessment no run owns, so their screening runs on the Flex tier.
                 with (bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])),
-                      background_work(task["scheduled"] or task["run_kind"] in (None, "rescreen"))):
+                      background_work(task["background"])):
                     future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
                 active_assessments.add(future)
                 if task["attempt"] == screening_runs.MAX_ATTEMPTS:

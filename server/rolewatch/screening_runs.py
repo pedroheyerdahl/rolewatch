@@ -23,6 +23,8 @@ MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 12
+# A person who starts a search watches its first results arrive. After this long the rest is a backlog nobody waits on.
+WATCHED_FOR = timedelta(minutes=15)
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
@@ -132,8 +134,10 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     """Take one assessment per workspace before taking a second from any."""
     tasks = conn.execute(f"""
         WITH eligible AS (
-            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,r.kind AS run_kind,
-                   r.scheduled_for IS NOT NULL AS scheduled
+            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,
+                   -- Nobody waits on a scheduled refresh, a re-screen, an assessment no run owns or a long search's tail.
+                   (r.id IS NULL OR r.scheduled_for IS NOT NULL OR r.kind='rescreen'
+                    OR COALESCE(r.collection_started_at,r.created_at)<now()-%(watched)s) AS background
             FROM assessments a
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
@@ -167,13 +171,13 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             FROM batch b
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
-            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.run_kind,b.scheduled,b.position
+            RETURNING a.*,{SCREENING_INPUT} AS screening_input,b.attempts+1 AS attempt,b.recheck,b.background,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
         )
         SELECT * FROM claimed ORDER BY position
-    """, {"worker_id": worker_id, "lease": LEASE_DURATION,
+    """, {"worker_id": worker_id, "lease": LEASE_DURATION, "watched": WATCHED_FOR,
           "max_attempts": MAX_ATTEMPTS, "slots": slots, "idle": slots == CONCURRENT_ASSESSMENTS}).fetchall()
     return [{**task, "input": task.pop("screening_input")} for task in tasks]
 
