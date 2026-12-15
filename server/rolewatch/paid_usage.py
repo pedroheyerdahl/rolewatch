@@ -202,9 +202,13 @@ def flex_tier() -> bool:
     return _background_work.get() or _index_background(current_workspace_id(), _daily_budget.get())
 
 
-def flex_unavailable(error) -> bool:
-    """Flex refuses a request it has no capacity for with an unbilled 429, and a model without Flex with a 400."""
-    return error.status_code in (400, 429) and classify_failure(error) != OPENAI_QUOTA_ERROR
+def flex_unavailable(error, step) -> bool:
+    """Flex refuses a request it has no capacity for with an unbilled 429, and a model without Flex with a 400. The
+    call then runs at the standard price, so each refusal is logged."""
+    unavailable = error.status_code in (400, 429) and classify_failure(error) != OPENAI_QUOTA_ERROR
+    if unavailable:
+        event("flex_unavailable", level="warn", provider="openai", step=step, status=error.status_code)
+    return unavailable
 
 
 @contextmanager
@@ -419,7 +423,7 @@ class _StructuredOpenAI:
 
     @cached_property
     def gateway_runnable(self):
-        return self._build(ai_route.gateway_options())
+        return self._build({**ai_route.gateway_options(), **ai_route.GATEWAY_REQUEST})
 
     def _build(self, route):
         options = {} if self.reasoning_effort is None else {"reasoning_effort": self.reasoning_effort}
@@ -550,7 +554,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step, context: dic
                     return model.invoke(messages, config={"callbacks": [usage],
                                                           "configurable": {"rolewatch_openai_request": "budgeted_flex"}})
                 except APIStatusError as error:
-                    if not flex_unavailable(error):
+                    if not flex_unavailable(error, step):
                         raise
             return model.invoke(messages, config={"callbacks": [usage],
                                                   "configurable": {"rolewatch_openai_request": "budgeted"}})
@@ -688,15 +692,16 @@ def invoke_openai_responses(body, *, step):
         tokens, dollars = None, None
         with OpenAI(timeout=60, max_retries=0, **ai_route.client_options()) as client:
             call = reserve_call("openai", response_maximum_cost(body, _sync_input_tokens(client, body)))
+            route = ai_route.request_options()
             try:
                 answer = None
                 if call is not None and flex_tier():
                     try:
-                        answer = client.with_options(timeout=FLEX_TIMEOUT).responses.create(**body, service_tier="flex")
+                        answer = client.with_options(timeout=FLEX_TIMEOUT).responses.create(**body, **route, service_tier="flex")
                     except APIStatusError as error:
-                        if not flex_unavailable(error):
+                        if not flex_unavailable(error, step):
                             raise
-                answer = (answer or client.responses.create(**body, service_tier="default")).model_dump(mode="json")
+                answer = (answer or client.responses.create(**body, **route, service_tier="default")).model_dump(mode="json")
                 if answer.get("usage"):
                     tokens = response_usage(answer["usage"])
                     # Price what was asked for: a route such as the gateway can name the same model its own way.

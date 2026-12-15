@@ -256,8 +256,11 @@ Call limits count UTC-day attempts. The coverage audit uses the SerpApi and Adzu
 Work nobody waits on sends its OpenAI calls on the Flex tier, at Batch prices: scheduled refresh runs and re-screens with
 their screening, and index work other than shared reads for a non-scheduled screening and guest previews. Searches a
 person starts by saving preferences and previews stay on the standard tier. A Flex request Flex has no capacity
-for, or a model without Flex, falls back to the standard tier at once. The AI Gateway serves Flex too, at half price. Each
-call is priced at the tier its reply names, and replays and evaluations never use Flex. Every model call logs
+for, or a model without Flex, falls back to the standard tier at once and logs `flex_unavailable` with its step. The AI
+Gateway serves Flex too, at half price, but only from OpenAI: its Bedrock and Azure endpoints for the same model bill the
+standard price and share no prompt cache, and the gateway moves a request to them without saying so when OpenAI is at
+capacity. Each chat and Responses request sent to the gateway therefore names OpenAI as its only provider, so a
+refusal reaches the fallback above instead. Each call is priced at the tier its reply names, and replays and evaluations never use Flex. Every model call logs
 `openai_input_usage` (or `index_location_batch_finished` for Batch) and every Exa search logs `exa_usage`, each with
 its step and cost.
 

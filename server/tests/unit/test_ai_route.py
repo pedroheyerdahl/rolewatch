@@ -118,6 +118,13 @@ def test_background_work_uses_flex_on_the_gateway_too(monkeypatch):
     flex = paid_usage._StructuredOpenAI("openai:gpt-6-luna", Reply, "Reply.", 35, False, None,
                                         paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT)
     assert flex.gateway_runnable.alternatives["budgeted_flex"].first.root_client.base_url.host == "ai-gateway.vercel.sh"
+    # The gateway's other providers have no Flex price, so its chat and Responses requests name OpenAI alone.
+    only_openai = {"providerOptions": {"gateway": {"only": ["openai"]}}}
+    assert flex.gateway_runnable.alternatives["budgeted_flex"].first.bound.extra_body == only_openai
+    assert flex.runnable.alternatives["budgeted_flex"].first.bound.extra_body is None
+    assert ai_route.request_options() == {"extra_body": only_openai}
+    monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
+    assert ai_route.request_options() == {}
 
 
 def test_gateway_chat_input_is_priced_at_the_cache_write_rate_it_is_billed_at():
