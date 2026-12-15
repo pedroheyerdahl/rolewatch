@@ -203,9 +203,14 @@ def retire_assessment_inputs(conn):
 
 
 def maintain_workspace():
-    # A recheck waits for the profile lock, so it holds no lock retirement took.
-    with db() as conn:
-        workday_page_rechecks = screening_runs.recheck_workday_pages(conn)
+    # A recheck waits for the profile lock, so it holds no lock retirement took. A held profile leaves the
+    # rechecks due for a later tick instead of delaying the next accounts' maintenance.
+    try:
+        with db() as conn:
+            conn.execute("SET LOCAL lock_timeout = '100ms'")
+            workday_page_rechecks = screening_runs.recheck_workday_pages(conn)
+    except LockNotAvailable:
+        workday_page_rechecks = 0
     with db() as conn:
         assessment_inputs_retired = retire_assessment_inputs(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
