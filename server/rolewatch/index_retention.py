@@ -139,7 +139,8 @@ def _drop_embeddings(conn, apply, totals, _bench):
 def _drop_retired_reads(conn, apply, totals, _bench):
     """A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved
     reads again unless `read_reuse.KEPT` carries them or their model reading still matches. Without this they stay,
-    a full copy of every read per change. A grace period covers a deploy that rolls back."""
+    a full copy of every read per change. Rows are deleted once RETIRED_READ_DAYS old, counted from saved_at, so the grace
+    for a rollback is the row's age, not time since the change."""
     live = sorted(set(ai_steps.digests().values())
                   | {kept.step_digest for steps in read_reuse.KEPT.values() for kept in steps})
     readings = sorted(set(ai_steps.reading_digests(ai_steps.STEPS).values()))
