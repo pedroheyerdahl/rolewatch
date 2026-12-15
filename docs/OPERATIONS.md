@@ -212,8 +212,9 @@ background share.
 Where signup is open, the landing button opens `/preview`. A visitor gives up to
 five job titles, optional skills or focus areas, a country, work setups and an
 optional minimum pay. Résumé import leaves one title slot open for editing. The
-API matches the answers against the job index, screens the best
-5 openings and shows up to 3. Location checks run first, and an opening whose
+API ranks the job index once and screens the ranked openings in pairs until it
+finds 3 matches, checks 65 candidates, or runs out of time or budget. Candidate
+outcomes and the search's stop reason appear in the API logs. Location checks run first, and an opening whose
 location is unclear stays in with a flag. Guests never see posting links.
 
 Guest work is billed to the index workspace under `GUEST_PREVIEW_DAILY_USD`.

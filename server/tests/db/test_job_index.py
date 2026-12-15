@@ -1571,6 +1571,45 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
 
+@pytest.mark.parametrize(("stop_at_deadline", "last_screened"), [
+    pytest.param(False, 8, id="filled"),
+    pytest.param(True, 6, id="time-limit"),
+])
+def test_guest_preview_keeps_screening_after_five_exclusions(boards, monkeypatch, stop_at_deadline, last_screened):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    with store.db(control=True) as conn:
+        for number in range(1, 10):
+            list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    if stop_at_deadline:
+        ticks = iter([0, 0, 0, 0, guest_preview.START_BATCH_SECONDS])
+        monkeypatch.setattr(guest_preview, "monotonic", lambda: next(ticks))
+
+    screened = []
+    excluded_titles = {f"Data Engineer {number}" for number in range(1, 6)}
+
+    def screen(envelope):
+        title = envelope["posting"]["title"]
+        screened.append(title)
+        if title in excluded_titles:
+            return graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", [])
+        return {"outcome": "strong"}
+
+    monkeypatch.setattr(guest_preview, "_screen", screen)
+    with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
+        monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
+        response = TestClient(api.app).post("/internal/guest-preview", json={"answers": {
+            "titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"],
+            "salary_minimum": 165000, "pay_currency": "USD",
+        }})
+
+    assert response.status_code == 200
+    assert [card["title"] for card in response.json()["matches"]] == [
+        f"Data Engineer {number}" for number in range(6, last_screened + 1)
+    ]
+    assert sorted(screened) == [f"Data Engineer {number}" for number in range(1, last_screened + 1)]
+
+
 def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("GUEST_PREVIEW_DAILY_USD", "1")
@@ -1655,7 +1694,7 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
         calls.append(criteria["titles"])
         matching.set()
         assert finish.wait(timeout=10)
-        return [], []
+        return []
 
     monkeypatch.setattr(guest_preview, "_screen_best", screen)
     request = {"preview_id": str(preview_id), "answers": {"titles": ["Data Engineer"], "residence": "BR"}}
@@ -1703,10 +1742,10 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
     matching = Barrier(3, timeout=10)
     all_connections_claimed = Barrier(guest_preview.POOL_SIZE, timeout=1)
 
-    def match(_workspace, brief, _settings, *, limit):
+    def match(_workspace, brief, _settings, **_options):
         title, = brief["titles"]
         matching.wait()
-        return [{"posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}")}
+        return [{"id": number, "posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}")}
                 for number in (1, 2)]
 
     @contextmanager

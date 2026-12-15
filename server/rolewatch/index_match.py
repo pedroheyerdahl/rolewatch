@@ -518,9 +518,10 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
                     return
 
 
-def match(workspace, brief, settings, *, limit=None):
+def match(workspace, brief, settings, *, limit=None, rank_seconds=None):
     """Return the ranked postings that pass eligibility in one read snapshot."""
     limit = MATCH_CANDIDATES if limit is None else limit
+    rank_seconds = MATCH_SECONDS if rank_seconds is None else rank_seconds
     if limit <= 0:
         return []
     excluded = []
@@ -541,7 +542,7 @@ def match(workspace, brief, settings, *, limit=None):
             except RankingCut:
                 cut.append(True)
 
-        token = _deadline.set(monotonic() + MATCH_SECONDS)
+        token = _deadline.set(monotonic() + rank_seconds)
         try:
             for ref, result, needs_location in checked_openings(
                     conn, until_cut(ordered_candidates(conn, vectors, settings, limit, excluded)), settings, steps,
@@ -554,7 +555,7 @@ def match(workspace, brief, settings, *, limit=None):
             _deadline.reset(token)
         if cut:
             # Screen what was found rather than hold the snapshot. The next search ranks again.
-            event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=MATCH_SECONDS,
+            event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=rank_seconds,
                   candidates=len(candidates), limit=limit)
         postings = index_store.match_postings(conn, candidates)
     detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates

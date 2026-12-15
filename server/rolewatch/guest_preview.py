@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
+from itertools import batched
+from time import monotonic
 from typing import Annotated
 from uuid import UUID
 
@@ -24,8 +26,11 @@ from .telemetry import event, failure_reason
 from .store import (bind_workspace, db, normalize_screening_posting, profile_data,
                     save_profile, screening_envelope)
 
-# The index ranks this many openings that pass the location keys, and screening reads each of them.
-SCREENED = 5
+# Rank once, then screen in small batches while the visitor waits.
+MAX_CANDIDATES = 65
+RANK_SECONDS = 25
+# Stop starting batches with time left for in-flight reads before the web proxy's 120-second timeout.
+START_BATCH_SECONDS = 60
 SHOWN = 3
 # Previews in the API process share these screening slots. A fact read can hold one connection while borrowing
 # another. The pool leaves a spare for other preview queries.
@@ -138,20 +143,53 @@ def _screen(envelope):
 
 
 def _screen_best(criteria, profile):
-    """Match the index under the guest budget and screen the openings it ranks best."""
+    """Screen ranked candidates until the preview is full or reaches a search limit."""
+    deadline = monotonic() + START_BATCH_SECONDS
     settings = graph.settings({"profile": profile})
+    shown = []
+    screened = 0
     with guest_spend():
-        candidates = index_match.match(None, criteria, settings, limit=SCREENED)
-        with db(control=True) as conn:
-            envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
-                         for row in candidates]
-        futures = [_screening_pool.submit(copy_context().run, _screen, envelope) for envelope in envelopes]
-        try:
-            results = [future.result() for future in futures]
-        finally:
-            # Cancel this preview's queued work and let running calls settle before returning.
-            wait([future for future in futures if not future.cancel()])
-    return envelopes, results
+        candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS)
+        for batch in batched(candidates, PARALLEL):
+            if monotonic() >= deadline:
+                reason = "time_limit"
+                break
+            with db(control=True) as conn:
+                envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
+                             for row in batch]
+            futures = [_screening_pool.submit(copy_context().run, _screen, envelope) for envelope in envelopes]
+            budget_error = None
+            try:
+                for row, envelope, future in zip(batch, envelopes, futures):
+                    try:
+                        result = future.result()
+                    except PaidUsageLimit as error:
+                        budget_error = error
+                        continue
+                    screened += 1
+                    event("guest_candidate_screened", opening_id=row["id"],
+                          outcome=result["outcome"] if result else "unavailable",
+                          reason=result.get("screening_criterion") if result else None)
+                    if result and result["outcome"] != "excluded":
+                        shown.append((envelope["posting"], result))
+            finally:
+                # Let this batch settle before releasing the preview lease and its budget context.
+                wait([future for future in futures if not future.cancel()])
+            if budget_error:
+                if not shown:
+                    raise budget_error
+                reason = "budget"
+                break
+            if len(shown) >= SHOWN:
+                reason = "filled"
+                break
+        else:
+            reason = "candidate_limit" if len(candidates) == MAX_CANDIDATES else "exhausted"
+    event("guest_search_completed", reason=reason, candidates=len(candidates), seen=screened,
+          shown=min(len(shown), SHOWN))
+    # Strong fits first, keeping the index's order otherwise.
+    shown.sort(key=lambda pair: pair[1]["outcome"] != "strong")
+    return [_card(posting, result) for posting, result in shown[:SHOWN]]
 
 
 def preview(answers: Answers, preview_id: UUID | None):
@@ -173,7 +211,7 @@ def preview(answers: Answers, preview_id: UUID | None):
             raise PreviewInProgress
     profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
     try:
-        envelopes, results = _screen_best(criteria, profile)
+        matches = _screen_best(criteria, profile)
     except PaidUsageLimit:
         return saved["id"], None
     finally:
@@ -182,11 +220,7 @@ def preview(answers: Answers, preview_id: UUID | None):
                 UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=NULL
                 WHERE id=%s AND match_lease_expires_at=%s
             """, (saved["id"], lease["match_lease_expires_at"]))
-    shown = [(envelope["posting"], result) for envelope, result in zip(envelopes, results)
-             if result and result["outcome"] != "excluded"]
-    # Strong fits first, keeping the index's order otherwise.
-    shown.sort(key=lambda pair: pair[1]["outcome"] != "strong")
-    return saved["id"], [_card(posting, result) for posting, result in shown[:SHOWN]]
+    return saved["id"], matches
 
 
 def claim(preview_id: UUID):
