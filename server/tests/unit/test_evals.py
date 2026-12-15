@@ -1,3 +1,4 @@
+import base64
 import json
 from contextlib import nullcontext
 from io import StringIO
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+import zstandard
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -152,7 +154,10 @@ def decision_answers(monkeypatch, tmp_path):
                                       {"id": "unclear", "decision": 2, "reason": "country-restriction"},
                                       {"id": "clear", "decision": 3, "reason": "country-restriction"},
                                       {"id": "skills", "decision": 4, "reason": "missing-skills"}],
-               decision_set.INDEXED: [{"id": "imported", "posting": posting}],
+               decision_set.DICTIONARIES: [],
+               decision_set.INDEXED: [{"id": "imported", "posting": {k: v for k, v in posting.items() if k != "description"},
+                                       "description": base64.b64encode(zstandard.ZstdCompressor().compress(
+                                           posting["description"].encode())).decode()}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
     forms = iter([{"state": "unread", "cause": "read_failed", "url": posting["url"]}] + [

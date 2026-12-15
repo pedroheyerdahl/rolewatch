@@ -9,6 +9,7 @@ not frozen. An applied job the owner rules out of the set with --drop, because i
 of every later refresh.
 """
 import argparse
+import base64
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +17,7 @@ from datetime import datetime, UTC
 from pathlib import Path
 from uuid import UUID
 
-from .. import queues
+from .. import index_text, queues
 from ..index_store import WORKSPACE_OPENINGS
 from ..store import APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, PROFILE_DATA, screening_profile, with_board_facts
 from .posting_facts_sample import read_form
@@ -51,12 +52,26 @@ WITH workspace_jobs AS (
  SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key FROM jobs j
  WHERE {DECIDED_JOBS} AND NULLIF(btrim(j.posting->>'description'), '') IS NULL
 )
-SELECT m.job_id AS id, pv.posting FROM ({WORKSPACE_OPENINGS}) m
+SELECT m.job_id AS id, pv.posting, encode(t.body, 'base64') AS description FROM ({WORKSPACE_OPENINGS}) m
 JOIN rolewatch_index.openings o ON o.id=m.opening_id
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
-WHERE NULLIF(btrim(pv.posting->>'description'), '') IS NOT NULL
+JOIN rolewatch_index.texts t ON t.digest=pv.description_digest
 """
+# Index texts are compressed with these (index_text); the gateway passes bytes as base64.
+DICTIONARIES = "SELECT id, encode(body, 'base64') AS body FROM rolewatch_index.text_dictionaries"
 PROFILE = f"{PROFILE_DATA} WHERE workspace_id=%(workspace)s"
+
+
+def indexed_postings(workspace):
+    """The index's current posting of each decided job that keeps no text of its own, where it has a description."""
+    for row in prod_rows(DICTIONARIES, workspace):
+        index_text.add_dictionary(int(row["id"]), base64.b64decode(row["body"]))
+    postings = {}
+    for row in prod_rows(INDEXED, workspace):
+        description = index_text.decode(None, base64.b64decode(row["description"]))
+        if description.strip():
+            postings[row["id"]] = {**row["posting"], "description": description}
+    return postings
 
 
 def prod_rows(query, workspace):
@@ -105,7 +120,7 @@ def refresh(path, workspace, drop=()):
     jobs = prod_rows(JOBS, workspace)
     skips = {row["id"]: row for row in prod_rows(REASONS, workspace)}
     scopes = {row["id"]: row["scope"] for row in prod_rows(SCOPES, workspace)}
-    indexed = {row["id"]: row["posting"] for row in prod_rows(INDEXED, workspace)}
+    indexed = indexed_postings(workspace)
     cases, missing_text, missing_applied = [], 0, 0
     for job in jobs:
         skip = skips.get(job["id"], {})

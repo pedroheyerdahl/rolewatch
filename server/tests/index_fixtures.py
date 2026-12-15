@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import index_crawl, index_match, index_store, index_version, source_http, store
+from rolewatch import index_crawl, index_match, index_store, index_text, index_version, source_http, store
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -55,6 +55,16 @@ def crawl(hours=0, scope="boards"):
 def index_rows(sql, *args):
     with store.db(control=True) as conn:
         return conn.execute(sql, args).fetchall()
+
+
+def index_postings(sql, *args):
+    """Rows of posting_versions, each posting with its stored description: the query selects description_digest."""
+    with store.db(control=True) as conn:
+        rows = conn.execute(sql, args).fetchall()
+        for row in rows:
+            row["description_body"] = row["description_digest"] and conn.execute(
+                "SELECT body FROM rolewatch_index.texts WHERE digest=%s", (row["description_digest"],)).fetchone()["body"]
+        return index_text.describe(conn, rows)
 
 
 def openings():

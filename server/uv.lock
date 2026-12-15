@@ -1591,6 +1591,7 @@ dependencies = [
     { name = "pypdf" },
     { name = "rapidfuzz" },
     { name = "uvicorn" },
+    { name = "zstandard" },
 ]
 
 [package.dev-dependencies]
@@ -1629,6 +1630,7 @@ requires-dist = [
     { name = "pypdf", specifier = ">=7,<8" },
     { name = "rapidfuzz", specifier = ">=3.14,<4" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
+    { name = "zstandard", specifier = ">=0.25,<1" },
 ]
 
 [package.metadata.requires-dev]

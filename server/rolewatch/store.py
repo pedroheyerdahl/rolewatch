@@ -25,9 +25,10 @@ from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
+from .index_text import MAX_DESCRIPTION_CHARS
 from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
                          employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
-                         index_board_facts, index_cascade, index_dedup, index_facts, index_match, inference_ceiling,
+                         index_board_facts, index_cascade, index_dedup, index_facts, index_match, index_texts, inference_ceiling,
                          job_index, jsonld_sites, posting_click,
                          product_feedback, registry_harvest, resume_import, retired_columns, run_steps, saved_facts, saved_replies,
                          screening_funnel,
@@ -66,7 +67,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
               (67, job_index.resume_held_boards), (68, index_facts.location_digest),
-              (69, index_facts.workday_page_rechecks))
+              (69, index_facts.workday_page_rechecks), (70, index_texts.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -93,7 +94,6 @@ STATUSES = (
 # eight times a large résumé-derived profile. shortcut: generous char bound, tighten if
 # legitimate profiles approach it.
 MAX_PROFILE_BYTES = 256 * 1024
-MAX_POSTING_DESCRIPTION_CHARS = 60_000  # Matches the live web page cap in exa_client.
 
 # Undo follows the previous decision for the job. Remove both status transitions in each pair.
 UNDONE_DECISION_EVENTS = """
@@ -995,7 +995,7 @@ def normalize_screening_posting(posting):
     kind = board_kind(posting, ats_lead(posting.get("url", "")))
     _, workplace, evidence = posting_location(kind, posting.get("raw") or {})
     return {**posting, "workplace": workplace or posting.get("workplace"),
-            "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
+            "description": (posting.get("description") or "")[:MAX_DESCRIPTION_CHARS],
             "location_evidence": evidence if evidence != "Not disclosed" else
             (posting.get("location_evidence") or posting.get("location") or evidence)}
 

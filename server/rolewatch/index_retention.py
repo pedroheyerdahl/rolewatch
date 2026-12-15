@@ -12,7 +12,8 @@ Steps, by how long an opening has been closed:
 - 14 days: versions no source shows, saved description reads no kept posting shares, and each remaining posting's raw
   board data, board facts and description beyond the excerpt dedup compares;
 - 30 days (the end of dedup's window for closed openings): the excerpt, leaving a small record;
-- 90 days: the opening, the openings merged into it, and every row that names them.
+- 90 days: the opening, the openings merged into it, and every row that names them;
+- any time: stored description texts no version names any more.
 
 Never trimmed: an opening a workspace job links to or matches (applications, decisions and the decision set), with
 the openings merged into it, and the posting texts the location benchmark's labels name."""
@@ -24,7 +25,7 @@ from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import ai_steps, employer, index_dedup, index_match, index_store, index_version, read_reuse, store
+from . import ai_steps, employer, index_dedup, index_match, index_store, index_text, index_version, read_reuse, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
@@ -39,6 +40,7 @@ BATCH = 500
 RETIRED_READ_DAYS = 3
 RETIRED_BATCH = 5000
 EMBEDDING_BATCH = 5000
+TEXT_BATCH = 5000
 
 # Families: a surviving opening and the openings merged into it, which hold only versions no source shows.
 FAMILY = """WITH RECURSIVE family(root,id) AS (
@@ -50,15 +52,13 @@ UNLABELED = "NOT coalesce(v.read_digest=ANY(%(bench)s),false)"
 SHOWN = """(EXISTS (SELECT FROM rolewatch_index.posting_presence p WHERE (p.opening_id,p.version)=(v.opening_id,v.version))
     OR EXISTS (SELECT FROM rolewatch_index.openings o
                WHERE (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='closed'))"""
-# A trimmed posting keeps what a closed job's card and dedup read. A posting read again under the same version gets
-# its full text back (index_store.upsert_posting).
-EXCERPT = """(v.posting - 'raw' - 'location_evidence' - 'source_facts'
-    || jsonb_build_object('description',left(v.posting->>'description',%(chars)s),'trimmed','excerpt'))"""
+# A trimmed posting keeps what a closed job's card and dedup read: its text becomes the excerpt dedup compares
+# (_excerpt_texts). A posting read again under the same version gets its full text back (index_store.upsert_posting).
+EXCERPT = """(v.posting - 'raw' - 'location_evidence' - 'source_facts' || '{"trimmed":"excerpt"}')"""
 # Past dedup's window, the record step takes over from the excerpt step.
 UNTIL_RECORD = f"""EXISTS (SELECT FROM rolewatch_index.openings r
     WHERE r.id=f.root AND r.closed_at>=now()-make_interval(days=>{RECORD_DAYS}))"""
-RECORD = """(v.posting - 'raw' - 'location_evidence' - 'source_facts' - 'description'
-    || jsonb_build_object('trimmed','record'))"""
+RECORD = """(v.posting - 'raw' - 'location_evidence' - 'source_facts' || '{"trimmed":"record"}')"""
 # A trimmed version keeps no board facts, so a parser change doesn't parse trimmed postings again (refresh_board_facts).
 DROP_BOARD_FACTS = """DELETE FROM rolewatch_index.version_board_facts b USING trimmed t
     WHERE (b.version,b.opening_id)=(t.version,t.opening_id)"""
@@ -193,6 +193,18 @@ def _delete_facts(conn, facts):
                         WHERE (s.step_digest,s.read_digest)=(d.step,d.read)""", (facts["steps"], facts["reads"]))
 
 
+def _excerpt_texts(conn, args):
+    """The excerpt each untrimmed version of these families keeps, saved as a text of its own."""
+    rows = conn.execute(f"""{FAMILY}
+        SELECT v.opening_id,v.version,'{{}}'::jsonb AS posting,vt.body AS description_body
+        FROM family f JOIN rolewatch_index.posting_versions v ON v.opening_id=f.id {index_text.TEXT_JOIN}
+        WHERE NOT v.posting ? 'trimmed' AND v.description_digest IS NOT NULL AND {UNLABELED} AND {UNTIL_RECORD}""",
+                        args).fetchall()
+    excerpts = index_text.save(conn, [row["posting"]["description"][:args["chars"]]
+                                      for row in index_text.describe(conn, rows)])
+    return [row["opening_id"] for row in rows], [row["version"] for row in rows], excerpts
+
+
 def _trim_excerpts(conn, apply, totals, bench):
     after = 0
     while roots := _closed_roots(conn, EXCERPT_DAYS, after, DELETE_DAYS):
@@ -214,11 +226,19 @@ def _trim_excerpts(conn, apply, totals, bench):
             conn.execute("""DELETE FROM rolewatch_index.posting_versions v USING unnest(%s::bigint[],%s::text[]) d(id,version)
                             WHERE (v.opening_id,v.version)=(d.id,d.version)""", (old["ids"], old["versions"]))
             _delete_facts(conn, facts)
-            conn.execute(f"""{FAMILY}, trimmed AS (
-                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT}
+            ids, versions, excerpts = _excerpt_texts(conn, args)
+            # A version with text is trimmed only if its excerpt was captured: one merged into the family since stays
+            # whole for a later pass.
+            conn.execute(f"""{FAMILY}, excerpt AS (
+                SELECT * FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(excerpts)s::bytea[]) e(opening_id,version,digest)
+            ), trimmed AS (
+                UPDATE rolewatch_index.posting_versions v SET posting={EXCERPT},description_digest=(
+                    SELECT e.digest FROM excerpt e WHERE (e.opening_id,e.version)=(v.opening_id,v.version))
                 FROM family f WHERE v.opening_id=f.id AND NOT v.posting ? 'trimmed' AND {UNLABELED} AND {UNTIL_RECORD}
+                  AND (v.description_digest IS NULL
+                       OR EXISTS (SELECT FROM excerpt e WHERE (e.opening_id,e.version)=(v.opening_id,v.version)))
                 RETURNING v.opening_id,v.version)
-                {DROP_BOARD_FACTS}""", args)
+                {DROP_BOARD_FACTS}""", args | {"ids": ids, "versions": versions, "excerpts": excerpts})
         _add(totals, "versions", old)
         _add(totals, "saved_facts", facts)
         _add(totals, "excerpts", text)
@@ -237,7 +257,7 @@ def _trim_records(conn, apply, totals, bench):
             WHERE v.posting->>'trimmed' IS DISTINCT FROM 'record' AND {UNLABELED}""", args).fetchone()
         if apply and text["rows"]:
             conn.execute(f"""{FAMILY}, trimmed AS (
-                UPDATE rolewatch_index.posting_versions v SET posting={RECORD}
+                UPDATE rolewatch_index.posting_versions v SET posting={RECORD},description_digest=NULL
                 FROM family f WHERE v.opening_id=f.id AND v.posting->>'trimmed' IS DISTINCT FROM 'record'
                   AND {UNLABELED}
                 RETURNING v.opening_id,v.version)
@@ -279,7 +299,38 @@ def _delete_openings(conn, apply, totals, bench):
         yield
 
 
-STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _delete_openings)
+def _drop_texts(conn, apply, totals, _bench):
+    """Texts no version names any more, once retention trimmed or deleted every version that did."""
+    after = b""
+    while True:
+        row = conn.execute(f"""
+            WITH batch AS (SELECT digest FROM rolewatch_index.texts WHERE digest>%(after)s ORDER BY digest
+                           LIMIT {TEXT_BATCH}),
+            unused AS (SELECT t.digest,pg_column_size(t.body) AS bytes FROM batch b
+                       JOIN rolewatch_index.texts t USING (digest)
+                       WHERE NOT EXISTS (SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=b.digest))
+            SELECT (SELECT digest FROM batch ORDER BY digest DESC LIMIT 1) AS last,count(*) AS rows,coalesce(sum(bytes),0) AS bytes,
+                   array_agg(digest) AS digests
+            FROM unused""", {"after": after}).fetchone()
+        if row["last"] is None:
+            return
+        if apply and row["rows"]:
+            # A crawl holding one of these texts to reuse it (index_text.save) keeps it. The reference check runs again
+            # after the lock, in a new statement, so it also sees a crawl that saved the text since the batch was read.
+            locked = [r["digest"] for r in conn.execute("""SELECT digest FROM rolewatch_index.texts WHERE digest=ANY(%s)
+                                                          FOR UPDATE SKIP LOCKED""", (row["digests"],))]
+            row = conn.execute("""WITH deleted AS (
+                DELETE FROM rolewatch_index.texts t WHERE t.digest=ANY(%s) AND NOT EXISTS (
+                    SELECT FROM rolewatch_index.posting_versions v WHERE v.description_digest=t.digest)
+                RETURNING pg_column_size(t.body) AS bytes)
+                SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes,%s::bytea AS last FROM deleted""",
+                               (locked, row["last"])).fetchone()
+        _add(totals, "texts", row)
+        after = row["last"]
+        yield
+
+
+STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _delete_openings, _drop_texts)
 
 
 def trim(check_stopping, *, apply):

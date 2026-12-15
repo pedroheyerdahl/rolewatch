@@ -15,7 +15,7 @@ from rolewatch import screening_runs
 from rolewatch import worker
 from rolewatch.content_hash import digest
 from rolewatch.store import (
-    MAX_POSTING_DESCRIPTION_CHARS,
+    MAX_DESCRIPTION_CHARS,
     enqueue_run, identity_keys, posting_id, record_status, review_fingerprint, version_posting,
 )
 
@@ -987,7 +987,7 @@ def test_oversized_posting_description_is_truncated_before_screening(conn, profi
     assert version_posting(conn, posting, profile, run_id)
     stored = conn.execute("SELECT current_version, posting->>'description' AS description FROM jobs WHERE id=%s",
                           (posting_id(posting),)).fetchone()
-    assert len(stored["description"]) == MAX_POSTING_DESCRIPTION_CHARS
+    assert len(stored["description"]) == MAX_DESCRIPTION_CHARS
     envelope = conn.execute("SELECT input FROM assessments WHERE version=%s",
                             (stored["current_version"],)).fetchone()["input"]
-    assert len(envelope["posting"]["description"]) == MAX_POSTING_DESCRIPTION_CHARS
+    assert len(envelope["posting"]["description"]) == MAX_DESCRIPTION_CHARS

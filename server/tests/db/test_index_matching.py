@@ -32,7 +32,7 @@ from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.queues import ON_BOARD
 from rolewatch import index_facts, read_reuse, title_triage
 from tests.index_fixtures import (
-    ACME_JOB, BOARD, OTHER_BOARD, SLOT, crawl, index_posting, index_rows, list_posting, listing,
+    ACME_JOB, BOARD, OTHER_BOARD, SLOT, crawl, index_posting, index_postings, index_rows, list_posting, listing,
 )
 
 
@@ -416,8 +416,8 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         raise TimeoutError
 
     monkeypatch.setattr(title_triage, "read_batch", unavailable)
-    posting, = index_rows("""SELECT posting FROM rolewatch_index.posting_versions
-                              WHERE posting->>'title'='Engineer 1'""")
+    posting, = index_postings("""SELECT posting,description_digest FROM rolewatch_index.posting_versions
+                                  WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         board_run = store.enqueue_run(conn, "live")
         job_id, queued = ingest_fixture(conn, posting["posting"], profile, board_run)
@@ -501,7 +501,8 @@ def read_in_run(conn, posting, profile, run_id, watched=True):
 def test_a_watched_refresh_keeps_no_opening_a_split_took_from_it(match_search, monkeypatch):
     run, profile, _ = match_search
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
-    posting, = index_rows("SELECT posting FROM rolewatch_index.posting_versions WHERE posting->>'title'='Engineer 1'")
+    posting, = index_postings("""SELECT posting,description_digest FROM rolewatch_index.posting_versions
+                                  WHERE posting->>'title'='Engineer 1'""")
     split, = index_rows("SELECT id, identity_keys FROM rolewatch_index.openings WHERE title='Engineer 2'")
 
     def refresh(claimed, **_):  # The board's job still holds an alias of the opening a reversed merge split off.
@@ -637,7 +638,8 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
     store.migrate(provision_local=True)
     boards.rows[BOARD] = [listing(1), listing(2), listing(3), listing(4)]
     crawl()
-    posts = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions ORDER BY posting->>'url'")
+    posts = index_postings("""SELECT opening_id,posting,description_digest FROM rolewatch_index.posting_versions
+                              ORDER BY posting->>'url'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
         present, gone, split, unverified = [read_in_run(conn, row["posting"], {}, run_id) for row in posts]
@@ -670,6 +672,8 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE rolewatch_control.guest_previews DROP COLUMN match_lease_expires_at")
         conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN location_digest")
+        conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
+        conn.execute("DROP TABLE rolewatch_index.texts, rolewatch_index.text_dictionaries")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=60")
     assert store.migrate(provision_local=True) == len([step for step in store.MIGRATIONS if step[0] >= 60])
     assert store.migrate(provision_local=True) == 0
@@ -819,8 +823,8 @@ def test_watched_repost_uses_current_board_evidence_and_respects_distinct_openin
     if twice:
         boards.rows[BOARD].append(listing(4, title=title, content=description))
     crawl()
-    indexed, = index_rows("SELECT opening_id,posting FROM rolewatch_index.posting_versions WHERE posting->>'url'=%s",
-                          ACME_JOB + "2")
+    indexed, = index_postings("""SELECT opening_id,posting,description_digest FROM rolewatch_index.posting_versions
+                                 WHERE posting->>'url'=%s""", ACME_JOB + "2")
     previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1", "company": saved_company}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         run_id = store.enqueue_run(conn, "live")

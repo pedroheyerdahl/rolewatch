@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, screening_runs,
+from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, index_text, screening_runs,
                        store, workday_feed)
 from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
@@ -227,10 +227,11 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
         conn.execute(trim, (False,))
     assert workday_feed.import_file(day(5, [cook, therapist]))["feed_reopened"] == 1
     assert misses() == {"jr26-33311": (True, 0), "jr26-2": (True, 0)}
-    assert index_rows("""SELECT v.posting->>'description' AS text FROM rolewatch_index.posting_presence p
+    assert index_rows("""SELECT v.description_digest FROM rolewatch_index.posting_presence p
                          JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
                          JOIN rolewatch_index.sources s ON s.id=p.source_id
-                         WHERE s.url=%s AND p.posting_key ~ '33311$'""", WVU_SITES[0]) == [{"text": "Treat patients at home."}]
+                         WHERE s.url=%s AND p.posting_key ~ '33311$'""", WVU_SITES[0]) == [
+        {"description_digest": index_text.digest("Treat patients at home.")}]
     assert (openings()["Cook"], openings()["Porter"]) == ("open", "closed")
 
 

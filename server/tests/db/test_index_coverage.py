@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import (description_facts, index_coverage, index_crawl, index_dedup, index_store, index_version,
+from rolewatch import (index_coverage, index_crawl, index_dedup, index_store, index_version,
                        job_search_apis, paid_usage, source_http, store)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
@@ -218,13 +218,13 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     with store.db(control=True) as conn:
-        posting = conn.execute("SELECT opening_id,posting FROM rolewatch_index.posting_versions").fetchone()
+        posting = conn.execute("SELECT opening_id,read_digest FROM rolewatch_index.posting_versions").fetchone()
     claim = {"value": {"mode": "hybrid", "hiring_area": None, "worksites": [], "attendance": None,
                        "located_utc_range": None}, "source": "description", "ref": "description", "quote": "This is a hybrid role"}
     if use_span:
         claim["quote_span"] = [0, len(claim.pop("quote"))]
     labels = tmp_path / "labels.json"
-    case = {"id": f"prod:{posting['opening_id']}", "text_digest": description_facts.read_key(posting["posting"]), "group": "g",
+    case = {"id": f"prod:{posting['opening_id']}", "text_digest": posting["read_digest"], "group": "g",
             "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
     labels.write_text(json.dumps({"version": "v", "steps": ["description_location"], "cases": [case]}))
     monkeypatch.setattr(location_bench, "LABELS", labels)
