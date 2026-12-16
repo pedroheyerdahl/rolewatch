@@ -744,32 +744,58 @@ def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypa
         jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
 
 
-@pytest.mark.parametrize("retry_delayed", [False, True])
-def test_restoring_a_replaced_check_requires_a_new_claim_and_respects_backoff(monkeypatch, conn, profile, retry_delayed):
+@pytest.mark.parametrize("prior_state", ["running", "delayed", "billing pause", "final attempt"])
+def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, conn, profile, prior_state):
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")
+    if prior_state == "delayed":
+        assert version_posting(conn, {**old, "description": "An earlier published version."}, profile, morning)
+        conn.execute("UPDATE assessments SET state='complete',result='{\"outcome\":\"strong\"}'")
     assert version_posting(conn, old, profile, morning)
     record_presence(conn, "overlap-test", [posting_id(old)])
     screening_runs.settle_run(conn, morning, collected=True)
     evening = enqueue_run(conn, "live")
-    assert screening_runs.claim_run(conn, uuid4())["id"] == evening
+    collecting = screening_runs.claim_run(conn, uuid4())
+    assert collecting["id"] == evening
+    if prior_state == "final attempt":
+        conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
     (task,) = claim_test_assessments(conn)
-    if retry_delayed:
+    if prior_state == "delayed":
         screening_runs.finish_assessment(conn, task, TimeoutError("Retry later"))
+    elif prior_state == "billing pause":
+        screening_runs.release_replay(conn, task)
+        conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (morning,))
+    elif prior_state == "final attempt":
+        assert screening_runs.start_final_attempt(conn, task)
     retry = conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert version_posting(conn, changed, profile, evening)
     assert not claim_test_assessments(conn)
-    assert version_posting(conn, old, profile, evening)
+    if prior_state == "billing pause":
+        screening_runs.settle_drained_runs(conn, 10)
+    restored = version_posting(conn, old, profile, evening)
+    if prior_state == "final attempt":
+        assert not restored
+        assert not version_posting(conn, old, profile, evening)
+        screening_runs.settle_run(conn, evening, collected=True)
+        assert not claim_test_assessments(conn)
+        return
+    assert restored
+    if prior_state == "delayed":
+        assert not screening_runs.claim_replays(conn, collecting, set(), 1)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(task, SimpleNamespace(invoke=lambda *_, **__: pytest.fail("Replaced claim reached screening")))
     screening_runs.settle_run(conn, evening, collected=True)
     assert conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone() == retry
-    if retry_delayed:
+    if prior_state == "delayed":
         assert retry["retry_at"] and not claim_test_assessments(conn)
         conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
+    elif prior_state == "billing pause":
+        assert not claim_test_assessments(conn)
+        screening_runs.resume_billing_screening(conn)
     (current,) = claim_test_assessments(conn)
-    assert (current["run_id"], current["version"]) == (evening, task["version"])
+    assert current["version"] == task["version"]
+    assert current["run_id"] == (morning if prior_state == "billing pause" else evening)
     assert current["claim_id"] != task["claim_id"]
     screening_runs.finish_assessment(conn, task, {"outcome": "strong"})
     assert conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"] is None

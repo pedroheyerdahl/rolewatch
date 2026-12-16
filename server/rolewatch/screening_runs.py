@@ -440,7 +440,8 @@ def claim_replays(conn, run, tried, limit):
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-            WHERE a.run_id=%s AND a.state='queued' AND {RECHECK} AND NOT a.version=ANY(%s)
+            WHERE a.run_id=%s AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
+              AND {RECHECK} AND NOT a.version=ANY(%s)
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
@@ -522,13 +523,11 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
+    if not row or row["state"] in ("cancelled", "paused") or not (collected or row["state"] == "screening"):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
-    if pending and row["state"] == "paused":
-        return
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
@@ -571,7 +570,7 @@ def settle_drained_runs(conn, limit):
     """Finish runs whose last queued check was retired, even after a worker restart."""
     runs = conn.execute("""
         SELECT r.id FROM runs r
-        WHERE r.state IN ('screening','paused') AND NOT EXISTS (
+        WHERE r.state='screening' AND NOT EXISTS (
             SELECT FROM assessments a WHERE (a.workspace_id,a.run_id)=(r.workspace_id,r.id)
               AND a.state IN ('queued','running')
         )

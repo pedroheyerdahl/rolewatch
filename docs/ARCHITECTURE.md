@@ -210,6 +210,9 @@ priority, the worker shares slots across workspaces and screens new jobs before
 rechecks in the same workspace. A final attempt gets the priority boost when
 the screening pool is idle and the attempt can run alone. If a superseded
 assessment version becomes current again, it keeps its saved retry delay.
+Replay honors that delay too. A restored check keeps its run's billing hold
+until matching clears it. A revoked final attempt uses up the last retry for
+that version.
 
 Every five seconds, maintenance reads the latest index refresh and opens a
 workspace transaction for each active account it has not matched yet. A locked

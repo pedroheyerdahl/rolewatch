@@ -937,18 +937,33 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
     return conn.execute(
         f"""WITH profile AS (
                INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s) ON CONFLICT DO NOTHING
+           ), paused_owner AS MATERIALIZED (
+               -- Keep this hold without waiting on a cancellation that needs the assessment row.
+               SELECT r.id FROM assessments a JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
+               WHERE a.version=%(version)s AND a.state='superseded' AND r.state='paused'
+               FOR KEY SHARE OF r SKIP LOCKED
            )
            INSERT INTO assessments(version,job_id,run_id,input,description_digest,priority_requested)
            VALUES (%(version)s,%(job_id)s,%(run_id)s,
                    %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s,%(priority)s)
-           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',run_id=excluded.run_id,
-               attempts=CASE WHEN assessments.state='superseded' THEN LEAST(assessments.attempts,%(max_attempts)s-1) ELSE 0 END,
+           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',
+               run_id=COALESCE((SELECT id FROM paused_owner),excluded.run_id),
+               attempts=CASE WHEN assessments.state='superseded' THEN assessments.attempts ELSE 0 END,
                error=CASE WHEN assessments.state='superseded' THEN assessments.error END,
                retry_at=CASE WHEN assessments.state='superseded' THEN assessments.retry_at END,
                budget_deferred=(assessments.state='superseded' AND assessments.budget_deferred),
                input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest,
                priority_requested=excluded.priority_requested
-           WHERE assessments.state=ANY(%(retryable)s) RETURNING version""",
+           WHERE assessments.state=ANY(%(retryable)s) AND (
+               assessments.state<>'superseded' OR (
+                   assessments.attempts<%(max_attempts)s AND (
+                       EXISTS (SELECT FROM paused_owner) OR NOT EXISTS (
+                           SELECT FROM runs r WHERE (r.workspace_id,r.id)=(assessments.workspace_id,assessments.run_id)
+                             AND r.state='paused'
+                       )
+                   )
+               )
+           ) RETURNING version""",
         {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
          "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
          "description": None if description is None else index_text.digest(description),
