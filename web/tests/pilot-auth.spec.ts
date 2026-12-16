@@ -974,7 +974,7 @@ test.describe('open signup', () => {
     );
   });
 
-  test('a guide preview carries the LinkedIn campaign and guide into signup', async ({
+  test('a guide preview opened in a new tab is counted once and attributes signup', async ({
     page,
     context,
   }) => {
@@ -986,29 +986,36 @@ test.describe('open signup', () => {
     });
 
     await page.goto(`${guide}?${campaign}`);
-    await page.getByRole('link', { name: 'Teste a busca do Rolewatch' }).click();
-    await expect(page).toHaveURL(
+    const [preview] = await Promise.all([
+      context.waitForEvent('page'),
+      page.getByRole('link', { name: 'Teste a busca do Rolewatch' }).click({ button: 'middle' }),
+    ]);
+    await expect(preview).toHaveURL(
       /\/preview\?utm_source=linkedin.+signup_entry=remote-jobs-from-brazil%3A/,
     );
-    const entry = new URL(page.url()).searchParams.get('signup_entry');
-    await page.getByRole('banner').getByRole('link', { name: 'Criar conta' }).click();
-    await expect(page).toHaveURL(
+    await expect(preview.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      'https://rolewatch.app/preview',
+    );
+    const opened = `guide-preview-opened ${guide}?${campaign} from ${guide}`;
+    await expect.poll(() => tracked).toEqual([opened]);
+    const entry = new URL(preview.url()).searchParams.get('signup_entry');
+    await preview.reload();
+    await preview.getByRole('banner').getByRole('link', { name: 'Criar conta' }).click();
+    await expect(preview).toHaveURL(
       `/sign-in?mode=register&${campaign}&signup_entry=${encodeURIComponent(entry!)}`,
     );
     await expect
       .poll(() => tracked.toSorted())
-      .toEqual([
-        `guide-preview-clicked ${guide}?${campaign} from ${guide}`,
-        `guide-signup-clicked ${guide}?${campaign} from ${guide}`,
-      ]);
+      .toEqual([opened, `guide-signup-clicked ${guide}?${campaign} from ${guide}`]);
 
-    await page.getByLabel('Idioma', { exact: true }).click();
-    await page.getByRole('button', { name: 'English', exact: true }).click();
-    await fillSignupDetails(page, `guide-preview-${Date.now()}@example.test`);
-    await submitSignupPasswords(page);
-    await page.getByLabel('Verification code').fill('123456');
-    await page.getByRole('button', { name: 'Verify email' }).click();
-    await expect(page).toHaveURL('/inbox');
+    await preview.getByLabel('Idioma', { exact: true }).click();
+    await preview.getByRole('button', { name: 'English', exact: true }).click();
+    await fillSignupDetails(preview, `guide-preview-${Date.now()}@example.test`);
+    await submitSignupPasswords(preview);
+    await preview.getByLabel('Verification code').fill('123456');
+    await preview.getByRole('button', { name: 'Verify email' }).click();
+    await expect(preview).toHaveURL('/inbox');
     await expect
       .poll(() => tracked.at(-1))
       .toBe(`signup-completed /inbox?${campaign} from ${guide}`);

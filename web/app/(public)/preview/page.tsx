@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { GuideView } from '../../../components/landing-analytics';
 import { apiOrigin } from '../../../lib/api-upstream';
 import { signupEntryPath } from '../../../lib/auth-mode';
 import { guestPreviewEnabled } from '../../../lib/guest-preview';
+import { findGuideEdition } from '../../../lib/guides';
 import { translator } from '../../../lib/locale';
 import { previewMessages } from '../../../lib/preview-messages';
 import { campaignQuery, parseGuideSignupEntry, signupEntryParam } from '../../../lib/public-site';
@@ -17,6 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
     description: t(
       'We check every open job in our index against your answers and show you the best fits.',
     ),
+    alternates: { canonical: '/preview' },
   };
 }
 
@@ -31,9 +34,14 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
     .then((response) => (response.ok ? response.json() : null))
     .catch(() => null);
   const entry = parseGuideSignupEntry(query[signupEntryParam]);
-  const signupHref = signupEntryPath(campaign, entry?.entry ?? 'preview');
+  const guide = entry && findGuideEdition(entry.path) ? entry : undefined;
+  const signupHref = signupEntryPath(campaign, guide?.entry ?? 'preview');
+  const websiteId = process.env.UMAMI_WEBSITE_ID;
   return (
     <PublicInfo campaign={campaign} signupHref={signupHref}>
+      {guide && websiteId && (
+        <GuideView websiteId={websiteId} campaign={campaign.toString()} guide={guide} preview />
+      )}
       <GuestPreview
         siteKey={process.env.TURNSTILE_SITE_KEY}
         countries={catalog?.countries ?? {}}
