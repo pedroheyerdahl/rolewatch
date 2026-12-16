@@ -974,6 +974,46 @@ test.describe('open signup', () => {
     );
   });
 
+  test('a guide preview carries the LinkedIn campaign and guide into signup', async ({
+    page,
+    context,
+  }) => {
+    const guide = guidePaths['pt-BR'];
+    const campaign = 'utm_source=linkedin&utm_medium=organic_social&utm_content=eligibility';
+    const tracked: string[] = [];
+    await captureUmami(context, ({ name, url, data }) => {
+      if (name) tracked.push(`${name} ${url} from ${data?.guide}`);
+    });
+
+    await page.goto(`${guide}?${campaign}`);
+    await page.getByRole('link', { name: 'Teste a busca do Rolewatch' }).click();
+    await expect(page).toHaveURL(
+      /\/preview\?utm_source=linkedin.+signup_entry=remote-jobs-from-brazil%3A/,
+    );
+    const entry = new URL(page.url()).searchParams.get('signup_entry');
+    await page.getByRole('banner').getByRole('link', { name: 'Criar conta' }).click();
+    await expect(page).toHaveURL(
+      `/sign-in?mode=register&${campaign}&signup_entry=${encodeURIComponent(entry!)}`,
+    );
+    await expect
+      .poll(() => tracked.toSorted())
+      .toEqual([
+        `guide-preview-clicked ${guide}?${campaign} from ${guide}`,
+        `guide-signup-clicked ${guide}?${campaign} from ${guide}`,
+      ]);
+
+    await page.getByLabel('Idioma', { exact: true }).click();
+    await page.getByRole('button', { name: 'English', exact: true }).click();
+    await fillSignupDetails(page, `guide-preview-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    await expect
+      .poll(() => tracked.at(-1))
+      .toBe(`signup-completed /inbox?${campaign} from ${guide}`);
+  });
+
   test('records one paid guide funnel across tabs and concurrent visits', async ({
     page,
     context,

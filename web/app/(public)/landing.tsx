@@ -61,6 +61,14 @@ export default async function Landing({
   searchParams: LandingSearchParams;
 }) {
   const copy = landingCopy[locale];
+  const remoteGuide = {
+    en: ['/guides/remote-jobs-from-your-country', 'Find international remote jobs'],
+    'pt-BR': ['/guides/remote-jobs-from-brazil', 'Encontre vagas remotas do Brasil'],
+    es: [
+      '/guides/empleos-remotos-internacionales',
+      'Encuentra empleos remotos desde Latinoamérica',
+    ],
+  }[locale];
   const openWorkspace = await canOpenWorkspace();
   const openSignup = openSignupEnabled();
   const query = await searchParams;
@@ -140,6 +148,9 @@ export default async function Landing({
               {copy.search.paragraphs.map((paragraph) => (
                 <p key={paragraph}>{paragraph}</p>
               ))}
+              <p>
+                <a href={campaignPath(remoteGuide[0], campaign)}>{remoteGuide[1]}</a>
+              </p>
             </div>
           </div>
 

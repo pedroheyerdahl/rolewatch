@@ -1,11 +1,23 @@
 ---
 slug: remote-jobs-from-brazil
-title: 'Como encontrar vagas remotas internacionais que aceitam candidatos no Brasil'
-description: 'Saiba onde procurar vagas remotas internacionais, como checar se a empresa contrata no Brasil e como evitar revisar a mesma vaga em vários sites.'
+title: 'Vagas remotas internacionais para brasileiros: onde buscar e como verificar'
+description: 'Veja onde buscar vagas remotas internacionais, como confirmar se aceitam quem mora no Brasil e como conferir se a faixa em dólar vale para você.'
 published: 2026-12-05
 ---
 
-Buscar a vaga certa pra trabalhar remoto do Brasil pra empresas de fora dá mais trabalho do que devia. O filtro por “remoto” ajuda a montar uma lista. A triagem que toma tempo vem depois, quando é preciso abrir cada anúncio pra descobrir se a empresa contrata no Brasil e se o cargo envolve o tipo de trabalho que a gente quer fazer.
+Dá para trabalhar remoto para uma empresa estrangeira morando no Brasil. Comece por vagas com localização **Remote — Brazil** ou que incluam o Brasil explicitamente na descrição. Se o anúncio só disser **Remote** ou **LATAM**, confira a lista de países e as perguntas do formulário antes de adaptar o currículo.
+
+## Três anúncios, três decisões {#real-examples}
+
+Exemplos conferidos em 16 de dezembro de 2026. Se a vaga fechar, use a mesma leitura no próximo anúncio.
+
+- **Pode seguir — GitLab, Customer Success LATAM.** A localização do [anúncio original](https://job-boards.greenhouse.io/gitlab/jobs/8931337002) inclui trabalho remoto no Brasil e no México. A faixa que aparece em USD é identificada como válida para residentes dos EUA. Se estiver no Brasil, pergunte qual faixa se aplica aqui.
+- **Pode pular se mora no Brasil — Cloudflare, Senior Customer Engineer.** O [anúncio original](https://boards.greenhouse.io/cloudflare/jobs/8400366?gh_jid=8400366) aparece como _Distributed_ e tem “Brazil” no título porque atende esse mercado. O próprio título também indica que a pessoa precisa estar nos EUA.
+- **Confirme antes de adaptar o currículo — Sezzle, Fraud Operations Analyst.** A localização do [anúncio original](https://job-boards.greenhouse.io/sezzle/jobs/8196898003) aparece como _Latin America_. Procure uma menção ao Brasil no texto e no formulário. Se continuar sem resposta, pergunte ao recrutador se alguém que mora aqui pode se candidatar.
+
+[Veja empresas de fora com vagas remotas para quem mora no Brasil](/guides/empresas-estrangeiras-que-contratam-no-brasil).
+
+[Teste a busca do Rolewatch](/preview)
 
 ## Onde buscar sem depender de um só site {#search-remote}
 
@@ -14,6 +26,8 @@ Antes de abrir os portais, anote o que faria uma vaga valer uma candidatura. Se 
 Use os filtros de cargo, localização e remoto para chegar a uma lista que dá para ler. Depois abra o anúncio para checar os detalhes que podem mudar sua decisão, como a possibilidade de trabalhar do Brasil como prestador de serviços e a faixa de pagamento para esse contrato. [Filtros de busca do LinkedIn](https://www.linkedin.com/help/linkedin/answer/a507441/filter-and-sort-job-search-results?lang=en)
 
 Faça buscas separadas por país, região e vagas no mundo todo. Para o mesmo cargo, teste _data engineer remote Brazil_, _data engineer remote LATAM_ e _data engineer remote worldwide_. Se o título trouxer o trabalho errado, use termos ligados às responsabilidades, como _data pipelines_ ou _data warehouse_. Confira também as páginas de carreiras de empresas que contratam na sua região. Elas podem ter vagas que você ainda não viu nos portais. [Como buscar vagas pelas habilidades que você já tem](/guides/vagas-com-habilidades-transferiveis)
+
+Para outras áreas, experimente `customer success remote Brazil` ou `operations specialist remote Brazil`. Faça uma busca por vez no LinkedIn, experimente a localização Brasil com o filtro Remoto e repita na página de carreiras das empresas que aparecerem.
 
 ## Como saber de onde você pode trabalhar {#location-examples}
 
@@ -28,6 +42,10 @@ Quando uma vaga chamar sua atenção, abra o anúncio original. Confira a locali
 Se a localização ainda estiver em aberto, use o idioma e a moeda como pistas. Um anúncio em inglês com salário em dólares pode descrever tanto uma vaga nos EUA quanto um contrato internacional. Procure a faixa para quem trabalha do Brasil, veja se o valor é mensal ou anual e confirme o idioma exigido no dia a dia.
 
 O fuso também merece uma leitura mais atenta. Ter algumas horas em comum com a equipe de Nova York é uma condição de horário. Ter de morar em um dos fusos dos EUA é uma restrição de localização.
+
+### Como encontrar vagas em dólar para brasileiros?
+
+Confira se a faixa em USD vale para o país e a modalidade de contratação da vaga, e se o valor é bruto, mensal ou anual. A [vaga de Data Engineer da Sezzle para o Brasil](https://job-boards.greenhouse.io/sezzle/jobs/8061234003), por exemplo, informa **US$ 2.800 a US$ 4.500 brutos por mês**. Quando o anúncio não indicar qual faixa vale para o Brasil, pergunte antes de avançar no processo.
 
 ## O que conferir antes de preencher a candidatura {#before-applying}
 

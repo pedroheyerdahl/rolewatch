@@ -1,6 +1,7 @@
 'use client';
 
 import Script from 'next/script';
+import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import {
   analyticsOptOutKey,
@@ -121,6 +122,30 @@ export function GuideView({
     void trackGuide(websiteId, campaign, guide, false);
   }, [campaign, guide, websiteId]);
   return null;
+}
+
+export function GuidePreviewLink({
+  preview,
+  children,
+}: {
+  preview?: { href: string; websiteId?: string; guide: string; campaign: string };
+  children: ReactNode;
+}) {
+  if (!preview) return null;
+  const { href, websiteId, guide, campaign } = preview;
+  return (
+    <a
+      href={href}
+      onClick={() => {
+        if (websiteId) {
+          const url = campaign ? `${guide}?${campaign}` : guide;
+          void sendUmamiEvent(websiteId, url, 'guide-preview-clicked', guide);
+        }
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 export function SignupAttribution({

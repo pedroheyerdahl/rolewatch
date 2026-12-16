@@ -386,3 +386,34 @@ test('the guides list shows only editions in the selected language', async ({ pa
     'true',
   );
 });
+
+test('localized landings link to the remote guides and the Brazil employer list', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const campaign = 'utm_source=linkedin&utm_content=eligibility';
+  await page.goto(`/es?${campaign}`);
+  await page.getByRole('link', { name: 'Encuentra empleos remotos desde Latinoamérica' }).click();
+  await expect(page).toHaveURL(`/guides/empleos-remotos-internacionales?${campaign}`);
+  await expect(
+    page.getByRole('heading', { name: 'Ejemplos desde México, Colombia y Argentina' }),
+  ).toBeVisible();
+
+  await page.goto(`/pt-br?${campaign}`);
+  await page.getByRole('link', { name: 'Encontre vagas remotas do Brasil' }).click();
+  await page
+    .getByRole('link', { name: 'Veja empresas de fora com vagas remotas para quem mora no Brasil' })
+    .click();
+  await expect(page).toHaveURL(`/guides/empresas-estrangeiras-que-contratam-no-brasil?${campaign}`);
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(11);
+  await expect(page.getByRole('link', { name: 'Customer Success LATAM' })).toHaveAttribute(
+    'href',
+    'https://job-boards.greenhouse.io/gitlab/jobs/8931337002',
+  );
+  await page
+    .getByRole('link', {
+      name: 'Aprenda a identificar vagas remotas que aceitam quem mora no Brasil',
+    })
+    .click();
+  await expect(page).toHaveURL(`/guides/remote-jobs-from-brazil?${campaign}#real-examples`);
+});
