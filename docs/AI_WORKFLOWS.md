@@ -273,6 +273,15 @@ unions watched and ranked openings and runs title triage before screening.
 - `rank` scores each opening `fit` keeps, 0 to 100, for how much the person would want it, from everything the brief says they want: the kind of role the titles describe, the work, the avoids and declined duties, and the target levels. Recommended orders by that score alone, and it never decides what is shown. Every cheaper stage runs first, so only kept openings pay for it. Screening's verdicts (strong or plausible, requirements, location, pay) are badges on the card. On the owner's decision set (2026-12-15, 75 good and 143 declined visible openings), the earlier sort by those verdicts put a good opening above a declined one 0.52 of the time, chance level, because most visible openings tie on the same verdicts and recency decided; this score reaches 0.74 (0.74 against the 133 that screening rated strong or plausible) and puts 6 to 7 good openings in the top 10 instead of 3. Fusing it with similarity to the target titles gained 0.02, within noise, so that free signal is not added; the bench reruns that check. Adding the owner's past decisions as examples changed nothing, and free signals for avoids, level and pay carried no signal or the wrong one.
 - Each stage is one step with its own engine constant, so a stage can move between Luna, Jev, or code without touching another.
 
+The signed-out preview runs the same eligibility and fit checks on the first 15
+matches in four shared screening slots. It checks deeper in the ranked pool only
+when fewer than three have passed. One Standard-tier
+comparison then orders up to three of the screened openings. This call only sees the
+ranking brief and the shortlisted titles and descriptions. Its IDs must be distinct
+and refer to openings that passed screening. If it fails or the response deadline
+arrives, the preview uses the screened openings in index order, with checked locations
+first. The signed-in inbox scores its eligible openings individually.
+
 **Benchmark.** One target per fact stage, one for `check`, one for `fit`, and the composed `screening`. The composed run over the decision set also reports the ranking (section 7.4).
 
 | Target | Dataset | Quality measures |

@@ -651,7 +651,7 @@ def assess_fit(envelope, facts):
     return grounded_fit(assessment, posting, facts), assessment, 0 if reply.get("saved") else 1
 
 
-def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["rank"]]:
+def fit(state: State, runtime: Runtime[ScreeningAttempt]):
     envelope = state["input"]
     posting, profile = envelope["posting"], envelope["profile"]
     facts, attempt = profile_facts(profile), attempt_of(runtime)
@@ -678,9 +678,9 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["ra
             content := review_content(posting["description"], assessment.posting_boilerplate)):
         work.update(review_content=content, compared_posting=envelope["review_fingerprint"])
     cited = {fact_id for item in work["evidence"] for fact_id in item["fact_ids"]}
-    return Command(update={"fit": {**work, "screening_model": FIT_MODEL} if assessment else work,
-                           "profile_facts": [fact for fact in facts if fact["id"] in cited],
-                           "model_calls": state.get("model_calls", 0) + calls}, goto="rank")
+    return {"fit": {**work, "screening_model": FIT_MODEL} if assessment else work,
+            "profile_facts": [fact for fact in facts if fact["id"] in cited],
+            "model_calls": state.get("model_calls", 0) + calls}
 
 
 def assess_preference(envelope):
@@ -803,7 +803,7 @@ def publish(state: State):
     return {"result": decision}
 
 
-def build_graph():
+def build_graph(*, rank_openings=True):
     graph = StateGraph(State, context_schema=ScreeningAttempt)
     graph.add_node("board_facts", board_stage)
     graph.add_node("application_facts", application_stage)
@@ -811,10 +811,14 @@ def build_graph():
     graph.add_node("research_facts", research_stage)
     graph.add_node("check", check_node)
     graph.add_node("fit", fit)
-    graph.add_node("rank", rank)
     graph.add_node("publish", publish)
     graph.add_edge(START, "board_facts")
-    graph.add_edge("rank", "publish")
+    if rank_openings:
+        graph.add_node("rank", rank)
+        graph.add_edge("fit", "rank")
+        graph.add_edge("rank", "publish")
+    else:
+        graph.add_edge("fit", "publish")
     graph.add_edge("publish", END)
     return graph.compile()
 
