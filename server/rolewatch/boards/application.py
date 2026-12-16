@@ -168,7 +168,8 @@ def _cached_read(host, slug, job_id, _day):
     return _read(host, slug, job_id)
 
 
-def _target(url):
+def form_target(url):
+    """The board and posting identifiers for a supported public form."""
     lead = ats_lead(url)
     if not lead or (host := urlsplit(url).hostname) not in _APPLICATION_HOSTS:
         return None
@@ -211,7 +212,7 @@ def _observed_read(target) -> Form:
 
 def read_form(url) -> Form:
     """Read the questions of a posting's public application form, or say why it was not read."""
-    target = _target(url)
+    target = form_target(url)
     form = Form(state="no_reader") if target is None else _observed_read(target)
     if form.state != "read":
         event("application_form_unread", level="warn" if form.state == "read_failed" else "info",

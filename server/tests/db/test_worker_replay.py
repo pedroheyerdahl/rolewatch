@@ -2,9 +2,10 @@ import gc
 import json
 import sys
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime, timedelta, UTC
+from functools import partial
 from subprocess import STDOUT, Popen
 from threading import Event
 from time import monotonic, sleep
@@ -19,12 +20,13 @@ from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
-from tests.search_fixtures import (POSTING, cancel_search, ingest_fixture, job_posting, match_runs, process_next, record_presence,
-                                   start_search)
+from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, job_posting, match_runs,
+                                   process_next, record_presence, start_search)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import (api, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, store,
+from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, store,
                        title_triage, worker)
+from rolewatch.boards.application import Form
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
 from rolewatch.config import OPENAI_MODEL
@@ -835,6 +837,53 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 2
 
 
+@pytest.mark.parametrize(("outcome", "change"), [("plausible", "policy"), ("excluded", "policy"),
+                                                ("plausible", "target_levels"), ("plausible", "description")])
+def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch, outcome, change):
+    profile = store.screening_profile(DEMO_PROFILE)
+    legacy_profile = {**profile, "criteria": {key: value for key, value in profile["criteria"].items()
+                                              if key != "target_levels"}}
+    job_id = store.posting_id(POSTING)
+    decision = {"outcome": outcome, "reason": "Existing screening result", "location_scope": "eligible",
+                "requirements_fit": "gaps", "evidence": [], "model_calls": 2}
+    rank = Mock(return_value=(78, 1))
+    read_board = Mock(side_effect=AssertionError("A ranking-only check must use the saved decision"))
+    monkeypatch.setattr(graph, "assess_preference", rank)
+    monkeypatch.setattr(graph, "board_stage", read_board)
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    previous_run = store.enqueue_run(conn, "rescreen")
+    with monkeypatch.context() as old:
+        if change == "policy":
+            old.setattr(store, "POLICY", store.RANK_ONLY_PREDECESSORS[store.POLICY])
+            old.setattr(store, "screening_profile", lambda _: legacy_profile)
+        assert store.version_posting(conn, POSTING, DEMO_PROFILE, previous_run)
+    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(decision), job_id))
+    record_presence(conn, "fixture", [job_id])
+    screening_runs.settle_run(conn, previous_run, collected=True)
+    run = store.enqueue_run(conn, "rescreen")
+    posting = {**POSTING, "description": "Applicants must live in France."} if change == "description" else POSTING
+    new_profile = ({**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
+                   if change == "target_levels" else DEMO_PROFILE)
+    assert store.version_posting(conn, posting, new_profile, run)
+    screening_runs.settle_run(conn, run, collected=True)
+    task, = claim_test_assessments(conn)
+    if change == "description":
+        assert screening_runs.prepare_assessment(conn, task)
+        assert "checkpoint" not in task
+        return
+    worker.assess(task, graph.build_graph())
+    result = conn.execute("SELECT a.result FROM jobs j JOIN assessments a ON a.version=j.current_version"
+                          " WHERE j.id=%s", (job_id,)).fetchone()["result"]
+    expected = {**decision, "model_calls": 0}
+    if outcome == "plausible":
+        expected.update(preference_score=78, model_calls=1)
+        rank.assert_called_once()
+    else:
+        rank.assert_not_called()
+    assert result == expected
+    read_board.assert_not_called()
+
+
 def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needing_a_paid_call(
         workspace_database, monkeypatch):
     """After a deploy changes the policy, each open job is decided again from its saved reads and replies at once, even
@@ -1171,11 +1220,13 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
         assert {job["id"]: job["outcome"] for job in inbox} == {job_id: "strong", other_id: "strong"}
 
 
-@pytest.mark.parametrize(("board", "raw_location", "proof"), [
-    ("ashby", {"location": "Singapore", "workplaceType": "Hybrid", "isRemote": True}, "Hybrid\nSingapore"),
-    ("greenhouse", {"location": {"name": "Remote US"}}, "Remote US"),
+@pytest.mark.parametrize(("board", "raw_location", "proof", "changed_form"), [
+    ("ashby", {"location": "Singapore", "workplaceType": "Hybrid", "isRemote": True}, "Hybrid\nSingapore", False),
+    ("greenhouse", {"location": {"name": "Remote US"}}, "Remote US", False),
+    ("greenhouse", {"location": {"name": "Remote, Brazil"}}, "Can you work from our São Paulo office three days a week?", True),
 ])
-def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(workspace_database, monkeypatch, board, raw_location, proof):
+def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
+        workspace_database, monkeypatch, board, raw_location, proof, changed_form):
     from rolewatch.collector import _normalize
 
     board_url, job_url = {
@@ -1190,15 +1241,27 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(workspac
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
     job_id = store.posting_id(posting)
     inbox_path = "/api/jobs/browse?queue=review"
+    if changed_form:
+        form = Form(state="read", questions=[{"id": "office", "label": proof, "required": True, "options": ["Yes", "No"]}])
+        read_form = Mock(return_value=form)
+        monkeypatch.setattr(worker, "ScreeningAttempt", partial(graph.ScreeningAttempt, read_form=read_form))
+        monkeypatch.setattr(application_facts, "application_facts", lambda _: PostingFacts.model_validate({
+            "application_requirements": {"claims": [{"value": {"kind": "onsite_attendance", "country": "BR"},
+                                                     "source": "application_form", "ref": "office", "quote": proof}]}}))
     with screening_replay(monkeypatch, []) as (client, pool):
         with store.db() as conn, monkeypatch.context() as old:
-            old.setattr(store, "POLICY", "previous-policy")
+            prior_policy = store.RANK_ONLY_PREDECESSORS[store.POLICY] if changed_form else "previous-policy"
+            if changed_form:
+                snapshot = store.screening_profile(profile)
+                del snapshot["criteria"]["target_levels"]
+                old.setattr(store, "screening_profile", lambda _: snapshot)
+            old.setattr(store, "POLICY", prior_policy)
             store.save_profile(conn, profile)
             run_id = store.enqueue_run(conn, "search")
             assert store.version_posting(conn, posting, profile, run_id)
             record_presence(conn, "previous-discovery", [job_id])
             conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({
-                "outcome": "strong", "primary_work": "target", "requirements_fit": "met", "location_scope": "unknown",
+                "outcome": "strong", "primary_work": "target", "requirements_fit": "met", "location_scope": "eligible" if changed_form else "unknown",
             }), job_id))
             conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (run_id,))
 
@@ -1212,6 +1275,8 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(workspac
         assert excluded["id"] == job_id and excluded["fit"]["location"] == "excluded"
         detail = client.get(f"/api/jobs/{job_id}").json()
         assert detail["evidence"][0]["quote"] == proof
+        if changed_form:
+            read_form.assert_called_once_with(job_url)
 
 
 def test_search_preserves_review_acceptance_and_application_history(workspace_database, monkeypatch):

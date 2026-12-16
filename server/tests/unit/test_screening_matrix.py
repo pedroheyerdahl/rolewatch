@@ -292,7 +292,7 @@ REMOVED_OPTIONS = {
                  "BR")], "BR", ["remote"],
          [{"kind": "onsite_attendance", "country": None, "cadence": "regular",
            "quote": "all employees must work from our office three days a week"}]),
-        ("excluded", None, "publish")),
+        ("excluded", None, "assemble_result")),
     "attendance-removes-only-option": (
         ("greenhouse", label("Remote"), "You must work from our office three days a week.", [], "BR",
          ["remote", "hybrid"], [{"kind": "onsite_attendance", "country": None, "cadence": "regular",

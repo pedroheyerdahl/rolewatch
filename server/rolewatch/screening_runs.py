@@ -7,6 +7,7 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from . import index_version, store
+from .boards.application import form_target
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
@@ -613,7 +614,8 @@ def prepare_assessment(conn, task):
     _lock_assessment_run(conn, task)
     # Collection can make this version current again. Lock the job before re-reading
     # its current version and presence so the two transitions agree on who queues it.
-    conn.execute("SELECT id FROM jobs WHERE id=%s FOR UPDATE", (task["job_id"],))
+    job = conn.execute("""SELECT CASE WHEN restore_override IS NULL THEN previous_assessment_version END AS previous
+                          FROM jobs WHERE id=%s FOR UPDATE""", (task["job_id"],)).fetchone()
     check_assessment_claim(conn, task)
     if blocked:
         raise WorkspaceBlocked
@@ -622,13 +624,16 @@ def prepare_assessment(conn, task):
         snapshot = task["input"]
         same_policy = snapshot.get("policy") == store.POLICY
         # Only a posting the index does not hold reads its board facts from its job, which keeps that payload.
-        job = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s", (task["job_id"],)).fetchone()["posting"]
-        posting = store.with_board_facts(snapshot["posting"], job, reread=not same_policy, conn=conn)
+        source = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s",
+                                                      (task["job_id"],)).fetchone()["posting"]
+        posting = store.with_board_facts(snapshot["posting"], source, reread=not same_policy, conn=conn)
         profile = snapshot["profile"] if same_policy else store.screening_profile(snapshot["profile"])
         version = (task["version"] if same_policy and posting is snapshot["posting"] else
                    store.assessment_version(posting, profile, store.POLICY))
         if same_policy and version == task["version"]:
             snapshot["posting"] = posting
+            if job["previous"] and (checkpoint := _screening_checkpoint(conn, task, job["previous"])):
+                task["checkpoint"] = checkpoint
             return True
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")
@@ -644,6 +649,39 @@ def prepare_assessment(conn, task):
     if task["run_id"]:
         settle_run(conn, task["run_id"])
     return False
+
+
+def _screening_checkpoint(conn, task, previous_version):
+    """Carry a finished screening decision when only its ranking inputs changed."""
+    current = task["input"]
+    posting = current["posting"]
+    criteria = current["profile"]["criteria"]
+    # These readers can find different evidence even while the saved posting is unchanged.
+    if form_target(posting.get("application_url") or posting["url"]) or criteria.get("employer_locations"):
+        return None
+    previous = conn.execute(f"""SELECT a.result,{SCREENING_INPUT} AS input FROM assessments a
+        WHERE a.version=%s AND a.job_id=%s AND a.state='complete' AND a.input IS NOT NULL AND a.review IS NULL
+          AND a.result->>'reviewed_by_user' IS DISTINCT FROM 'true'""", (previous_version, task["job_id"])).fetchone()
+    if not previous or not (result := previous["result"]):
+        return None
+    if any(key in result for key in ("detail_pending", "screening_issues", "profile_question")):
+        return None
+    old = previous["input"]
+    policy = old.get("policy")
+    predecessor = store.RANK_ONLY_PREDECESSORS.get(store.POLICY)
+    if not policy or policy not in (predecessor, store.POLICY) or not old["profile"]:
+        return None
+    profile = {**current["profile"], "criteria": dict(criteria)}
+    if policy == predecessor:
+        profile["criteria"].pop("target_levels", None)
+    else:
+        profile["criteria"]["target_levels"] = old["profile"]["criteria"].get("target_levels", [])
+    if (profile != old["profile"] or old.get("employer_key") != current.get("employer_key")
+            or old.get("review_fingerprint") != current.get("review_fingerprint")
+            or old["posting"].get(index_version.INDEX_BOARD_VERSION) != posting.get(index_version.INDEX_BOARD_VERSION)
+            or store.assessment_version(posting, profile, policy) != previous_version):
+        return None
+    return {**{key: value for key, value in result.items() if key != "preference_score"}, "model_calls": 0}
 
 
 def _defer_if_needed(conn, task, exc):

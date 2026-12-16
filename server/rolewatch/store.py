@@ -41,8 +41,10 @@ from .employer_names import employer_key
 from .text import text_key
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
-# Bump when screening rules change.
+# Bump when the completed assessment needs to change. A ranking-only policy can
+# reuse decisions made under the same screening rules.
 POLICY = "2026-12-preference-rank"
+RANK_ONLY_PREDECESSORS = {"2026-12-preference-rank": "2026-12-failed-read-holds"}
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
               (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
               (14, registry_harvest.migrate), (15, coverage_bench.migrate),
@@ -314,7 +316,7 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
 
 
 def saved_reply(step_digest: str, input_digest: str) -> dict | None:
-    """The bound workspace's saved reply of a screening step to this exact input, marked used."""
+    """The bound workspace's saved model reply to this exact input, marked used."""
     with db() as conn:
         row = conn.execute("""UPDATE screening_replies SET used_at=now() WHERE step_digest=%s AND input_digest=%s
                               RETURNING reply""", (step_digest, input_digest)).fetchone()
@@ -685,8 +687,9 @@ MATCH_ACTIVE_DAYS = 14
 
 
 def refresh_due_workspaces(conn, refreshed_at):
-    """The accounts no search covers since the index refresh at `refreshed_at`: active, with a search
-    brief, and without a search queued or started since. Needs control access."""
+    """Active accounts with a search brief that still need this refresh. Needs control access."""
+    # Keep one scheduled run per refresh. An older run
+    # can cover a newer refresh while it collects or once it has matched the index.
     rows = conn.execute("""
         SELECT p.workspace_id,p.data->'criteria' AS criteria
         FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
@@ -694,7 +697,11 @@ def refresh_due_workspaces(conn, refreshed_at):
           AND (w.last_activity_at IS NULL OR w.last_activity_at>now()-make_interval(days=>%(active)s))
           AND NOT EXISTS (SELECT FROM runs r WHERE r.workspace_id=p.workspace_id AND r.kind='search'
                           AND (COALESCE(r.scheduled_for,r.created_at)>=%(refreshed)s
-                               OR (r.state='queued' AND r.collection_started_at IS NULL)))
+                               OR (r.state='queued' AND r.collection_started_at IS NULL)
+                               OR (r.collection_started_at>=%(refreshed)s AND (
+                                   r.state IN ('queued','running') OR EXISTS (
+                                       SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id)
+                                       AND s.step_id='index_match' AND s.state IN ('ok','partial') AND s.error IS NULL)))))
         ORDER BY p.workspace_id
     """, {"index": INDEX_WORKSPACE_ID, "active": MATCH_ACTIVE_DAYS, "refreshed": refreshed_at}).fetchall()
     return [row["workspace_id"] for row in rows

@@ -18,7 +18,21 @@ from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
+from tests.db.test_workspace_isolation import new_workspace
 from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings, ranked_scores
+
+
+def test_query_embedding_reuses_only_the_same_workspace_brief(workspace_database, monkeypatch):
+    embed = Mock(side_effect=[([[1, 0]], 0), ([[0, 1]], 0), ([[-1, 0]], 0)])
+    monkeypatch.setattr(index_match, "embed", embed)
+    brief = {"titles": ["Data engineer"], "skills": ["Python"], "residence": "BR"}
+    assert index_match.query_vectors(brief) == [[1, 0]]
+    assert index_match.query_vectors({**brief, "residence": "PT"}) == [[1, 0]]
+    assert index_match.query_vectors({**brief, "skills": ["SQL"]}) == [[0, 1]]
+    with store.bind_workspace(new_workspace("user_query_embedding")):
+        assert index_match.query_vectors(brief) == [[-1, 0]]
+    assert index_match.query_vectors(brief) == [[1, 0]]
+    assert embed.call_count == 3
 
 
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
