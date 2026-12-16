@@ -1,41 +1,22 @@
-"""Grow the index's source registry every day within a dollar budget.
-
-Discovery looks for places that publish jobs, never for jobs. It first looks up the employers the coverage bench
-missed, then searches for boards on the supported ATS hosts and for employers' own careers sites, with queries a model
-plans from what earlier searches added. Code turns every result into candidate boards and sites, and each candidate is
-registered with origin discovery only after one read through its adapter, exactly as a harvest registers it."""
+"""Find careers sources for requested companies and employers missed by the coverage audit."""
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError
-from datetime import UTC, datetime, timedelta
-from typing import Literal
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
-
-from langchain_core.exceptions import ModelRefusalError
-from openai import LengthFinishReasonError
-from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
 from .employer_names import employer_key
 from .boards import ats_lead, board_identity
 from .boards.common import host_of
-from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
-from .index_harvest import (boards_and_sites, candidate_board, harvest_domains, register_boards, run_labeled,
-                            site_candidate)
-from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
+from .config import INDEX_WORKSPACE_ID, exa_configured, source_discovery_daily_usd
+from .index_harvest import boards_and_sites, candidate_board, register_boards, run_labeled, site_candidate
+from .paid_usage import PaidUsageLimit, daily_budget
 from .store import bind_workspace, check_worker_stopping, db
 from .telemetry import event, failure_reason
-from .text import text_key
 
 BUDGET = "source_discovery"
 # A day of discovery is recorded like a harvest, under this label and the UTC date.
 DAY_PREFIX = "discovery-"
-PLANNER_MODEL = OPENAI_MODEL
-QUERIES_PER_PLAN = 12
-RESULTS_PER_QUERY = 100
-# Earlier searches the planner sees, newest first, so it repeats what added sources and drops what did not.
-PLAN_HISTORY = 150
-PLAN_HISTORY_DAYS = 14
-# Bench misses come first, because those openings are ones users or the audit already found.
 MISS_SAMPLES = ("audit",)
 EMPLOYERS_PER_ROUND = 40
 EMPLOYER_RESULTS = 10
@@ -44,69 +25,10 @@ EMPLOYER_BACKOFF_DAYS = (2, 64)
 # Job sites the index never reads. They fill employer searches with ads that are not the employer's own.
 EXCLUDED_DOMAINS = ("linkedin.com", "indeed.com", "glassdoor.com")
 
-PROMPT = f"""You plan web searches that find places publishing job openings which a global job index does not read yet.
-The index reads boards on applicant tracking systems (ATS) and employers' own careers sites. Every source a search
-finds is read twice a day from then on, so a search that finds many new employers is worth far more than one that
-finds jobs. Coverage is global: every country, language, industry, occupation, seniority, and employer size counts the
-same. Small and mid-sized employers and non-English markets are where the index is thinnest.
-
-You receive the index's sources by kind, recall by country from the latest coverage audit where one exists, and recent
-searches with how many results, candidate sources, and new sources each produced.
-
-Return up to {QUERIES_PER_PLAN} new searches. Each has a scope:
-- "ats": the search runs only on the ATS hosts the index reads, so the query names the work and place, in the local
-  language where that is not English, such as "Pflegefachkraft Stellenangebot München" or "vaga analista financeiro".
-- "web": the search runs on the open web, minus the ATS hosts, to find employers' own careers or vacancies pages, such
-  as "werken bij logistiek vacatures" or "careers page manufacturing company Ohio".
-
-Write each query as the words a job page itself would contain. Prefer patterns whose earlier searches added new
-sources, vary them across countries, occupations, industries, and languages, and drop patterns that added none.
-Never repeat an earlier query. Return no searches when no pattern is likely to add sources."""
-
-
-class SourceQuery(BaseModel):
-    query: str = Field(min_length=3, max_length=200)
-    scope: Literal["ats", "web"]
-
-
-class SourcePlan(BaseModel):
-    queries: list[SourceQuery] = Field(max_length=QUERIES_PER_PLAN)
-
-
-def plan_queries():
-    """The source_discovery_planner step: the next searches, minus any already run."""
-    with db(control=True) as conn:
-        history = index_store.recent_discovery_searches(conn, timedelta(days=PLAN_HISTORY_DAYS), PLAN_HISTORY)
-        payload = {"sources_by_kind": index_store.sources_by_kind(conn),
-                   "recall_by_country": index_store.recall_by_country(conn),
-                   "recent_searches": [dict(row) for row in history]}
-    model = structured_model(PLANNER_MODEL, SourcePlan, PROMPT)
-    try:
-        plan = invoke_openai(model, PROMPT, payload, step="source_discovery_planner")
-    except (ModelRefusalError, LengthFinishReasonError, ValidationError) as error:
-        event("source_discovery_plan_failed", level="warn", reason=failure_reason(error))
-        return []
-    seen = {text_key(row["query"]) for row in history}
-    queries = []
-    for item in plan.queries:
-        if (key := text_key(item.query)) not in seen:
-            seen.add(key)
-            queries.append({"query": item.query, "scope": item.scope})
-    return queries
-
-
-def search(query, scope, results):
-    """The source_discovery_search step: the boards and sites one search names.
-
-    An ATS search names boards by its result URLs. A web search also names the boards its pages link to, and its
-    result hosts as sites to look for job sitemaps on. An employer search covers both, since an employer's careers
-    page can be an ATS board or its own site."""
-    payload = {"query": query, "numResults": results, "type": "auto"}
-    if scope == "ats":
-        payload["includeDomains"] = harvest_domains()
-    else:
-        excluded = EXCLUDED_DOMAINS if scope == "employer" else (*harvest_domains(), *EXCLUDED_DOMAINS)
-        payload |= {"excludeDomains": list(excluded), "contents": {"extras": {"links": 100}}}
+def search(query):
+    """Find a verified employer's careers source from public search leads."""
+    payload = {"query": query, "numResults": EMPLOYER_RESULTS, "type": "auto",
+               "excludeDomains": list(EXCLUDED_DOMAINS), "contents": {"extras": {"links": 100}}}
     reply = exa_client.post("search", payload, step="source_discovery_search")
     pages = [item for item in reply["results"] if isinstance(item, dict) and isinstance(item.get("url"), str)]
     links = [link for page in pages for link in ((page.get("extras") or {}).get("links") or ())
@@ -114,11 +36,12 @@ def search(query, scope, results):
     return pages, links
 
 
-def _candidates(label, query, scope, results):
-    pages, links = search(query, scope, results)
+def _candidates(label, employer):
+    query = f"{employer} careers"
+    pages, links = search(query)
     urls = [page["url"] for page in pages]
-    boards, listed = boards_and_sites(label, urls + links, urls if scope != "ats" else ())
-    return {"query": query, "scope": scope, "results": len(pages), "boards": boards, "listed": listed}
+    boards, listed = boards_and_sites(label, urls + links, urls)
+    return {"query": query, "scope": "employer", "results": len(pages), "boards": boards, "listed": listed}
 
 
 def _own_source(url):
@@ -173,17 +96,17 @@ def _register(label, boards, listed, report):
     return added
 
 
-def run_round(label, searches, report):
+def run_round(label, employers, report):
     """Run the searches in order, validate every candidate they name, and record what each search added. A source two
     searches name is credited to the first.
 
     Returns how many searches ran or failed for good, and why discovery stops: True when the budget or a daily limit
     is reached, the search error when Exa refuses further searches for now, else False."""
     done, attempted, stop, halted = [], 0, False, None
-    for query, scope, results in searches:
+    for employer in employers:
         check_worker_stopping()
         try:
-            done.append(_candidates(label, query, scope, results))
+            done.append(_candidates(label, employer["employer"]))
             attempted += 1
         except exa_client.ExaError as error:
             if isinstance(limit := error.__cause__, PaidUsageLimit):
@@ -212,7 +135,7 @@ def run_round(label, searches, report):
 
 
 def discover(label):
-    """One day's discovery: employer lookups first, then planned searches, until the budget or the plan runs out.
+    """One day's discovery: resolve requested employers and audit misses within the budget.
 
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
@@ -225,8 +148,7 @@ def discover(label):
         _register(label, *boards_and_sites(label, urls, urls), report)
         read = _read_by_index(employer["own"] for employer in batch if employer["own"])
         unresolved = [employer for employer in batch if not (employer["own"] and employer["own"]["url"] in read)]
-        searched, stop = run_round(label, [(f"{employer['employer']} careers", "employer", EMPLOYER_RESULTS)
-                                           for employer in unresolved], report)
+        searched, stop = run_round(label, unresolved, report)
         with db(control=True) as conn:
             index_store.record_employer_lookups(
                 conn, [employer for employer in batch if employer not in unresolved] + unresolved[:searched],
@@ -235,19 +157,7 @@ def discover(label):
             raise stop
         if stop:
             return report
-    while True:
-        try:
-            queries = plan_queries()
-        except PaidUsageLimit as error:
-            event("source_discovery_stopped", reason=error.reason)
-            return report
-        if not queries:
-            return report
-        stop = run_round(label, [(item["query"], item["scope"], RESULTS_PER_QUERY) for item in queries], report)[1]
-        if isinstance(stop, Exception):
-            raise stop
-        if stop:
-            return report
+    return report
 
 
 def run_day(label, dollars):
@@ -263,7 +173,7 @@ def run_day(label, dollars):
 def discovery_tick():
     """Resume today's discovery within the day's remaining budget."""
     dollars = source_discovery_daily_usd()
-    if not dollars or not (model_configured() and exa_configured()):
+    if not dollars or not exa_configured():
         return
     try:
         run_day(f"{DAY_PREFIX}{datetime.now(UTC).date().isoformat()}", dollars)

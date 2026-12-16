@@ -21,7 +21,7 @@ from ..scorecard import completed
 
 HAS_IMPACT_GATE = False
 # The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
-STEPS = ("source_discovery_planner", "source_discovery_search", "index_dedup", "index_embedding")
+STEPS = ("source_discovery_search", "index_dedup", "index_embedding")
 _MIGRATION_LOCK = Lock()
 # Each case holds its admin session and a pool of up to _POOL_CONNECTIONS, and the CLI runs up to 24 cases at once. Cap
 # the databases open together so they fit PostgreSQL's default 100 connections.

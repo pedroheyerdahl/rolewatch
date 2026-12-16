@@ -1,9 +1,6 @@
-from contextlib import contextmanager
-
 import pytest
-from langchain_core.exceptions import ModelRefusalError
 
-from rolewatch import collector, exa_client, index_store, source_discovery, source_http
+from rolewatch import collector, exa_client, source_discovery, source_http
 
 
 def _post_capturing(monkeypatch, results=()):
@@ -17,53 +14,19 @@ def _post_capturing(monkeypatch, results=()):
     return sent
 
 
-@pytest.mark.parametrize("scope, expected", [
-    ("ats", {"includeDomains": source_discovery.harvest_domains()}),
-    ("web", {"excludeDomains": [*source_discovery.harvest_domains(), *source_discovery.EXCLUDED_DOMAINS],
-             "contents": {"extras": {"links": 100}}}),
-    ("employer", {"excludeDomains": list(source_discovery.EXCLUDED_DOMAINS),
-                  "contents": {"extras": {"links": 100}}}),
-])
-def test_each_search_scope_sends_its_own_domain_filters(monkeypatch, scope, expected):
+def test_company_lookup_searches_public_careers_pages(monkeypatch):
     sent = _post_capturing(monkeypatch)
-    source_discovery.search("vaga analista", scope, 25)
-    (endpoint, payload, step), = sent
-    assert (endpoint, step) == ("search", "source_discovery_search")
-    assert payload == {"query": "vaga analista", "numResults": 25, "type": "auto", **expected}
+    source_discovery.search("Initech careers")
+    assert sent == [("search", {"query": "Initech careers", "numResults": 10, "type": "auto",
+                                "excludeDomains": list(source_discovery.EXCLUDED_DOMAINS),
+                                "contents": {"extras": {"links": 100}}}, "source_discovery_search")]
 
 
-@contextmanager
-def _db():
-    yield object()
-
-
-def _plan(monkeypatch, history, reply):
-    monkeypatch.setattr(source_discovery, "db", lambda **_: _db())
-    monkeypatch.setattr(index_store, "recent_discovery_searches", lambda *_: history)
-    monkeypatch.setattr(index_store, "sources_by_kind", lambda _conn: {})
-    monkeypatch.setattr(index_store, "recall_by_country", lambda _conn: {})
-    monkeypatch.setattr(source_discovery, "structured_model", lambda *_: None)
-
-    def invoke(_model, _prompt, _payload, *, step):
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-    monkeypatch.setattr(source_discovery, "invoke_openai", invoke)
-
-
-def test_the_plan_drops_a_search_already_run_and_repeats_within_the_plan(monkeypatch):
-    plan = source_discovery.SourcePlan(queries=[
-        source_discovery.SourceQuery(query="Vaga  Analista", scope="ats"),
-        source_discovery.SourceQuery(query="werken bij logistiek", scope="web"),
-        source_discovery.SourceQuery(query="Werken bij  logistiek", scope="web")])
-    _plan(monkeypatch, [{"query": "vaga analista"}], plan)
-    assert source_discovery.plan_queries() == [{"query": "werken bij logistiek", "scope": "web"}]
-
-
-def test_a_refused_plan_plans_no_searches(monkeypatch):
-    _plan(monkeypatch, [], ModelRefusalError("no"))
-    assert source_discovery.plan_queries() == []
+def test_discovery_without_employers_makes_no_exa_searches(monkeypatch):
+    sent = _post_capturing(monkeypatch)
+    monkeypatch.setattr(source_discovery, "due_employers", lambda: [])
+    assert not source_discovery.discover("discovery-2026-12-08")
+    assert sent == []
 
 
 def test_greenhouse_pay_is_read_from_the_posting_the_search_selected(monkeypatch):

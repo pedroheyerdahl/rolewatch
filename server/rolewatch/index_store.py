@@ -1997,13 +1997,6 @@ def coverage_misses(conn, samples):
     return [miss for sample in samples for miss in latest.get(sample, ())]
 
 
-def recall_by_country(conn):
-    """Recall per country in the latest audit scorecard, the bench's estimate of where coverage is thinnest."""
-    row = conn.execute("""SELECT scorecard->'recall_by'->'country' AS countries FROM rolewatch_index.coverage_scorecards
-                          WHERE sample='audit' ORDER BY created_at DESC LIMIT 1""").fetchone()
-    return {country: cell["recall"] for country, cell in (row["countries"] or {}).items()} if row else {}
-
-
 # The active sources that list an employer's jobs: any active source holding an opening under its registry key, open
 # or closed, so a board between openings still covers it. A board registered but not yet read covers it after its first
 # read. Format it with the SQL that gives the key.
@@ -2054,17 +2047,6 @@ def employer_source_urls(conn):
 def record_discovery_searches(conn, searches):
     conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches (query,scope,results,candidates,new_sources)
                         VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,%(new_sources)s)""", searches)
-
-
-def recent_discovery_searches(conn, since, limit):
-    return conn.execute("""SELECT query,scope,results,candidates,new_sources FROM rolewatch_index.discovery_searches
-                           WHERE scope<>'employer' AND searched_at>now()-%s ORDER BY id DESC LIMIT %s""",
-                        (since, limit)).fetchall()
-
-
-def sources_by_kind(conn):
-    return {row["kind"]: row["count"] for row in conn.execute(
-        "SELECT kind, count(*) AS count FROM rolewatch_index.sources GROUP BY kind ORDER BY count DESC")}
 
 
 def merge_repeat(conn, opening_id, into_id, method, evidence):
