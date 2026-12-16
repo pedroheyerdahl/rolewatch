@@ -102,12 +102,8 @@ STEPS = {
         "extracted.WRITER_OUTPUT_TOKENS", "extracted.LISTING_INPUT_CHARS", "extracted.DETAIL_INPUT_CHARS",
         "extracted.MAX_LISTING_PAGES", "extracted.MAX_DETAIL_PAGES",
     ),
-    "source_discovery_planner": (
-        "source_discovery.PROMPT", "source_discovery.SourcePlan", "source_discovery.PLANNER_MODEL",
-        "source_discovery.PLAN_HISTORY", "source_discovery.PLAN_HISTORY_DAYS",
-    ),
     "source_discovery_search": (
-        "source_discovery.RESULTS_PER_QUERY", "source_discovery.EMPLOYER_RESULTS", "source_discovery.EXCLUDED_DOMAINS",
+        "source_discovery.EMPLOYER_RESULTS", "source_discovery.EXCLUDED_DOMAINS",
     ),
 }
 

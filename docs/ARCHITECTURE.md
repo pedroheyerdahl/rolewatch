@@ -21,10 +21,10 @@ Collection that already started can resume after interruption.
 
 ### Shared job index
 
-Harvests and the [source discovery agent](../server/rolewatch/source_discovery.py)
+Harvests and the [source discovery](../server/rolewatch/source_discovery.py)
 register sources for all workspaces. Discovery first looks for careers sites
 for companies users asked to cover that no active source lists, and for
-employers missed by the coverage audit. It then searches the open web within a daily budget.
+employers missed by the coverage audit. The lookups share a daily budget.
 A source joins the registry after Rolewatch verifies that it can read it.
 
 The [index crawl](../server/rolewatch/index_crawl.py) reads registered sources

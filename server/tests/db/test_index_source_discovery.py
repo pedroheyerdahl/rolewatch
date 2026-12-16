@@ -76,10 +76,10 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
 
 @pytest.fixture
 def exa_search(monkeypatch):
-    """Answer each Exa search from a queue of result URLs, billed at its worst case, and plan the given queries."""
-    from rolewatch import exa_client, source_discovery
+    """Answer each company search from a queue of result URLs, billed at its worst case."""
+    from rolewatch import exa_client
 
-    state = SimpleNamespace(results=[], queries=[], plans=[])
+    state = SimpleNamespace(results=[], queries=[])
 
     def answer(request, endpoint, error_type, *, step):
         payload = json.loads(request.data)
@@ -92,8 +92,14 @@ def exa_search(monkeypatch):
 
     monkeypatch.setenv("EXA_API_KEY", "test")
     monkeypatch.setattr(exa_client, "_read_body", answer)
-    monkeypatch.setattr(source_discovery, "plan_queries", lambda: state.plans.pop(0) if state.plans else [])
     return state
+
+
+def _cover_companies(*names):
+    store.migrate(provision_local=True)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        conn.cursor().executemany("INSERT INTO covered_companies (key,name) VALUES (lower(%s),%s)",
+                                  [(name, name) for name in names])
 
 
 def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search):
@@ -101,17 +107,16 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
     boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None)}
-    exa_search.plans = [[{"query": "Pflegefachkraft Stellenangebot", "scope": "ats"},
-                         {"query": "vaga analista financeiro", "scope": "ats"}]]
+    _cover_companies("First", "Second")
     exa_search.results = [[f"{ACME_JOB}1", "https://job-boards.greenhouse.io/newco/jobs/1"],
                           ["https://job-boards.greenhouse.io/gone/jobs/2", "https://job-boards.greenhouse.io/newco/jobs/4"]]
     report = source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     assert report["greenhouse"] == {"candidates": 3, "known": 1, "validated": 1, "new": 1, "not_found": 1}
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": board("newco")}]
     assert index_rows("SELECT query,candidates,new_sources FROM rolewatch_index.discovery_searches ORDER BY id") == [
-        {"query": "Pflegefachkraft Stellenangebot", "candidates": 2, "new_sources": 1},
+        {"query": "First careers", "candidates": 2, "new_sources": 1},
         # A source two searches name is credited only to the first.
-        {"query": "vaga analista financeiro", "candidates": 2, "new_sources": 0}]
+        {"query": "Second careers", "candidates": 2, "new_sources": 0}]
     # A finished day does not run again.
     assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
 
@@ -119,40 +124,36 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
 def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(disposable_database, exa_search):
     from rolewatch import exa_client, source_discovery
 
-    exa_search.plans = [[{"query": "first", "scope": "ats"}, {"query": "second", "scope": "ats"}],
-                        [{"query": "second", "scope": "ats"}]]
+    _cover_companies("First", "Second")
     exa_search.results = [[], exa_client.ExaError("Exa returned HTTP 429.", stop=True)]
     with pytest.raises(exa_client.ExaError):
         source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "failed"}]
     source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
-    assert exa_search.queries == ["first", "second", "second"]
+    assert exa_search.queries == ["First careers", "Second careers", "Second careers"]
     assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "complete"}]
 
 
 def test_discovery_stops_when_the_next_search_would_exceed_the_daily_budget(disposable_database, exa_search):
     from rolewatch import source_discovery
 
-    exa_search.plans = [[{"query": f"query {number}", "scope": "ats"} for number in range(5)]] * 3
-    # Each search reserves $0.097. Two fit in $0.25. Spend settles at the billed cost, so the third does not fit.
-    source_discovery.run_day("discovery-2026-12-08", Decimal("0.25"))
-    assert exa_search.queries == ["query 0", "query 1"]
+    _cover_companies("First", "Second", "Third")
+    # Two $0.007 company searches fit in $0.015. The third does not.
+    source_discovery.run_day("discovery-2026-12-08", Decimal("0.015"))
+    assert exa_search.queries == ["First careers", "Second careers"]
     assert index_rows("SELECT reserved_dollars,spent_dollars FROM rolewatch_control.daily_budgets") == [
-        {"reserved_dollars": 0, "spent_dollars": Decimal("0.194")}]
+        {"reserved_dollars": 0, "spent_dollars": Decimal("0.014")}]
     # A day that resumes with the same budget searches no more.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.harvests SET state='failed'")
-    source_discovery.run_day("discovery-2026-12-08", Decimal("0.25"))
-    assert exa_search.queries == ["query 0", "query 1"]
+    source_discovery.run_day("discovery-2026-12-08", Decimal("0.015"))
+    assert exa_search.queries == ["First careers", "Second careers"]
 
 
 def test_discovery_looks_up_companies_to_cover_no_source_lists_first(boards, exa_search):
     from rolewatch import source_discovery
 
-    store.migrate(provision_local=True)
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.cursor().executemany("INSERT INTO covered_companies (key,name) VALUES (lower(%s),%s)",
-                                  [(name, name) for name in ("Initech", "ACME", "Newco")])
+    _cover_companies("Initech", "ACME", "Newco")
     with store.db(control=True) as conn:
         index_store.save_coverage_scorecard(conn, "audit", {"misses": [
             {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})

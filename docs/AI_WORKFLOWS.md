@@ -386,13 +386,13 @@ each figure rests on.
 
 ### 5.12 Source discovery
 
-**Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery adds sources the index lacks: boards on the supported ATS hosts and employers' own careers sites. It looks for sources, never for jobs, because every source it adds is read on every crawl after. A registered source that publishes no jobs is the primary error. A day that ends with budget left while searches still add sources is the secondary error.
+**Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery looks for careers sites and ATS boards for named companies the index does not already read.
 
-**Structure.** Employer lookups come first: companies to cover that no registered source names (5.3), then each employer in the latest `audit` misses whose board or site the index does not read. For a miss, the board or site the missed link itself names is read first, for free. Only an employer that read does not resolve costs one Exa search for its careers page, and an employer whose lookup adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. Then Luna plans up to `QUERIES_PER_PLAN` searches at a time from the registry by kind, recall by country, and the last `PLAN_HISTORY` searches with what each added. An `ats` search runs only on the ATS hosts the adapters read. A `web` search runs on the rest of the web, minus those hosts and the out-of-scope job sites, and its pages' links name boards too. Code turns every result into candidates through the harvest's own path: a URL names a board, a Workday tenant lists its sites, and a result host is a site to find job sitemaps on. Each new candidate is validated with one read, its listing for a board that reads details, and registered with origin `discovery`. A source two searches name counts toward the first one's yield. A rejected board is not read again for `BOARD_REJECTION_DAYS`, a rejected site for `SITE_REJECTION_DAYS`, whichever crawl or search names it. A site with no adapter stays rejected for long-tail extraction. Every paid call reserves its worst case against the day's budget in `rolewatch_control.daily_budgets`, and the day ends when the next call would exceed it. An Exa rate limit or key problem fails the day, and a later check resumes it within the budget left.
+**Structure.** Discovery looks up companies that users asked to cover (5.3), then employers missed by the latest coverage audit. It tries any board or site named by an audit miss before paying Exa to find the employer's careers page. It validates sources through the same adapters as the Common Crawl harvest. An employer lookup that adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. The shared budget stops searches when the next call would exceed it. Provider refusals leave the day eligible to resume with its remaining budget.
 
 **Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
 
-**Parameters to tune first.** The daily budget, `QUERIES_PER_PLAN`, and the share of `ats` and `web` searches the plan returns.
+**Parameters to tune first.** The daily budget and employer lookup backoff.
 
 ### 5.13 Long-tail extractor writer
 
@@ -433,7 +433,7 @@ Jev's own guidance matches the failures recorded so far closely enough to serve 
 - **Set thresholds by the cost of the action.** Excluding a job needs a higher probability than forwarding a title.
 - **Check option order.** Choice answers can lean toward the first option, so the benchmark reverses the order on a sample.
 
-Three additions are left out on purpose. A general agent framework for source discovery would replace a loop that already plans, executes, and resumes. A separate benchmark service would add a second place for semantics to drift. Automated prompt optimization needs a locked holdout per step before it can be trusted.
+Two additions are left out on purpose. A separate benchmark service would add a second place for semantics to drift. Automated prompt optimization needs a locked holdout per step before it can be trusted.
 
 ## 7. Benchmark process
 
