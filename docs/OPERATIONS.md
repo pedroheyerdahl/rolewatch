@@ -217,14 +217,11 @@ background share.
 
 Where signup is open, the landing button opens `/preview`. A visitor gives up to
 five job titles, optional skills or focus areas, a country, work setups and an
-optional minimum pay. Résumé import leaves one title slot open for editing. The
-API ranks the job index once and screens up to 65 candidates in pairs within
-its time and spend limits. It shows the 3 best screened results by fit and
-verified terms, using index order to break ties. Candidate outcomes and the
-search's stop reason appear in the API logs. The first 5 candidates can fetch
-missing shared facts. Later candidates use saved facts, and guest ranking does
-not enqueue the index's background fact reads. Location checks run first, and
-an opening whose location is unclear stays in with a flag. Guests never see
+optional minimum pay. Résumé import leaves one title slot open for editing. See the
+[preview screening and ranking rules](AI_WORKFLOWS.md#55-posting-screening). Candidate
+outcomes and the search's stop reason appear in the API logs. The first five
+candidates can fetch missing shared facts. Later candidates use saved facts.
+Guest matching does not enqueue the index's background fact reads. Guests never see
 posting links.
 
 Guest work is billed to the index workspace under `GUEST_PREVIEW_DAILY_USD`.

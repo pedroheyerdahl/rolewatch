@@ -3,12 +3,12 @@ answers for a day so signing up carries them into the new account.
 
 Guest work is billed to the index workspace under one daily budget for every guest. Fact reads stay shared, as for
 any account."""
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from itertools import batched
+from threading import BoundedSemaphore
 from time import monotonic
 from typing import Annotated
 from uuid import UUID
@@ -27,19 +27,22 @@ from .telemetry import event, failure_reason
 from .store import (bind_workspace, db, normalize_screening_posting, profile_data,
                     save_profile, screening_envelope)
 
-# Rank once, then screen in small batches while the visitor waits.
+# Screen a shortlist first. Keep the rest of the ranked pool for previews with too few matches.
 MAX_CANDIDATES = 65
+SCREEN_FIRST = 12
 RANK_SECONDS = 25
-# Stop starting batches with time left for in-flight reads before the web proxy's 120-second timeout.
-START_BATCH_SECONDS = 60
+# Stop starting checks with time left for in-flight reads before the web proxy's 120-second timeout.
+START_SCREENING_SECONDS = 60
 RESPONSE_SECONDS = 95
 MAX_COLD_CANDIDATES = 5
 SHOWN = 3
-# Previews in the API process share these screening slots. A fact read can hold one connection while borrowing
-# another. The pool leaves a spare for other preview queries.
-PARALLEL = 2
-POOL_SIZE = 2 * PARALLEL + 1
+# Previews share four screening slots. Only a cold fact read may hold a connection
+# while taking another. Limit those reads so the existing pool can still serve both.
+PARALLEL = 4
+COLD_READS = 2
+POOL_SIZE = 2 * COLD_READS + 1
 _screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
+_cold_read_slots = BoundedSemaphore(COLD_READS)
 MAX_JOB_TITLES = 5
 MAX_FOCUS_AREAS = 8
 # Recover abandoned work after an API restart. The lease outlasts the browser's two-minute request.
@@ -66,6 +69,7 @@ class Answers(BaseModel):
 class PreviewProgress:
     """A best-so-far snapshot the API can return while the screening worker still owns the lease."""
     preview_id: UUID | None
+    deadline: float
     matches: list[dict] = field(default_factory=list)
     timed_out: bool = False
 
@@ -134,80 +138,118 @@ def _card(posting, result):
             "needs_review": result["outcome"] == "needs_review" or result.get("location_scope") == "unknown"}
 
 
-def _screen(envelope, *, saved_facts_only=False):
+@contextmanager
+def _claim_fact_read(step, read_digest):
+    with _cold_read_slots, read_reuse.SAVED_FACTS.claim(step, read_digest):
+        yield
+
+
+def _screen(envelope, *, saved_facts_only, start_before, response_deadline):
+    if monotonic() >= start_before:
+        return None
+    posting = envelope["posting"]
     attempt = ScreeningAttempt(
-        saved_facts=read_reuse.SAVED_FACTS,
+        saved_facts=read_reuse.SAVED_FACTS._replace(claim=_claim_fact_read),
         saved_facts_only=saved_facts_only,
         show_deferred_facts=True,
+        rank_deadline=response_deadline,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
-        posting = index_store.collected_posting(envelope["posting"])
-        return SCREENING_GRAPH.invoke({"input": {**envelope, "posting": posting}}, context=attempt)["result"]
+        posting = index_store.collected_posting(posting)
+        result = SCREENING_GRAPH.invoke({"input": {**envelope, "posting": posting}}, context=attempt)["result"]
     except PaidUsageLimit:
         raise
     except Exception as error:
         # One opening that cannot finish is left out, or shown with what was read before its fit step failed.
         event("guest_screening_failed", level="warn", reason=failure_reason(error))
-        return attempt.draft_result
+        return posting, attempt.draft_result, True
+    return posting, result, False
+
+
+def _screen_candidates(candidates, profile, progress, start_before):
+    matches = []
+    drafts = {}
+    screened = 0
+    futures = {}
+    next_rank = 0
+    budget_error = None
+    reason = "candidate_limit" if len(candidates) == MAX_CANDIDATES else "exhausted"
+    try:
+        while futures or next_rank < len(candidates):
+            # Past the shortlist, only start as many checks as there are open spots.
+            remaining = max(SCREEN_FIRST - next_rank, SHOWN - len(matches) - len(futures))
+            to_start = min(remaining, PARALLEL - len(futures), len(candidates) - next_rank)
+            if to_start > 0 and not (budget_error or progress.timed_out or reason == "time_limit"):
+                if monotonic() >= start_before:
+                    reason = "time_limit"
+                else:
+                    end = next_rank + to_start
+                    with db(control=True) as conn:
+                        envelopes = [
+                            screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
+                            for row in candidates[next_rank:end]
+                        ]
+                    for envelope in envelopes:
+                        future = _screening_pool.submit(copy_context().run, _screen, envelope,
+                                                        saved_facts_only=next_rank >= MAX_COLD_CANDIDATES,
+                                                        start_before=start_before, response_deadline=progress.deadline)
+                        futures[future] = next_rank
+                        next_rank += 1
+            if not futures:
+                break
+            done, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in done:
+                rank = futures.pop(future)
+                try:
+                    screening = future.result()
+                except PaidUsageLimit as error:
+                    budget_error = error
+                    continue
+                if screening is None:
+                    reason = "time_limit"
+                    continue
+                posting, result, is_draft = screening
+                screened += 1
+                event("guest_candidate_screened", opening_id=candidates[rank]["id"],
+                      outcome=result["outcome"] if result else "unavailable",
+                      reason=result.get("screening_criterion") if result else None)
+                if result and result["outcome"] != "excluded":
+                    if is_draft:
+                        drafts[rank] = _card(posting, result)
+                    else:
+                        score = result.get("preference_score", -1)
+                        unplaced = score < 0 and result.get("location_scope") == "unknown"
+                        matches.append((-score, unplaced, rank, _card(posting, result)))
+            ranked = [card for _, _, _, card in sorted(matches)[:SHOWN]]
+            progress.matches = ranked + [drafts[i] for i in sorted(drafts)[:SHOWN - len(ranked)]]
+    finally:
+        # Keep the preview lease and budget until every started check has settled.
+        wait([future for future in futures if not future.cancel()])
+    if budget_error:
+        if not progress.matches:
+            raise budget_error
+        reason = "budget"
+    elif progress.timed_out or reason == "time_limit":
+        reason = "time_limit"
+        progress.timed_out = progress.timed_out or not progress.matches
+    elif next_rank < len(candidates):
+        reason = "shortlist_complete"
+    return screened, reason
 
 
 def _screen_best(criteria, profile, progress):
-    """Return the best screened candidates found within the preview limits."""
+    """Screen and rank the shortlist, going deeper only when too few checks passed."""
     if progress.timed_out:
         return
-    deadline = monotonic() + START_BATCH_SECONDS
+    start_before = min(monotonic() + START_SCREENING_SECONDS, progress.deadline)
     settings = graph.settings({"profile": profile})
-    best = []
-    screened = 0
     with guest_spend():
         candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS,
                                        queue_fact_reads=False)
-        for start, batch in enumerate(batched(candidates, PARALLEL)):
-            if progress.timed_out or monotonic() >= deadline:
-                progress.timed_out = True
-                reason = "time_limit"
-                break
-            with db(control=True) as conn:
-                envelopes = [screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
-                             for row in batch]
-            futures = {}
-            for offset, (row, envelope) in enumerate(zip(batch, envelopes)):
-                rank = start * PARALLEL + offset
-                future = _screening_pool.submit(copy_context().run, _screen, envelope,
-                                                saved_facts_only=rank >= MAX_COLD_CANDIDATES)
-                futures[future] = rank, row, envelope
-            budget_error = None
-            try:
-                for future in as_completed(futures):
-                    rank, row, envelope = futures[future]
-                    try:
-                        result = future.result()
-                    except PaidUsageLimit as error:
-                        budget_error = error
-                        continue
-                    screened += 1
-                    event("guest_candidate_screened", opening_id=row["id"],
-                          outcome=result["outcome"] if result else "unavailable",
-                          reason=result.get("screening_criterion") if result else None)
-                    if result and result["outcome"] != "excluded":
-                        # The rank step's score orders matches, with index order breaking ties. One left unscored goes last.
-                        best.append((result.get("preference_score", -1), -rank, _card(envelope["posting"], result)))
-                        best.sort(reverse=True)
-                        del best[SHOWN:]
-                        progress.matches = [card for _, _, card in best]
-            finally:
-                # Let this batch settle before releasing the preview lease and its budget context.
-                wait([future for future in futures if not future.cancel()])
-            if budget_error:
-                if not best:
-                    raise budget_error
-                reason = "budget"
-                break
-        else:
-            reason = "candidate_limit" if len(candidates) == MAX_CANDIDATES else "exhausted"
+        screened, reason = _screen_candidates(candidates, profile, progress, start_before)
     event("guest_search_completed", reason=reason, candidates=len(candidates), seen=screened,
-          shown=len(best))
+          shown=len(progress.matches))
 
 
 def preview(answers: Answers, progress: PreviewProgress):

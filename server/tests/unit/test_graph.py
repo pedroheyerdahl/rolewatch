@@ -6,7 +6,7 @@ import pytest
 from unittest.mock import Mock
 from langchain_core.messages import AIMessage
 
-from rolewatch import application_facts, description_facts, employer, graph
+from rolewatch import application_facts, description_facts, employer, graph, guest_preview
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
@@ -358,6 +358,28 @@ def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, mo
             screen(posting, profile, final=False)
         unscored = screen(posting, profile)["result"]
         assert unscored["outcome"] == result["outcome"] and "preference_score" not in unscored
+
+
+def test_guest_check_waiting_in_the_pool_skips_work_after_its_cutoff(monkeypatch):
+    monkeypatch.setattr(guest_preview, "monotonic", lambda: 60)
+    result = guest_preview._screen({"posting": {"title": "Engineer"}}, saved_facts_only=False,
+                                   start_before=60, response_deadline=95)
+    assert result is None
+
+
+def test_guest_ranking_uses_only_time_left_before_the_response(model, reads, monkeypatch):
+    posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
+    monkeypatch.setattr(graph, "monotonic", lambda: 100)
+    assess = Mock(return_value=(70, 1))
+    monkeypatch.setattr(graph, "assess_preference", assess)
+
+    unscored = screen(posting, rank_deadline=101)["result"]
+    assert unscored["outcome"] == "strong" and "preference_score" not in unscored
+    assess.assert_not_called()
+
+    scored = screen(posting, rank_deadline=106)["result"]
+    assert scored["preference_score"] == 70
+    assert assess.call_args.kwargs == {"timeout": 5}
 
 
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):

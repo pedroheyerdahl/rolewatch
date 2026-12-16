@@ -9,6 +9,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from http.client import HTTPException
+from time import monotonic
 from typing import Literal, NamedTuple, TypedDict
 
 from langchain_core.exceptions import ModelRefusalError
@@ -39,6 +40,7 @@ FIT_EFFORT = "low"
 CONFIRMATION_MODEL = OPENAI_MODEL
 RANK_MODEL = OPENAI_MODEL
 RANK_EFFORT = "low"
+SCREENING_MODEL_TIMEOUT = 40
 # The opening's start the rank step reads: its role and main duties, measured at this length.
 RANK_DESCRIPTION_CHARS = 2500
 
@@ -54,7 +56,8 @@ SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requ
 KEPT_REPLIES = {"screening_fit": ("47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d",)}
 
 
-def invoke_screening(schema, prompt, data, *, step, model, key_data=None, context=None, reasoning_effort=None):
+def invoke_screening(schema, prompt, data, *, step, model, key_data=None, context=None, reasoning_effort=None,
+                     timeout=SCREENING_MODEL_TIMEOUT):
     """One model call of a screening or title triage step, reserved against the daily inference ceiling, or
     the workspace's saved reply to the same input, marked `saved`. `context` is the part of the input many calls share,
     sent ahead of `data` so it caches. A reply is saved by `key_data` when that differs from what the model reads, and
@@ -75,7 +78,7 @@ def invoke_screening(schema, prompt, data, *, step, model, key_data=None, contex
                 if found != key:
                     save_reply(*key, saved)
                 return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
-    structured = structured_model(model, schema, prompt, timeout=40, include_raw=True, reasoning_effort=reasoning_effort)
+    structured = structured_model(model, schema, prompt, timeout=timeout, include_raw=True, reasoning_effort=reasoning_effort)
     with stage("model_call", provider="model", step=step):
         reply = invoke_openai(structured, prompt, data, step=step, context=context)
         if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
@@ -109,6 +112,8 @@ class ScreeningAttempt:
     research: Callable[..., tuple[tuple[dict, ...] | None, str | None]] = employer.research
     # A guest waiting for results can use the facts already available when a public read is deferred.
     show_deferred_facts: bool = False
+    # A visitor can use a completed fit even when the score would arrive after the response.
+    rank_deadline: float | None = None
     issues: list[str] = field(default_factory=list)
     # The card shown if the fit step cannot finish after its last attempt.
     draft_result: dict | None = None
@@ -683,13 +688,14 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["ra
                            "model_calls": state.get("model_calls", 0) + calls}, goto="rank")
 
 
-def assess_preference(envelope):
+def assess_preference(envelope, *, timeout=None):
     """How much the person would want the opening, 0 to 100, and the model calls it made."""
     posting = envelope["posting"]
     brief = stage_brief(criteria_from(envelope["profile"]), "ranking")
     data = {"title": posting["title"], "description": posting["description"][:RANK_DESCRIPTION_CHARS]}
+    options = {"timeout": timeout} if timeout is not None else {}
     reply = invoke_screening(PreferenceRank, RANK_PROMPT, data, step="preference_rank", model=RANK_MODEL,
-                             context={"preferences": brief}, reasoning_effort=RANK_EFFORT)
+                             context={"preferences": brief}, reasoning_effort=RANK_EFFORT, **options)
     return PreferenceRank.model_validate(reply["parsed"]).score, 0 if reply.get("saved") else 1
 
 
@@ -702,9 +708,16 @@ def rank(state: State, runtime: Runtime[ScreeningAttempt]):
     attempt = attempt_of(runtime)
     attempt.draft_result = card(state, work)
     try:
-        score, calls = assess_preference(state["input"])
+        if attempt.rank_deadline is None:
+            score, calls = assess_preference(state["input"])
+        else:
+            # Leave the API a second to settle usage and return the cards.
+            timeout = min(SCREENING_MODEL_TIMEOUT, int(attempt.rank_deadline - monotonic() - 1))
+            if timeout < 1:
+                return {}
+            score, calls = assess_preference(state["input"], timeout=timeout)
     except (PaidUsageLimit, *READ_ERRORS) as error:
-        if not goes_without(error, attempt):
+        if attempt.rank_deadline is None and not goes_without(error, attempt):
             raise
         # The score only orders the inbox, so an opening that can't be scored shows as fit left it, unscored and last.
         event("preference_rank_unavailable", level="warn",
