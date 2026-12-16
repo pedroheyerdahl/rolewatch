@@ -1780,6 +1780,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
 
     def dispatch(model, _messages, *, config):
         assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        assert config["configurable"]["rolewatch_openai_request"] == "budgeted"
         assert store._pool.get() is pool
         calls.append(model.schema)
         config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens

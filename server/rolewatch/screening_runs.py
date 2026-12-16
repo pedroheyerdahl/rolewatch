@@ -22,11 +22,18 @@ from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ER
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 12
+# Match and screen on Standard through onboarding. Use the owning run's start so
+# another search completing cannot change the tier of a run already in progress.
+BACKGROUND = f"""(owner.kind IS DISTINCT FROM 'search' OR owner.scheduled_for IS NOT NULL OR EXISTS (
+    SELECT FROM runs r WHERE r.workspace_id=owner.workspace_id AND r.kind='search'
+      AND r.finished_at<=COALESCE(owner.collection_started_at,owner.created_at)
+      AND {store.USEFUL_FINISHED_SEARCH}
+))"""
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
 ACTIONABLE_ASSESSMENT = f"{CANONICAL_JOB} AND j.current_version=a.version AND {OPEN}"
-REQUESTED_SEARCH = "(r.kind='search' AND r.scheduled_for IS NULL) IS TRUE"
+REQUESTED_SEARCH = "({run}.kind='search' AND {run}.scheduled_for IS NULL) IS TRUE"
 
 
 class RunControlError(Exception):
@@ -112,7 +119,7 @@ def claim_run(conn, worker_id):
         JOIN rolewatch_control.workspaces w ON w.id=r.workspace_id
         WHERE r.state='queued' AND w.blocked_at IS NULL
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        ORDER BY {REQUESTED_SEARCH} DESC,
+        ORDER BY {REQUESTED_SEARCH.format(run='r')} DESC,
                  CASE WHEN r.collection_started_at IS NULL THEN r.scheduled_for END NULLS LAST,
                  r.kind='rescreen',r.created_at,r.workspace_id,r.id
         LIMIT 1 FOR NO KEY UPDATE OF w SKIP LOCKED FOR UPDATE OF r SKIP LOCKED
@@ -121,11 +128,12 @@ def claim_run(conn, worker_id):
         return None
     # Take a fresh snapshot after locking the workspace, in case another claim just committed.
     return conn.execute(f"""
-        UPDATE runs r SET state='running',collection_started_at=COALESCE(r.collection_started_at,now()),
+        UPDATE runs owner SET state='running',collection_started_at=COALESCE(owner.collection_started_at,now()),
             worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
-        WHERE (r.workspace_id,r.id)=(%s,%s)
-          AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        RETURNING r.*,%s::boolean AS first_claim,{REQUESTED_SEARCH} AS requested
+        WHERE (owner.workspace_id,owner.id)=(%s,%s)
+          AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=owner.workspace_id AND active.state='running')
+        RETURNING owner.*,%s::boolean AS first_claim,
+                  {REQUESTED_SEARCH.format(run='owner')} AS requested,{BACKGROUND} AS background
     """, (worker_id, LEASE_DURATION, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
 
 
@@ -136,8 +144,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     tasks = conn.execute(f"""
         WITH eligible AS (
             SELECT a.workspace_id,a.version,a.run_id,a.attempts,a.priority_requested,{RECHECK} AS recheck,
-                   (a.priority_requested OR {REQUESTED_SEARCH}) AS requested,
-                   r.created_at,(r.scheduled_for IS NOT NULL OR r.kind IS NULL OR r.kind='rescreen') AS background
+                   (a.priority_requested OR {REQUESTED_SEARCH.format(run='r')}) AS requested,r.created_at
             FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
@@ -172,11 +179,11 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             UPDATE assessments a SET state='running',retry_at=NULL,budget_deferred=false,
                 attempts=LEAST(b.attempts+1,%(max_attempts)s-1),
                 worker_id=%(worker_id)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
-            FROM batch b
+            FROM batch b LEFT JOIN runs owner ON (owner.workspace_id,owner.id)=(b.workspace_id,b.run_id)
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
             RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,
-                      b.attempts+1 AS attempt,b.recheck,b.requested,b.background,b.position
+                      b.attempts+1 AS attempt,b.recheck,b.requested,{BACKGROUND} AS background,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)

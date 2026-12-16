@@ -434,13 +434,31 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
         assert post.call_count == 2
 
 
+@pytest.mark.parametrize("change", [
+    "UPDATE runs SET scheduled_for=now()", "UPDATE runs SET kind='rescreen'", "UPDATE assessments SET run_id=NULL",
+])
+def test_screening_nobody_waits_on_is_claimed_as_background_work(workspace_database, profile, change):
+    from tests.search_fixtures import POSTING
+
+    posting = {**POSTING, "url": f"https://jobs.lever.co/background-fixture/{uuid4()}"}
+    with store.db() as conn:
+        run = store.enqueue_run(conn, "search")
+        assert store.version_posting(conn, posting, profile, run)
+        record_presence(conn, "fixture", [store.posting_id(posting)])
+        screening_runs.settle_run(conn, run, collected=True)
+        conn.execute(change)
+    with store.db(control=True) as conn:
+        task, = screening_runs.claim_assessments(conn, uuid4())
+    assert task["background"] is True
+
+
 def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
     from rolewatch import employer
     from tests.search_fixtures import POSTING
 
     posting = {**POSTING, "url": f"https://jobs.lever.co/lease-fixture/{uuid4()}"}
     with store.db() as conn:
-        run = store.enqueue_run(conn, "live")
+        run = store.enqueue_run(conn, "search")
         assert store.version_posting(conn, posting, profile, run)
         record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
@@ -460,8 +478,8 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     def resume_model(_, *, context):
         with store.db() as conn:
             conn.execute("UPDATE assessments SET lease_expires_at=now()-interval '1 second'")
-            # A scheduled pass's checks are background work, so they may wait for cheaper capacity.
-            conn.execute("UPDATE runs SET scheduled_for=now()")
+            # The onboarding search stays on Standard even after an hour and a worker recovery.
+            conn.execute("UPDATE runs SET collection_started_at=now()-interval '1 hour'")
         worker.maintenance_tick()
         with store.db(control=True) as conn:
             replacements.extend(screening_runs.claim_assessments(conn, owner))
@@ -470,7 +488,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
 
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
-    assert replacement["background"] is True
+    assert replacement["background"] is False
     assert replacement["claim_id"] != original["claim_id"]
     assert not exa_transport.requests
     with store.db() as conn:

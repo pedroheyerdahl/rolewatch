@@ -82,7 +82,8 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 1
-    conn.execute("UPDATE runs SET state='running',collection_started_at=now()")
+    first = screening_runs.claim_run(conn, uuid4())
+    assert first["requested"] and not first["background"]
 
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 1
@@ -90,6 +91,15 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
     assert conn.execute("SELECT state FROM runs WHERE kind='search' ORDER BY state").fetchall() == [
         {"state": "queued"}, {"state": "running"}]
 
+
+    screening_runs.save_run_step(conn, first["id"], "index_match", "Index matching")
+    screening_runs.settle_run(conn, first["id"], collected=True)
+    later = screening_runs.claim_run(conn, uuid4())
+    assert later["requested"] and later["background"]
+    assert store.version_posting(conn, POSTING, {"facts": []}, later["id"])
+    screening_runs.settle_run(conn, later["id"], collected=True)
+    (task,) = claim_test_assessments(conn)
+    assert task["requested"] and task["background"]
 
 def test_saving_a_search_promotes_its_waiting_refresh_ahead_of_an_older_refresh(api_client, conn):
     store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})

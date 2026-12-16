@@ -204,7 +204,9 @@ searches take the next available collection and screening slots ahead of
 background work. A request promotes a scheduled search that is still waiting.
 Matching also brings forward queued checks for its matches. Those checks keep
 their original run and its inference tier, as well as their attempts and retry
-times. Screening can start after its run leaves collection,
+times. Guest previews and requested searches started before the first useful
+search completes use Standard. Later searches can still move to the front of
+the queue on Flex. Screening can start after its run leaves collection,
 including while a newer run is collecting in that workspace. Within each
 priority, the worker shares slots across workspaces and screens new jobs before
 rechecks in the same workspace. A final attempt gets the priority boost when
