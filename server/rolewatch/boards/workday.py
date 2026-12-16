@@ -255,9 +255,16 @@ def _workday_targets(source, exact, *, exact_only, saved=()):
     return sorted(targets)
 
 
+SOURCE_POSTING_KEY = "workday_posting_key"
+
+
+def native_key(posting):
+    return posting.get(SOURCE_POSTING_KEY) or posting.get("key", "")
+
+
 def needs_detail(posting, facts):
     """An unplaced Workday listing needs the requisition before its location can be read."""
-    if not posting.get("key", "").startswith("workday:"):
+    if not native_key(posting).startswith("workday:"):
         return False
     options = facts.get("work_options", {}).get("claims", ())
     return not any(c["value"].get("hiring_area") and not c["value"].get("uncertain") for c in options)

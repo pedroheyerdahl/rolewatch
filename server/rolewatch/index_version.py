@@ -32,6 +32,11 @@ BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT ({_STALE_BOARD}) THEN b.facts END AS boa
     CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
 
 
+def version_by_digest(columns, version):
+    return f"""SELECT {columns} FROM rolewatch_index.version_board_facts b
+        JOIN rolewatch_index.posting_versions v USING (version,opening_id) WHERE b.version={version}"""
+
+
 def workspace_version(columns, version, key):
     """A query for `columns` of the index version a workspace posting names by `version` and `key` (SQL expressions),
     as `v` with its saved board facts `b`: the key's opening finds the version's row by primary key, and a version
@@ -45,15 +50,23 @@ def workspace_version(columns, version, key):
         {BOARD_FACTS_JOIN}
         WHERE p.posting_key={key}
         UNION ALL
-        SELECT {columns}, 1, v.version FROM rolewatch_index.version_board_facts b
-        JOIN rolewatch_index.posting_versions v USING (version,opening_id)
-        WHERE b.version={version}
+        {version_by_digest(f"{columns}, 1, v.version", version)}
         UNION ALL
         SELECT {columns}, 2, NULL FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
         {BOARD_FACTS_JOIN}
         WHERE p.posting_key={key}) found
     ORDER BY rank LIMIT 1"""
+
+
+def current_listing(columns, key, preferred):
+    """Resolve a native posting key to a live source version, preferring the version already in use."""
+    return f"""SELECT {columns}
+        FROM rolewatch_index.posting_presence p
+        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        WHERE p.posting_key={key} AND p.present
+        ORDER BY (p.version={preferred}) DESC NULLS LAST, p.source_id
+        LIMIT 1"""
 
 
 _SAVED_FACT_DEFAULTS = PostingFacts().model_dump(mode="json", exclude_computed_fields=True)

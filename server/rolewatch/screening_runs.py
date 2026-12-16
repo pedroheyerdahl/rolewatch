@@ -6,12 +6,14 @@ from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from . import index_version, store
+from . import index_text, index_version, store
+from .boards import workday
 from .boards.application import form_target
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
-                     INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, SCREENING_INPUT, SCREENING_TEXT, TO_REVIEW)
+                     INBOX_OUTCOMES, JOBS, LINKED_WORKDAY_KEY, NOT_BLOCKED, OPEN, POSTING_UNVERIFIED,
+                     QUESTION_FACT_ID, SCREENING_INPUT, SCREENING_TEXT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
@@ -394,21 +396,42 @@ def prepare_search_rechecks(conn, run, ids):
 
 
 def recheck_workday_pages(conn):
-    """Check again each automatic result read from a Workday listing whose requisition page has since arrived or run
-    out of retries. The page state is part of the posting's version, so each job is checked once per change."""
-    due = f"""FROM assessments a
+    """Recheck when verification settles or the native posting key points to a newer listing."""
+    saved_version = "a.input->'posting'->>%(version)s"
+    saved_source = index_version.version_by_digest("v.posting->>'key' AS key", saved_version)
+    saved_key = f"(SELECT key FROM ({saved_source}) saved WHERE key LIKE 'workday:%%' LIMIT 1)"
+    current_listing = index_version.current_listing(
+        "v.version,v.posting,v.description_digest",
+        f"""COALESCE(a.input->'posting'->>%(native_key)s,j.posting->>%(native_key)s,
+                     {saved_key},{LINKED_WORKDAY_KEY},j.posting->>'key')""", saved_version)
+    changed = f"(live.version IS NOT NULL AND live.version IS DISTINCT FROM {saved_version})"
+    held = f"""FROM assessments a
         JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-        JOIN rolewatch_index.workday_details d ON d.version=a.input->'posting'->>%(version)s AND d.expires_at>now()
-        WHERE a.state='complete' AND a.result ? 'detail_pending' AND {RECHECKABLE} AND {AUTOMATED}
-          AND {store.WORKDAY_PAGE_STATE} IS DISTINCT FROM COALESCE(a.input->'posting'->>%(page)s, '')
-          AND {store.WORKDAY_PAGE_STATE} IS NOT NULL"""
-    keys = {"version": index_version.INDEX_BOARD_VERSION, "page": store.WORKDAY_PAGE}
-    if not conn.execute(f"SELECT 1 {due} LIMIT 1", keys).fetchone():
+        LEFT JOIN LATERAL ({current_listing}) live ON true
+        LEFT JOIN rolewatch_index.workday_details d ON d.version={saved_version} AND d.expires_at>now()
+        WHERE a.state='complete' AND {POSTING_UNVERIFIED} AND {RECHECKABLE} AND {AUTOMATED}"""
+    request = f"(live.version IS NOT NULL AND NOT {changed} AND d.version IS NULL)"
+    due = f"({changed} OR d.page IS NOT NULL)"
+    keys = {"version": index_version.INDEX_BOARD_VERSION, "native_key": workday.SOURCE_POSTING_KEY}
+    ready = conn.execute(f"SELECT live.version,{request} AS request {held} AND ({due} OR {request})", keys).fetchall()
+    if requests := [row["version"] for row in ready if row["request"]]:
+        with store.db(control=True) as control:
+            store.request_workday_pages(control, requests)
+    if all(row["request"] for row in ready):
         return 0
     # Lock in matching's order, the profile before its jobs. Locked jobs can't move between this read and their new
     # version, and one another writer holds waits for the next pass.
     profile = profile_data(conn, lock=True)
-    jobs = conn.execute(f"SELECT j.posting,{store.JOB_CONTENT} {due} FOR UPDATE OF j SKIP LOCKED", keys).fetchall()
+    jobs = conn.execute(f"""SELECT
+        CASE WHEN {changed} THEN live.posting || jsonb_build_object(
+            %(version)s::text,live.version,'key',j.posting->>'key','company',j.company,'employer_key',j.employer_key)
+            || jsonb_strip_nulls(jsonb_build_object(%(native_key)s::text,
+                NULLIF(live.posting->>'key',j.posting->>'key')))
+            ELSE j.posting END AS posting,
+        CASE WHEN {changed} THEN {index_text.body_of("live.description_digest")}
+            ELSE {store.JOB_TEXT} END AS description_body,
+        CASE WHEN NOT {changed} THEN {store.JOB_RAW} END AS index_raw
+        {held} AND {due} FOR UPDATE OF j SKIP LOCKED""", keys).fetchall()
     if jobs:
         rescreen_postings(conn, profile, jobs)
         # A recheck can switch to a version already decided, which no worker completion announces.
@@ -735,8 +758,24 @@ def _failed_attempt(task, exc, draft, categories):
     return card, None if card else error, None
 
 
-def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft_result=None):
-    """Commit one claimed attempt. A final fallback goes through the same publication as a finished card."""
+def _verified_assessment_result(conn, task, outcome, result):
+    posting = (task.get("input") or {}).get("posting", {})
+    version = posting.get(index_version.INDEX_BOARD_VERSION)
+    if result and version and workday.needs_detail(posting, posting.get("board_facts", {})):
+        # The listing can change while the screening model is running.
+        current = conn.execute(index_version.current_listing("v.version", "%(key)s", "%(version)s"),
+                               {"key": workday.native_key(posting), "version": version}).fetchone()
+        if current is None or current["version"] != version:
+            outcome = None
+    if outcome is None:
+        return {"outcome": "needs_review", "location_scope": "unread", "detail_pending": True,
+                "reason": "The employer posting is awaiting verification.",
+                "model_calls": (result or {}).get("model_calls", 0)}
+    return result
+
+
+def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=(), draft_result=None):
+    """Commit one claimed attempt. None means the source has no verified posting to screen."""
     if workspace_blocked(conn, lock=True):
         # A block during the model call must leave the worker stage as deferred, just like a block before it.
         if not isinstance(outcome, Exception):
@@ -761,6 +800,7 @@ def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft
         if run_id:
             settle_run(conn, run_id)
         return
+    result = _verified_assessment_result(conn, task, outcome, result)
     if run_id:
         for category in sorted(categories):
             _record_screening_issue(conn, run_id, category)
@@ -771,9 +811,9 @@ def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft
     conn.execute("""UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,
                     retry_at=now()+%s*interval '1 second',budget_deferred=false,result=COALESCE(%s,result)
                     WHERE version=%s""", (state, error, delay, Jsonb(result) if result is not None else None, task["version"]))
-    if question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
+    if question and not result.get("detail_pending") and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
-    if result and result["outcome"] in INBOX_OUTCOMES:
+    if result and result["outcome"] in INBOX_OUTCOMES and not result.get("detail_pending"):
         conn.execute("UPDATE jobs SET surfaced_at=now() WHERE surfaced_at IS NULL AND id=%s", (task["job_id"],))
     if state == "error":
         event("assessment_failed", level="warn", reason=failure_reason(outcome))
