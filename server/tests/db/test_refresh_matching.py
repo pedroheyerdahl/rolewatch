@@ -82,7 +82,8 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 1
-    conn.execute("UPDATE runs SET state='running',collection_started_at=now()")
+    first = screening_runs.claim_run(conn, uuid4())
+    assert first["requested"] and not first["background"]
 
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 1
@@ -91,13 +92,35 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
         {"state": "queued"}, {"state": "running"}]
 
 
-def test_a_due_search_takes_priority_between_preference_update_batches(conn, monkeypatch):
+    screening_runs.save_run_step(conn, first["id"], "index_match", "Index matching")
+    screening_runs.settle_run(conn, first["id"], collected=True)
+    later = screening_runs.claim_run(conn, uuid4())
+    assert later["requested"] and later["background"]
+    assert store.version_posting(conn, POSTING, {"facts": []}, later["id"])
+    screening_runs.settle_run(conn, later["id"], collected=True)
+    (task,) = claim_test_assessments(conn)
+    assert task["requested"] and task["background"]
+
+def test_saving_a_search_promotes_its_waiting_refresh_ahead_of_an_older_refresh(api_client, conn):
+    store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
+    scheduled = screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC))
+    older = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) + timedelta(seconds=1))
+    conn.execute("UPDATE runs SET scheduled_for=now()-interval '1 hour' WHERE id=%s", (older,))
+
+    assert api_client.put("/api/criteria", json={**CRITERIA, "skills": ["Build models"]}).status_code == 200
+    assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 2
+    first = screening_runs.claim_run(conn, uuid4())
+    assert (first["id"], first["requested"], first["scheduled_for"]) == (scheduled, True, None)
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_a_due_search_takes_priority_between_preference_update_batches(conn, monkeypatch, scheduled):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     rescreen = store.enqueue_run(conn, "rescreen")
     store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
 
     def prepare(*_):
-        assert screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC))
+        assert screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC) if scheduled else None)
         return "job", worker.RESCREEN_BATCH_SIZE
 
     monkeypatch.setattr(screening_runs, "prepare_rescreen_batch", prepare)

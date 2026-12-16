@@ -11,7 +11,7 @@ SAME_BOARD = f"""i.kind=w.kind AND i.state<>'retired' AND
 SAME_NATIVE_KEY = f"""(p.posting_key=j.posting->>'key' OR
     i.kind IN ({_CASELESS_BOARDS}) AND lower(p.posting_key)=lower(j.posting->>'key'))"""
 
-# JOBS exposes j for the job, a for the saved result, and current_assessment for the active review.
+# JOBS exposes j for the job, a for the displayed result, and current_assessment for the desired check.
 # The worker supplies its own a when evaluating the current assessment.
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version

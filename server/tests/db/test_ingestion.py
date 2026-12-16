@@ -386,6 +386,17 @@ def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_cl
     assert (job["id"], job["outcome"]) == (job_id, "plausible")
     assert api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"] == []
 
+    recheck = enqueue_run(conn, "rescreen")
+    assert version_posting(conn, {**revised, "description": "Lead two engineering teams."}, profile, recheck)
+    screening_runs.settle_run(conn, recheck, collected=True)
+    (outdated,) = claim_test_assessments(conn)
+    assert not version_posting(conn, revised, profile, recheck)
+    screening_runs.finish_assessment(conn, outdated, {"outcome": "excluded"}, issues=("late_issue",))
+    assert not conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s", (recheck,)).fetchone()
+    assert not claim_test_assessments(conn)
+    job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert (job["id"], job["outcome"]) == (job_id, "plausible")
+
 
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     old = {"key": "fixture:incremental-existing", "company": "Fixture", "title": "AI Engineer",
@@ -733,37 +744,88 @@ def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypa
         jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
 
 
-@pytest.mark.parametrize("transition", ["stays_obsolete", "becomes_obsolete", "becomes_current"])
-def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn, profile, transition):
+@pytest.mark.parametrize("prior_state", ["running", "delayed", "billing pause", "final attempt"])
+def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, conn, profile, prior_state):
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")
+    if prior_state == "delayed":
+        assert version_posting(conn, {**old, "description": "An earlier published version."}, profile, morning)
+        conn.execute("UPDATE assessments SET state='complete',result='{\"outcome\":\"strong\"}'")
     assert version_posting(conn, old, profile, morning)
     record_presence(conn, "overlap-test", [posting_id(old)])
     screening_runs.settle_run(conn, morning, collected=True)
     evening = enqueue_run(conn, "live")
-    assert screening_runs.claim_run(conn, uuid4())["id"] == evening
-    if transition == "becomes_obsolete":
-        (task,) = claim_test_assessments(conn)
+    collecting = screening_runs.claim_run(conn, uuid4())
+    assert collecting["id"] == evening
+    if prior_state == "final attempt":
+        conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
+    (task,) = claim_test_assessments(conn)
+    if prior_state == "delayed":
+        screening_runs.finish_assessment(conn, task, TimeoutError("Retry later"))
+    elif prior_state == "billing pause":
+        screening_runs.release_replay(conn, task)
+        conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (morning,))
+    elif prior_state == "final attempt":
+        assert screening_runs.start_final_attempt(conn, task)
+    retry = conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert version_posting(conn, changed, profile, evening)
-    if transition != "becomes_obsolete":
-        (task,) = claim_test_assessments(conn)
-    assert task["run_id"] == morning and not task["recheck"]
     assert not claim_test_assessments(conn)
-    if transition == "becomes_current":
+    if prior_state == "billing pause":
+        screening_runs.settle_drained_runs(conn, 10)
+    restored = version_posting(conn, old, profile, evening)
+    if prior_state == "final attempt":
+        assert not restored
         assert not version_posting(conn, old, profile, evening)
+        screening_runs.settle_run(conn, evening, collected=True)
+        assert not claim_test_assessments(conn)
+        return
+    assert restored
+    if prior_state == "delayed":
+        assert not screening_runs.claim_replays(conn, collecting, set(), 1)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    model = SimpleNamespace(invoke=lambda _, **_config: {"result": {"outcome": "strong"}})
-    worker.assess(task, model)
-    expected = "complete" if transition == "becomes_current" else "superseded"
-    assert conn.execute("SELECT state FROM assessments WHERE version=%s", (task["version"],)).fetchone()["state"] == expected
+    worker.assess(task, SimpleNamespace(invoke=lambda *_, **__: pytest.fail("Replaced claim reached screening")))
     screening_runs.settle_run(conn, evening, collected=True)
+    assert conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone() == retry
+    if prior_state == "delayed":
+        assert retry["retry_at"] and not claim_test_assessments(conn)
+        conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
+    elif prior_state == "billing pause":
+        assert not claim_test_assessments(conn)
+        screening_runs.resume_billing_screening(conn)
     (current,) = claim_test_assessments(conn)
-    assert current["run_id"] == evening and current["recheck"] == (expected == "complete")
-    if expected == "superseded":
-        assert version_posting(conn, old, profile, evening)
-        (reclaimed,) = claim_test_assessments(conn)
-        assert reclaimed["version"] == task["version"]
+    assert current["version"] == task["version"]
+    assert current["run_id"] == (morning if prior_state == "billing pause" else evening)
+    assert current["claim_id"] != task["claim_id"]
+    screening_runs.finish_assessment(conn, task, {"outcome": "strong"})
+    assert conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"] is None
+
+
+def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile):
+    original = {**POSTING, "key": "fixture:obsolete-queue"}
+    revised = {**original, "description": "Updated agent runtime work."}
+    morning = enqueue_run(conn, "live")
+    assert version_posting(conn, original, profile, morning)
+    record_presence(conn, "obsolete-queue", [posting_id(original)])
+    original_version = conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"]
+    screening_runs.save_run_step(conn, morning, "index_match", "Index matching")
+    screening_runs.settle_run(conn, morning, collected=True)
+
+    evening = enqueue_run(conn, "live")
+    assert screening_runs.claim_run(conn, uuid4())["id"] == evening
+    assert version_posting(conn, revised, profile, evening)
+    assert screening_runs.supersede_obsolete_assessments(conn, 10) == 0
+    # Simulate a queued row inherited from an earlier worker.
+    conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (original_version,))
+    assert not claim_test_assessments(conn)
+    assert screening_runs.supersede_obsolete_assessments(conn, 10) == 1
+    assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s", (original_version,)).fetchone() == {
+        "state": "superseded", "attempts": 0,
+    }
+
+    screening_runs.settle_drained_runs(conn, 10)
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (morning,)).fetchone()["state"] == "complete"
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (evening,)).fetchone()["state"] == "running"
 
 
 def repost_fixture():

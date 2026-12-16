@@ -1,5 +1,6 @@
 import httpx
 from contextvars import ContextVar
+from unittest.mock import MagicMock, call
 
 import pytest
 from openai import APIStatusError
@@ -119,13 +120,35 @@ def test_background_work_uses_flex_on_the_gateway_too(monkeypatch):
     flex = paid_usage._StructuredOpenAI("openai:gpt-6-luna", Reply, "Reply.", 35, False, None,
                                         paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT)
     assert flex.gateway_runnable.alternatives["budgeted_flex"].first.root_client.base_url.host == "ai-gateway.vercel.sh"
-    # The gateway's other providers have no Flex price, so its chat and Responses requests name OpenAI alone.
+    # Only Flex pins the provider. Standard keeps the gateway's normal routing.
     only_openai = {"providerOptions": {"gateway": {"only": ["openai"]}}}
     assert flex.gateway_runnable.alternatives["budgeted_flex"].first.bound.extra_body == only_openai
+    assert flex.gateway_runnable.alternatives["budgeted"].first.bound.extra_body is None
     assert flex.runnable.alternatives["budgeted_flex"].first.bound.extra_body is None
-    assert ai_route.request_options() == {"extra_body": only_openai}
+    assert ai_route.flex_request_options() == {"extra_body": only_openai}
     monkeypatch.setattr(ai_route, "_gateway_until", 0.0)
-    assert ai_route.request_options() == {}
+    assert ai_route.flex_request_options() == {}
+
+
+def test_gateway_responses_pin_only_flex_and_leave_the_standard_fallback_available(monkeypatch):
+    monkeypatch.setattr(ai_route, "_gateway_until", ai_route.monotonic() + ai_route.PROBE_SECONDS)
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.with_options.return_value = client
+    answer = MagicMock()
+    answer.model_dump.return_value = {"status": "completed", "output_text": "{}"}
+    client.responses.create.side_effect = [refusal(429, "capacity"), answer]
+    monkeypatch.setattr(paid_usage, "OpenAI", lambda **_: client)
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: object())
+    monkeypatch.setattr(paid_usage, "record_usage", lambda *_, **__: None)
+
+    body = {"model": "gpt-6-luna", "input": "Fixture", "max_output_tokens": 32}
+    with paid_usage.background_work():
+        paid_usage.invoke_openai_responses(body, step="description_facts")
+    assert client.responses.create.call_args_list == [
+        call(**body, **ai_route.FLEX_GATEWAY_REQUEST, service_tier="flex"),
+        call(**body, service_tier="default"),
+    ]
 
 
 def test_gateway_chat_input_is_priced_at_the_cache_write_rate_it_is_billed_at():

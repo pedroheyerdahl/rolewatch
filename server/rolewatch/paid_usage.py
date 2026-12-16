@@ -423,9 +423,9 @@ class _StructuredOpenAI:
 
     @cached_property
     def gateway_runnable(self):
-        return self._build({**ai_route.gateway_options(), **ai_route.GATEWAY_REQUEST})
+        return self._build(ai_route.gateway_options(), flex_options=ai_route.FLEX_GATEWAY_REQUEST)
 
-    def _build(self, route):
+    def _build(self, route, *, flex_options=None):
         options = {} if self.reasoning_effort is None else {"reasoning_effort": self.reasoning_effort}
         if self.output_token_limit != OPENAI_OUTPUT_TOKEN_LIMIT:
             options["max_completion_tokens"] = self.output_token_limit
@@ -436,7 +436,7 @@ class _StructuredOpenAI:
         # Bind request options at the chat model, before the raw response wrapper.
         budgeted = model.with_structured_output(self.schema, **self.budgeted_options, **response_options)
         flex = init_chat_model(
-            self.name, timeout=FLEX_TIMEOUT, max_retries=0, **options, **route,
+            self.name, timeout=FLEX_TIMEOUT, max_retries=0, **options, **route, **(flex_options or {}),
         ).with_structured_output(self.schema, **self._tier_options("flex"), **response_options)
         return model.with_structured_output(self.schema, **response_options).configurable_alternatives(
             ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted, budgeted_flex=flex,
@@ -692,16 +692,17 @@ def invoke_openai_responses(body, *, step):
         tokens, dollars = None, None
         with OpenAI(timeout=60, max_retries=0, **ai_route.client_options()) as client:
             call = reserve_call("openai", response_maximum_cost(body, _sync_input_tokens(client, body)))
-            route = ai_route.request_options()
             try:
                 answer = None
                 if call is not None and flex_tier():
                     try:
-                        answer = client.with_options(timeout=FLEX_TIMEOUT).responses.create(**body, **route, service_tier="flex")
+                        answer = client.with_options(timeout=FLEX_TIMEOUT).responses.create(
+                            **body, **ai_route.flex_request_options(), service_tier="flex",
+                        )
                     except APIStatusError as error:
                         if not flex_unavailable(error, step):
                             raise
-                answer = (answer or client.responses.create(**body, **route, service_tier="default")).model_dump(mode="json")
+                answer = (answer or client.responses.create(**body, service_tier="default")).model_dump(mode="json")
                 if answer.get("usage"):
                     tokens = response_usage(answer["usage"])
                     # Price what was asked for: a route such as the gateway can name the same model its own way.

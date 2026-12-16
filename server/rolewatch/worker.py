@@ -102,7 +102,7 @@ def process_rescreen(run):
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
             if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
-                AND collection_started_at IS NULL AND scheduled_for IS NOT NULL LIMIT 1""").fetchone():
+                AND collection_started_at IS NULL AND kind='search' LIMIT 1""").fetchone():
                 # On resume, reuse the versions already written by this rescreen.
                 screening_runs.requeue_claimed_run(conn, run)
                 return
@@ -211,7 +211,11 @@ def maintain_workspace():
             workday_page_rechecks = screening_runs.recheck_workday_pages(conn)
     except LockNotAvailable:
         workday_page_rechecks = 0
+    # Release the job and assessment locks before settling their runs, which cancellation locks first.
     with db() as conn:
+        screening_runs.supersede_obsolete_assessments(conn, ASSESSMENT_INPUT_RETIRE_BATCH_SIZE)
+    with db() as conn:
+        screening_runs.settle_drained_runs(conn, ASSESSMENT_INPUT_RETIRE_BATCH_SIZE)
         assessment_inputs_retired = retire_assessment_inputs(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,

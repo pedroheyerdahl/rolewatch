@@ -234,11 +234,11 @@ def test_migration_and_crawls_keep_versions_of_postings_at_the_description_cap(b
                          (Jsonb(row["posting"]), row["opening_id"], row["version"]))
         conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
         conn.execute("ALTER TABLE jobs DROP COLUMN description_digest, DROP CONSTRAINT jobs_description_is_a_text")
-        conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest,
+        conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest, DROP COLUMN priority_requested,
                             DROP CONSTRAINT assessments_description_is_a_text""")
         conn.execute("DROP TABLE rolewatch_index.texts, rolewatch_index.text_dictionaries")
         conn.execute("DELETE FROM rolewatch_control.schema_migrations WHERE version>=70")
-    assert store.migrate(provision_local=True) == 2
+    assert store.migrate(provision_local=True) == len([step for step in store.MIGRATIONS if step[0] >= 70])
     before = index_rows("SELECT opening_id,version,read_digest FROM rolewatch_index.posting_versions ORDER BY 1")
     crawl(12)
     assert index_rows("SELECT opening_id,version,read_digest FROM rolewatch_index.posting_versions ORDER BY 1") == before
@@ -1780,6 +1780,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
 
     def dispatch(model, _messages, *, config):
         assert store.current_workspace_id() == INDEX_WORKSPACE_ID
+        assert config["configurable"]["rolewatch_openai_request"] == "budgeted"
         assert store._pool.get() is pool
         calls.append(model.schema)
         config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens

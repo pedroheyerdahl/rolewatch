@@ -253,16 +253,15 @@ The web reads the title and focus-area limits and the country list from
 
 Call limits count UTC-day attempts. The coverage audit uses the SerpApi and Adzuna limits. Jev is evaluation-only. OpenAI and Exa use the [dollar ceilings](#daily-inference-ceiling).
 
-Work nobody waits on sends its OpenAI calls on the Flex tier, at Batch prices: scheduled refresh runs and re-screens with
-their screening, and index work other than shared reads for a non-scheduled screening and guest previews. A search a
-person starts by saving preferences screens on the standard tier for its first 15 minutes, while they watch results
-arrive, and the rest of its queue on Flex. Previews stay on the standard tier. A Flex request Flex has no capacity
-for, or a model without Flex, falls back to the standard tier at once and logs `flex_unavailable` with its step. The AI
-Gateway serves Flex too, at half price, but only from OpenAI: its Bedrock and Azure endpoints for the same model bill the
-standard price and share no prompt cache, and the gateway moves a request to them without saying so when OpenAI is at
-capacity. Each chat and Responses request sent to the gateway therefore names OpenAI as its only provider, so a
-refusal reaches the fallback above instead. Each call is priced at the tier its reply names, and replays and
-evaluations never use Flex. Every model call logs
+Guest previews and requested searches that start before a workspace's first useful
+search finishes use the standard tier through completion. Later searches, scheduled
+refreshes, re-screens, checks without a run, and background index work use Flex.
+Queue priority and provider tier are separate: promoting a check keeps its owning
+run's tier. On the AI Gateway, only Flex requests pin their provider to OpenAI.
+Standard requests keep the gateway's normal provider routing. Flex requests refused
+for capacity or unsupported by the model fall back to standard and log
+`flex_unavailable` with the step. Each call is priced at the tier its reply names.
+Evaluations use Standard and saved-answer replays use cached replies. Every model call logs
 `openai_input_usage` (or `index_location_batch_finished` for Batch) and every Exa search logs `exa_usage`, each with
 its step and cost.
 

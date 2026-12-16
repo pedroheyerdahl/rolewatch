@@ -14,25 +14,26 @@ from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_C
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
-from .store import (WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
+from .store import (MAX_ASSESSMENT_ATTEMPTS as MAX_ATTEMPTS, WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
                     enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
                     version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
-MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 12
-# A person who starts a search watches its first results arrive. After this long the rest is a backlog nobody waits on.
-WATCHED_FOR = timedelta(minutes=15)
-# Whether nobody waits on run `r`'s work, so it may wait for cheaper capacity: a scheduled refresh, a re-screen, an
-# assessment no run owns, or the tail of a search a person started.
-BACKGROUND = f"""(r.id IS NULL OR r.scheduled_for IS NOT NULL OR r.kind='rescreen'
-    OR COALESCE(r.collection_started_at,r.created_at)<now()-interval '{WATCHED_FOR.total_seconds():.0f} seconds')"""
+# Match and screen on Standard through onboarding. Use the owning run's start so
+# another search completing cannot change the tier of a run already in progress.
+BACKGROUND = f"""(owner.kind IS DISTINCT FROM 'search' OR owner.scheduled_for IS NOT NULL OR EXISTS (
+    SELECT FROM runs r WHERE r.workspace_id=owner.workspace_id AND r.kind='search'
+      AND r.finished_at<=COALESCE(owner.collection_started_at,owner.created_at)
+      AND {store.USEFUL_FINISHED_SEARCH}
+))"""
 RECHECK = """EXISTS (SELECT FROM assessments prior
     WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
       AND prior.result IS NOT NULL)"""
 ACTIONABLE_ASSESSMENT = f"{CANONICAL_JOB} AND j.current_version=a.version AND {OPEN}"
+REQUESTED_SEARCH = "({run}.kind='search' AND {run}.scheduled_for IS NULL) IS TRUE"
 
 
 class RunControlError(Exception):
@@ -113,12 +114,13 @@ def answer_profile_question(conn, job_id, version, decision):
 
 def claim_run(conn, worker_id):
     # The workspace lock serializes claims for different runs in the same workspace.
-    candidate = conn.execute("""
+    candidate = conn.execute(f"""
         SELECT r.workspace_id,r.id,r.collection_started_at IS NULL AS first_claim FROM runs r
         JOIN rolewatch_control.workspaces w ON w.id=r.workspace_id
         WHERE r.state='queued' AND w.blocked_at IS NULL
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        ORDER BY CASE WHEN r.collection_started_at IS NULL THEN r.scheduled_for END NULLS LAST,
+        ORDER BY {REQUESTED_SEARCH.format(run='r')} DESC,
+                 CASE WHEN r.collection_started_at IS NULL THEN r.scheduled_for END NULLS LAST,
                  r.kind='rescreen',r.created_at,r.workspace_id,r.id
         LIMIT 1 FOR NO KEY UPDATE OF w SKIP LOCKED FOR UPDATE OF r SKIP LOCKED
     """).fetchone()
@@ -126,30 +128,35 @@ def claim_run(conn, worker_id):
         return None
     # Take a fresh snapshot after locking the workspace, in case another claim just committed.
     return conn.execute(f"""
-        UPDATE runs r SET state='running',collection_started_at=COALESCE(r.collection_started_at,now()),
+        UPDATE runs owner SET state='running',collection_started_at=COALESCE(owner.collection_started_at,now()),
             worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
-        WHERE (r.workspace_id,r.id)=(%s,%s)
-          AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        RETURNING r.*,%s::boolean AS first_claim,{BACKGROUND} AS background
+        WHERE (owner.workspace_id,owner.id)=(%s,%s)
+          AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=owner.workspace_id AND active.state='running')
+        RETURNING owner.*,%s::boolean AS first_claim,
+                  {REQUESTED_SEARCH.format(run='owner')} AS requested,{BACKGROUND} AS background
     """, (worker_id, LEASE_DURATION, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
 
 
 def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
-    """Take one assessment per workspace before taking a second from any."""
+    """Serve requested searches first, sharing slots across workspaces within each priority."""
+    # A final attempt can jump the queue only when it can run alone right away.
+    priority = "(requested AND (%(idle)s OR attempts<%(max_attempts)s-1))"
     tasks = conn.execute(f"""
         WITH eligible AS (
-            SELECT a.workspace_id,a.version,a.attempts,{RECHECK} AS recheck,r.created_at,
-                   {BACKGROUND} AS background
+            SELECT a.workspace_id,a.version,a.run_id,a.attempts,a.priority_requested,{RECHECK} AS recheck,
+                   (a.priority_requested OR {REQUESTED_SEARCH.format(run='r')}) AS requested,r.created_at
             FROM assessments a
+            JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
             WHERE a.state='queued' AND a.attempts<%(max_attempts)s AND w.blocked_at IS NULL
               AND (a.run_id IS NULL OR r.state NOT IN ('queued','running','paused'))
               AND (a.retry_at IS NULL OR a.retry_at<=now())
         ), ranked AS (
-            SELECT *,row_number() OVER priority AS turn,first_value(recheck) OVER priority AS first_recheck
+            SELECT *,{priority} AS queue_priority,row_number() OVER priority AS turn,
+                   first_value(recheck) OVER priority AS first_recheck
             FROM eligible
-            WINDOW priority AS (PARTITION BY workspace_id ORDER BY recheck,created_at,version)
+            WINDOW priority AS (PARTITION BY workspace_id,{priority} ORDER BY recheck,created_at,version)
         ), in_flight AS (
             SELECT workspace_id,count(*) AS total FROM assessments WHERE state='running' GROUP BY workspace_id
         ), available AS MATERIALIZED (
@@ -158,23 +165,25 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             JOIN rolewatch_control.workspaces w ON w.id=q.workspace_id
             LEFT JOIN in_flight f ON f.workspace_id=q.workspace_id
             WHERE q.recheck=q.first_recheck AND a.state='queued' AND a.attempts=q.attempts
+              -- A concurrent request can promote this check after the ranking snapshot.
+              AND a.run_id IS NOT DISTINCT FROM q.run_id AND a.priority_requested=q.priority_requested
               AND w.blocked_at IS NULL AND (a.retry_at IS NULL OR a.retry_at<=now())
-            ORDER BY round,w.last_assessment_claim_at NULLS FIRST,q.recheck,q.created_at,q.workspace_id,q.version
+            ORDER BY q.queue_priority DESC,round,w.last_assessment_claim_at NULLS FIRST,q.recheck,q.created_at,q.workspace_id,q.version
             LIMIT %(slots)s FOR UPDATE OF a SKIP LOCKED FOR NO KEY UPDATE OF w SKIP LOCKED
         ), batch AS (
             SELECT *,row_number() OVER priority AS position,first_value(attempts) OVER priority AS first_attempts
             FROM available WINDOW priority AS (
-                ORDER BY round,last_assessment_claim_at NULLS FIRST,recheck,created_at,workspace_id,version
+                ORDER BY queue_priority DESC,round,last_assessment_claim_at NULLS FIRST,recheck,created_at,workspace_id,version
             )
         ), claimed AS (
             UPDATE assessments a SET state='running',retry_at=NULL,budget_deferred=false,
                 attempts=LEAST(b.attempts+1,%(max_attempts)s-1),
                 worker_id=%(worker_id)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
-            FROM batch b
+            FROM batch b LEFT JOIN runs owner ON (owner.workspace_id,owner.id)=(b.workspace_id,b.run_id)
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
             RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,
-                      b.attempts+1 AS attempt,b.recheck,b.background,b.position
+                      b.attempts+1 AS attempt,b.recheck,b.requested,{BACKGROUND} AS background,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
@@ -310,24 +319,42 @@ CURRENT_OPEN_ASSESSMENTS = f"""
     WHERE {RECHECKABLE}
 """
 def queue_match(conn, *, refreshed_at=None):
-    """Queue a search that matches this account against the index, unless one is already waiting to start.
+    """Queue a search against the index or promote the scheduled search already waiting for this account.
 
     `refreshed_at` names the index refresh the search covers, so each refresh queues it once. Returns the new run's id,
-    or None when no model is configured, the account is blocked, it has no search brief, or a waiting search already covers it."""
+    or the promoted run's id. A search can queue only with a model, an unblocked account, and a saved search brief."""
     if not model_configured():
         return None
     # Take the lock that preference saves hold, so a save and a refresh queue one search between them.
     conn.execute("SELECT FROM profile FOR UPDATE")
     if workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
         return None
-    if conn.execute("SELECT 1 FROM runs WHERE kind='search' AND state='queued' AND collection_started_at IS NULL"
-                    ).fetchone():
-        return None
+    waiting = conn.execute("""SELECT id,scheduled_for FROM runs
+        WHERE kind='search' AND state='queued' AND collection_started_at IS NULL
+        ORDER BY (scheduled_for IS NULL) DESC,created_at,id LIMIT 1""").fetchone()
+    if waiting:
+        if refreshed_at is not None or waiting["scheduled_for"] is None:
+            return None
+        promoted = conn.execute("""UPDATE runs SET scheduled_for=NULL
+            WHERE id=%s AND state='queued' AND collection_started_at IS NULL RETURNING id""",
+            (waiting["id"],)).fetchone()
+        if promoted:
+            return promoted["id"]
     queued = conn.execute("""
         INSERT INTO runs (id,kind,scheduled_for) VALUES (gen_random_uuid(),'search',%s)
         ON CONFLICT (workspace_id,scheduled_for) WHERE scheduled_for IS NOT NULL DO NOTHING RETURNING id
     """, (refreshed_at,)).fetchone()
     return queued and queued["id"]
+
+
+def prioritize_matched_assessments(conn, run_id, job_ids):
+    """Give queued matches priority while keeping their original run and retry state."""
+    conn.execute("""
+        UPDATE assessments a SET priority_requested=true FROM jobs j
+        WHERE (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
+          AND j.id=ANY(%s) AND a.state='queued' AND NOT a.priority_requested
+          AND a.run_id IS DISTINCT FROM %s
+    """, (job_ids, run_id))
 
 
 def save_criteria(conn, settings):
@@ -420,7 +447,8 @@ def claim_replays(conn, run, tried, limit):
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-            WHERE a.run_id=%s AND a.state='queued' AND {RECHECK} AND NOT a.version=ANY(%s)
+            WHERE a.run_id=%s AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
+              AND {RECHECK} AND NOT a.version=ANY(%s)
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
@@ -502,13 +530,11 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
+    if not row or row["state"] in ("cancelled", "paused") or not (collected or row["state"] == "screening"):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
-    if pending and row["state"] == "paused":
-        return
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
@@ -531,6 +557,34 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
               AND first_matches_email_due_at IS NULL AND first_matches_emailed_at IS NULL
               AND EXISTS (SELECT {JOBS} WHERE {CANONICAL_JOB} AND {TO_REVIEW})""")
     return state
+
+
+def supersede_obsolete_assessments(conn, limit):
+    """Retire queued versions without claiming them or loading their saved inputs."""
+    return conn.execute("""
+        WITH obsolete AS (
+            SELECT a.workspace_id,a.version
+            FROM assessments a JOIN jobs j ON (j.workspace_id,j.id)=(a.workspace_id,a.job_id)
+            WHERE a.state='queued' AND a.version IS DISTINCT FROM j.current_version
+            ORDER BY a.version LIMIT %s FOR UPDATE OF j,a SKIP LOCKED
+        )
+        UPDATE assessments a SET state='superseded'
+        FROM obsolete o WHERE (a.workspace_id,a.version)=(o.workspace_id,o.version)
+    """, (limit,)).rowcount
+
+
+def settle_drained_runs(conn, limit):
+    """Finish runs whose last queued check was retired, even after a worker restart."""
+    runs = conn.execute("""
+        SELECT r.id FROM runs r
+        WHERE r.state='screening' AND NOT EXISTS (
+            SELECT FROM assessments a WHERE (a.workspace_id,a.run_id)=(r.workspace_id,r.id)
+              AND a.state IN ('queued','running')
+        )
+        ORDER BY r.created_at,r.id LIMIT %s FOR UPDATE OF r SKIP LOCKED
+    """, (limit,)).fetchall()
+    for run in runs:
+        settle_run(conn, run["id"])
 
 
 def _lock_assessment_run(conn, task):
@@ -575,11 +629,12 @@ def prepare_assessment(conn, task):
         # Keep the frozen input but restart screening under the executing policy.
         envelope = {"posting": posting, "profile": profile, "policy": store.POLICY,
                     **{key: snapshot[key] for key in ("review_fingerprint", "employer_key") if snapshot.get(key)}}
-        store.queue_assessment(conn, version, task["job_id"], task["run_id"], envelope)
-        conn.execute("UPDATE jobs SET current_version=%s WHERE id=%s", (version, task["job_id"]))
+        store.queue_assessment(conn, version, task["job_id"], task["run_id"], envelope,
+                               priority_requested=task["priority_requested"])
+        store.replace_assessment(conn, task["job_id"], task["version"], version)
         mark_inbox_changed(conn)
-    conn.execute("""UPDATE assessments SET state='superseded',worker_id=NULL,claim_id=NULL,
-                    lease_expires_at=NULL,error=NULL WHERE version=%s""", (task["version"],))
+    else:
+        store.supersede_assessment(conn, task["version"])
     if task["run_id"]:
         settle_run(conn, task["run_id"])
     return False
@@ -654,7 +709,13 @@ def finish_assessment(conn, task, outcome: dict | Exception, *, issues=(), draft
     # The answer request locks the profile too. Take it before the assessment so either side can queue a recheck.
     question = result.get("profile_question") if result and result["outcome"] == "needs_review" else None
     profile = profile_data(conn, lock=True) if question else None
+    job = conn.execute("SELECT current_version FROM jobs WHERE id=%s FOR UPDATE", (task["job_id"],)).fetchone()
     if not _assessment_claim_valid(conn, task):
+        return
+    if job["current_version"] != task["version"]:
+        store.supersede_assessment(conn, task["version"])
+        if run_id:
+            settle_run(conn, run_id)
         return
     if run_id:
         for category in sorted(categories):

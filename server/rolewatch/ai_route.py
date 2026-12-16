@@ -55,14 +55,13 @@ def gateway_options() -> dict:
     return {"base_url": GATEWAY_URL, "api_key": os.environ["AI_GATEWAY_API_KEY"].strip()}
 
 
-# The gateway spreads a model over several providers. Only OpenAI bills Flex at half price and reads the prompt cache
-# its own calls wrote, so each chat or Responses request sent to the gateway names OpenAI as its only provider.
-GATEWAY_REQUEST = {"extra_body": {"providerOptions": {"gateway": {"only": ["openai"]}}}}
+# Gateway Flex requests must stay with OpenAI for Flex pricing. Standard requests keep provider failover.
+FLEX_GATEWAY_REQUEST = {"extra_body": {"providerOptions": {"gateway": {"only": ["openai"]}}}}
 
 
-def request_options() -> dict:
-    """Arguments for one chat or Responses request on the current route."""
-    return GATEWAY_REQUEST if via_gateway() else {}
+def flex_request_options() -> dict:
+    """Arguments for a Flex Responses request on the current route."""
+    return FLEX_GATEWAY_REQUEST if via_gateway() else {}
 
 
 def paused_seconds() -> float:

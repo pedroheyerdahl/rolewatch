@@ -442,7 +442,7 @@ def test_screening_nobody_waits_on_is_claimed_as_background_work(workspace_datab
 
     posting = {**POSTING, "url": f"https://jobs.lever.co/background-fixture/{uuid4()}"}
     with store.db() as conn:
-        run = store.enqueue_run(conn, "live")
+        run = store.enqueue_run(conn, "search")
         assert store.version_posting(conn, posting, profile, run)
         record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
@@ -458,7 +458,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
 
     posting = {**POSTING, "url": f"https://jobs.lever.co/lease-fixture/{uuid4()}"}
     with store.db() as conn:
-        run = store.enqueue_run(conn, "live")
+        run = store.enqueue_run(conn, "search")
         assert store.version_posting(conn, posting, profile, run)
         record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
@@ -478,8 +478,8 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     def resume_model(_, *, context):
         with store.db() as conn:
             conn.execute("UPDATE assessments SET lease_expires_at=now()-interval '1 second'")
-            # Once a person's search has run past the watched window, its checks may wait for cheaper capacity.
-            conn.execute("UPDATE runs SET collection_started_at=now()-%s", (screening_runs.WATCHED_FOR,))
+            # The onboarding search stays on Standard even after an hour and a worker recovery.
+            conn.execute("UPDATE runs SET collection_started_at=now()-interval '1 hour'")
         worker.maintenance_tick()
         with store.db(control=True) as conn:
             replacements.extend(screening_runs.claim_assessments(conn, owner))
@@ -488,7 +488,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
 
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
-    assert replacement["background"] is True
+    assert replacement["background"] is False
     assert replacement["claim_id"] != original["claim_id"]
     assert not exa_transport.requests
     with store.db() as conn:
@@ -719,7 +719,8 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
                 f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body
                     FROM assessments a WHERE job_id=%s""", (job_id,)).fetchall())
             # Board facts read under an earlier policy may be stale. The upgrade reads them again from the job.
-            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,board_facts}','{}')
+            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,board_facts}','{}'),
+                                                   priority_requested=true
                             WHERE job_id=%s""", (job_id,))
             screening_runs.settle_run(conn, run_id, collected=True)
 
@@ -732,6 +733,7 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             queued = next(a for a in assessments if a["version"] != prior["version"])
             assert saved["state"] == "superseded"
             assert queued["state"] == "queued" and queued["run_id"] == run_id
+            assert queued["priority_requested"]
             assert queued["current_version"] == store.assessment_version(
                 prior["input"]["posting"], current_profile, store.POLICY,
             ) == queued["version"]
