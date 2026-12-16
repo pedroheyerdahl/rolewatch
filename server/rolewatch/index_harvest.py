@@ -221,11 +221,12 @@ def harvest(crawl):
         # Postings that harvested boards publish on employers' own careers hosts point at sites to look at.
         with db(control=True) as conn:
             site_urls = [row["url"] for row in index_store.posting_hosts(conn)]
-    return register_boards(crawl, *boards_and_sites(crawl, urls, site_urls), "harvest")
+    counts, _ = register_boards(crawl, *boards_and_sites(crawl, urls, site_urls), "harvest")
+    return counts
 
 
 def register_boards(label, boards, listed, origin):
-    """Validate and register the named sources. Return counts by source kind."""
+    """Validate and register the named sources. Return counts and boards whose reads can be retried."""
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, label)
     report = defaultdict(Counter)
@@ -261,6 +262,7 @@ def register_boards(label, boards, listed, origin):
             pools[kind] = ThreadPoolExecutor(max_workers=workers)
         return pools[kind]
 
+    retryable = []
     try:
         # A transient failure is read once more after the others, since a Web Data Commons release is harvested once.
         for attempt in (1, 2):
@@ -269,9 +271,11 @@ def register_boards(label, boards, listed, origin):
             for read in as_completed(reads):
                 check_worker_stopping()
                 board, outcome = reads[read], _outcome(read.exception())
-                if outcome == "failed" and attempt == 1:
-                    pending.append(board)
-                    continue
+                if outcome == "failed":
+                    if attempt == 1:
+                        pending.append(board)
+                        continue
+                    retryable.append(board)
                 record(board, outcome)
     finally:
         for executor in pools.values():
@@ -279,7 +283,7 @@ def register_boards(label, boards, listed, origin):
         for executor in pools.values():
             executor.shutdown()
         source_http.request_slot.reset(slots)
-    return {kind: dict(counts) for kind, counts in sorted(report.items())}
+    return {kind: dict(counts) for kind, counts in sorted(report.items())}, retryable
 
 
 def run_labeled(label, work, event_name, extra=lambda report: {}, **fields):

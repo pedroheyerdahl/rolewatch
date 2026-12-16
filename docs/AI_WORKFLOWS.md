@@ -410,8 +410,10 @@ same source validation and registration as the harvest. For a lead that links to
 an independent employer, the validator checks the linked job page before searching
 its site for a job sitemap. Paid responses are saved before validation. The
 validator links newly registered sources to the search in the same transaction,
-so the worker can resume after a stop. Provider refusals leave the day eligible
-to resume within `SOURCE_DISCOVERY_DAILY_USD`.
+so the worker can resume after a stop. Candidates with transient validation
+failures remain in the saved response for up to a week. The next discovery run
+retries those candidates without another Exa search for them. Temporary provider
+pauses leave the day eligible to resume within `SOURCE_DISCOVERY_DAILY_USD`.
 
 **Benchmark.** Run `source_discovery` with a frozen registry, rejections, audit
 misses and held-out references. The same evaluator runs employer lookups alone

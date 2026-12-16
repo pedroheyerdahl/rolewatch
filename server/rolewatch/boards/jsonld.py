@@ -272,6 +272,7 @@ def discover(domain, *, job_leads=()):
     A site may serve its sitemaps only on the www host, because the bare domain has nothing to read, does not
     resolve, or has no certificate. A network or server error on both hosts is transient, so the harvest tries again."""
     lead_robots = {}
+    lead_failure = None
     for lead in job_leads:
         lead_host = urlsplit(lead).hostname
         if lead_host not in lead_robots:
@@ -281,9 +282,14 @@ def discover(domain, *, job_leads=()):
         try:
             if read_page(None, lead) is not None:
                 break
-        except PageWithoutPosting:
-            continue
+        except (OSError, ValueError) as error:
+            if isinstance(error, HTTPError):
+                error.close()
+            if source_http.transient(error) and not isinstance(error, source_http.NonPublicAddress):
+                lead_failure = error
     else:
+        if lead_failure is not None:
+            raise lead_failure
         if job_leads:
             raise PageWithoutPosting(f"{domain} does not link to a readable open posting")
 

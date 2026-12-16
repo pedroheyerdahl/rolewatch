@@ -17,7 +17,7 @@ from .index_dedup import role_key
 from .index_harvest import boards_and_sites, candidate_board, register_boards, run_labeled, site_candidate
 from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, remaining_background, remaining_daily, structured_model
 from .store import active_discovery_criteria, bind_workspace, check_worker_stopping, db
-from .telemetry import event, failure_reason
+from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
 from .text import text_key
 
 BUDGET = "source_discovery"
@@ -191,41 +191,49 @@ def due_employers():
 
 def _register(label, boards, listed, report):
     if not boards:
-        return
-    counts = register_boards(label, boards, listed, "discovery")
+        return []
+    counts, retryable = register_boards(label, boards, listed, "discovery")
     for kind, values in counts.items():
         report[kind].update(values)
+    return retryable
 
 
-def _register_paid_searches(label, report):
-    with db(control=True) as conn:
-        pending = index_store.pending_discovery_searches(conn)
+def _register_paid_searches(label, pending, report):
     if not pending:
         return
-    boards, listed, tenants, counts = {}, set(), {}, []
+    boards, listed, tenants, counts = {}, set(), {}, {}
     for search_row in pending:
-        urls, links = (search_row["pending_links"][key] for key in ("urls", "links"))
-        candidates, tenant_sites = boards_and_sites(label, urls + links, urls, tenants=tenants)
-        if search_row["scope"] == "demand":
-            _add_linked_employers(candidates, links)
+        payload = search_row["pending_links"]
+        search_id = search_row["id"]
+        if "boards" in payload:
+            candidates = {board["url"]: board for board in payload["boards"]}
+            counts[search_id] = search_row["candidates"]
+        else:
+            urls, links = payload["urls"], payload["links"]
+            candidates, tenant_sites = boards_and_sites(label, urls + links, urls, tenants=tenants)
+            if search_row["scope"] == "demand":
+                _add_linked_employers(candidates, links)
+            listed.update(tenant_sites)
+            counts[search_id] = len(candidates)
+            report["searches"]["count"] += 1
         for url, board in candidates.items():
-            previous = boards.setdefault(url, board | {"discovery_search_id": search_row["id"]})
+            previous = boards.setdefault(url, board | {"discovery_search_id": search_id})
             if "job_leads" in previous:
                 if "job_leads" in board:
                     previous["job_leads"] = list(dict.fromkeys(previous["job_leads"] + board["job_leads"]))[:MAX_LINKED_POSTINGS]
                 else:
                     previous.pop("job_leads")
-        listed.update(tenant_sites)
-        counts.append((len(candidates), search_row["id"]))
-    _register(label, boards, listed, report)
+    retryable = defaultdict(list)
+    for board in _register(label, boards, listed, report):
+        retryable[board["discovery_search_id"]].append(board)
     with db(control=True) as conn:
-        index_store.finish_discovery_searches(conn, counts)
-    report["searches"]["count"] += len(pending)
+        index_store.record_discovery_validation(conn, counts, retryable)
 
 
 def run_round(label, queries, report, *, scope, results):
     """Save each paid response before validation, so a restart reuses it."""
     attempted, stop = 0, False
+    receipts = []
     with db(control=True) as conn:
         saved = index_store.saved_discovery_queries(conn, label, scope)
     for query in queries:
@@ -246,10 +254,10 @@ def run_round(label, queries, report, *, scope, results):
             event("source_discovery_search_failed", level="warn", reason=failure_reason(error))
         else:
             with db(control=True) as conn:
-                index_store.save_discovery_search(conn, label, scope, query, urls, links)
+                receipts.append(index_store.save_discovery_search(conn, label, scope, query, urls, links))
             saved.add(query)
         attempted += 1
-    _register_paid_searches(label, report)
+    _register_paid_searches(label, receipts, report)
     return attempted, stop
 
 
@@ -258,7 +266,9 @@ def discover(label, dollars, *, include_demand=True, public_roles=None):
 
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
-    _register_paid_searches(label, report)
+    with db(control=True) as conn:
+        pending = index_store.pending_discovery_searches(conn)
+    _register_paid_searches(label, pending, report)
     employers = due_employers()
     for start in range(0, len(employers), EMPLOYERS_PER_ROUND):
         batch = employers[start:start + EMPLOYERS_PER_ROUND]
@@ -297,6 +307,8 @@ def discover(label, dollars, *, include_demand=True, public_roles=None):
         try:
             queries = plan_queries(demand, slots)
         except PaidUsageLimit as error:
+            if error.reason == OPENAI_QUOTA_ERROR:
+                raise
             event("source_discovery_stopped", reason=error.reason)
             break
         if not queries:
@@ -329,7 +341,7 @@ def discovery_tick():
         run_day(f"{DAY_PREFIX}{datetime.now(UTC).date().isoformat()}", dollars)
     except CancelledError:
         return
-    except exa_client.ExaError as error:
+    except (exa_client.ExaError, PaidUsageLimit) as error:
         event("source_discovery_paused", level="warn", reason=failure_reason(error))
     except Exception as error:
         event("source_discovery_failed", level="error", reason=failure_reason(error))

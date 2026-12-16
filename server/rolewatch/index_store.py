@@ -2091,20 +2091,25 @@ def saved_discovery_queries(conn, crawl, scope):
 
 
 def save_discovery_search(conn, crawl, scope, query, urls, links):
-    conn.execute("""INSERT INTO rolewatch_index.discovery_searches
-                    (crawl,query,scope,results,candidates,new_sources,source_ids,pending_links)
-                    VALUES (%s,%s,%s,%s,0,0,'{}',%s)""",
-                 (crawl, query, scope, len(urls), Jsonb({"urls": urls, "links": links})))
+    return conn.execute("""INSERT INTO rolewatch_index.discovery_searches
+                            (crawl,query,scope,results,candidates,new_sources,source_ids,pending_links)
+                            VALUES (%s,%s,%s,%s,0,0,'{}',%s) RETURNING id,scope,candidates,pending_links""",
+                        (crawl, query, scope, len(urls), Jsonb({"urls": urls, "links": links}))).fetchone()
 
 
 def pending_discovery_searches(conn):
-    return conn.execute("""SELECT id,scope,pending_links FROM rolewatch_index.discovery_searches
+    # Retry validation for a week. Keep unread paid responses until they have been processed once.
+    conn.execute("""UPDATE rolewatch_index.discovery_searches SET pending_links=NULL
+                    WHERE pending_links ? 'boards' AND searched_at <= now() - %s""", (timedelta(days=7),))
+    return conn.execute("""SELECT id,scope,candidates,pending_links FROM rolewatch_index.discovery_searches
                            WHERE pending_links IS NOT NULL ORDER BY id""").fetchall()
 
 
-def finish_discovery_searches(conn, counts):
+def record_discovery_validation(conn, counts, retryable):
     conn.cursor().executemany("""UPDATE rolewatch_index.discovery_searches
-                                 SET candidates=%s,pending_links=NULL WHERE id=%s""", counts)
+                                 SET candidates=%s,pending_links=%s WHERE id=%s""",
+                              [(count, Jsonb({"boards": retryable[search_id]}) if search_id in retryable else None,
+                                search_id) for search_id, count in counts.items()])
 
 
 def public_discovery_roles(conn, keys):

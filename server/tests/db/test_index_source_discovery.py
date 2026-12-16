@@ -136,6 +136,7 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
 
 def test_scheduled_discovery_respects_budget_and_attributes_verified_leads(boards, exa_search, jsonld_site, monkeypatch):
     from rolewatch import source_discovery, worker
+    from rolewatch.telemetry import OPENAI_QUOTA_ERROR
 
     boards.rows[BOARD] = [listing(3, title="Data Engineer")]
     crawl()
@@ -161,13 +162,22 @@ def test_scheduled_discovery_respects_budget_and_attributes_verified_leads(board
     monkeypatch.setattr(source_discovery, "invoke_openai", plan)
     url = "https://boards-api.greenhouse.io/v1/boards/new-employer/jobs"
     navigation = f"{CAREERS}/about/"
-    jsonld_site.pages[navigation] = "<html>About the company</html>"
+    jsonld_site.pages[navigation] = HTTPError(navigation, 403, "Forbidden", {}, None)
     exa_search.results = [["https://job-boards.greenhouse.io/new-employer/jobs/12",
                            {"url": f"{AGGREGATOR}/vacature/hovenier/",
                             "extras": {"links": [navigation, f"{CAREERS}/vacatures/planner/"]}}]]
     boards.rows[url] = [listing(12)]
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "0.10")
     tick = next(job for job in worker.periodic_jobs() if job is source_discovery.discovery_tick)
+
+    def paused(*_args, **_kwargs):
+        raise paid_usage.PaidUsageLimit("Provider temporarily paused", datetime.now(UTC).date(), reason=OPENAI_QUOTA_ERROR)
+
+    with monkeypatch.context() as m:
+        m.setattr(source_discovery, "invoke_openai", paused)
+        tick()
+    assert index_rows("SELECT state FROM rolewatch_index.harvests") == [{"state": "failed"}]
+    assert exa_search.queries == []
     tick()
     assert exa_search.queries == [query]
     payload, = model_calls
@@ -208,6 +218,32 @@ def test_discovery_resumes_paid_search_and_keeps_attribution_after_registration(
     assert index_rows("""SELECT s.url,q.new_sources,q.pending_links FROM rolewatch_index.discovery_searches q
                          JOIN rolewatch_index.sources s ON s.id=ANY(q.source_ids)""") == [
         {"url": board, "new_sources": 1, "pending_links": None}]
+
+
+def test_discovery_retries_only_unverified_sources_from_a_paid_response(boards, exa_search):
+    from rolewatch import source_discovery
+
+    _cover_companies("Newco")
+    reliable, unavailable = (f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+                             for slug in ("newco", "secondco"))
+    boards.rows.update({reliable: [listing(1)], unavailable: TimeoutError()})
+    exa_search.results = [[f"https://job-boards.greenhouse.io/{slug}/jobs/1" for slug in ("newco", "secondco")]]
+    label = "discovery-2026-12-08"
+
+    source_discovery.run_day(label, Decimal("5"))
+    search, = index_rows("SELECT candidates,new_sources,pending_links FROM rolewatch_index.discovery_searches")
+    assert search["candidates"] == 2 and search["new_sources"] == 1
+    assert [board["url"] for board in search["pending_links"]["boards"]] == [unavailable]
+    assert source_discovery.run_day(label, Decimal("5")) is None
+
+    boards.rows[unavailable] = [listing(2)]
+    boards.reads.clear()
+    report = source_discovery.run_day("discovery-2026-12-09", Decimal("5"))
+    assert "searches" not in report
+    assert boards.reads == [unavailable]
+    assert exa_search.queries == ["Newco careers"]
+    assert index_rows("SELECT candidates,new_sources,pending_links FROM rolewatch_index.discovery_searches") == [
+        {"candidates": 2, "new_sources": 2, "pending_links": None}]
 
 
 def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(disposable_database, exa_search):

@@ -1470,13 +1470,26 @@ def test_jsonld_site_respects_robots_for_the_site_and_linked_postings(jsonld_sit
     with pytest.raises(jsonld.SiteBlocked):
         jsonld.discover("werkenbij.vanderzee.nl")
 
-
     host = "werkenbij.vanderzee.nl"
     lead = f"https://{host}/vacatures/planner/"
     jsonld_site.pages[f"https://{host}/robots.txt"] = "User-agent: *\nDisallow: /vacatures/"
     with pytest.raises(jsonld.PageWithoutPosting):
         jsonld.discover(host, job_leads=[lead])
     assert lead not in jsonld_site.reads
+
+
+def test_invalid_linked_posting_does_not_reject_its_employer_site(jsonld_site):
+    from rolewatch import index_harvest
+
+    host = "werkenbij.vanderzee.nl"
+    lead = f"{CAREERS}/about/"
+    jsonld_site.pages[lead] = source_http.ResponseTooLarge()
+    with pytest.raises(jsonld.PageWithoutPosting) as caught:
+        jsonld.discover(host, job_leads=[lead])
+    assert index_harvest._outcome(caught.value) == "unverified_lead"
+    source, = jsonld.discover(host)
+    assert source["url"] == CAREERS_SITEMAP
+
 
 def test_jsonld_site_with_no_robots_txt_is_open_and_one_that_cannot_answer_is_tried_again(jsonld_site):
     host = "werkenbij.vanderzee.nl"
