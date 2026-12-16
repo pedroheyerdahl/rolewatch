@@ -136,14 +136,17 @@ undecided jobs. A search retries cancelled checks. When a deploy changes the
 screening policy, the worker queues one such pass in each account that shows a
 result decided under the earlier policy.
 Switching models alone preserves assessments and title decisions whose inputs
-still match. The inbox keeps the previous result visible during a recheck and
-after a failure or cancellation. Application decisions have their own history.
+still match. A material change replaces the job's desired check and revokes
+the older check in one transaction. The inbox keeps the last published result
+visible during a recheck and after a failure or cancellation, subject to
+location and job status. Application decisions have their own history.
 
 The [worker](../server/rolewatch/worker.py) owns batch transactions and runs
 the graph. It binds the claim once. [Provider usage](../server/rolewatch/paid_usage.py)
 checks that claim when reserving spend or before switching to the index budget
-for a shared read. `finish_assessment` verifies the lease again before writing
-the result, settling the run and notifying the inbox in one transaction.
+for a shared read. `finish_assessment` verifies the lease and the job's desired
+version before publishing the result, settling the run and notifying the inbox
+in one transaction.
 A card shown after the last fit attempt fails follows the same path.
 
 Screening uses the [inference budgets](OPERATIONS.md#daily-inference-ceiling).
@@ -196,14 +199,20 @@ renew the lease of a batch slower than the lease, and a replacement worker can
 resume while an expired worker unwinds.
 
 A worker can collect in up to six workspaces at once, with one collecting run
-per workspace, and screen up to twelve assessments concurrently. The collection
-limit applies to active runs. The queue holds refresh searches when all slots
-are busy. Screening
-can start after its run leaves collection, including while a newer run is
-collecting in that workspace. A claim batch takes one eligible assessment per
-workspace before taking a second. Between batches, the longest-waiting
-workspaces get the next slots. Within each workspace, first assessments precede
-rechecks.
+per workspace, and screen up to twelve assessments concurrently. User-requested
+searches take the next available collection and screening slots ahead of
+background work. A request promotes a scheduled search that is still waiting.
+Matching also brings forward queued checks for its matches. Those checks keep
+their original run and its inference tier, as well as their attempts and retry
+times. Screening can start after its run leaves collection,
+including while a newer run is collecting in that workspace. Within each
+priority, the worker shares slots across workspaces and screens new jobs before
+rechecks in the same workspace. A final attempt gets the priority boost when
+the screening pool is idle and the attempt can run alone. If a superseded
+assessment version becomes current again, it keeps its saved retry delay.
+Replay honors that delay too. A restored check keeps its run's billing hold
+until matching clears it. A revoked final attempt uses up the last retry for
+that version.
 
 Every five seconds, maintenance reads the latest index refresh and opens a
 workspace transaction for each active account it has not matched yet. A locked
@@ -211,7 +220,7 @@ workspace waits for the next pass instead of delaying the others, and queuing a
 refresh search also retries a failed preference update. A rescreen first decides each check it
 queues from saved fact reads and step replies, refusing any paid call. A check that
 needs a paid read or reply goes back to the queue, behind first screenings. A
-rescreen yields between batches when maintenance has queued a refresh search. The same pass recovers expired work. Input retirement
+rescreen yields between batches when a new search is waiting. The same pass recovers expired work. Input retirement
 and heartbeat counts run per workspace. A worker claims each invite request
 alert before calling Resend, and retries reuse the request's idempotency key.
 

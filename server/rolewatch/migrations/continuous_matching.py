@@ -26,3 +26,7 @@ def migrate(conn, _version):
 def drop_pause(conn, _version):
     """Accounts are no longer paused by hand: one nobody uses stops being matched after two weeks on its own."""
     conn.execute("UPDATE profile SET data=data - 'matches_paused' WHERE data ? 'matches_paused'")
+
+
+def prioritize_screening(conn, _version):
+    conn.execute("ALTER TABLE assessments ADD COLUMN priority_requested boolean NOT NULL DEFAULT false")

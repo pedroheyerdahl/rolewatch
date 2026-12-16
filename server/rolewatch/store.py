@@ -70,7 +70,7 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
               (67, job_index.resume_held_boards), (68, index_facts.location_digest),
               (69, index_facts.workday_page_rechecks), (70, index_texts.migrate),
-              (71, workspace_texts.migrate))
+              (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -89,6 +89,7 @@ UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
+MAX_ASSESSMENT_ATTEMPTS = 3
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, UNKNOWN_APPLICATION_STAGE,
 )
@@ -925,7 +926,7 @@ def assessment_version(posting, profile, policy):
     return content_hash.digest([material, profile, policy, "model", RESULT_SALT])
 
 
-def queue_assessment(conn, version, job_id, run_id, envelope):
+def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_requested=False):
     """Queue the assessment with references to the saved profile, the description's text, which the job it screens
     already names, and any index board facts."""
     posting = envelope["posting"]
@@ -936,18 +937,62 @@ def queue_assessment(conn, version, job_id, run_id, envelope):
     return conn.execute(
         f"""WITH profile AS (
                INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s) ON CONFLICT DO NOTHING
+           ), paused_owner AS MATERIALIZED (
+               -- Keep this hold without waiting on a cancellation that needs the assessment row.
+               SELECT r.id FROM assessments a JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
+               WHERE a.version=%(version)s AND a.state='superseded' AND r.state='paused'
+               FOR KEY SHARE OF r SKIP LOCKED
            )
-           INSERT INTO assessments(version,job_id,run_id,input,description_digest)
+           INSERT INTO assessments(version,job_id,run_id,input,description_digest,priority_requested)
            VALUES (%(version)s,%(job_id)s,%(run_id)s,
-                   %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s)
-           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
-               input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest
-           WHERE assessments.state=ANY(%(retryable)s) RETURNING version""",
+                   %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s,%(priority)s)
+           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',
+               run_id=COALESCE((SELECT id FROM paused_owner),excluded.run_id),
+               attempts=CASE WHEN assessments.state='superseded' THEN assessments.attempts ELSE 0 END,
+               error=CASE WHEN assessments.state='superseded' THEN assessments.error END,
+               retry_at=CASE WHEN assessments.state='superseded' THEN assessments.retry_at END,
+               budget_deferred=(assessments.state='superseded' AND assessments.budget_deferred),
+               input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest,
+               priority_requested=excluded.priority_requested
+           WHERE assessments.state=ANY(%(retryable)s) AND (
+               assessments.state<>'superseded' OR (
+                   assessments.attempts<%(max_attempts)s AND (
+                       EXISTS (SELECT FROM paused_owner) OR NOT EXISTS (
+                           SELECT FROM runs r WHERE (r.workspace_id,r.id)=(assessments.workspace_id,assessments.run_id)
+                             AND r.state='paused'
+                       )
+                   )
+               )
+           ) RETURNING version""",
         {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
          "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
          "description": None if description is None else index_text.digest(description),
-         "retryable": list(RETRYABLE_ASSESSMENT_STATES)},
+         "retryable": list(RETRYABLE_ASSESSMENT_STATES), "priority": priority_requested,
+         "max_attempts": MAX_ASSESSMENT_ATTEMPTS},
     ).fetchone() is not None
+
+
+def replace_assessment(conn, job_id, previous, version):
+    """Switch the locked job to its desired check and revoke the old attempt in the same transaction."""
+    conn.execute("""
+        UPDATE jobs j SET current_version=%s,previous_assessment_version=COALESCE((
+            SELECT a.version FROM assessments a
+            WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
+              AND a.result IS NOT NULL AND (
+                a.state='complete' OR
+                (j.previous_assessment_version IS NULL
+                    AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
+            )
+        ),j.previous_assessment_version)
+        WHERE j.id=%s
+    """, (version, job_id))
+    supersede_assessment(conn, previous)
+
+
+def supersede_assessment(conn, version):
+    conn.execute("""UPDATE assessments SET state='superseded',worker_id=NULL,claim_id=NULL,
+                    lease_expires_at=NULL
+                    WHERE version=%s AND state IN ('queued','running')""", (version,))
 
 
 def screening_inputs(conn, rows, key="input"):
@@ -1146,27 +1191,23 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
                                          review_fingerprint=%(fingerprint)s
                                      WHERE id=%(id)s AND {JOB_CHANGED}""", job)
                     return False
-    conn.execute(
+    previous = conn.execute(
         f"""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,description_digest,
                              posting_published,review_fingerprint)
            VALUES (%(id)s,%(title)s,%(company)s,%(employer)s,%(url)s,%(version)s,%(posting)s,%(description)s,
                    {PUBLISHED_AT},%(fingerprint)s)
            ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
            employer_key=excluded.employer_key,
-           url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
+           url=excluded.url,posting=excluded.posting,
            description_digest=excluded.description_digest,
            posting_published=COALESCE(excluded.posting_published,jobs.posting_published),
-           review_fingerprint=excluded.review_fingerprint,
-           previous_assessment_version=COALESCE((
-               SELECT a.version FROM assessments a WHERE a.version=jobs.current_version
-                 AND a.result IS NOT NULL AND (
-                     a.state='complete' OR (jobs.previous_assessment_version IS NULL
-                         AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
-                 )
-           ), jobs.previous_assessment_version)""",
+           review_fingerprint=excluded.review_fingerprint
+           RETURNING current_version""",
         job | {"version": version},
-    )
+    ).fetchone()["current_version"]
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
+    if previous != version:
+        replace_assessment(conn, job_id, previous, version)
     if inserted:
         record_run_posting(conn, run_id, job_id, "updated" if current else "new")
     return inserted

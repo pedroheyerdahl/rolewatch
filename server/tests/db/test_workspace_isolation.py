@@ -700,12 +700,32 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         first = screening_runs.claim_assessments(conn, first_worker)
         assert {item["workspace_id"] for item in first[:2]} == {busy, waiting}
         assert len(first) == screening_runs.CONCURRENT_ASSESSMENTS
-        conn.execute("UPDATE assessments SET attempts=%s WHERE state='queued'", (screening_runs.MAX_ATTEMPTS - 1,))
+        conn.execute("UPDATE assessments SET attempts=%s,priority_requested=true WHERE state='queued'",
+                     (screening_runs.MAX_ATTEMPTS - 1,))
+
+    def finish(task):
+        with store.bind_workspace(task["workspace_id"]), store.db() as conn:
+            screening_runs.finish_assessment(conn, task, {"outcome": "excluded"})
+
+    finished = next(task for task in first if task["workspace_id"] == waiting)
+    finish(finished)
+    with store.bind_workspace(waiting), store.db() as conn:
+        run_id = store.enqueue_run(conn, "rescreen")
+        ordinary = {**POSTING, "key": "fixture:ordinary", "url": "https://example.test/jobs/ordinary"}
+        assert store.version_posting(conn, ordinary, {"facts": [], "languages": []}, run_id)
+        screening_runs.settle_run(conn, run_id, collected=True)
+    with store.db(control=True) as conn:
+        (next_check,) = screening_runs.claim_assessments(conn, second_worker, slots=1)
+        assert next_check["job_id"] == store.posting_id(ordinary)
+    for task in [*first, next_check]:
+        if task is not finished:
+            finish(task)
+
     with store.db(control=True) as conn:
         final, = screening_runs.claim_assessments(conn, second_worker)
         assert final["workspace_id"] == busy
         assert final["attempts"] == screening_runs.MAX_ATTEMPTS - 1
-        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == screening_runs.CONCURRENT_ASSESSMENTS + 1
+        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE state='running'").fetchone()["n"] == 1
     with store.bind_workspace(busy), store.db() as conn:
         assert screening_runs.start_final_attempt(conn, final)
 
