@@ -1651,7 +1651,7 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
 
 @pytest.mark.parametrize(("stop_at_deadline", "last_screened", "expected"), [
     pytest.param(False, 10, [10, 9, 6], id="best-of-all-screened"),
-    pytest.param(True, 6, [6], id="time-limit"),
+    pytest.param(True, guest_preview.PARALLEL, [1], id="time-limit"),
 ])
 def test_guest_preview_shows_best_screened_matches(boards, monkeypatch, stop_at_deadline, last_screened, expected):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
@@ -1660,16 +1660,23 @@ def test_guest_preview_shows_best_screened_matches(boards, monkeypatch, stop_at_
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     if stop_at_deadline:
-        ticks = iter([0, 0, 0, 0, guest_preview.START_BATCH_SECONDS])
+        ticks = iter([0, 0, guest_preview.START_SCREENING_SECONDS])
         monkeypatch.setattr(guest_preview, "monotonic", lambda: next(ticks))
 
     screened = []
-    excluded_titles = {f"Data Engineer {number}" for number in range(1, 6)}
+    cold_titles = {f"Data Engineer {number}" for number in range(1, 6)}
+    excluded_titles = cold_titles - {"Data Engineer 1"} if stop_at_deadline else cold_titles
+    slot_refilled = Event()
 
     def screen(envelope, *, saved_facts_only):
         title = envelope["posting"]["title"]
         screened.append(title)
-        assert saved_facts_only == (title not in excluded_titles)
+        assert saved_facts_only == (title not in cold_titles)
+        if not stop_at_deadline:
+            if title == "Data Engineer 1":
+                assert slot_refilled.wait(timeout=5)
+            elif title == f"Data Engineer {guest_preview.PARALLEL + 1}":
+                slot_refilled.set()
         if title in excluded_titles:
             return graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", [])
         if title == "Data Engineer 10":
