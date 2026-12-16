@@ -80,6 +80,8 @@ jobs:
           '
       - name: Start PostgreSQL while running lint and unit tests
         run: |
+          # CI pulls public images. Ignore stale Docker Hub credentials on the runner.
+          docker logout
           docker compose up -d --wait db &
           db_start_pid=$!
           trap 'kill "$db_start_pid" 2>/dev/null || true' EXIT
@@ -152,6 +154,7 @@ jobs:
         env:
           OPENAI_API_KEY: browser-test-placeholder
         run: |
+          docker logout
           docker pull "$PLAYWRIGHT_IMAGE" &
           playwright_pull_pid=$!
           # The backend builds and starts while the slower web image builds.
