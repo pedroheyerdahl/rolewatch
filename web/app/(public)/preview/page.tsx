@@ -4,10 +4,10 @@ import { GuideView } from '../../../components/landing-analytics';
 import { apiOrigin } from '../../../lib/api-upstream';
 import { signupEntryPath } from '../../../lib/auth-mode';
 import { guestPreviewEnabled } from '../../../lib/guest-preview';
-import { findGuideEdition } from '../../../lib/guides';
+import { findGuideVisit } from '../../../lib/guides';
 import { translator } from '../../../lib/locale';
 import { previewMessages } from '../../../lib/preview-messages';
-import { campaignQuery, parseGuideSignupEntry, signupEntryParam } from '../../../lib/public-site';
+import { campaignQuery, signupEntryParam } from '../../../lib/public-site';
 import { getLocale } from '../../../lib/server-locale';
 import { PublicInfo } from '../public-info';
 import { GuestPreview } from './guest-preview';
@@ -33,8 +33,7 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
   })
     .then((response) => (response.ok ? response.json() : null))
     .catch(() => null);
-  const entry = parseGuideSignupEntry(query[signupEntryParam]);
-  const guide = entry && findGuideEdition(entry.path) ? entry : undefined;
+  const guide = findGuideVisit(query[signupEntryParam]);
   const signupHref = signupEntryPath(campaign, guide?.entry ?? 'preview');
   const websiteId = process.env.UMAMI_WEBSITE_ID;
   return (

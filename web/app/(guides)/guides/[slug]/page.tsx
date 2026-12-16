@@ -92,22 +92,12 @@ function renderGuideBody(
       return home ? landingHref : campaignPath(href, campaign);
     },
     slugify: (text, defaultSlugify) => headingAnchor.exec(text)?.[1] ?? defaultSlugify(text),
-    overrides: {
-      tr: GuideTableRow,
-      th: { props: { scope: 'col' } },
-      a({ href, children, ...props }: ComponentProps<'a'>) {
-        if (href?.split('?')[0] === '/preview') {
-          if (!previewHref) return null;
-          href = previewHref;
-        }
-        return (
-          <a href={href} {...props}>
-            {children}
-          </a>
-        );
-      },
-    },
+    overrides: { tr: GuideTableRow, th: { props: { scope: 'col' } } },
     renderRule(next, node, _renderChildren, { key }) {
+      if (node.type === RuleType.link && node.target?.split('?')[0] === '/preview') {
+        if (!previewHref) return null;
+        node.target = previewHref;
+      }
       if (node.type === RuleType.heading) {
         sectionId = node.id;
         const last = node.children.at(-1);

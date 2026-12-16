@@ -19,11 +19,10 @@ import {
   campaignQuery,
   inviteRequestPath,
   inviteSource,
-  parseGuideSignupEntry,
   signupEntryParam,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
-import { findGuideEdition } from '../../../lib/guides';
+import { findGuideVisit } from '../../../lib/guides';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -101,8 +100,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const requesting = view === 'request-invite';
   const websiteId = process.env.UMAMI_WEBSITE_ID;
   const recordingSignup = signup === 'register' && !verifying;
-  const candidate = recordingSignup ? parseGuideSignupEntry(entry) : undefined;
-  const guideVisit = candidate && findGuideEdition(candidate.path) ? candidate : undefined;
+  const guideVisit = recordingSignup ? findGuideVisit(entry) : undefined;
   const explicitEntry = entry === 'landing' || Boolean(guideVisit);
   const trackEntry =
     recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));

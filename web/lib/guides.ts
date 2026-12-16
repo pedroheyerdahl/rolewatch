@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { readLocale } from './locale';
-import { guidesPath } from './public-site';
+import { guidesPath, parseGuideSignupEntry } from './public-site';
 
 const contentRoot = join(process.cwd(), 'content', 'guides');
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -78,7 +78,7 @@ function loadGuideTopics() {
 
     if (editions.length === 0) return [];
     const primary = editions.find(({ language }) => language === 'en') ?? editions[0];
-    return [{ editions, primary }];
+    return [{ topic, editions, primary }];
   });
 }
 
@@ -94,4 +94,9 @@ export function findGuideEdition(path: string) {
     const guide = topic.editions.find((edition) => edition.path === path);
     if (guide) return { guide, ...topic };
   }
+}
+
+export function findGuideVisit(value: unknown) {
+  const visit = parseGuideSignupEntry(value);
+  if (visit && findGuideEdition(visit.path)) return visit;
 }

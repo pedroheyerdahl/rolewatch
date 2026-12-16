@@ -102,21 +102,16 @@ function trackGuide(websiteId: string, campaign: string, guide: GuideVisit, acti
       if (!(await sendUmamiEvent(websiteId, url))?.ok) return;
       saveGuideReceipt(receipt, 'view');
     }
-    if (action === 'preview') {
-      const previewReceipt = `${receipt}:preview`;
-      if (
-        !readGuideReceipt(previewReceipt) &&
-        (await sendUmamiEvent(websiteId, url, 'guide-preview-opened', guide.path))?.ok
-      ) {
-        saveGuideReceipt(previewReceipt, 'preview');
-      }
-    }
-    if (
-      action === 'click' &&
-      step !== 'click' &&
-      (await sendUmamiEvent(websiteId, url, 'guide-signup-clicked', guide.path))?.ok
-    ) {
-      saveGuideReceipt(receipt, 'click');
+    if (action === 'view') return;
+
+    const preview = action === 'preview';
+    const actionReceipt = preview ? `${receipt}:preview` : receipt;
+    const previousAction = preview ? readGuideReceipt(actionReceipt) : step;
+    if (previousAction === action) return;
+
+    const event = preview ? 'guide-preview-opened' : 'guide-signup-clicked';
+    if ((await sendUmamiEvent(websiteId, url, event, guide.path))?.ok) {
+      saveGuideReceipt(actionReceipt, action);
     }
   }
 
