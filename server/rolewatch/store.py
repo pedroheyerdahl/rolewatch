@@ -70,7 +70,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
               (67, job_index.resume_held_boards), (68, index_facts.location_digest),
               (69, index_facts.workday_page_rechecks), (70, index_texts.migrate),
-              (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening))
+              (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening),
+              (73, source_discovery.record_discovered_sources))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -698,6 +699,19 @@ def refresh_due_workspaces(conn, refreshed_at):
     """, {"index": INDEX_WORKSPACE_ID, "active": MATCH_ACTIVE_DAYS, "refreshed": refreshed_at}).fetchall()
     return [row["workspace_id"] for row in rows
             if not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
+
+
+def active_discovery_criteria(conn):
+    """Read saved search preferences for active workspaces. Needs control access."""
+    rows = conn.execute("""
+        SELECT p.data->'criteria' AS criteria
+        FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
+        WHERE w.blocked_at IS NULL AND w.id<>%(index)s AND p.data ? 'criteria'
+          AND (w.id=%(local)s OR w.last_activity_at>now()-make_interval(days=>%(active)s))
+        ORDER BY w.id
+    """, {"index": INDEX_WORKSPACE_ID, "local": LOCAL_WORKSPACE_ID, "active": MATCH_ACTIVE_DAYS})
+    criteria = (criteria_from({"criteria": row["criteria"] or {}}) for row in rows)
+    return [brief for brief in criteria if not search_setup_error(brief)]
 
 
 def saved_criteria(conn):

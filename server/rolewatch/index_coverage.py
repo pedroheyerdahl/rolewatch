@@ -74,7 +74,7 @@ def _open_when_found(match, found_at):
                                                                 or match["closed_at"] >= found_at)
 
 
-def lookup_all(conn, refs):
+def lookup_all(conn, refs, *, include_openings=False):
     """Find each reference in the index by identity keys, then by employer, title, and location.
 
     A reference with a find time counts as found only if any match, such as a repost under a new requisition, was open
@@ -117,6 +117,9 @@ def lookup_all(conn, refs):
         results.append({"found": True, "matched_by": matched_by, "index_state": row["state"],
                         "openings": [row["id"] for row, _ in found]})
     _read_paths(conn, refs, results)
+    if not include_openings:
+        for result in results:
+            result.pop("openings", None)
     return results
 
 
@@ -141,7 +144,7 @@ def _read_paths(conn, refs, results):
         WHERE p.opening_id=ANY(%s) GROUP BY p.opening_id""", (sorted(wanted),)):
         seen[row["opening_id"]] = row
     for ref, result in zip(refs, results):
-        openings = result.pop("openings", ())
+        openings = result.get("openings", ())
         if ref.get("source_kind") != "workday" or not result["found"]:
             continue
         until = datetime.fromisoformat(ref["found_at"]) + FOUND_WINDOW if ref.get("found_at") else None

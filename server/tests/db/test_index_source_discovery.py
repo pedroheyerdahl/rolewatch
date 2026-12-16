@@ -121,6 +121,44 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
     assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
 
 
+def test_discovery_uses_active_search_parameters_and_attributes_new_sources(boards, exa_search, jsonld_site, monkeypatch):
+    from rolewatch import source_discovery
+
+    brief = {"titles": ["Data Engineer"], "skills": ["Build pipelines"], "residence": "BR",
+             "work_arrangements": ["remote"], "target_levels": ["senior"]}
+    with store.db(control=True) as conn:
+        for days, blocked, title in [(0, False, "Data Engineer"), (20, False, "Inactive role"),
+                                      (0, True, "Blocked role")]:
+            workspace = uuid4()
+            conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject,last_activity_at,blocked_at)
+                            VALUES (%s,%s,now()-make_interval(days=>%s),CASE WHEN %s THEN now() END)""",
+                         (workspace, str(workspace), days, blocked))
+            conn.execute("INSERT INTO profile(workspace_id,data) VALUES (%s,%s)",
+                         (workspace, Jsonb({"criteria": brief | {"titles": [title]}, "resume": "private"})))
+    query = "senior data engineer remote Brazil"
+    model_calls = []
+
+    def plan(_model, _prompt, payload, *, step):
+        model_calls.append(payload)
+        return source_discovery.SourcePlan(queries=[{"query": query, "demand_id": 0}])
+
+    monkeypatch.setattr(source_discovery, "invoke_openai", plan)
+    url = "https://boards-api.greenhouse.io/v1/boards/new-employer/jobs"
+    exa_search.results = [["https://job-boards.greenhouse.io/new-employer/jobs/12", f"{CAREERS}/vacatures/planner/"]]
+    boards.rows[url] = [listing(12)]
+    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert exa_search.queries == [query]
+    assert model_calls[0]["demand"] == [{"id": 0, "title": "data engineer", "residence": "BR",
+                                         "work_arrangements": ("remote",), "target_levels": ("senior",), "weight": 1.0}]
+    attributed = index_rows("""SELECT q.query,q.scope,s.url FROM rolewatch_index.discovery_searches q
+                               JOIN rolewatch_index.sources s ON s.id=ANY(q.source_ids) ORDER BY s.url""")
+    assert attributed == [{"query": query, "scope": "demand", "url": source}
+                          for source in sorted([url, f"{CAREERS}/vacature-sitemap.xml"])]
+    _, totals = index_crawl.crawl_subset(kinds=["jsonld", "greenhouse"])
+    assert totals["new_openings"] == 4
+    assert openings()["Planner"] == "open"
+
+
 def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(disposable_database, exa_search):
     from rolewatch import exa_client, source_discovery
 
@@ -406,6 +444,7 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
 
     def discovered(label, _budget):
         with store.db(control=True) as conn:
+            assert [brief["titles"] for brief in store.active_discovery_criteria(conn)] == [["Planner"]]
             index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
                                         "discovery")
             index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
@@ -417,9 +456,11 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # The crawl would otherwise dedup and embed for real.
     settled = []
     monkeypatch.setattr(index_dedup, "dedup_new_openings", lambda check: settled.append(check) or {})
-    snapshot = {"registry": [], "rejections": [], "misses": [], "references": [
+    snapshot = {"registry": [], "rejections": [], "misses": [],
+                "search_briefs": {"logistics": {"titles": ["Planner"], "residence": "NL", "skills": ["logistics"]}},
+                "references": [
         {"sample": "audit", "url": f"{CAREERS}/vacatures/planner/", "employer": "Van der Zee Logistiek",
-         "title": "Planner", "location": ""},
+         "title": "Planner", "location": "", "matching_briefs": ["logistics"]},
         {"sample": "audit", "url": "https://elzinga.example/jobs/1", "employer": "Elzinga Irnsum",
          "title": "Hovenier", "location": ""}]}
     output = evaluation.run({"input": {"budget_usd": "1", "snapshot": snapshot}})
@@ -427,6 +468,7 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     assert {key: output[key] for key in ("searches", "sources_added", "openings", "leads", "misses_covered")} == {
         "searches": 0, "sources_added": 2, "openings": 3, "leads": 3,
         "misses_covered": {"audit": {"references": 2, "covered": 1}}}
+    assert output["demand_openings"] == output["demand_briefs_reached"] == 1
 
 
 def test_extractor_drift_queues_replacement_and_rejects_a_still_live_missing_opening(

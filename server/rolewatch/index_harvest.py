@@ -222,7 +222,7 @@ def harvest(crawl):
 def register_boards(label, boards, listed, origin):
     """Validate the unknown boards with one read each and register the valid ones under the origin.
 
-    Returns counts per kind, and the new sources each registered board added, by board URL."""
+    Returns counts per kind and the new source IDs each candidate added, keyed by candidate URL."""
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, label)
     report = defaultdict(Counter)
@@ -232,10 +232,10 @@ def register_boards(label, boards, listed, origin):
         counts = report[board["kind"]]
         counts[outcome] += 1
         with db(control=True) as conn:
-            new = index_store.record_harvested_board(conn, label, board, outcome, origin)
-        counts["new"] += new
-        if new:
-            added[board["url"]] = new
+            source_ids = index_store.record_harvested_board(conn, label, board, outcome, origin)
+        counts["new"] += len(source_ids)
+        if source_ids:
+            added[board["url"]] = source_ids
 
     pending = []
     for board in boards.values():

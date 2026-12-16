@@ -88,14 +88,15 @@ PAGE_WITHOUT_POSTING_RETENTION = timedelta(days=30)
 
 def register_source(conn, kind, url, employer, origin, *, aggregator=False):
     """Register a validated board once. A known board keeps its first URL, origin and state, so a board whose provider
-    ignores case is one source however a link spells it. Returns whether it is new.
+    ignores case is one source however a link spells it. Returns the new source's ID, if inserted.
 
     An aggregator's postings are saved as leads, never as openings."""
     url = validate_source(kind, url)
     # Sources are unique by URL, and by lower-case URL where the provider ignores case (sources_board_key).
-    return conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,aggregator)
-                           VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                        (kind, url, employer, origin, aggregator)).rowcount > 0
+    row = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,aggregator)
+                          VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
+                       (kind, url, employer, origin, aggregator)).fetchone()
+    return row["id"] if row else None
 
 
 def register_feeds(conn):
@@ -137,20 +138,20 @@ def renew_harvest(conn, crawl):
 
 
 def record_harvested_board(conn, crawl, board, outcome, origin):
-    """Register a validated board, or record why it was rejected. A transient failure records nothing."""
+    """Return newly registered source IDs, or record a permanent rejection."""
     renew_harvest(conn, crawl)
     if outcome == "validated":
         # A site's validation finds its sources. A board is its own source.
-        return sum(register_source(conn, source["kind"], source["url"], source["name"], origin,
-                                   aggregator=source.get("aggregator", False))
-                   for source in board.get("sources", [board]))
-    if outcome == "failed":
-        return False
-    conn.execute("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl) VALUES (%s,%s,%s,%s)
-                    ON CONFLICT (url) DO UPDATE SET kind=EXCLUDED.kind,reason=EXCLUDED.reason,
-                        crawl=EXCLUDED.crawl,rejected_at=now()""",
-                 (board["url"], board["kind"], outcome, crawl))
-    return False
+        ids = [register_source(conn, source["kind"], source["url"], source["name"], origin,
+                               aggregator=source.get("aggregator", False))
+               for source in board.get("sources", [board])]
+        return [source_id for source_id in ids if source_id is not None]
+    if outcome != "failed":
+        conn.execute("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl) VALUES (%s,%s,%s,%s)
+                        ON CONFLICT (url) DO UPDATE SET kind=EXCLUDED.kind,reason=EXCLUDED.reason,
+                            crawl=EXCLUDED.crawl,rejected_at=now()""",
+                     (board["url"], board["kind"], outcome, crawl))
+    return []
 
 
 def finish_harvest(conn, crawl, report):
@@ -1028,7 +1029,7 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
         lead = ats_lead(posting.get("application_url") or "") if feed else None
         if lead and not is_jobgether_repost_board(lead[0]["url"]):
             board, _ = lead
-            counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed")
+            counts["new_sources"] += register_source(conn, board["kind"], board["url"], board["name"], "feed") is not None
         if posting["key"] in seen_again or posting["key"] not in versions:
             continue
         opening_id, opened, versioned = upsert_posting(conn, source["id"], posting, version=versions[posting["key"]],
@@ -2045,8 +2046,16 @@ def employer_source_urls(conn):
 
 
 def record_discovery_searches(conn, searches):
-    conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches (query,scope,results,candidates,new_sources)
-                        VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,%(new_sources)s)""", searches)
+    conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches
+                        (query,scope,results,candidates,new_sources,source_ids)
+                        VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,
+                                cardinality(%(source_ids)s::bigint[]),%(source_ids)s)""", searches)
+
+
+def recent_discovery_searches(conn, since, limit):
+    return conn.execute("""SELECT query,results,candidates,new_sources FROM rolewatch_index.discovery_searches
+                           WHERE scope='demand' AND searched_at>now()-%s ORDER BY id DESC LIMIT %s""",
+                        (since, limit)).fetchall()
 
 
 def merge_repeat(conn, opening_id, into_id, method, evidence):
