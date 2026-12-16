@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from threading import BoundedSemaphore
 from time import monotonic
 from typing import Annotated
 from uuid import UUID
@@ -34,11 +35,13 @@ START_SCREENING_SECONDS = 60
 RESPONSE_SECONDS = 95
 MAX_COLD_CANDIDATES = 5
 SHOWN = 3
-# Previews in the API process share these screening slots. A fact read can hold one connection while borrowing
-# another. The pool leaves a spare for other preview queries.
+# Previews share four screening slots. Only a cold fact read may hold a connection
+# while taking another. Limit those reads so the existing pool can still serve both.
 PARALLEL = 4
-POOL_SIZE = 2 * PARALLEL + 1
+COLD_READS = 2
+POOL_SIZE = 2 * COLD_READS + 1
 _screening_pool = ThreadPoolExecutor(max_workers=PARALLEL)
+_cold_read_slots = BoundedSemaphore(COLD_READS)
 MAX_JOB_TITLES = 5
 MAX_FOCUS_AREAS = 8
 # Recover abandoned work after an API restart. The lease outlasts the browser's two-minute request.
@@ -133,9 +136,15 @@ def _card(posting, result):
             "needs_review": result["outcome"] == "needs_review" or result.get("location_scope") == "unknown"}
 
 
+@contextmanager
+def _claim_fact_read(step, read_digest):
+    with _cold_read_slots, read_reuse.SAVED_FACTS.claim(step, read_digest):
+        yield
+
+
 def _screen(envelope, *, saved_facts_only=False):
     attempt = ScreeningAttempt(
-        saved_facts=read_reuse.SAVED_FACTS,
+        saved_facts=read_reuse.SAVED_FACTS._replace(claim=_claim_fact_read),
         saved_facts_only=saved_facts_only,
         show_deferred_facts=True,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.

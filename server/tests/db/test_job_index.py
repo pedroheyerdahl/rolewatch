@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, contextmanager, nullcontext, suppres
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from threading import Barrier, BrokenBarrierError, Event
+from threading import Barrier, BrokenBarrierError, Event, Lock
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -1888,7 +1888,10 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
 def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(boards, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     matching = Barrier(3, timeout=10)
-    all_connections_claimed = Barrier(guest_preview.POOL_SIZE, timeout=1)
+    concurrent_reads = Barrier(guest_preview.COLD_READS, timeout=1)
+    active_reads = 0
+    peak_reads = 0
+    read_count_lock = Lock()
 
     def match(_workspace, brief, _settings, **_options):
         title, = brief["titles"]
@@ -1898,11 +1901,18 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
 
     @contextmanager
     def claim(step, key):
+        nonlocal active_reads, peak_reads
         with store.claim_posting_facts(step, key):
-            # Give overlapping cold reads a chance to hold every connection before they borrow a second one.
-            with suppress(BrokenBarrierError):
-                all_connections_claimed.wait()
-            yield
+            with read_count_lock:
+                active_reads += 1
+                peak_reads = max(peak_reads, active_reads)
+            try:
+                with suppress(BrokenBarrierError):
+                    concurrent_reads.wait()
+                yield
+            finally:
+                with read_count_lock:
+                    active_reads -= 1
 
     monkeypatch.setattr(guest_preview.read_reuse, "SAVED_FACTS", guest_preview.read_reuse.SAVED_FACTS._replace(claim=claim))
     monkeypatch.setattr(index_match, "match", match)
@@ -1916,5 +1926,6 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
 
         responses = list(requests.map(preview, (1, 2, 3)))
 
+    assert peak_reads == guest_preview.COLD_READS
     assert [response.status_code for response in responses] == [200] * 3
     assert [len(response.json()["matches"]) for response in responses] == [2] * 3
