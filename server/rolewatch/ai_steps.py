@@ -109,6 +109,7 @@ STEPS = {
     ),
     "source_discovery_search": (
         "source_discovery.EMPLOYER_RESULTS", "source_discovery.DEMAND_RESULTS", "source_discovery.EXCLUDED_DOMAINS",
+        "source_discovery.MAX_LINKED_EMPLOYERS",
     ),
 }
 

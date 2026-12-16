@@ -401,17 +401,22 @@ coverage audit come first. Discovery tries public links it already has before
 paying Exa for a careers search. Unresolved employers back off for
 `EMPLOYER_BACKOFF_DAYS`. The planner then receives weighted groups of target
 titles, seniority, work arrangements, and residence. Each active workspace
-contributes one vote across its titles. The input contains aggregated fields
-without profile text or workspace identifiers. Exa receives the public queries
-the planner writes. Company and demand searches both pass candidate URLs to the
-same source validation and registration as the harvest. The search ledger keeps
-the new source IDs so we can attribute their crawl results. Provider refusals
-leave the day eligible to resume within `SOURCE_DISCOVERY_DAILY_USD`.
+contributes one vote across the titles that map to public role labels in the
+index. The planner receives those labels without saved free text or workspace
+identifiers. Exa receives the public queries the planner writes. Company and demand searches both pass candidate URLs to the
+same source validation and registration as the harvest. For a lead that links to
+an independent employer, the validator checks the linked job page before searching
+its site for a job sitemap. Paid responses are saved before validation. The
+validator links newly registered sources to the search in the same transaction,
+so the worker can resume after a stop. Provider refusals leave the day eligible
+to resume within `SOURCE_DISCOVERY_DAILY_USD`.
 
-**Benchmark.** Run `source_discovery` at the same budget on each revision with
-the same frozen registry, rejections, audit misses and held-out references. Set
-`search_briefs` in the snapshot to a mapping of case labels to representative
-saved criteria. For each independently reviewed eligible reference, set
+**Benchmark.** Run `source_discovery` with a frozen registry, rejections, audit
+misses and held-out references. The same evaluator runs employer lookups alone
+and employer lookups plus demand discovery at each budget. Set `search_briefs`
+to a mapping of case labels to representative saved criteria and `public_titles`
+to role titles drawn independently from the pre-run public index. For each
+independently reviewed eligible reference, set
 `matching_briefs` to the labels it would serve. The benchmark runs normal
 discovery and one normal crawl in a disposable database, then scores unique
 openings found for those briefs per dollar and how many briefs benefit. It

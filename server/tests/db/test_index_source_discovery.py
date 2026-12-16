@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import CancelledError
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -87,7 +88,7 @@ def exa_search(monkeypatch):
         urls = state.results.pop(0) if state.results else []
         if isinstance(urls, Exception):
             raise urls
-        return json.dumps({"results": [{"url": url} for url in urls],
+        return json.dumps({"results": [item if isinstance(item, dict) else {"url": item} for item in urls],
                            "costDollars": {"total": 0.007 + 0.001 * (payload["numResults"] - 10)}}).encode()
 
     monkeypatch.setenv("EXA_API_KEY", "test")
@@ -124,6 +125,9 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
 def test_discovery_uses_active_search_parameters_and_attributes_new_sources(boards, exa_search, jsonld_site, monkeypatch):
     from rolewatch import source_discovery
 
+    boards.rows[BOARD] = [listing(3, title="Data Engineer")]
+    crawl()
+    index_dedup.sign_openings(lambda: None, Counter())
     brief = {"titles": ["Data Engineer"], "skills": ["Build pipelines"], "residence": "BR",
              "work_arrangements": ["remote"], "target_levels": ["senior"]}
     with store.db(control=True) as conn:
@@ -144,7 +148,8 @@ def test_discovery_uses_active_search_parameters_and_attributes_new_sources(boar
 
     monkeypatch.setattr(source_discovery, "invoke_openai", plan)
     url = "https://boards-api.greenhouse.io/v1/boards/new-employer/jobs"
-    exa_search.results = [["https://job-boards.greenhouse.io/new-employer/jobs/12", f"{CAREERS}/vacatures/planner/"]]
+    exa_search.results = [["https://job-boards.greenhouse.io/new-employer/jobs/12",
+                           {"url": f"{AGGREGATOR}/vacature/hovenier/", "extras": {"links": [f"{CAREERS}/vacatures/planner/"]}}]]
     boards.rows[url] = [listing(12)]
     source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
     assert exa_search.queries == [query]
@@ -153,10 +158,37 @@ def test_discovery_uses_active_search_parameters_and_attributes_new_sources(boar
     attributed = index_rows("""SELECT q.query,q.scope,s.url FROM rolewatch_index.discovery_searches q
                                JOIN rolewatch_index.sources s ON s.id=ANY(q.source_ids) ORDER BY s.url""")
     assert attributed == [{"query": query, "scope": "demand", "url": source}
-                          for source in sorted([url, f"{CAREERS}/vacature-sitemap.xml"])]
+                          for source in sorted([url, f"{CAREERS}/vacature-sitemap.xml", f"{AGGREGATOR}/job_listing-sitemap.xml"])]
     _, totals = index_crawl.crawl_subset(kinds=["jsonld", "greenhouse"])
     assert totals["new_openings"] == 4
     assert openings()["Planner"] == "open"
+
+
+def test_discovery_resumes_paid_search_and_keeps_attribution_after_registration(boards, exa_search, monkeypatch):
+    from rolewatch import source_discovery
+
+    _cover_companies("Newco")
+    board = "https://boards-api.greenhouse.io/v1/boards/newco/jobs"
+    boards.rows[board] = [listing(1)]
+    exa_search.results = [["https://job-boards.greenhouse.io/newco/jobs/1"]]
+    label = "discovery-2026-12-08"
+    registered = source_discovery.register_boards
+
+    def interrupt_after_register(*args, **kwargs):
+        registered(*args, **kwargs)
+        raise CancelledError
+
+    with monkeypatch.context() as m:
+        m.setattr(source_discovery, "register_boards", interrupt_after_register)
+        with pytest.raises(CancelledError):
+            source_discovery.run_day(label, Decimal("5"))
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.harvests SET heartbeat_at=now()-interval '1 day' WHERE crawl=%s", (label,))
+    source_discovery.run_day(label, Decimal("5"))
+    assert exa_search.queries == ["Newco careers"]
+    assert index_rows("""SELECT s.url,q.new_sources,q.pending_links FROM rolewatch_index.discovery_searches q
+                         JOIN rolewatch_index.sources s ON s.id=ANY(q.source_ids)""") == [
+        {"url": board, "new_sources": 1, "pending_links": None}]
 
 
 def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(disposable_database, exa_search):
@@ -442,7 +474,7 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
     from rolewatch import source_discovery
     from rolewatch.evals.targets import source_discovery as evaluation
 
-    def discovered(label, _budget):
+    def discovered(label, _budget, **_):
         with store.db(control=True) as conn:
             assert [brief["titles"] for brief in store.active_discovery_criteria(conn)] == [["Planner"]]
             index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",

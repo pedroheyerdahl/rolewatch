@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from ... import config, index_crawl, index_dedup, index_store, source_discovery, store
 from ...criteria import criteria_from, search_setup_error
 from ...index_coverage import lookup_all
+from ...index_dedup import role_key
 from ..scorecard import completed
 
 HAS_IMPACT_GATE = False
@@ -43,10 +44,13 @@ def cases(args):
     briefs = snapshot.get("search_briefs", {})
     if any(set(ref.get("matching_briefs", ())) - briefs.keys() for ref in snapshot["references"]):
         raise ValueError("Reference matching_briefs must name a case in search_briefs.")
+    if briefs and not snapshot.get("public_titles"):
+        raise ValueError("A demand comparison needs public_titles from the index snapshot.")
     for budget in snapshot["budgets"]:
-        yield {"id": f"budget-{budget}", "group": "budget", "split": "test", "expected": {},
-               "input": {"budget_usd": str(budget), "snapshot": snapshot}, "steps": STEPS,
-               "providers": ("openai", "exa")}
+        for strategy in ("employers", "demand") if briefs else ("employers",):
+            yield {"id": f"{strategy}-{budget}", "group": "budget", "split": "test", "expected": {},
+                   "input": {"budget_usd": str(budget), "snapshot": snapshot, "strategy": strategy}, "steps": STEPS,
+                   "providers": ("openai", "exa")}
 
 
 @contextmanager
@@ -114,10 +118,13 @@ def _crawl(source_ids):
 
 def run(case):
     snapshot, budget = case["input"]["snapshot"], Decimal(case["input"]["budget_usd"])
+    strategy = case["input"].get("strategy", "demand")
+    public_titles = {key: key for title in snapshot.get("public_titles", ()) if (key := role_key(title))}
     with disposable_database():
         with store.db(control=True) as conn:
             _seed(conn, snapshot)
-        report = source_discovery.run_day("discovery-eval", budget)
+        report = source_discovery.run_day("discovery-eval", budget, include_demand=strategy == "demand",
+                                          public_titles=public_titles)
         with store.db(control=True) as conn:
             added = [row["id"] for row in conn.execute(
                 "SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'")]
@@ -147,7 +154,7 @@ def run(case):
                 and (matching := ref.get("matching_briefs"))):
             demand_openings.add(result["openings"][0])
             demand_briefs.update(matching)
-    return {"budget_usd": float(budget), "spent_usd": float(spent["total"]),
+    return {"strategy": strategy, "budget_usd": float(budget), "spent_usd": float(spent["total"]),
             "discovery_usd": float(spent["discovery"]),
             "searches": report.get("searches", {}).get("count", 0), "sources_added": len(added),
             "sources_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
@@ -162,30 +169,35 @@ def score(_case, output):
 
 
 def summary(rows):
-    rows = sorted((row for row in rows if completed(row)), key=lambda row: row["budget_usd"])
-    arms = [{key: row[key] for key in ("budget_usd", "spent_usd", "discovery_usd", "searches", "sources_added", "sources_yielding",
-                                        "openings", "leads", "employers", "misses_covered", "demand_openings",
-                                        "demand_briefs_reached", "added_by_kind")}
-            | {"usd_per_opening": row["spent_usd"] / row["openings"] if row["openings"] else None,
-               "demand_openings_per_usd": row["demand_openings"] / row["spent_usd"] if row["spent_usd"] else None} for row in rows]
-    for smaller, larger in zip(arms, arms[1:]):
-        extra = larger["openings"] - smaller["openings"]
-        larger["incremental_usd_per_opening"] = (larger["spent_usd"] - smaller["spent_usd"]) / extra if extra > 0 else None
+    rows = sorted((row for row in rows if completed(row)), key=lambda row: (row["budget_usd"], row.get("strategy", "")))
+    arms = []
+    previous = {}
+    for row in rows:
+        count, spent = row.get("demand_openings"), row["spent_usd"]
+        arm = {key: row.get(key) for key in ("strategy", "budget_usd", "spent_usd", "discovery_usd", "searches",
+                                            "sources_added", "sources_yielding", "openings", "leads", "employers",
+                                            "misses_covered", "demand_openings", "demand_briefs_reached", "added_by_kind")}
+        arm["usd_per_opening"] = spent / row["openings"] if row["openings"] else None
+        arm["demand_openings_per_usd"] = count / spent if count is not None and spent else None
+        if (smaller := previous.get(arm["strategy"])) and (extra := arm["openings"] - smaller["openings"]) > 0:
+            arm["incremental_usd_per_opening"] = (spent - smaller["spent_usd"]) / extra
+        previous[arm["strategy"]] = arm
+        arms.append(arm)
     return {"arms": arms, "primary_errors": 0, "primary_denominator": 0, "secondary_errors": 0,
             "secondary_denominator": 0}
 
 
 def markdown_details(report, _amount, _whole):
-    lines = ["", "| Budget | Spent (discovery) | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
+    lines = ["", "| Strategy | Budget | Spent (discovery) | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
                  "$ per opening | Relevant openings | Briefs reached | Relevant openings per $ |",
-                 "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |"]
+                 "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |"]
     for arm in report["quality"]["arms"]:
         covered = ", ".join(f"{sample} {cell['covered']}/{cell['references']}"
                             for sample, cell in sorted(arm["misses_covered"].items()))
         per_opening = f"{arm['usd_per_opening']:.4f}" if arm["usd_per_opening"] is not None else "n/a"
         rate = arm["demand_openings_per_usd"]
         rate_text = f"{rate:.2f}" if rate is not None else "n/a"
-        lines.append(f"| {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} ({arm['discovery_usd']:.2f}) | {arm['searches']} | {arm['sources_added']}"
+        lines.append(f"| {arm['strategy'] or 'historical'} | {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} ({arm['discovery_usd']:.2f}) | {arm['searches']} | {arm['sources_added']}"
                      f" | {arm['sources_yielding']} | {arm['openings']} | {arm['leads']} | {arm['employers']} | {covered} | {per_opening} | "
                      f"{arm['demand_openings']} | {arm['demand_briefs_reached']} | {rate_text} |")
     return lines

@@ -151,6 +151,8 @@ def _outcome(error):
         return "not_found"
     if isinstance(error, jsonld.SiteBlocked):
         return "blocked"
+    if isinstance(error, jsonld.PageWithoutPosting):
+        return "unverified_lead"
     if isinstance(error, ValueError):
         return "invalid"
     return "failed"  # Transient: read again at the end of this harvest, and not recorded.
@@ -160,7 +162,7 @@ def _validate(board):
     if board["kind"] == "jsonld":
         # A site is validated by finding its job sitemaps, which become its sources.
         sources = []
-        for source in jsonld.discover(board["name"]):
+        for source in jsonld.discover(board["name"], job_lead=board.get("job_lead")):
             try:
                 sources.append({**source, "url": validate_source("jsonld", source["url"])})
             except ValueError:
@@ -216,26 +218,25 @@ def harvest(crawl):
         # Postings that harvested boards publish on employers' own careers hosts point at sites to look at.
         with db(control=True) as conn:
             site_urls = [row["url"] for row in index_store.posting_hosts(conn)]
-    return register_boards(crawl, *boards_and_sites(crawl, urls, site_urls), "harvest")[0]
+    return register_boards(crawl, *boards_and_sites(crawl, urls, site_urls), "harvest")
 
 
-def register_boards(label, boards, listed, origin):
+def register_boards(label, boards, listed, origin, *, discovery_searches=None):
     """Validate the unknown boards with one read each and register the valid ones under the origin.
 
-    Returns counts per kind and the new source IDs each candidate added, keyed by candidate URL."""
+    Attribute paid discoveries in the same transaction that inserts their sources."""
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, label)
     report = defaultdict(Counter)
-    added = {}
 
     def record(board, outcome):
         counts = report[board["kind"]]
         counts[outcome] += 1
         with db(control=True) as conn:
             source_ids = index_store.record_harvested_board(conn, label, board, outcome, origin)
+            if source_ids and discovery_searches is not None:
+                index_store.credit_discovery_search(conn, discovery_searches[board["url"]], source_ids)
         counts["new"] += len(source_ids)
-        if source_ids:
-            added[board["url"]] = source_ids
 
     pending = []
     for board in boards.values():
@@ -280,7 +281,7 @@ def register_boards(label, boards, listed, origin):
         for executor in pools.values():
             executor.shutdown()
         source_http.request_slot.reset(slots)
-    return {kind: dict(counts) for kind, counts in sorted(report.items())}, added
+    return {kind: dict(counts) for kind, counts in sorted(report.items())}
 
 
 def run_labeled(label, work, event_name, extra=lambda report: {}, **fields):

@@ -236,10 +236,11 @@ def _sample(pages, read):
     return [read[page] for page in pages]
 
 
-def _discover_host(host):
+def _discover_host(host, robots=None):
     """The host's job sitemaps. A sitemap or sample page that fails is passed over, so one broken file elsewhere on
     the site does not hide the job sitemaps."""
-    robots = _robots(host)
+    if robots is None:
+        robots = _robots(host)
     found, seen, read, failures = {}, set(), {}, []
     try:
         for root in _sitemap_roots(robots, host):
@@ -265,15 +266,22 @@ def _discover_host(host):
     return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in found]
 
 
-def discover(domain):
+def discover(domain, *, job_lead=None):
     """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register.
 
     A site may serve its sitemaps only on the www host, because the bare domain has nothing to read, does not
     resolve, or has no certificate. A network or server error on both hosts is transient, so the harvest tries again."""
+    lead_host, lead_robots = None, None
+    if job_lead:
+        lead_host = urlsplit(job_lead).hostname
+        lead_robots = _robots(lead_host)
+        if not lead_robots.can_fetch(job_lead, source_http.ROBOTS_AGENT) or read_page(None, job_lead) is None:
+            raise PageWithoutPosting(f"{job_lead} does not provide a readable open posting")
+
     errors = []
     for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
         try:
-            return _discover_host(host)
+            return _discover_host(host, lead_robots if host == lead_host else None)
         except (OSError, ValueError) as exc:
             if isinstance(exc, SiteBlocked) and not errors:
                 raise  # The main host refuses the crawler, so the site is blocked.

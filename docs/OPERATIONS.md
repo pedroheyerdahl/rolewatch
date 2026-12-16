@@ -673,7 +673,8 @@ apply to the documented target schema and release.
 | 67 → 68 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
 | 69 → 70 | Shared description texts. Each description moves out of the version payload into `rolewatch_index.texts`, stored once per distinct text as a zstd frame compressed with a dictionary trained on descriptions ([`index_text`](../server/rolewatch/index_text.py)); versions point at it by `description_digest`. Descriptions are cut at 60,000 characters, as workspace jobs are, and a cut version's read key follows. Converting in place writes every version again beside the old rows, so the migration refuses a table over 500,000 versions. On production, reload with [`ops/texts-reload`](../ops/texts-reload/reload.sh), a temporary service built from the repository root (`RAILWAY_DOCKERFILE_PATH=ops/texts-reload/Dockerfile`, with the backup service's bucket variables, `DATABASE_URL` and `PREFIX`). 1) Scale the worker to 0 replicas, then merge (the API's migration refuses on the full table before taking any lock, and the old API keeps serving). 2) `MODE=export`: refuses while the index is being written, then exports the whole table (the backup), the dictionary samples and the board facts of versions in use, reads each back from the bucket and counts it, and writes a manifest last. 3) `MODE=truncate`: refuses without every export artifact or if the index was written since the export began. 4) Redeploy the API (the migration runs on the empty table). 5) `MODE=load`: empties everything an earlier attempt wrote, loads, and fails unless the counts match the export and every opening and listing has its version; after a failure, run it again. 6) Start the worker. Rolling back to 69 restores a schema-69 backup and loads the export with each description put back in its payload. |
 | 70 → 71 | Workspace jobs and assessments name shared texts. `jobs.posting` and the posting in `assessments.input` lose their copy of the description and name it by `description_digest`, a foreign key to `rolewatch_index.texts`; a job from the index also leaves its board payload to its index version and keeps only the publisher it was first seen with, and a job the index does not hold has its payload cut to the fields a reader uses. `jobs.posting_published` becomes a plain column the writer fills. One transaction: texts not stored yet are saved, then both tables are rewritten once under an exclusive lock, so the API waits for it (a 4% sample of production took 4 seconds; expect one to three minutes) and the old tables' space returns to the volume. Have free disk for one new copy of both tables. Stop the worker before merging and start it after the API has applied the migration: a release from before it cannot write either table (check constraints refuse a `description` key), and a failed upgrade rolls back whole and can run again. Rolling back to 70 restores a schema-70 backup. |
-
+| 72 → 73 | Workday exact-check observations. Adds a nullable timestamp to shared posting presence so an older board read cannot overwrite a newer exact check. Brief table lock, with no rewrite or backfill. |
+| 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
 
 ## Backups and recovery
 
@@ -839,9 +840,11 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 
 A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
 starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
-step, and the run stays running. Within 90 seconds the worker logs `worker_drained` (`outcome` saved or timed_out)
-and exits; background work that can't stop at once, such as a harvest's download, ends when Railway kills it. The next worker takes the run over once its lease expires and reads those sites again, reusing the details
-they saved. The worker service needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
+step, and the crawl stays running. The next worker takes the crawl over once its lease expires and reads those sites
+again, reusing the details they saved. Interrupted searches and assessments release their own claims when they stop,
+so the next worker can pick them up immediately. Within 90 seconds the worker logs `worker_drained` with outcome
+`saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
+needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
@@ -985,8 +988,9 @@ our reads saw it after the file's snapshot. Each file that reads the site and le
 (`feed_misses`, once per file even when an import resumes), and the third in a row closes it. A newer file that lists
 it reopens it, keeping its saved text when the row has none; any sighting resets the count. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
-that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
-any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked or closed, a candidate stays visible, and its job
+that pass a workspace's cut or sit in an inbox become due (`check_due_at`). A complete board read reconciles its
+candidates together. Exact page checks for due candidates run alongside the board reads and skip candidates already
+settled when their turn comes. Until checked or closed, a candidate stays visible, and its job
 card shows "may be closed". A board we fail to read flags nothing: until a read says otherwise, its jobs count as
 open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 

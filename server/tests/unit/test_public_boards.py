@@ -1496,6 +1496,15 @@ def test_a_sitemap_listing_more_urls_than_the_protocol_allows_is_invalid(monkeyp
         jsonld._sitemap(CAREERS_SITEMAP)
 
 
+def test_jsonld_discovery_checks_robots_before_reading_a_linked_posting(jsonld_site):
+    host = "werkenbij.vanderzee.nl"
+    lead = f"https://{host}/vacatures/planner/"
+    jsonld_site.pages[f"https://{host}/robots.txt"] = "User-agent: *\nDisallow: /vacatures/"
+    with pytest.raises(jsonld.PageWithoutPosting):
+        jsonld.discover(host, job_lead=lead)
+    assert lead not in jsonld_site.reads
+
+
 def test_jsonld_discovery_samples_no_page_of_a_sitemap_it_cannot_register(jsonld_site, monkeypatch):
     sampled = []
     jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = URLError("Name or service not known")

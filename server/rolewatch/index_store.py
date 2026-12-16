@@ -146,7 +146,7 @@ def record_harvested_board(conn, crawl, board, outcome, origin):
                                aggregator=source.get("aggregator", False))
                for source in board.get("sources", [board])]
         return [source_id for source_id in ids if source_id is not None]
-    if outcome != "failed":
+    if outcome not in {"failed", "unverified_lead"}:
         conn.execute("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl) VALUES (%s,%s,%s,%s)
                         ON CONFLICT (url) DO UPDATE SET kind=EXCLUDED.kind,reason=EXCLUDED.reason,
                             crawl=EXCLUDED.crawl,rejected_at=now()""",
@@ -1172,19 +1172,26 @@ def request_closure_checks(conn, opening_ids=None):
     """, {"ids": list(opening_ids or ())}).rowcount
 
 
-def closure_candidates(conn, *, due, limit):
-    """Present postings a dataset file left out, with their source and saved URL: the ones due an on-demand check,
-    longest due first, or the others, those left out most recently first."""
-    return conn.execute(f"""
-        SELECT s.id AS source_id,s.kind,s.url AS source_url,s.employer AS name,p.posting_key,
-               p.version,p.feed_missing_since,p.last_seen,
-               v.posting->>'url' AS url
+def due_closure_candidates(conn, limit):
+    """Select due postings independently of which boards the crawl expects to reach."""
+    return conn.execute("""
+        SELECT s.id AS source_id,s.kind,s.url AS source_url,s.employer AS name,p.posting_key
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id
+        WHERE s.kind='workday' AND s.state<>'retired' AND p.present
+          AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS NOT NULL
+        ORDER BY p.check_due_at,p.posting_key,p.source_id LIMIT %s""", (limit,)).fetchall()
+
+
+def unresolved_closure_candidates(conn, source_id, posting_keys):
+    """Reload a board's selected checks after any sightings committed while they waited in the lane."""
+    return conn.execute("""
+        SELECT p.posting_key,p.version,p.feed_missing_since,p.last_seen,v.posting->>'url' AS url
+        FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-        WHERE p.present AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS {"NOT " if due else ""}NULL
-        ORDER BY {"p.check_due_at" if due else "p.feed_missing_since DESC,p.last_seen DESC"}, p.posting_key
-        LIMIT %s""", (limit,)).fetchall()
+        WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present
+          AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS NOT NULL
+        ORDER BY p.check_due_at,p.posting_key""", (source_id, posting_keys)).fetchall()
 
 
 def _lock_unretired(conn, source_id):
@@ -1194,26 +1201,35 @@ def _lock_unretired(conn, source_id):
                         (source_id,)).fetchone() is not None
 
 
-def record_closure_checks(source, candidates, checked_live, checked_gone):
+def record_closure_checks(source, candidates, checks):
     """Save page checks for postings still in the same missing-feed episode at the same version."""
     def save(conn):
         if not _lock_unretired(conn, source["id"]):
             return {}
-        current = {row["posting_key"] for row in conn.execute("""
-            SELECT posting_key,version,feed_missing_since,last_seen FROM rolewatch_index.posting_presence
+        rows = conn.execute("""
+            SELECT posting_key,version,feed_missing_since,last_seen,exact_checked_at FROM rolewatch_index.posting_presence
             WHERE source_id=%s AND posting_key=ANY(%s) AND present AND feed_missing_since IS NOT NULL
             ORDER BY posting_key FOR UPDATE
-        """, (source["id"], [*checked_live, *checked_gone]))
-                   if all(row[field] == candidates[row["posting_key"]][field]
-                          for field in ("version", "feed_missing_since", "last_seen"))}
-        live = {key: posting for key, posting in checked_live.items() if key in current}
-        gone = current.intersection(checked_gone)
+        """, (source["id"], list(checks)))
+        current = {}
+        for row in rows:
+            key = row["posting_key"]
+            started, _ = checks[key]
+            if row["exact_checked_at"] is not None and row["exact_checked_at"] >= started:
+                continue
+            if all(row[field] == candidates[key][field] for field in ("version", "feed_missing_since", "last_seen")):
+                current[key] = checks[key]
+        live = {key: posting for key, (_, posting) in current.items() if posting is not None}
         present, changed, _, _ = _save_postings(conn, source, list(live.values()))
         conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,feed_misses=0,
                             check_due_at=NULL
                         WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], list(live)))
         closed, _ = close_absent(conn, source["id"], [], present, [posting["key"] for posting in live.values()],
-                                 gone_keys=gone)
+                                 gone_keys=current.keys() - live.keys())
+        conn.execute("""UPDATE rolewatch_index.posting_presence p SET exact_checked_at=c.at
+                        FROM unnest(%s::text[],%s::timestamptz[]) AS c(key,at)
+                        WHERE p.source_id=%s AND p.posting_key=c.key""",
+                     (list(current), [started for started, _ in current.values()], source["id"]))
         _refresh_openings(conn, sorted(changed))
         return {"checked_live": len(live), "checked_closed": closed}
 
@@ -1285,6 +1301,19 @@ def _write(save):
                 raise
 
 
+def _board_presence(conn, source, started, complete):
+    """Read the board's prior listings and the keys protected by a newer exact check under the source lock."""
+    if source["kind"] != "workday":
+        return (_listed_keys(conn, source["id"]) if complete else []), set()
+    rows = conn.execute("""
+        SELECT posting_key,present,exact_checked_at>=%(started)s AS protected
+        FROM rolewatch_index.posting_presence
+        WHERE source_id=%(id)s AND ((%(complete)s AND present) OR exact_checked_at>=%(started)s)
+    """, {"id": source["id"], "started": started, "complete": complete}).fetchall()
+    return ([row["posting_key"] for row in rows if complete and row["present"]],
+            {row["posting_key"] for row in rows if row["protected"]})
+
+
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
                        without_posting=(), retry=(), fetched=None, extractor_spec=None, extractor_drift=False,
                        extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False):
@@ -1299,7 +1328,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     write_started = monotonic()
 
     def save(conn):
-        closed, held, skipped = 0, False, without_posting
+        closed, held, skipped = 0, False, set(without_posting)
+        protected = set()
         empty = {"seen": 0, "new_openings": 0, "new_versions": 0, "closed": 0, "feed_leads": 0, "new_sources": 0}
         if generation_deferred and not complete:
             # Another run may be generating this extractor. A failed or skipped attempt must not supersede it.
@@ -1341,16 +1371,21 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             skipped = {*without_posting, *confirmed_gone}
             seen, counts = len(keys), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
-            keys = [posting["key"] for posting in postings]
             # Extractors already checked each missing detail before reporting it gone.
-            listed = _listed_keys(conn, source["id"]) if complete and not extracted_source else []
+            listed, protected = _board_presence(conn, source, read["read_started_at"], complete and not extracted_source)
+            accepted = [posting for posting in postings if posting["key"] not in protected] if protected else postings
+            keys = [posting["key"] for posting in accepted]
+            gone_keys = set(gone) - protected
+            fresh = set(fetched) - protected if protected and fetched is not None else fetched
             with _crawl_write_phase(source, "save_postings"):
-                present, changed, leads, counts = _save_postings(conn, source, postings, fetched)
+                present, changed, leads, counts = _save_postings(conn, source, accepted, fresh)
             counts["feed_leads"] = len(leads)
             with _crawl_write_phase(source, "close_absent"):
-                closed, held = close_absent(conn, source["id"], listed, present, keys, gone_keys=gone,
-                                            complete_read=read if complete else None)
-            if source["kind"] == "workday" and (gone_keys := list(set(gone) - set(keys))):
+                # A protected live posting still counts toward the size of the board for the mass-drop guard.
+                preserved = _listed_openings(conn, source["id"], protected) if protected else set()
+                closed, held = close_absent(conn, source["id"], listed, present | preserved, [*keys, *protected],
+                                            gone_keys=gone_keys, complete_read=read if complete else None)
+            if source["kind"] == "workday" and (gone_keys := sorted(gone_keys - set(keys))):
                 prefix = ats_identity_key(posting_key("workday", source["url"], ""))
                 conn.execute(f"""
                     WITH closed AS (UPDATE job_sources s SET on_board=false,last_check_present=false
@@ -1369,7 +1404,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             with _crawl_write_phase(source, "refresh_openings"):
                 _refresh_openings(conn, sorted(changed))
             seen = len(present)
-        _record_pages_without_posting(conn, source["id"], skipped, keys, retry)
+        _record_pages_without_posting(conn, source["id"], skipped - protected, keys, set(retry) - protected)
         if complete:
             _completed(conn, source["id"], datetime.now(UTC), seen)
             _resume(conn, source["id"])
@@ -2045,11 +2080,38 @@ def employer_source_urls(conn):
     """)}
 
 
-def record_discovery_searches(conn, searches):
-    conn.cursor().executemany("""INSERT INTO rolewatch_index.discovery_searches
-                        (query,scope,results,candidates,new_sources,source_ids)
-                        VALUES (%(query)s,%(scope)s,%(results)s,%(candidates)s,
-                                cardinality(%(source_ids)s::bigint[]),%(source_ids)s)""", searches)
+def discovery_search_exists(conn, crawl, scope, query):
+    return conn.execute("""SELECT 1 FROM rolewatch_index.discovery_searches
+                           WHERE crawl=%s AND scope=%s AND query=%s""", (crawl, scope, query)).fetchone() is not None
+
+
+def save_discovery_search(conn, crawl, scope, query, urls, links):
+    conn.execute("""INSERT INTO rolewatch_index.discovery_searches
+                    (crawl,query,scope,results,candidates,new_sources,source_ids,pending_links)
+                    VALUES (%s,%s,%s,%s,0,0,'{}',%s)""",
+                 (crawl, query, scope, len(urls), Jsonb({"urls": urls, "links": links})))
+
+
+def pending_discovery_searches(conn):
+    return conn.execute("""SELECT id,scope,pending_links FROM rolewatch_index.discovery_searches
+                           WHERE pending_links IS NOT NULL ORDER BY id""").fetchall()
+
+
+def credit_discovery_search(conn, search_id, source_ids):
+    conn.execute("""UPDATE rolewatch_index.discovery_searches
+                    SET source_ids=source_ids || %s::bigint[], new_sources=new_sources+%s WHERE id=%s""",
+                 (source_ids, len(source_ids), search_id))
+
+
+def finish_discovery_searches(conn, counts):
+    conn.cursor().executemany("""UPDATE rolewatch_index.discovery_searches
+                                 SET candidates=%s,pending_links=NULL WHERE id=%s""", counts)
+
+
+def public_discovery_titles(conn, keys):
+    return conn.execute("""SELECT k.role FROM unnest(%s::text[]) k(role)
+                           WHERE EXISTS (SELECT 1 FROM rolewatch_index.openings o
+                                         WHERE o.role_key=k.role AND o.state<>'merged')""", (sorted(keys),)).fetchall()
 
 
 def recent_discovery_searches(conn, since, limit):

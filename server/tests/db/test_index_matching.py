@@ -720,6 +720,7 @@ def test_watched_index_links_existing_jobs_once_without_guessing(boards, monkeyp
         conn.execute("ALTER TABLE runs DROP COLUMN pending_ranking_stops")
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN location_digest")
         conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
+        conn.execute("ALTER TABLE rolewatch_index.posting_presence DROP COLUMN exact_checked_at")
         conn.execute("ALTER TABLE jobs DROP COLUMN description_digest, DROP CONSTRAINT jobs_description_is_a_text")
         conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest, DROP COLUMN priority_requested,
                             DROP CONSTRAINT assessments_description_is_a_text""")
