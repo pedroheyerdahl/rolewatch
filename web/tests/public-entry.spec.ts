@@ -370,7 +370,21 @@ test('the guides list shows only editions in the selected language', async ({ pa
     await expect(main.locator(`a[hreflang]:not([hreflang="${locale}"])`)).toHaveCount(0);
   }
   await expect(page).toHaveURL(/\/guides$/);
-  await page.goto('/guides/remote-jobs-from-brazil');
+  const campaign = 'utm_source=linkedin';
+  await page.goto(`/es?${campaign}`);
+  await expect(main.locator('a[href^="/guides/empleos-remotos-internacionales"]')).toHaveAttribute(
+    'href',
+    `/guides/empleos-remotos-internacionales?${campaign}`,
+  );
+  await page.goto(`/pt-br?${campaign}`);
+  await main.locator('a[href^="/guides/remote-jobs-from-brazil"]').click();
+  await main
+    .getByRole('link', { name: 'Veja empresas de fora com vagas remotas para quem mora no Brasil' })
+    .click();
+  await expect(page).toHaveURL(`/guides/empresas-estrangeiras-que-contratam-no-brasil?${campaign}`);
+  await expect(main.getByRole('table')).toBeVisible();
+  await main.locator('a[href^="/guides/remote-jobs-from-brazil"]').click();
+  await expect(page).toHaveURL(`/guides/remote-jobs-from-brazil?${campaign}#real-examples`);
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await menu.press('Enter');
   await expect(page.getByRole('link', { name: 'Português', exact: true })).toHaveAttribute(

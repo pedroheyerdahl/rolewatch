@@ -14,6 +14,7 @@ import {
 
 type LandingClick = 'invite-cta-clicked' | 'preview-cta-clicked' | 'signup-cta-clicked';
 type GuideVisit = NonNullable<ReturnType<typeof parseGuideSignupEntry>>;
+type GuideStep = 'view' | 'preview' | 'click';
 const signupCampaignKey = 'rolewatch-signup-campaign';
 const guideReceiptPrefix = 'rolewatch-guide:';
 const guideReceiptLifetime = 60 * 60 * 1000;
@@ -68,7 +69,16 @@ function sendUmamiEvent(
   }).catch(() => undefined);
 }
 
-function saveGuideReceipt(key: string, step: 'view' | 'click') {
+function readGuideReceipt(key: string) {
+  try {
+    const [createdAt, step] = localStorage.getItem(key)?.split(':') ?? [];
+    if (Date.now() - Number(createdAt) <= guideReceiptLifetime) return step;
+  } catch {
+    // The visitor can continue when the browser blocks storage.
+  }
+}
+
+function saveGuideReceipt(key: string, step: GuideStep) {
   try {
     const now = Date.now();
     for (const receipt of Object.keys(localStorage)) {
@@ -82,25 +92,26 @@ function saveGuideReceipt(key: string, step: 'view' | 'click') {
   }
 }
 
-function trackGuide(websiteId: string, campaign: string, guide: GuideVisit, signup: boolean) {
+function trackGuide(websiteId: string, campaign: string, guide: GuideVisit, action: GuideStep) {
   const url = campaign ? `${guide.path}?${campaign}` : guide.path;
   const receipt = guideReceiptPrefix + guide.entry;
 
   async function record() {
-    let step: string | undefined;
-    try {
-      const [createdAt, savedStep] = localStorage.getItem(receipt)?.split(':') ?? [];
-      if (Date.now() - Number(createdAt) <= guideReceiptLifetime) step = savedStep;
-    } catch {
-      // A registration can provide the guide view when no receipt is available.
-    }
-    if (step === 'click') return;
+    const step = readGuideReceipt(receipt);
     if (!step) {
       if (!(await sendUmamiEvent(websiteId, url))?.ok) return;
       saveGuideReceipt(receipt, 'view');
     }
-    if (signup && (await sendUmamiEvent(websiteId, url, 'guide-signup-clicked', guide.path))?.ok) {
-      saveGuideReceipt(receipt, 'click');
+    if (action === 'view') return;
+
+    const preview = action === 'preview';
+    const actionReceipt = preview ? `${receipt}:preview` : receipt;
+    const previousAction = preview ? readGuideReceipt(actionReceipt) : step;
+    if (previousAction === action) return;
+
+    const event = preview ? 'guide-preview-opened' : 'guide-signup-clicked';
+    if ((await sendUmamiEvent(websiteId, url, event, guide.path))?.ok) {
+      saveGuideReceipt(actionReceipt, action);
     }
   }
 
@@ -112,14 +123,16 @@ export function GuideView({
   websiteId,
   campaign,
   guide,
+  preview = false,
 }: {
   websiteId: string;
   campaign: string;
   guide: GuideVisit;
+  preview?: boolean;
 }) {
   useEffect(() => {
-    void trackGuide(websiteId, campaign, guide, false);
-  }, [campaign, guide, websiteId]);
+    void trackGuide(websiteId, campaign, guide, preview ? 'preview' : 'view');
+  }, [campaign, guide, preview, websiteId]);
   return null;
 }
 
@@ -147,7 +160,7 @@ export function SignupAttribution({
     } catch {
       // The signup form is independent of analytics storage.
     }
-    if (guideVisit) void trackGuide(websiteId, campaign, guideVisit, true);
+    if (guideVisit) void trackGuide(websiteId, campaign, guideVisit, 'click');
   }, [campaign, explicitEntry, guideVisit, websiteId]);
   return null;
 }
@@ -169,7 +182,7 @@ export function SignupConversion({ websiteId }: { websiteId: string }) {
     const record = () =>
       sendUmamiEvent(websiteId, url.pathname + url.search, 'signup-completed', guide?.path);
     // Resume a click still in flight when signup left the registration page.
-    if (guide) void trackGuide(websiteId, url.search.slice(1), guide, true).then(record);
+    if (guide) void trackGuide(websiteId, url.search.slice(1), guide, 'click').then(record);
     else void record();
   }, [websiteId]);
   return null;

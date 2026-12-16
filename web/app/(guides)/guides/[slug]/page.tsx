@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { GuideView, LandingLink } from '../../../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
+import { guestPreviewEnabled } from '../../../../lib/guest-preview';
 import { googleAdsScript, googleAdsSignupSettings } from '../../../../lib/google-ads';
 import { findGuideEdition } from '../../../../lib/guides';
 import {
@@ -22,6 +23,7 @@ import {
   encodeJsonLd,
   guidesPath,
   landingPaths,
+  signupEntryParam,
   siteOrigin,
 } from '../../../../lib/public-site';
 import { PublicInfo } from '../../../(public)/public-info';
@@ -74,6 +76,7 @@ function renderGuideBody(
   campaign: URLSearchParams,
   signupAction: ReactNode,
   landingHref: string,
+  previewHref: string | undefined,
 ) {
   let sectionId: string | undefined;
   let afterIntroduction = signupAction;
@@ -91,6 +94,10 @@ function renderGuideBody(
     slugify: (text, defaultSlugify) => headingAnchor.exec(text)?.[1] ?? defaultSlugify(text),
     overrides: { tr: GuideTableRow, th: { props: { scope: 'col' } } },
     renderRule(next, node, _renderChildren, { key }) {
+      if (node.type === RuleType.link && node.target?.split('?')[0] === '/preview') {
+        if (!previewHref) return null;
+        node.target = previewHref;
+      }
       if (node.type === RuleType.heading) {
         sectionId = node.id;
         const last = node.children.at(-1);
@@ -119,6 +126,14 @@ export async function generateMetadata({ params }: GuidePageProps): Promise<Meta
   return {
     title: `${guide.title} | Rolewatch`,
     description: guide.description,
+    openGraph: {
+      type: 'article',
+      title: guide.title,
+      description: guide.description,
+      url: guide.path,
+      siteName: 'Rolewatch',
+      publishedTime: guide.published,
+    },
     alternates: {
       canonical: guide.path,
       languages: {
@@ -138,6 +153,9 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   const visit = websiteId ? `${guide.slug}:${randomUUID()}` : undefined;
   const query = await searchParams;
   const campaign = campaignQuery(query);
+  const previewQuery = new URLSearchParams(campaign);
+  if (visit) previewQuery.set(signupEntryParam, visit);
+  const previewHref = guestPreviewEnabled() ? campaignPath('/preview', previewQuery) : undefined;
   const googleAds =
     showSignup &&
     campaign.get('utm_source') === 'google_ads_br' &&
@@ -206,7 +224,7 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
           </p>
         </header>
         <div className="guide-body">
-          {renderGuideBody(guide.body, campaign, signupAction, landingHref)}
+          {renderGuideBody(guide.body, campaign, signupAction, landingHref, previewHref)}
           {signupAction ?? (
             <p>
               <Link href={landingHref}>{labels.learn}</Link>

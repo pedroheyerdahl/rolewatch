@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
 import { openSignupEnabled, signupEntryPath } from '../../lib/auth-mode';
 import { guestPreviewEnabled } from '../../lib/guest-preview';
+import { readGuideTopics } from '../../lib/guides';
 import { googleAdsSignupSettings } from '../../lib/google-ads';
 import {
   campaignPath,
@@ -61,6 +62,9 @@ export default async function Landing({
   searchParams: LandingSearchParams;
 }) {
   const copy = landingCopy[locale];
+  const remoteGuide = readGuideTopics()
+    .find(({ topic }) => topic === 'international-remote-jobs')
+    ?.editions.find(({ language }) => language === locale);
   const openWorkspace = await canOpenWorkspace();
   const openSignup = openSignupEnabled();
   const query = await searchParams;
@@ -140,6 +144,11 @@ export default async function Landing({
               {copy.search.paragraphs.map((paragraph) => (
                 <p key={paragraph}>{paragraph}</p>
               ))}
+              {remoteGuide && (
+                <p>
+                  <a href={campaignPath(remoteGuide.path, campaign)}>{remoteGuide.title}</a>
+                </p>
+              )}
             </div>
           </div>
 
