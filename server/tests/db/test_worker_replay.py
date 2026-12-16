@@ -69,8 +69,8 @@ def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database,
     monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
     monkeypatch.setattr(worker, "sleep", Mock())
 
-    with pytest.raises(RuntimeError, match="harvest failed"):
-        worker.worker_loop(uuid4(), executor, executor, None, True)
+    with store.stop_worker_work_on_exit() as stop_work, pytest.raises(RuntimeError, match="harvest failed"):
+        worker.worker_loop(uuid4(), executor, executor, None, True, stop_work=stop_work)
 
     scheduled = [call.args[1] for call in executor.submit.call_args_list]
     assert len(scheduled) == worker.BACKGROUND_TASKS + 4
@@ -357,6 +357,87 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
             assert (gc.callbacks, gc.get_threshold()) == gc_state
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.crawl_runs").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("release_fails", [False, True])
+def test_sigterm_reports_the_search_handoff(workspace_database, monkeypatch, tmp_path, release_fails):
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "search")
+    first_log = tmp_path / "worker.log"
+    claimed = tmp_path / "claimed"
+    with worker_process(f"""
+import signal
+from datetime import timedelta
+from pathlib import Path
+from time import sleep
+from rolewatch import screening_runs, store, worker
+
+def collect(run, _):
+    with store.db() as conn:
+        screening_runs.save_run_step(conn, run['id'], 'collect', 'Board', state='running')
+    Path({str(claimed)!r}).touch()
+    while True:
+        store.check_worker_stopping()
+        sleep(.05)
+
+def fail_release(*_):
+    raise RuntimeError('injected claim release failure')
+
+signal.signal(signal.SIGTERM, store.drain_worker)
+screening_runs.LEASE_DURATION = timedelta(minutes=5)
+if {release_fails!r}:
+    screening_runs.requeue_claimed_run = fail_release
+# Keep this replay limited to the search and the worker's actual drain loop.
+worker.periodic_jobs = lambda: {{}}
+worker.HOURLY_JOBS = ()
+worker.index_facts.poll_index_facts = lambda **_: False
+worker.process_run = collect
+worker.main()
+""", first_log) as process:
+        wait_for_database(lambda _conn: claimed.exists(), first_log)
+        with store.db() as conn:
+            original = conn.execute("SELECT claim_id,collection_started_at,lease_expires_at FROM runs").fetchone()
+        process.terminate()
+        assert process.wait(timeout=15) == int(release_fails), first_log.read_text()
+
+    outcome = 'failed' if release_fails else 'saved'
+    assert any(f'"outcome":"{outcome}"' in line for line in first_log.read_text().splitlines()
+               if '"message":"worker_drained"' in line)
+    assert datetime.now(UTC) < original["lease_expires_at"]
+    with store.db(control=True) as conn:
+        if release_fails:
+            assert 'injected claim release failure' in first_log.read_text()
+            assert conn.execute("SELECT state,claim_id FROM runs").fetchone() == {
+                "state": "running", "claim_id": original["claim_id"],
+            }
+        else:
+            replacement = screening_runs.claim_run(conn, uuid4())
+            assert replacement["id"] == run_id and replacement["claim_id"] != original["claim_id"]
+            assert replacement["collection_started_at"] == original["collection_started_at"]
+            assert conn.execute("SELECT state FROM run_steps WHERE run_id=%s", (run_id,)).fetchone()["state"] == "error"
+
+
+def test_interrupted_final_assessment_is_claimable_without_losing_its_retry(workspace_database, profile):
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "search")
+        assert store.version_posting(conn, POSTING, profile, run_id)
+        record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+        conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
+    with store.db(control=True) as conn:
+        original, = screening_runs.claim_assessments(conn, uuid4(), screening_runs.CONCURRENT_ASSESSMENTS)
+
+    def interrupt(_, *, context):
+        stop_work()
+        raise TimeoutError("Provider response arrived as the worker stopped")
+
+    with store.stop_worker_work_on_exit() as stop_work:
+        worker.assess(original, SimpleNamespace(invoke=interrupt))
+    with store.db(control=True) as conn:
+        replacement, = screening_runs.claim_assessments(conn, uuid4(), screening_runs.CONCURRENT_ASSESSMENTS)
+        assert replacement["claim_id"] != original["claim_id"]
+        assert replacement["attempt"] == original["attempt"] == screening_runs.MAX_ATTEMPTS
 
 
 def test_worker_shares_employer_pages_across_workspaces(workspace_database, monkeypatch, exa_transport):

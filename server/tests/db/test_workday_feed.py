@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -14,7 +15,7 @@ from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.queues import JOBS, TO_REVIEW
-from tests.index_fixtures import SLOT, WVU_SITES, claim, index_rows, list_posting, openings, workday_posting
+from tests.index_fixtures import SLOT, WVU_SITES, claim, crawl, index_rows, list_posting, openings, workday_posting
 
 
 def feed_row(requisition, title, seen, *, url_requisition=None, site="WVUH", listed=True):
@@ -338,12 +339,78 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         {"done": True, "saved_groups": 2, "url": file["url"]}]
 
 
+def test_workday_crawl_reconciles_feed_candidates_with_one_board_read(disposable_database, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
+    reading_board = Event()
+    exact = Mock(side_effect=lambda *_: None if reading_board.wait(5) else pytest.fail("Exact check blocked board reads"))
+    monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(read_changes=None, fetch_detail=exact)})
+    live = [workday_posting("JR1", "Nurse"), workday_posting("JR2", "Therapist")]
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        for posting in [*live, workday_posting("JR3", "Porter")]:
+            list_posting(conn, WVU_SITES[0], posting)
+        index_store.register_source(conn, "workday", WVU_SITES[1], "WVU Medicine", "harvest")
+        doctor = list_posting(conn, WVU_SITES[1], workday_posting("JR4", "Doctor", site="Careers"))
+        conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=now() WHERE url=%s", (WVU_SITES[1],))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now()")
+        conn.execute("UPDATE rolewatch_index.posting_presence SET check_due_at=now() WHERE opening_id=%s", (doctor,))
+
+    def read_board(_, *, outcomes):
+        outcomes["started"] = datetime.now(UTC)
+        reading_board.set()
+        return live
+
+    board = Mock(side_effect=read_board)
+    monkeypatch.setattr(index_crawl, "read_source", board)
+    crawl(scope="workday")
+    assert [call.args[0]["url"] for call in board.call_args_list] == [WVU_SITES[0]]
+    assert [call.args[0]["url"] for call in exact.call_args_list] == [WVU_SITES[1]]
+    assert openings() == {"Nurse": "open", "Therapist": "open", "Porter": "closed", "Doctor": "closed"}
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"
+                      ) == [{"n": 0}]
+
+
+def test_unreached_workday_board_gets_exact_checks_only_for_postings_still_due(disposable_database, monkeypatch):
+    checked = Event()
+    still_due, seen_again = workday_posting("JR1", "Nurse"), workday_posting("JR2", "Therapist")
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        for posting in (still_due, seen_again):
+            list_posting(conn, WVU_SITES[0], posting)
+        conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now(),check_due_at=now()")
+
+    select = index_store.due_closure_candidates
+
+    def select_then_see_posting(conn, limit):
+        candidates = select(conn, limit)
+        assert len(candidates) == 2
+        list_posting(conn, WVU_SITES[0], seen_again)
+        return candidates
+
+    def exact(source, path):
+        assert source["url"] == WVU_SITES[0] and path.endswith("Nurse_JR1")
+        checked.set()
+        return None
+
+    def unreached(boards, *_args, **_kwargs):
+        assert [source["url"] for source in boards] == [WVU_SITES[0]]
+        assert checked.wait(5), "The selected board's due check waited for the next slot"
+        return iter(())
+
+    monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(read_changes=None, fetch_detail=exact)})
+    monkeypatch.setattr(index_crawl, "read_lanes", unreached)
+    monkeypatch.setattr(index_store, "due_closure_candidates", select_then_see_posting)
+    crawl(scope="workday")
+    assert openings() == {"Nurse": "closed", "Therapist": "open"}
+    assert index_rows("SELECT summary FROM rolewatch_index.crawl_runs")[0]["summary"]["left_unread"] == 1
+
+
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(disposable_database, monkeypatch):
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         nurse = list_posting(conn, WVU_SITES[0], workday_posting("JR26-51933", "Nurse"))
-        list_posting(conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist"))
+        therapist = list_posting(conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist"))
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s", (snapshot,))
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
@@ -353,6 +420,8 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
                         VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}')""")
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('nurse',%s)", (nurse,))
         assert api.job_detail(conn, "nurse")["may_be_closed"]
+    with store.db(control=True) as conn:
+        index_store.request_closure_checks(conn)
     pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
         "JR26-33311", "Therapist")["url"], "description": "Care for patients.", "jobPostingInfo": {}}}
     checked = []
@@ -367,8 +436,9 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
 
     restore_on_read = True
     monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(fetch_detail=read_page)})
-    # The inbox job's candidate is due a check. The other waits for capacity the run has left.
-    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
+    monkeypatch.setattr(index_crawl, "CLOSURE_CHECKS_PER_RUN", 1)
+    # The inbox job's candidate is due a check. The other is next when that one is settled.
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False) == {
         "checked_live": 0, "checked_closed": 0}
     assert checked == ["Nurse"] and openings()["Nurse"] == "open"
     assert index_rows("""SELECT feed_missing_since,check_due_at IS NOT NULL AS due
@@ -378,12 +448,13 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s WHERE opening_id=%s",
                      (snapshot + timedelta(days=1), nurse))
+        index_store.request_closure_checks(conn, [therapist])
     checked.clear()
     restore_on_read = False
-    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=True) == {
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False) == {
         "checked_live": 0, "checked_closed": 1}
     assert checked == ["Nurse"]
-    assert index_crawl.check_closure_candidates(lambda: None, lambda: False, due=False) == {
+    assert index_crawl.check_closure_candidates(lambda: None, lambda: False) == {
         "checked_live": 1, "checked_closed": 0}
     assert openings() == {"Nurse": "closed", "Therapist": "open"}
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"

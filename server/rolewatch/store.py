@@ -219,7 +219,7 @@ def stop_worker_work_on_exit():
     stopping = Event()
     token = _worker_stopping.set(stopping)
     try:
-        yield
+        yield stopping.set
     finally:
         stopping.set()
         _worker_stopping.reset(token)

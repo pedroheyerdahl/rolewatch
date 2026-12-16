@@ -458,10 +458,12 @@ def claim_replays(conn, run, tried, limit):
     """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall())
 
 
-def release_replay(conn, task):
-    """Return a check the saved answers could not decide to the queue, where it runs with paid calls."""
-    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
-                    WHERE version=%s AND claim_id=%s AND state='running'""", (task["version"], task["claim_id"]))
+def requeue_claimed_assessment(conn, task, *, attempts=None):
+    """Release a stopped assessment while it still owns its claim, optionally restoring its retry count."""
+    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                     attempts=LEAST(attempts,COALESCE(%s,attempts))
+                    WHERE version=%s AND claim_id=%s AND state='running'""",
+                 (attempts, task["version"], task["claim_id"]))
 
 
 def finish_rescreen(conn, run_id, seen):
@@ -498,8 +500,12 @@ def rescreen_postings(conn, profile, jobs):
 
 
 def requeue_claimed_run(conn, run):
-    conn.execute("""UPDATE runs SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
-        WHERE id=%s AND state='running' AND claim_id=%s AND lease_expires_at>clock_timestamp()
+    conn.execute("""
+        WITH released AS (
+            UPDATE runs SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
+            WHERE id=%s AND state='running' AND claim_id=%s RETURNING id
+        )
+        UPDATE run_steps SET state='error' WHERE run_id IN (SELECT id FROM released) AND state='running'
     """, (run["id"], run["claim_id"]))
 
 

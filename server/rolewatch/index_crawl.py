@@ -39,10 +39,6 @@ DETAILS_PER_PASS = 8
 DETAIL_POLL_SECONDS = 60
 # Employer site reads and generation have their own bounded lane.
 EXTRACTOR_LANE_CONCURRENCY = 4
-# Closure checks per proxy IP at once. Each reads one page, so they interleave without harm.
-CLOSURE_CHECK_CONCURRENCY = 4
-# Closure candidates a rolling Workday run checks at most before its sites (those due), and after them if it reads them
-# all before the next slot (the others), so neither delays its site reads by more than a share of a day's capacity.
 CLOSURE_CHECKS_PER_RUN = 2000
 # Each crawl reads the details of new requisitions, and rereads a known one once its details are this old.
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
@@ -310,20 +306,21 @@ def run_crawl(run):  # noqa: C901
             checked[0] = monotonic()
 
     generate = bool(extractor_writer_daily_usd() and model_configured()) and run["scope"] == "boards"
+    closure_checks = rolling and run["scope"] == "workday"
+
     with db(control=True) as conn:
         if run["scope"] == "boards":
             index_store.register_feeds(conn)
         if generate and full:
             index_store.check_crawl_claim(conn, run, lock=True)
             index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("audit",)))
-        sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
-    closure_checks = rolling and run["scope"] == "workday"
-    if closure_checks:
-        with db(control=True) as conn:
+        if closure_checks:
             conn.execute("DELETE FROM rolewatch_index.workday_details WHERE expires_at<=now()")
+            index_store.request_closure_checks(conn)
+        sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
+    if closure_checks:
         collect_workday_details(check_cancelled, stopped)
         next_details = monotonic() + DETAIL_POLL_SECONDS
-        totals_checks = check_closure_candidates(check_cancelled, stopped, due=True)
     feeds, boards = [], []
     for source in sources:
         adapter = ADAPTERS.get(source["kind"])
@@ -336,6 +333,9 @@ def run_crawl(run):  # noqa: C901
     try:
         with (paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)),
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
+            # Due page checks progress even when a board read cannot start or finish in this slot.
+            feed_closures = writers.submit(copy_context().run, check_closure_candidates, check_cancelled,
+                                           stopped) if closure_checks else None
             writing = set()
             for source, duration_ms, postings, failure in read_lanes(boards, outcomes, check_cancelled,
                                                                      stop_when=stopped, rolling=rolling):
@@ -353,13 +353,11 @@ def run_crawl(run):  # noqa: C901
                                            outcomes.pop(source["id"])))
             if rolling:
                 totals["left_unread"] = len(outcomes)
-            if closure_checks:
-                totals.update(totals_checks)
-                if not outcomes and not stopped():
-                    for field, count in check_closure_candidates(check_cancelled, stopped, due=False).items():
-                        totals[field] += count
             for future in writing:
                 _add_step(totals, future.result())
+            if feed_closures is not None:
+                for field, count in feed_closures.result().items():
+                    totals[field] += count
         if store.worker_draining():
             raise CancelledError  # Its reads are saved, and the next worker resumes the run.
         for source in feeds:
@@ -398,45 +396,54 @@ def collect_workday_details(check_cancelled, stop_when):
             index_store.finish_workday_detail(request, detail)
 
 
-def check_closure_candidates(check_cancelled, stop_when, *, due):
-    """Read the own page of each closure candidate a daily dataset file left out: the ones due an on-demand check, or
-    the others. A page that still holds the posting keeps it open, and a gone page closes it.
-
-    Checks share the Workday lanes' pacing with the run's site reads and wait out a resting lane. One that the run's
-    end or a throttle stops leaves its candidate for the next check."""
+def check_closure_candidates(check_cancelled, stop_when):
+    """Verify due candidates that are still unresolved when their board's turn comes."""
     with db(control=True) as conn:
-        if due:
-            index_store.request_closure_checks(conn)
-        candidates = index_store.closure_candidates(conn, due=due, limit=CLOSURE_CHECKS_PER_RUN)
+        candidates = index_store.due_closure_candidates(conn, CLOSURE_CHECKS_PER_RUN)
     by_source = defaultdict(list)
     for row in candidates:
         by_source[row["source_id"]].append(row)
-    totals = Counter(checked_live=0, checked_closed=0)
 
-    def check(rows):
-        source = {"id": rows[0]["source_id"], "kind": rows[0]["kind"], "url": rows[0]["source_url"],
-                  "name": rows[0]["name"]}
+    def check_board(selected):
+        first = selected[0]
+        source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"]}
+        with db(control=True) as conn:
+            rows = index_store.unresolved_closure_candidates(conn, source["id"], [row["posting_key"] for row in selected])
         live, gone = {}, []
         for row in rows:
-            if stop_when():
-                break
-            parts = url_parts(row["url"])
             try:
-                page = ADAPTERS["workday"].fetch_detail(source, workday._detail_path(opening_path(parts)))
-            except (OSError, ValueError, TypeError):
-                continue  # Throttled, stopped or unreadable: still a candidate.
+                path = workday._detail_path(opening_path(url_parts(row["url"])))
+                page = ADAPTERS["workday"].fetch_detail(source, path)
+            except (workday.WorkdayRateLimited, source_http.ReadStopped):
+                break
+            except (AttributeError, OSError, ValueError, TypeError):
+                continue  # Still a candidate.
             if page is None:
                 gone.append(row["posting_key"])
             else:
-                live[row["posting_key"]] = normalize_board_rows(source, [page])[0]
+                posting = normalize_board_rows(source, [page])[0]
+                if posting["key"] == row["posting_key"]:
+                    live[row["posting_key"]] = posting
         if live or gone:
             return index_store.record_closure_checks(source, {row["posting_key"]: row for row in rows}, live, gone)
         return {}
 
-    with ThreadPoolExecutor(max_workers=CLOSURE_CHECK_CONCURRENCY * max(1, len(source_http.PROXY_OPENERS))) as pool:
-        context = workday.request_context(check_cancelled, max_wait=None)
-        context.run(source_http.stop_reads.set, stop_when)
-        for result in pool.map(lambda rows: context.copy().run(check, rows), by_source.values()):
+    def check_lane(boards):
+        totals = Counter(checked_live=0, checked_closed=0)
+        for rows in boards:
+            if stop_when():
+                break
+            totals.update(check_board(rows))
+        return totals
+
+    context = workday.request_context(check_cancelled, max_wait=None)
+    context.run(source_http.stop_reads.set, stop_when)
+    by_lane = defaultdict(list)
+    for rows in by_source.values():
+        by_lane[source_http.egress_lane(rows[0]["source_url"])].append(rows)
+    totals = Counter(checked_live=0, checked_closed=0)
+    with ThreadPoolExecutor(max_workers=len(by_lane) or 1) as pool:
+        for result in pool.map(lambda boards: context.copy().run(check_lane, boards), by_lane.values()):
             totals.update(result)
     return dict(totals)
 

@@ -1171,19 +1171,26 @@ def request_closure_checks(conn, opening_ids=None):
     """, {"ids": list(opening_ids or ())}).rowcount
 
 
-def closure_candidates(conn, *, due, limit):
-    """Present postings a dataset file left out, with their source and saved URL: the ones due an on-demand check,
-    longest due first, or the others, those left out most recently first."""
-    return conn.execute(f"""
-        SELECT s.id AS source_id,s.kind,s.url AS source_url,s.employer AS name,p.posting_key,
-               p.version,p.feed_missing_since,p.last_seen,
-               v.posting->>'url' AS url
+def due_closure_candidates(conn, limit):
+    """Select due postings independently of which boards the crawl expects to reach."""
+    return conn.execute("""
+        SELECT s.id AS source_id,s.kind,s.url AS source_url,s.employer AS name,p.posting_key
         FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.sources s ON s.id=p.source_id
+        WHERE s.kind='workday' AND s.state<>'retired' AND p.present
+          AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS NOT NULL
+        ORDER BY p.check_due_at,p.posting_key,p.source_id LIMIT %s""", (limit,)).fetchall()
+
+
+def unresolved_closure_candidates(conn, source_id, posting_keys):
+    """Reload a board's selected checks after any sightings committed while they waited in the lane."""
+    return conn.execute("""
+        SELECT p.posting_key,p.version,p.feed_missing_since,p.last_seen,v.posting->>'url' AS url
+        FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-        WHERE p.present AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS {"NOT " if due else ""}NULL
-        ORDER BY {"p.check_due_at" if due else "p.feed_missing_since DESC,p.last_seen DESC"}, p.posting_key
-        LIMIT %s""", (limit,)).fetchall()
+        WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present
+          AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS NOT NULL
+        ORDER BY p.check_due_at,p.posting_key""", (source_id, posting_keys)).fetchall()
 
 
 def _lock_unretired(conn, source_id):

@@ -842,9 +842,11 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 
 A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
 starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
-step, and the run stays running. Within 90 seconds the worker logs `worker_drained` (`outcome` saved or timed_out)
-and exits; background work that can't stop at once, such as a harvest's download, ends when Railway kills it. The next worker takes the run over once its lease expires and reads those sites again, reusing the details
-they saved. The worker service needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
+step, and the crawl stays running. The next worker takes the crawl over once its lease expires and reads those sites
+again, reusing the details they saved. Interrupted searches and assessments release their own claims when they stop,
+so the next worker can pick them up immediately. Within 90 seconds the worker logs `worker_drained` with outcome
+`saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
+needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
@@ -988,8 +990,9 @@ our reads saw it after the file's snapshot. Each file that reads the site and le
 (`feed_misses`, once per file even when an import resumes), and the third in a row closes it. A newer file that lists
 it reopens it, keeping its saved text when the row has none; any sighting resets the count. A site whose rows would
 leave out more than half its present postings counts as not read that day. Candidates are checked on demand: those
-that pass a workspace's cut or sit in an inbox become due (`check_due_at`), and the Workday run checks them before
-any site (up to 2,000 a run), then up to 2,000 others after every site is read. Until checked or closed, a candidate stays visible, and its job
+that pass a workspace's cut or sit in an inbox become due (`check_due_at`). A complete board read reconciles its
+candidates together. Exact page checks for due candidates run alongside the board reads and skip candidates already
+settled when their turn comes. Until checked or closed, a candidate stays visible, and its job
 card shows "may be closed". A board we fail to read flags nothing: until a read says otherwise, its jobs count as
 open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
