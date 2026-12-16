@@ -409,10 +409,13 @@ def test_unreached_workday_board_gets_exact_checks_only_for_postings_still_due(d
 @pytest.mark.parametrize("order", ["stale_board_last", "fresh_board_last", "stale_exact_last"])
 def test_workday_board_read_and_exact_check_keep_the_newer_result(disposable_database, monkeypatch, exact_live, order):
     nurse, porter = workday_posting("JR1", "Nurse"), workday_posting("JR2", "Porter")
+    also_close_an_unlisted_job = exact_live and order == "stale_board_last"
     with store.db(control=True) as conn:
         index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         list_posting(conn, WVU_SITES[0], nurse)
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now(),check_due_at=now()")
+        if also_close_an_unlisted_job:
+            list_posting(conn, WVU_SITES[0], workday_posting("JR3", "Cook"))
         row = conn.execute("SELECT id,kind,url,employer AS name FROM rolewatch_index.sources").fetchone()
 
     def save_board(started):
@@ -431,7 +434,10 @@ def test_workday_board_read_and_exact_check_keep_the_newer_result(disposable_dat
         assert openings()["Nurse"] == ("open" if exact_live else "closed")
         save_board(started if order == "stale_board_last" else datetime.now(UTC))
     nurse_open = exact_live if order == "stale_board_last" else not exact_live
-    assert openings() == {"Nurse": "open" if nurse_open else "closed", "Porter": "open"}
+    expected = {"Nurse": "open" if nurse_open else "closed", "Porter": "open"}
+    if also_close_an_unlisted_job:
+        expected["Cook"] = "closed"
+    assert openings() == expected
 
 
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(disposable_database, monkeypatch):

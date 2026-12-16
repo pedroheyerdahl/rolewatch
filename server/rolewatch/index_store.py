@@ -1305,11 +1305,11 @@ def _board_presence(conn, source, started, complete):
     if source["kind"] != "workday":
         return (_listed_keys(conn, source["id"]) if complete else []), set()
     rows = conn.execute("""
-        SELECT posting_key,exact_checked_at>=%(started)s AS protected
+        SELECT posting_key,present,exact_checked_at>=%(started)s AS protected
         FROM rolewatch_index.posting_presence
         WHERE source_id=%(id)s AND ((%(complete)s AND present) OR exact_checked_at>=%(started)s)
     """, {"id": source["id"], "started": started, "complete": complete}).fetchall()
-    return ([row["posting_key"] for row in rows if not row["protected"]],
+    return ([row["posting_key"] for row in rows if complete and row["present"]],
             {row["posting_key"] for row in rows if row["protected"]})
 
 
@@ -1380,8 +1380,10 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                 present, changed, leads, counts = _save_postings(conn, source, accepted, fresh)
             counts["feed_leads"] = len(leads)
             with _crawl_write_phase(source, "close_absent"):
-                closed, held = close_absent(conn, source["id"], listed, present, [*keys, *protected], gone_keys=gone_keys,
-                                            complete_read=read if complete else None)
+                # A protected live posting still counts toward the size of the board for the mass-drop guard.
+                preserved = _listed_openings(conn, source["id"], protected) if protected else set()
+                closed, held = close_absent(conn, source["id"], listed, present | preserved, [*keys, *protected],
+                                            gone_keys=gone_keys, complete_read=read if complete else None)
             if source["kind"] == "workday" and (gone_keys := sorted(gone_keys - set(keys))):
                 prefix = ats_identity_key(posting_key("workday", source["url"], ""))
                 conn.execute(f"""
