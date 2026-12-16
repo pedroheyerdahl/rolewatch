@@ -19,16 +19,23 @@ class ExaError(RuntimeError):
         self.stop = stop
 
 
+def search_reservation(payload):
+    """Worst-case charge for a supported Search request."""
+    kind = payload.get("type", "auto")
+    if kind not in ("auto", "fast", "lite", "instant"):
+        raise ValueError("No provider reservation pricing for this Exa search")
+    # Search includes text and highlights. Summaries and extra results cost per item.
+    results = payload.get("numResults", 10)
+    base = Decimal("0.004") if kind in ("lite", "instant") else Decimal("0.007")
+    summaries = results if payload.get("contents", {}).get("summary") else 0
+    return base + Decimal("0.001") * (max(0, results - 10) + summaries)
+
+
 def post(endpoint, payload, error_type=ExaError, *, step):
     """Post to a fixed Exa endpoint, with shared limits and failure handling."""
-    # https://exa.ai/pricing: search includes text and highlights, while Contents bills per view.
-    if endpoint == "search" and payload.get("type", "auto") in ("auto", "fast", "lite", "instant"):
-        results = payload.get("numResults", 10)
-        base = Decimal("0.004") if payload.get("type") in ("lite", "instant") else Decimal("0.007")
-        summaries = results if payload.get("contents", {}).get("summary") else 0
-        maximum_cost = base + Decimal("0.001") * (max(0, results - 10) + summaries)
-    else:
-        raise ValueError("No provider reservation pricing for this Exa request")
+    if endpoint != "search":
+        raise ValueError("No provider reservation pricing for this Exa endpoint")
+    maximum_cost = search_reservation(payload)
     observer = provider_observer.get()
 
     def invoke():

@@ -145,7 +145,12 @@ def record_harvested_board(conn, crawl, board, outcome, origin):
         ids = [register_source(conn, source["kind"], source["url"], source["name"], origin,
                                aggregator=source.get("aggregator", False))
                for source in board.get("sources", [board])]
-        return [source_id for source_id in ids if source_id is not None]
+        source_ids = [source_id for source_id in ids if source_id is not None]
+        if source_ids and (search_id := board.get("discovery_search_id")) is not None:
+            conn.execute("""UPDATE rolewatch_index.discovery_searches
+                            SET source_ids=source_ids || %s::bigint[], new_sources=new_sources+%s WHERE id=%s""",
+                         (source_ids, len(source_ids), search_id))
+        return source_ids
     if outcome not in {"failed", "unverified_lead"}:
         conn.execute("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl) VALUES (%s,%s,%s,%s)
                         ON CONFLICT (url) DO UPDATE SET kind=EXCLUDED.kind,reason=EXCLUDED.reason,
@@ -2080,9 +2085,9 @@ def employer_source_urls(conn):
     """)}
 
 
-def discovery_search_exists(conn, crawl, scope, query):
-    return conn.execute("""SELECT 1 FROM rolewatch_index.discovery_searches
-                           WHERE crawl=%s AND scope=%s AND query=%s""", (crawl, scope, query)).fetchone() is not None
+def saved_discovery_queries(conn, crawl, scope):
+    return {row["query"] for row in conn.execute("""SELECT query FROM rolewatch_index.discovery_searches
+                                                    WHERE crawl=%s AND scope=%s""", (crawl, scope))}
 
 
 def save_discovery_search(conn, crawl, scope, query, urls, links):
@@ -2097,21 +2102,16 @@ def pending_discovery_searches(conn):
                            WHERE pending_links IS NOT NULL ORDER BY id""").fetchall()
 
 
-def credit_discovery_search(conn, search_id, source_ids):
-    conn.execute("""UPDATE rolewatch_index.discovery_searches
-                    SET source_ids=source_ids || %s::bigint[], new_sources=new_sources+%s WHERE id=%s""",
-                 (source_ids, len(source_ids), search_id))
-
-
 def finish_discovery_searches(conn, counts):
     conn.cursor().executemany("""UPDATE rolewatch_index.discovery_searches
                                  SET candidates=%s,pending_links=NULL WHERE id=%s""", counts)
 
 
-def public_discovery_titles(conn, keys):
-    return conn.execute("""SELECT k.role FROM unnest(%s::text[]) k(role)
-                           WHERE EXISTS (SELECT 1 FROM rolewatch_index.openings o
-                                         WHERE o.role_key=k.role AND o.state<>'merged')""", (sorted(keys),)).fetchall()
+def public_discovery_roles(conn, keys):
+    return {row["role"] for row in conn.execute("""SELECT k.role FROM unnest(%s::text[]) k(role)
+                                                   WHERE EXISTS (SELECT 1 FROM rolewatch_index.openings o
+                                                                 WHERE o.role_key=k.role AND o.state<>'merged')""",
+                                                (sorted(keys),))}
 
 
 def recent_discovery_searches(conn, since, limit):

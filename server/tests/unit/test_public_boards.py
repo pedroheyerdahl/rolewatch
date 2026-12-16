@@ -1464,12 +1464,19 @@ def test_jsonld_validation_follows_a_site_to_its_sitemaps_on_its_host_or_the_www
     assert found["url"] == (CAREERS if domain.startswith("werkenbij") else WWW) + "/vacature-sitemap.xml"
 
 
-def test_jsonld_site_whose_robots_txt_refuses_the_crawler_is_blocked(jsonld_site):
+def test_jsonld_site_respects_robots_for_the_site_and_linked_postings(jsonld_site):
     pages = jsonld_site.pages
     pages[f"{CAREERS}/robots.txt"] = 403
     with pytest.raises(jsonld.SiteBlocked):
         jsonld.discover("werkenbij.vanderzee.nl")
 
+
+    host = "werkenbij.vanderzee.nl"
+    lead = f"https://{host}/vacatures/planner/"
+    jsonld_site.pages[f"https://{host}/robots.txt"] = "User-agent: *\nDisallow: /vacatures/"
+    with pytest.raises(jsonld.PageWithoutPosting):
+        jsonld.discover(host, job_leads=[lead])
+    assert lead not in jsonld_site.reads
 
 def test_jsonld_site_with_no_robots_txt_is_open_and_one_that_cannot_answer_is_tried_again(jsonld_site):
     host = "werkenbij.vanderzee.nl"
@@ -1494,15 +1501,6 @@ def test_a_sitemap_listing_more_urls_than_the_protocol_allows_is_invalid(monkeyp
     monkeypatch.setattr(source_http, "fetch", lambda *_args, **_kwargs: f"<urlset>{urls}</urlset>".encode())
     with pytest.raises(ValueError, match="more than 50000 URLs"):
         jsonld._sitemap(CAREERS_SITEMAP)
-
-
-def test_jsonld_discovery_checks_robots_before_reading_a_linked_posting(jsonld_site):
-    host = "werkenbij.vanderzee.nl"
-    lead = f"https://{host}/vacatures/planner/"
-    jsonld_site.pages[f"https://{host}/robots.txt"] = "User-agent: *\nDisallow: /vacatures/"
-    with pytest.raises(jsonld.PageWithoutPosting):
-        jsonld.discover(host, job_lead=lead)
-    assert lead not in jsonld_site.reads
 
 
 def test_jsonld_discovery_samples_no_page_of_a_sitemap_it_cannot_register(jsonld_site, monkeypatch):

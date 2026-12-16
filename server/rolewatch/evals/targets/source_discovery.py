@@ -119,12 +119,12 @@ def _crawl(source_ids):
 def run(case):
     snapshot, budget = case["input"]["snapshot"], Decimal(case["input"]["budget_usd"])
     strategy = case["input"].get("strategy", "demand")
-    public_titles = {key: key for title in snapshot.get("public_titles", ()) if (key := role_key(title))}
+    public_roles = {role_key(title) for title in snapshot.get("public_titles", ())} - {""}
     with disposable_database():
         with store.db(control=True) as conn:
             _seed(conn, snapshot)
         report = source_discovery.run_day("discovery-eval", budget, include_demand=strategy == "demand",
-                                          public_titles=public_titles)
+                                          public_roles=public_roles)
         with store.db(control=True) as conn:
             added = [row["id"] for row in conn.execute(
                 "SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'")]

@@ -63,8 +63,9 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     probed = []
 
     def tenant_sites(urls):
-        probed.extend(urls)
-        yield "nvidia.wd5.myworkdayjobs.com", [site("External"), site("University")]
+        if named := list(urls):
+            probed.extend(named)
+            yield "nvidia.wd5.myworkdayjobs.com", [site("External"), site("University")]
 
     monkeypatch.setattr(index_harvest, "captured_urls", lambda *_: iter(captured))
     monkeypatch.setattr(workday, "tenant_sites", tenant_sites)
@@ -74,17 +75,24 @@ def test_harvest_registers_the_career_sites_a_workday_tenant_lists_without_readi
     assert index_rows("SELECT url,state FROM rolewatch_index.sources WHERE origin='harvest' ORDER BY url") == [
         {"url": site("External"), "state": "active"}, {"url": site("University"), "state": "active"}]
 
+    tenants = {}
+    first = index_harvest.boards_in(captured[:1], "CC-MAIN-2026-47", tenants=tenants)
+    second = index_harvest.boards_in(captured[1:], "CC-MAIN-2026-47", tenants=tenants)
+    assert first == second
+    assert probed == captured[:1] * 2
+
 
 @pytest.fixture
 def exa_search(monkeypatch):
     """Answer each company search from a queue of result URLs, billed at its worst case."""
     from rolewatch import exa_client
 
-    state = SimpleNamespace(results=[], queries=[])
+    state = SimpleNamespace(results=[], queries=[], requests=[])
 
     def answer(request, endpoint, error_type, *, step):
         payload = json.loads(request.data)
         state.queries.append(payload["query"])
+        state.requests.append(payload)
         urls = state.results.pop(0) if state.results else []
         if isinstance(urls, Exception):
             raise urls
@@ -103,15 +111,19 @@ def _cover_companies(*names):
                                   [(name, name) for name in names])
 
 
-def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search):
+def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what_each_search_added(boards, exa_search, monkeypatch):
     from rolewatch import source_discovery
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
     boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None)}
     _cover_companies("First", "Second")
+    monkeypatch.setattr(source_discovery, "invoke_openai", lambda *_a, **_k: pytest.fail("unexpected planner call"))
     exa_search.results = [[f"{ACME_JOB}1", "https://job-boards.greenhouse.io/newco/jobs/1"],
                           ["https://job-boards.greenhouse.io/gone/jobs/2", "https://job-boards.greenhouse.io/newco/jobs/4"]]
     report = source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    assert exa_search.requests[0] == {"query": "First careers", "numResults": 10, "type": "auto",
+                                      "excludeDomains": list(source_discovery.EXCLUDED_DOMAINS),
+                                      "contents": {"extras": {"links": 100}}}
     assert report["greenhouse"] == {"candidates": 3, "known": 1, "validated": 1, "new": 1, "not_found": 1}
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE origin='discovery'") == [{"url": board("newco")}]
     assert index_rows("SELECT query,candidates,new_sources FROM rolewatch_index.discovery_searches ORDER BY id") == [
@@ -122,23 +134,23 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
     assert source_discovery.run_day("discovery-2026-12-08", Decimal("5")) is None
 
 
-def test_discovery_uses_active_search_parameters_and_attributes_new_sources(boards, exa_search, jsonld_site, monkeypatch):
-    from rolewatch import source_discovery
+def test_scheduled_discovery_respects_budget_and_attributes_verified_leads(boards, exa_search, jsonld_site, monkeypatch):
+    from rolewatch import source_discovery, worker
 
     boards.rows[BOARD] = [listing(3, title="Data Engineer")]
     crawl()
     index_dedup.sign_openings(lambda: None, Counter())
-    brief = {"titles": ["Data Engineer"], "skills": ["Build pipelines"], "residence": "BR",
-             "work_arrangements": ["remote"], "target_levels": ["senior"]}
+    brief = {"titles": ["Data Engineer", "Data Engineer Ask Sample Person For Referral"],
+             "skills": ["Build pipelines"], "residence": "BR", "work_arrangements": ["remote"],
+             "target_levels": ["senior"]}
     with store.db(control=True) as conn:
-        for days, blocked, title in [(0, False, "Data Engineer"), (20, False, "Inactive role"),
-                                      (0, True, "Blocked role")]:
+        for days, blocked in [(0, False), (20, False), (0, True)]:
             workspace = uuid4()
             conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject,last_activity_at,blocked_at)
                             VALUES (%s,%s,now()-make_interval(days=>%s),CASE WHEN %s THEN now() END)""",
                          (workspace, str(workspace), days, blocked))
             conn.execute("INSERT INTO profile(workspace_id,data) VALUES (%s,%s)",
-                         (workspace, Jsonb({"criteria": brief | {"titles": [title]}, "resume": "private"})))
+                         (workspace, Jsonb({"criteria": brief, "resume": "private"})))
     query = "senior data engineer remote Brazil"
     model_calls = []
 
@@ -148,12 +160,19 @@ def test_discovery_uses_active_search_parameters_and_attributes_new_sources(boar
 
     monkeypatch.setattr(source_discovery, "invoke_openai", plan)
     url = "https://boards-api.greenhouse.io/v1/boards/new-employer/jobs"
+    navigation = f"{CAREERS}/about/"
+    jsonld_site.pages[navigation] = "<html>About the company</html>"
     exa_search.results = [["https://job-boards.greenhouse.io/new-employer/jobs/12",
-                           {"url": f"{AGGREGATOR}/vacature/hovenier/", "extras": {"links": [f"{CAREERS}/vacatures/planner/"]}}]]
+                           {"url": f"{AGGREGATOR}/vacature/hovenier/",
+                            "extras": {"links": [navigation, f"{CAREERS}/vacatures/planner/"]}}]]
     boards.rows[url] = [listing(12)]
-    source_discovery.run_day("discovery-2026-12-08", Decimal("5"))
+    monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "0.10")
+    tick = next(job for job in worker.periodic_jobs() if job is source_discovery.discovery_tick)
+    tick()
     assert exa_search.queries == [query]
-    assert model_calls[0]["demand"] == [{"id": 0, "title": "data engineer", "residence": "BR",
+    payload, = model_calls
+    assert payload["max_queries"] == 1
+    assert payload["demand"] == [{"id": 0, "title": "data engineer", "residence": "BR",
                                          "work_arrangements": ("remote",), "target_levels": ("senior",), "weight": 1.0}]
     attributed = index_rows("""SELECT q.query,q.scope,s.url FROM rolewatch_index.discovery_searches q
                                JOIN rolewatch_index.sources s ON s.id=ANY(q.source_ids) ORDER BY s.url""")

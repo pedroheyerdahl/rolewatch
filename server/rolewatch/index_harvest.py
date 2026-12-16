@@ -162,7 +162,7 @@ def _validate(board):
     if board["kind"] == "jsonld":
         # A site is validated by finding its job sitemaps, which become its sources.
         sources = []
-        for source in jsonld.discover(board["name"], job_lead=board.get("job_lead")):
+        for source in jsonld.discover(board["name"], job_leads=board.get("job_leads", ())):
             try:
                 sources.append({**source, "url": validate_source("jsonld", source["url"])})
             except ValueError:
@@ -177,7 +177,7 @@ def _validate(board):
         collect(board)  # A finished future keeps its result, so drop the listing here.
 
 
-def boards_in(urls, label):
+def boards_in(urls, label, *, tenants=None):
     """The supported boards the URLs name, and the Workday career sites their tenants list, which need no read."""
     boards, host_urls = {}, {}
     for url in urls:
@@ -187,20 +187,23 @@ def boards_in(urls, label):
             boards.setdefault(board["url"], board)
     # A Workday tenant's robots.txt lists every career site, including ones the URLs do not name.
     listed = set()
-    for host, sites in workday.tenant_sites(host_urls.values()):
+    tenants = {} if tenants is None else tenants
+    for host, sites in workday.tenant_sites(url for host, url in host_urls.items() if host not in tenants):
         check_worker_stopping()
         with db(control=True) as conn:
             index_store.renew_harvest(conn, label)  # Paced tenant reads can outlast the stale threshold.
-        for url in sites:
+        tenants[host] = sites
+    for host in host_urls:
+        for url in tenants.get(host, ()):
             listed.add(url)
             boards.setdefault(url, {"kind": "workday", "url": url, "name": host.split(".")[0]})
     return boards, listed
 
 
-def boards_and_sites(label, urls, site_urls):
+def boards_and_sites(label, urls, site_urls, *, tenants=None):
     """The boards the URLs name and the Workday sites their tenants list, plus the hosts of site_urls off the ATS hosts
     as sites to look for job sitemaps on."""
-    boards, listed = boards_in(urls, label)
+    boards, listed = boards_in(urls, label, tenants=tenants)
     for url in site_urls:
         if not ats_lead(url) and (site := site_candidate(urlsplit(url).hostname)):
             boards.setdefault(site["url"], site)
@@ -221,10 +224,8 @@ def harvest(crawl):
     return register_boards(crawl, *boards_and_sites(crawl, urls, site_urls), "harvest")
 
 
-def register_boards(label, boards, listed, origin, *, discovery_searches=None):
-    """Validate the unknown boards with one read each and register the valid ones under the origin.
-
-    Attribute paid discoveries in the same transaction that inserts their sources."""
+def register_boards(label, boards, listed, origin):
+    """Validate and register the named sources. Return counts by source kind."""
     with db(control=True) as conn:
         known, rejected = index_store.harvest_skips(conn, label)
     report = defaultdict(Counter)
@@ -233,10 +234,7 @@ def register_boards(label, boards, listed, origin, *, discovery_searches=None):
         counts = report[board["kind"]]
         counts[outcome] += 1
         with db(control=True) as conn:
-            source_ids = index_store.record_harvested_board(conn, label, board, outcome, origin)
-            if source_ids and discovery_searches is not None:
-                index_store.credit_discovery_search(conn, discovery_searches[board["url"]], source_ids)
-        counts["new"] += len(source_ids)
+            counts["new"] += len(index_store.record_harvested_board(conn, label, board, outcome, origin))
 
     pending = []
     for board in boards.values():

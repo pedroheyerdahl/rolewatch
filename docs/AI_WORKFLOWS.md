@@ -403,7 +403,9 @@ paying Exa for a careers search. Unresolved employers back off for
 titles, seniority, work arrangements, and residence. Each active workspace
 contributes one vote across the titles that map to public role labels in the
 index. The planner receives those labels without saved free text or workspace
-identifiers. Exa receives the public queries the planner writes. Company and demand searches both pass candidate URLs to the
+identifiers. The planner receives the number of Exa queries the remaining budget
+can cover. Exa receives the public queries the planner writes. Company and
+demand searches both pass candidate URLs to the
 same source validation and registration as the harvest. For a lead that links to
 an independent employer, the validator checks the linked job page before searching
 its site for a job sitemap. Paid responses are saved before validation. The

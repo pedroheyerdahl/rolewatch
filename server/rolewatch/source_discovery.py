@@ -15,7 +15,7 @@ from .boards.common import host_of, public_url
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
 from .index_dedup import role_key
 from .index_harvest import boards_and_sites, candidate_board, register_boards, run_labeled, site_candidate
-from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, structured_model
+from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, remaining_background, remaining_daily, structured_model
 from .store import active_discovery_criteria, bind_workspace, check_worker_stopping, db
 from .telemetry import event, failure_reason
 from .text import text_key
@@ -27,7 +27,7 @@ MISS_SAMPLES = ("audit",)
 EMPLOYERS_PER_ROUND = 40
 EMPLOYER_RESULTS = 10
 DEMAND_RESULTS = 100
-MAX_LINKED_EMPLOYERS = 12
+MAX_LINKED_POSTINGS = 12
 PLANNER_MODEL = OPENAI_MODEL
 QUERIES_PER_PLAN = 12
 MAX_DEMAND_GROUPS = 60
@@ -51,7 +51,7 @@ Use words a relevant public posting might contain. For remote work, target where
 residence. Do not use an arbitrary city or equate the employer's headquarters with where a candidate may work.
 Do not copy contact details or personal identifiers into queries. Exa results are leads; the index verifies sources.
 
-Return at most {QUERIES_PER_PLAN} distinct queries, each with the ID of the demand group it serves. Return fewer if
+Return at most max_queries distinct queries, and never more than {QUERIES_PER_PLAN}. Pair each with the ID of the demand group it serves. Return fewer if
 there are no useful new searches. Do not repeat searches already in the history."""
 
 
@@ -64,11 +64,11 @@ class SourcePlan(BaseModel):
     queries: list[SourceQuery] = Field(max_length=QUERIES_PER_PLAN)
 
 
-def discovery_demand(criteria, day, public_titles):
+def discovery_demand(criteria, day, public_roles):
     """Each active workspace contributes one vote spread across its distinct titles."""
     weights = Counter()
     for brief in criteria:
-        titles = {public_titles[key] for title in brief["titles"] if (key := role_key(title)) in public_titles}
+        titles = {role_key(title) for title in brief["titles"]} & public_roles
         for title in sorted(titles):
             key = (title, brief["residence"], tuple(sorted(brief["work_arrangements"])),
                    tuple(sorted(brief["target_levels"])))
@@ -85,13 +85,13 @@ def discovery_demand(criteria, day, public_titles):
             for i, (title, residence, modes, levels) in enumerate(ranked)]
 
 
-def plan_queries(demand):
+def plan_queries(demand, slots):
     """Plan new public searches for the current demand groups."""
-    if not demand:
+    if not demand or not slots:
         return []
     with db(control=True) as conn:
         history = index_store.recent_discovery_searches(conn, timedelta(days=PLAN_HISTORY_DAYS), PLAN_HISTORY)
-    payload = {"demand": demand, "recent_searches": [dict(row) for row in history]}
+    payload = {"demand": demand, "max_queries": slots, "recent_searches": [dict(row) for row in history]}
     model = structured_model(PLANNER_MODEL, SourcePlan, PROMPT)
     try:
         plan = invoke_openai(model, PROMPT, payload, step="source_discovery_planner")
@@ -106,14 +106,17 @@ def plan_queries(demand):
         if key and key not in seen and item.demand_id in allowed and "@" not in key and "://" not in key:
             seen.add(key)
             queries.append(item.query)
-    return queries
+    return queries[:slots]
+
+
+def _search_payload(query, results):
+    return {"query": query, "numResults": results, "type": "auto",
+            "excludeDomains": list(EXCLUDED_DOMAINS), "contents": {"extras": {"links": 100}}}
 
 
 def search(query, results):
     """Return public search leads and links for source validation."""
-    payload = {"query": query, "numResults": results, "type": "auto",
-               "excludeDomains": list(EXCLUDED_DOMAINS), "contents": {"extras": {"links": 100}}}
-    reply = exa_client.post("search", payload, step="source_discovery_search")
+    reply = exa_client.post("search", _search_payload(query, results), step="source_discovery_search")
     pages, links = [], []
     for result in reply["results"]:
         if not isinstance(result, dict) or not (url := public_url(result.get("url"))):
@@ -126,15 +129,18 @@ def search(query, results):
 
 
 def _add_linked_employers(boards, links):
-    """Leave off-site posting verification to the normal source validation pool."""
+    """Keep a bounded set of paths so one navigation link cannot hide a job on the same host."""
     added = 0
-    for link in links:
+    for link in dict.fromkeys(links):
         parts = urlsplit(link)
-        if parts.path == "/" or not (site := site_candidate(parts.hostname)) or site["url"] in boards:
+        if parts.path == "/" or not (site := site_candidate(parts.hostname)):
             continue
-        boards[site["url"]] = site | {"job_lead": link}
+        board = boards.setdefault(site["url"], site | {"job_leads": []})
+        if "job_leads" not in board:
+            continue
+        board["job_leads"].append(link)
         added += 1
-        if added == MAX_LINKED_EMPLOYERS:
+        if added == MAX_LINKED_POSTINGS:
             break
 
 
@@ -183,8 +189,10 @@ def due_employers():
     return list(employers.values())
 
 
-def _register(label, boards, listed, report, *, discovery_searches=None):
-    counts = register_boards(label, boards, listed, "discovery", discovery_searches=discovery_searches)
+def _register(label, boards, listed, report):
+    if not boards:
+        return
+    counts = register_boards(label, boards, listed, "discovery")
     for kind, values in counts.items():
         report[kind].update(values)
 
@@ -194,20 +202,22 @@ def _register_paid_searches(label, report):
         pending = index_store.pending_discovery_searches(conn)
     if not pending:
         return
-    boards, listed, attribution, counts = {}, set(), {}, []
+    boards, listed, tenants, counts = {}, set(), {}, []
     for search_row in pending:
         urls, links = (search_row["pending_links"][key] for key in ("urls", "links"))
-        candidates, tenant_sites = boards_and_sites(label, urls + links, urls)
+        candidates, tenant_sites = boards_and_sites(label, urls + links, urls, tenants=tenants)
         if search_row["scope"] == "demand":
             _add_linked_employers(candidates, links)
         for url, board in candidates.items():
-            if url not in boards or "job_lead" not in board:
-                boards[url] = board
+            previous = boards.setdefault(url, board | {"discovery_search_id": search_row["id"]})
+            if "job_leads" in previous:
+                if "job_leads" in board:
+                    previous["job_leads"] = list(dict.fromkeys(previous["job_leads"] + board["job_leads"]))[:MAX_LINKED_POSTINGS]
+                else:
+                    previous.pop("job_leads")
         listed.update(tenant_sites)
         counts.append((len(candidates), search_row["id"]))
-        for url in candidates:
-            attribution.setdefault(url, search_row["id"])
-    _register(label, boards, listed, report, discovery_searches=attribution)
+    _register(label, boards, listed, report)
     with db(control=True) as conn:
         index_store.finish_discovery_searches(conn, counts)
     report["searches"]["count"] += len(pending)
@@ -216,11 +226,11 @@ def _register_paid_searches(label, report):
 def run_round(label, queries, report, *, scope, results):
     """Save each paid response before validation, so a restart reuses it."""
     attempted, stop = 0, False
+    with db(control=True) as conn:
+        saved = index_store.saved_discovery_queries(conn, label, scope)
     for query in queries:
         check_worker_stopping()
-        with db(control=True) as conn:
-            saved = index_store.discovery_search_exists(conn, label, scope, query)
-        if saved:
+        if query in saved:
             attempted += 1
             continue
         try:
@@ -237,12 +247,13 @@ def run_round(label, queries, report, *, scope, results):
         else:
             with db(control=True) as conn:
                 index_store.save_discovery_search(conn, label, scope, query, urls, links)
+            saved.add(query)
         attempted += 1
     _register_paid_searches(label, report)
     return attempted, stop
 
 
-def discover(label, *, include_demand=True, public_titles=None):
+def discover(label, dollars, *, include_demand=True, public_roles=None):
     """Resolve named employers, then search for openings active users want within the same budget.
 
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
@@ -271,13 +282,20 @@ def discover(label, *, include_demand=True, public_titles=None):
         return report
     with db(control=True) as conn:
         criteria = active_discovery_criteria(conn)
-        if public_titles is None and criteria:
+        if public_roles is None and criteria:
             keys = {role_key(title) for brief in criteria for title in brief["titles"]} - {""}
-            public_titles = {row["role"]: row["role"] for row in index_store.public_discovery_titles(conn, keys)}
-    demand = discovery_demand(criteria, datetime.now(UTC).date(), public_titles or {})
+            public_roles = index_store.public_discovery_roles(conn, keys)
+    demand = discovery_demand(criteria, datetime.now(UTC).date(), public_roles or set())
+    search_cost = exa_client.search_reservation(_search_payload("", DEMAND_RESULTS))
     while demand:
+        with db(control=True) as conn:
+            day = datetime.now(UTC).date()
+            available = min(remaining_daily(conn, INDEX_WORKSPACE_ID, day, BUDGET, dollars), remaining_background(conn))
+        slots = min(QUERIES_PER_PLAN, int(available // search_cost))
+        if slots <= 0:
+            break
         try:
-            queries = plan_queries(demand)
+            queries = plan_queries(demand, slots)
         except PaidUsageLimit as error:
             event("source_discovery_stopped", reason=error.reason)
             break
@@ -291,12 +309,12 @@ def discover(label, *, include_demand=True, public_titles=None):
     return report
 
 
-def run_day(label, dollars, *, include_demand=True, public_titles=None):
+def run_day(label, dollars, *, include_demand=True, public_roles=None):
     """Run a day's discovery unless it finished or another worker runs it. Returns the report, or None when skipped."""
     def work():
         with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(BUDGET, dollars):
             return {kind: dict(counts) for kind, counts in sorted(
-                discover(label, include_demand=include_demand, public_titles=public_titles).items())}
+                discover(label, dollars, include_demand=include_demand, public_roles=public_roles).items())}
 
     return run_labeled(label, work, "source_discovery_completed", lambda report: {
         "searches": report.get("searches", {}).get("count", 0)}, day=label)
