@@ -744,7 +744,8 @@ def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypa
         jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
 
 
-def test_replacing_and_restoring_a_check_requires_a_new_claim(monkeypatch, conn, profile):
+@pytest.mark.parametrize("retry_delayed", [False, True])
+def test_restoring_a_replaced_check_requires_a_new_claim_and_respects_backoff(monkeypatch, conn, profile, retry_delayed):
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")
@@ -754,12 +755,19 @@ def test_replacing_and_restoring_a_check_requires_a_new_claim(monkeypatch, conn,
     evening = enqueue_run(conn, "live")
     assert screening_runs.claim_run(conn, uuid4())["id"] == evening
     (task,) = claim_test_assessments(conn)
+    if retry_delayed:
+        screening_runs.finish_assessment(conn, task, TimeoutError("Retry later"))
+    retry = conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert version_posting(conn, changed, profile, evening)
     assert not claim_test_assessments(conn)
     assert version_posting(conn, old, profile, evening)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(task, SimpleNamespace(invoke=lambda *_, **__: pytest.fail("Replaced claim reached screening")))
     screening_runs.settle_run(conn, evening, collected=True)
+    assert conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone() == retry
+    if retry_delayed:
+        assert retry["retry_at"] and not claim_test_assessments(conn)
+        conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
     (current,) = claim_test_assessments(conn)
     assert (current["run_id"], current["version"]) == (evening, task["version"])
     assert current["claim_id"] != task["claim_id"]

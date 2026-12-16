@@ -14,12 +14,11 @@ from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_C
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
-from .store import (WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
+from .store import (MAX_ASSESSMENT_ATTEMPTS as MAX_ATTEMPTS, WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
                     enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
                     version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
-MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 12
@@ -132,6 +131,8 @@ def claim_run(conn, worker_id):
 
 def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     """Serve requested searches first, sharing slots across workspaces within each priority."""
+    # A final attempt can jump the queue only when it can run alone right away.
+    priority = "(requested AND (%(idle)s OR attempts<%(max_attempts)s-1))"
     tasks = conn.execute(f"""
         WITH eligible AS (
             SELECT a.workspace_id,a.version,a.run_id,a.attempts,a.priority_requested,{RECHECK} AS recheck,
@@ -145,9 +146,10 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
               AND (a.run_id IS NULL OR r.state NOT IN ('queued','running','paused'))
               AND (a.retry_at IS NULL OR a.retry_at<=now())
         ), ranked AS (
-            SELECT *,row_number() OVER priority AS turn,first_value(recheck) OVER priority AS first_recheck
+            SELECT *,{priority} AS queue_priority,row_number() OVER priority AS turn,
+                   first_value(recheck) OVER priority AS first_recheck
             FROM eligible
-            WINDOW priority AS (PARTITION BY workspace_id,requested ORDER BY recheck,created_at,version)
+            WINDOW priority AS (PARTITION BY workspace_id,{priority} ORDER BY recheck,created_at,version)
         ), in_flight AS (
             SELECT workspace_id,count(*) AS total FROM assessments WHERE state='running' GROUP BY workspace_id
         ), available AS MATERIALIZED (
@@ -159,12 +161,12 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
               -- A concurrent request can promote this check after the ranking snapshot.
               AND a.run_id IS NOT DISTINCT FROM q.run_id AND a.priority_requested=q.priority_requested
               AND w.blocked_at IS NULL AND (a.retry_at IS NULL OR a.retry_at<=now())
-            ORDER BY q.requested DESC,round,w.last_assessment_claim_at NULLS FIRST,q.recheck,q.created_at,q.workspace_id,q.version
+            ORDER BY q.queue_priority DESC,round,w.last_assessment_claim_at NULLS FIRST,q.recheck,q.created_at,q.workspace_id,q.version
             LIMIT %(slots)s FOR UPDATE OF a SKIP LOCKED FOR NO KEY UPDATE OF w SKIP LOCKED
         ), batch AS (
             SELECT *,row_number() OVER priority AS position,first_value(attempts) OVER priority AS first_attempts
             FROM available WINDOW priority AS (
-                ORDER BY requested DESC,round,last_assessment_claim_at NULLS FIRST,recheck,created_at,workspace_id,version
+                ORDER BY queue_priority DESC,round,last_assessment_claim_at NULLS FIRST,recheck,created_at,workspace_id,version
             )
         ), claimed AS (
             UPDATE assessments a SET state='running',retry_at=NULL,budget_deferred=false,
@@ -560,7 +562,7 @@ def supersede_obsolete_assessments(conn, limit):
             WHERE a.state='queued' AND a.version IS DISTINCT FROM j.current_version
             ORDER BY a.version LIMIT %s FOR UPDATE OF j,a SKIP LOCKED
         )
-        UPDATE assessments a SET state='superseded',retry_at=NULL,budget_deferred=false,error=NULL
+        UPDATE assessments a SET state='superseded'
         FROM obsolete o WHERE (a.workspace_id,a.version)=(o.workspace_id,o.version)
     """, (limit,)).rowcount
 

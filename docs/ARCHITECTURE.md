@@ -207,7 +207,9 @@ their original run and its inference tier, as well as their attempts and retry
 times. Screening can start after its run leaves collection,
 including while a newer run is collecting in that workspace. Within each
 priority, the worker shares slots across workspaces and screens new jobs before
-rechecks in the same workspace.
+rechecks in the same workspace. A final attempt gets the priority boost when
+the screening pool is idle and the attempt can run alone. If a superseded
+assessment version becomes current again, it keeps its saved retry delay.
 
 Every five seconds, maintenance reads the latest index refresh and opens a
 workspace transaction for each active account it has not matched yet. A locked

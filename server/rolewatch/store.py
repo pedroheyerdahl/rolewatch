@@ -89,6 +89,7 @@ UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
+MAX_ASSESSMENT_ATTEMPTS = 3
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, UNKNOWN_APPLICATION_STAGE,
 )
@@ -940,14 +941,19 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
            INSERT INTO assessments(version,job_id,run_id,input,description_digest,priority_requested)
            VALUES (%(version)s,%(job_id)s,%(run_id)s,
                    %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s,%(priority)s)
-           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
+           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',run_id=excluded.run_id,
+               attempts=CASE WHEN assessments.state='superseded' THEN LEAST(assessments.attempts,%(max_attempts)s-1) ELSE 0 END,
+               error=CASE WHEN assessments.state='superseded' THEN assessments.error END,
+               retry_at=CASE WHEN assessments.state='superseded' THEN assessments.retry_at END,
+               budget_deferred=(assessments.state='superseded' AND assessments.budget_deferred),
                input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest,
                priority_requested=excluded.priority_requested
            WHERE assessments.state=ANY(%(retryable)s) RETURNING version""",
         {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
          "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
          "description": None if description is None else index_text.digest(description),
-         "retryable": list(RETRYABLE_ASSESSMENT_STATES), "priority": priority_requested},
+         "retryable": list(RETRYABLE_ASSESSMENT_STATES), "priority": priority_requested,
+         "max_attempts": MAX_ASSESSMENT_ATTEMPTS},
     ).fetchone() is not None
 
 
@@ -970,7 +976,7 @@ def replace_assessment(conn, job_id, previous, version):
 
 def supersede_assessment(conn, version):
     conn.execute("""UPDATE assessments SET state='superseded',worker_id=NULL,claim_id=NULL,
-                    lease_expires_at=NULL,error=NULL,retry_at=NULL,budget_deferred=false
+                    lease_expires_at=NULL
                     WHERE version=%s AND state IN ('queued','running')""", (version,))
 
 
