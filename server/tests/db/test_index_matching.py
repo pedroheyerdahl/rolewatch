@@ -272,7 +272,7 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
     with store.db(control=True) as conn:
         (first,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
         assert (first["run_id"], first["attempt"], first["requested"]) == (refresh, 2, True)
-        assert first["background"] is False
+        assert first["background"] is True
         (second,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
         assert second["background"] is True
     ranked = SimpleNamespace(invoke=Mock(return_value={"result": {"outcome": "strong", "preference_score": 84}}))

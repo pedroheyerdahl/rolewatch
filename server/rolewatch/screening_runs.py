@@ -136,7 +136,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
         WITH eligible AS (
             SELECT a.workspace_id,a.version,a.run_id,a.attempts,a.priority_requested,{RECHECK} AS recheck,
                    (a.priority_requested OR {REQUESTED_SEARCH}) AS requested,
-                   r.created_at,(r.scheduled_for IS NOT NULL OR r.kind IS NULL OR r.kind='rescreen') AS background_run
+                   r.created_at,(r.scheduled_for IS NOT NULL OR r.kind IS NULL OR r.kind='rescreen') AS background
             FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
@@ -174,8 +174,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
             RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,
-                      b.attempts+1 AS attempt,b.recheck,b.requested,
-                      (b.background_run AND NOT b.requested) AS background,b.position
+                      b.attempts+1 AS attempt,b.recheck,b.requested,b.background,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)

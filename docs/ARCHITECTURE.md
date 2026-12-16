@@ -203,7 +203,8 @@ per workspace, and screen up to twelve assessments concurrently. User-requested
 searches take the next available collection and screening slots ahead of
 background work. A request promotes a scheduled search that is still waiting.
 Matching also brings forward queued checks for its matches. Those checks keep
-their original run, attempts, and retry times. Screening can start after its run leaves collection,
+their original run and its inference tier, as well as their attempts and retry
+times. Screening can start after its run leaves collection,
 including while a newer run is collecting in that workspace. Within each
 priority, the worker shares slots across workspaces and screens new jobs before
 rechecks in the same workspace.
