@@ -92,6 +92,7 @@ async def authenticated_workspace(request: Request):
         ("POST", "/internal/invite-requests"),
         ("POST", "/internal/product-feedback"),
         ("GET", "/internal/guest-preview"),
+        ("GET", "/internal/guest-preview/status"),
         ("POST", "/internal/guest-preview"), ("POST", "/internal/guest-preview/resume"),
     }:
         yield

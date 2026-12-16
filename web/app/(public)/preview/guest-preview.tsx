@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import Script from 'next/script';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TagList, toggleValue } from '../../../components/input-controls';
 import { useLocale, useT } from '../../../components/locale-provider';
 import { PayPreferences } from '../../../components/pay-preferences';
@@ -15,6 +15,7 @@ import {
 import { WorkspaceSelect } from '../../../components/workspace-select';
 import type { GuestMatch } from '../../../lib/guest-preview';
 import { previewMessages } from '../../../lib/preview-messages';
+import { withPreviewRevision } from '../../../lib/public-site';
 import '../../../components/settings.css';
 import './preview.css';
 
@@ -65,18 +66,63 @@ function focusQuestion(node: HTMLHeadingElement | null) {
   node?.focus();
 }
 
+const previewStorageKey = 'rolewatch.guest-preview.v2';
+const previewLifetime = 24 * 60 * 60_000;
+
+type SavedPreview = {
+  step: Step;
+  answers: Answers;
+  matches: GuestMatch[];
+  revision?: string;
+  expiresAt: number;
+};
+
+type MatchReply = { status: number; matches?: GuestMatch[]; full?: boolean; revision?: string };
+
+async function readMatches(
+  response: Response | null,
+  onChecked: (checked: number) => void,
+): Promise<MatchReply> {
+  if (response?.headers.get('content-type') !== 'application/x-ndjson' || !response.body) {
+    const result = await response?.json().catch(() => null);
+    return { ...result, status: response?.status ?? 502 };
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return { status: 502 };
+      const lines = (pending + value).split('\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) {
+        const update = JSON.parse(line);
+        if (update.type === 'checking') onChecked(update.checked);
+        if (update.type === 'result') return { ...update, full: update.status === 429 };
+      }
+    }
+  } catch {
+    return { status: 502 };
+  } finally {
+    await reader.cancel().catch(() => null);
+    reader.releaseLock();
+  }
+}
+
 export function GuestPreview({
   siteKey,
   countries,
   titleLimit,
   focusLimit,
   signupHref,
+  reviewAnswers,
 }: {
   siteKey?: string;
   countries: Record<string, string>;
   titleLimit: number;
   focusLimit: number;
   signupHref: string;
+  reviewAnswers: boolean;
 }) {
   const t = useT(messages);
   const locale = useLocale();
@@ -95,11 +141,60 @@ export function GuestPreview({
   const [pending, setPending] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
+  const [revision, setRevision] = useState<string>();
+  const [restored, setRestored] = useState(false);
+  const [checked, setChecked] = useState<number>();
+  const expiresAt = useRef(0);
   const token = useRef<string | null>(null);
   const widget = useRef<string | null>(null);
   const widgetBox = useRef<HTMLDivElement>(null);
   const signupHeading = useRef<HTMLHeadingElement>(null);
   const resumeRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const restore = requestAnimationFrame(() => {
+      try {
+        const saved: SavedPreview | null = JSON.parse(
+          sessionStorage.getItem(previewStorageKey) ?? 'null',
+        );
+        if (saved && saved.expiresAt > Date.now()) {
+          expiresAt.current = saved.expiresAt;
+          setAnswers(saved.answers);
+          setMatches(saved.matches);
+          setRevision(saved.revision);
+          if (reviewAnswers && saved.step === 'results') {
+            setStep('pay');
+            setError('This preview changed. Check your answers and run it again.');
+          } else {
+            setStep(saved.step);
+          }
+        } else {
+          sessionStorage.removeItem(previewStorageKey);
+        }
+      } catch {
+        // The preview also works with browser storage disabled.
+      }
+      setRestored(true);
+    });
+    return () => cancelAnimationFrame(restore);
+  }, [reviewAnswers]);
+
+  useEffect(() => {
+    if (!restored || step === 'start' || step === 'resume') return;
+    expiresAt.current ||= Date.now() + previewLifetime;
+    const saved: SavedPreview = {
+      step: step === 'checking' || step === 'failed' || step === 'full' ? 'pay' : step,
+      answers,
+      matches: step === 'results' ? matches : [],
+      revision: step === 'results' ? revision : undefined,
+      expiresAt: expiresAt.current,
+    };
+    try {
+      sessionStorage.setItem(previewStorageKey, JSON.stringify(saved));
+    } catch {
+      // Storage limits should never block a search.
+    }
+  }, [answers, matches, restored, revision, step]);
 
   const countryOptions = useMemo(() => {
     const names = new Intl.DisplayNames(locale, { type: 'region' });
@@ -184,6 +279,8 @@ export function GuestPreview({
 
   async function findMatches(next = answers) {
     setAnswers(next);
+    expiresAt.current = Date.now() + previewLifetime;
+    setChecked(undefined);
     go('checking');
     const prepared = await fetch('/preview/matches', { method: 'PUT' }).catch(() => null);
     if (!prepared?.ok) {
@@ -191,17 +288,18 @@ export function GuestPreview({
       return setError(failure(prepared?.status));
     }
     const response = await send('matches', {
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
       body: JSON.stringify(next),
     });
-    const result = await response?.json().catch(() => null);
-    if (response?.ok && Array.isArray(result?.matches)) {
+    const result = await readMatches(response, setChecked);
+    setRevision(result.revision ?? undefined);
+    if (result.status === 200 && Array.isArray(result.matches)) {
       setMatches(result.matches);
       return go('results');
     }
-    if (result?.full) return go('full');
+    if (result.full) return go('full');
     go('failed');
-    setError(failure(response?.status));
+    setError(failure(result.status));
   }
 
   function location(match: GuestMatch) {
@@ -213,8 +311,9 @@ export function GuestPreview({
     return `${mode} · ${found.places.join(' / ') || t('Location unclear')}`;
   }
 
+  const resultSignupHref = withPreviewRevision(signupHref, revision);
   const signup = (
-    <Link className="button-link" href={signupHref} prefetch={false}>
+    <Link className="button-link" href={resultSignupHref} prefetch={false}>
       {t('Create a free account')}
     </Link>
   );
@@ -427,8 +526,17 @@ export function GuestPreview({
       )}
 
       {step === 'checking' && (
-        <section className="guest-loading progress-spinner" aria-live="polite" aria-busy="true">
-          {question('Finding your best matches…')}
+        <section>
+          <div className="guest-loading progress-spinner">
+            {question('Finding your best matches…')}
+          </div>
+          <p role="status">
+            {checked === undefined
+              ? t('Searching open jobs…')
+              : checked === 0
+                ? t('Checking the first openings against your answers…')
+                : t('Openings checked so far: {count}', { count: String(checked) })}
+          </p>
         </section>
       )}
 
@@ -463,6 +571,14 @@ export function GuestPreview({
                 <p className="guest-match-facts">
                   {[location(match), match.salary].filter(Boolean).join(' · ')}
                 </p>
+                {match.fit_reason && (
+                  <p className="guest-match-fit">
+                    <strong>
+                      {t(match.relationship === 'adjacent' ? 'Adjacent role' : 'Why it fits')}
+                    </strong>{' '}
+                    {match.fit_reason}
+                  </p>
+                )}
                 {match.needs_review && (
                   <p className="guest-match-flag">
                     <strong>{t('Check location')}</strong>{' '}
@@ -520,7 +636,7 @@ export function GuestPreview({
             )}
           </div>
           <p>
-            <Link href={signupHref} prefetch={false}>
+            <Link href={resultSignupHref} prefetch={false}>
               {t('Or create an account and we’ll tell you when a match arrives.')}
             </Link>
           </p>

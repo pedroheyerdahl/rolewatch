@@ -1,5 +1,6 @@
 """Local HTTP interface for Rolewatch."""
 import asyncio
+import json
 import time
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
@@ -10,7 +11,7 @@ from urllib.parse import unquote
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from langchain_core.exceptions import ModelRefusalError
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
@@ -1604,39 +1605,76 @@ def guest_preview_options():
             "focus_limit": guest_preview.MAX_FOCUS_AREAS}
 
 
+@app.get("/internal/guest-preview/status")
+def guest_preview_status(preview_id: UUID, http: Request):
+    with bind_connection_pool(http.app.state.guest_pool):
+        return {"revision": guest_preview.revision(preview_id)}
+
+
 @app.post("/internal/guest-preview")
 async def guest_matches(request: GuestPreviewRequest, http: Request):
     progress = guest_preview.PreviewProgress(request.preview_id, time.monotonic() + guest_preview.RESPONSE_SECONDS)
-    with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
-        # Shield the lease owner from HTTP cancellation. It releases the lease after its current reads settle.
-        task = asyncio.create_task(run_in_threadpool(guest_preview.preview, request.answers, progress))
-        task.add_done_callback(lambda finished: finished.exception() if not finished.cancelled() else None)
+    with bind_connection_pool(http.app.state.guest_pool):
         try:
-            preview_id, matches = await asyncio.wait_for(asyncio.shield(task), progress.deadline - time.monotonic())
+            reservation = await run_in_threadpool(guest_preview.start_match, request.answers, progress)
         except guest_preview.PreviewInProgress:
             http.state.reason = "guest_preview_in_progress"
             return Response(status_code=409)
         except guest_preview.PreviewExpired:
             http.state.reason = "guest_preview_expired"
             return Response(status_code=410)
+        # Work owns the lease once admitted, even when the browser leaves.
+        task = asyncio.create_task(guest_match_result(reservation, http, progress))
+        task.add_done_callback(lambda finished: finished.exception() if not finished.cancelled() else None)
+    if http.headers.get("accept") == "application/x-ndjson" and request.preview_id:
+        return StreamingResponse(guest_match_updates(task, progress), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"})
+    status, result = await asyncio.shield(task)
+    return JSONResponse(result, status_code=status)
+
+
+async def guest_match_result(reservation, http, progress):
+    with stage("guest_preview"):
+        # Shield the lease owner from HTTP cancellation. It releases the lease after its current reads settle.
+        task = asyncio.create_task(run_in_threadpool(guest_preview.preview, reservation, progress))
+        task.add_done_callback(lambda finished: finished.exception() if not finished.cancelled() else None)
+        try:
+            matches = await asyncio.wait_for(asyncio.shield(task), progress.deadline - time.monotonic())
         except TimeoutError:
             progress.timed_out = True
-            preview_id, matches = progress.preview_id, progress.matches
+            matches = progress.matches
+    identity = {"preview_id": str(progress.preview_id), "revision": progress.revision.astimezone(UTC).isoformat()}
     if matches is None:
-        return JSONResponse({"preview_id": str(preview_id), "detail": "Previews are full for today."}, status_code=429)
+        return 429, {**identity, "detail": "Previews are full for today."}
     if progress.timed_out and not matches:
         http.state.reason = "timeout"
-        return JSONResponse({"preview_id": str(preview_id) if preview_id else None}, status_code=504)
-    return {"preview_id": preview_id, "matches": matches}
+        return 504, identity
+    return 200, {**identity, "matches": matches}
+
+
+async def guest_match_updates(task, progress):
+    started = time.monotonic()
+    checked = None
+    yield '{"type":"searching"}\n'
+    while not task.done():
+        done, _ = await asyncio.wait({task}, timeout=1)
+        if not done and progress.checked != checked:
+            checked = progress.checked
+            yield json.dumps({"type": "checking", "checked": checked}) + "\n"
+    status, result = task.result()
+    event("guest_preview_response", status=status, duration_ms=round((time.monotonic() - started) * 1000))
+    yield json.dumps({"type": "result", "status": status, "matches": result.get("matches"),
+                      "revision": result.get("revision")}) + "\n"
 
 
 class GuestPreviewClaim(BaseModel):
     preview_id: UUID
+    revision: AwareDatetime | None = None
 
 
 @app.post("/api/guest-preview/claim")
 def claim_guest_preview(request: GuestPreviewClaim):
-    return {"claimed": guest_preview.claim(request.preview_id)}
+    return {"claimed": guest_preview.claim(request.preview_id, request.revision)}
 
 
 @app.put("/api/profile/resume")

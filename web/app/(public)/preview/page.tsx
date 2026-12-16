@@ -47,6 +47,7 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
         titleLimit={catalog?.title_limit ?? 5}
         focusLimit={catalog?.focus_limit ?? 8}
         signupHref={signupHref}
+        reviewAnswers={query.review === '1'}
       />
     </PublicInfo>
   );

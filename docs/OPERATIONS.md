@@ -237,9 +237,16 @@ cookie. Signing in with a new account, or one with no profile or preferences yet
 carries them into the account. Its first search starts at once when the visitor
 described the work they want; otherwise the account confirms it first.
 
+The browser keeps the answers and completed cards in the current tab for up to a day.
+Signup from those cards checks that the search is still current before importing its answers.
+If another tab changed the search, the visitor can review the saved answers and run it again.
+The daily budget message is not restored after reload, so visitors can retry from the pay step.
+During matching, the stream reports how many openings have been checked. The
+`guest_preview_response` event records the streamed result's status and elapsed time.
 The browser gets its preview cookie before starting a match. Starting a résumé
-upload or match refreshes the preview's one-day retention period. A match takes
-a database lease. An expired preview needs a fresh ID before matching again.
+upload or match refreshes the preview's one-day retention period. The API takes
+the match lease before streaming. If the API rejects an expired preview, the
+web replaces its cookie so the visitor can retry with a fresh ID.
 A duplicate attempt returns 409. At 95 seconds the API returns the cards already
 screened, or a retryable timeout if none are ready. The lease clears when
 in-flight work finishes and expires after ten minutes if the API stops first.

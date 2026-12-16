@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, BoundedSemaphore, BrokenBarrierError, Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -1643,7 +1644,13 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     monkeypatch.setattr(screening_runs, "model_configured", lambda: True)
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace):
-        assert guest_preview.claim(preview_id)
+        revision = datetime.fromisoformat(response.json()["revision"])
+        assert not guest_preview.claim(preview_id, revision - timedelta(microseconds=1))
+        with monkeypatch.context() as failed_save:
+            failed_save.setattr(guest_preview, "save_profile", Mock(side_effect=ValueError("profile save failed")))
+            with pytest.raises(ValueError, match="profile save failed"):
+                guest_preview.claim(preview_id, revision)
+        assert guest_preview.claim(preview_id, revision)
         assert not guest_preview.claim(preview_id)
         with store.db() as conn:
             saved = store.profile_data(conn)
@@ -1701,18 +1708,21 @@ def test_guest_preview_ranks_completed_screening_first(boards, monkeypatch, pass
 @pytest.mark.parametrize("match_ready", [False, True], ids=["retryable-timeout", "partial-matches"])
 def test_guest_preview_responds_before_slow_screening_and_preserves_its_lease(boards, monkeypatch, match_ready):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
-    monkeypatch.setattr(guest_preview, "RESPONSE_SECONDS", 1)
+    monkeypatch.setattr(guest_preview, "RESPONSE_SECONDS", 2.5 if match_ready else 1)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.db(control=True) as conn:
-        for number in (1, 2):
+        for number in (1, 2, 3):
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     slow_started, finish, settled = Event(), Event(), Event()
 
     def screen(envelope, *, saved_facts_only, **_):
         assert not saved_facts_only
         posting = envelope["posting"]
-        if posting["title"] == "Data Engineer 1":
-            return posting, {"outcome": "strong"} if match_ready else None, False
+        if posting["title"] != "Data Engineer 3":
+            direct = posting["title"] == "Data Engineer 2"
+            ranked = {"outcome": "plausible", "preference_score": 40 if direct else 90,
+                      "preview_relationship": "target" if direct else "adjacent"}
+            return posting, ranked if match_ready else None, False
         slow_started.set()
         assert finish.wait(timeout=10)
         return posting, {"outcome": "strong"}, False
@@ -1723,8 +1733,8 @@ def test_guest_preview_responds_before_slow_screening_and_preserves_its_lease(bo
 
     preview = guest_preview.preview
 
-    def track_settlement(answers, progress):
-        result = preview(answers, progress)
+    def track_settlement(reservation, progress):
+        result = preview(reservation, progress)
         settled.set()
         return result
 
@@ -1735,15 +1745,20 @@ def test_guest_preview_responds_before_slow_screening_and_preserves_its_lease(bo
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         with TestClient(api.app) as client:
             answers = {"titles": ["Data Engineer"], "residence": "BR"}
-            response = client.post("/internal/guest-preview", json={"answers": answers})
+            preview_id = str(uuid4())
+            stream = {"accept": "application/x-ndjson"}
+            payload = {"answers": answers, "preview_id": preview_id}
+            response = client.post("/internal/guest-preview", json=payload, headers=stream if match_ready else {})
             try:
                 assert slow_started.is_set()
                 assert response.status_code == (200 if match_ready else 504)
                 if match_ready:
-                    assert [card["title"] for card in response.json()["matches"]] == ["Data Engineer 1"]
-                preview_id = response.json()["preview_id"]
-                assert client.post("/internal/guest-preview", json={"answers": answers, "preview_id": preview_id}
-                                   ).status_code == 409
+                    updates = [json.loads(line) for line in response.iter_lines()]
+                    assert {"type": "checking", "checked": 2} in updates[:-1]
+                    assert updates[-1]["status"] == 200 and "preview_id" not in updates[-1]
+                    cards = updates[-1]["matches"]
+                    assert [card["title"] for card in cards] == ["Data Engineer 2", "Data Engineer 1"]
+                assert client.post("/internal/guest-preview", json=payload, headers=stream).status_code == 409
             finally:
                 finish.set()
                 assert settled.wait(timeout=5)
@@ -1765,7 +1780,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
 
     matching_cost = Decimal("0.001")
 
-    def query_vectors(*_):
+    def query_vectors(*_, **_kwargs):
         paid_usage.record_usage(paid_usage.reserve_call("embedding", matching_cost), estimated_dollars=matching_cost)
         return []
 
@@ -1788,7 +1803,8 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens
         if model.schema is description_facts.DetailReading:
             return detail
-        parsed = {graph.FitAssessment: fit, graph.PreferenceRank: graph.PreferenceRank(score=60)}.get(model.schema, confirmation)
+        rank = graph.PreviewRank(score=60, relationship="unclear", duty_quote=None, fit_reason=None)
+        parsed = {graph.FitAssessment: fit, graph.PreviewRank: rank}.get(model.schema, confirmation)
         return {"parsed": parsed, "raw": None, "parsing_error": None}
 
     monkeypatch.setattr(index_match, "query_vectors", query_vectors)
@@ -1812,7 +1828,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
 
     # The second guest reuses public facts and makes new private calls. The denied preview dispatches neither.
     assert calls == [description_facts.DetailReading,
-                     *([graph.FitAssessment, graph.ConflictConfirmation, graph.PreferenceRank] * 2)]
+                     *([graph.FitAssessment, graph.ConflictConfirmation, graph.PreviewRank] * 2)]
     model_cost = paid_usage._openai_cost(graph.FIT_MODEL.partition(":")[2], tokens)
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM screening_replies").fetchone()["n"] == 0
@@ -1845,12 +1861,18 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
     def post(payload=request):
         return TestClient(api.app).post("/internal/guest-preview", json=payload)
 
+    def status():
+        response = TestClient(api.app).get("/internal/guest-preview/status", params={"preview_id": str(preview_id)})
+        assert response.status_code == 200
+        return response.json()
+
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=1) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         workspace, _ = store.provision_workspace("user_retry", "retry@example.test")
         original = requests.submit(post)
         try:
             assert matching.wait(timeout=10)
+            assert status()["revision"]
             assert post({"preview_id": str(preview_id), "answers": {
                 **request["answers"], "titles": ["Analytics Engineer"]}}).status_code == 409
             with store.db(control=True) as conn:
@@ -1874,6 +1896,7 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
             conn.execute("""UPDATE rolewatch_control.guest_previews SET created_at=now()-interval '2 days'
                             WHERE id=%s""", (preview_id,))
         # A stale cookie needs a new ID. An earlier signup claim cannot take the new preview.
+        assert status()["revision"] is None
         assert post().status_code == 410
         with store.bind_workspace(workspace):
             assert not guest_preview.claim(preview_id)
@@ -1905,7 +1928,8 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
 
     monkeypatch.setattr(guest_preview.read_reuse, "SAVED_FACTS", guest_preview.read_reuse.SAVED_FACTS._replace(claim=claim))
     monkeypatch.setattr(index_match, "match", match)
-    monkeypatch.setattr(graph, "assess_preference", lambda _envelope, **_options: (60, 0))
+    monkeypatch.setattr(graph, "assess_preview_preference",
+                        lambda _envelope, **_options: ({"preference_score": 60}, 0))
     monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), None))
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=3) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)

@@ -57,6 +57,8 @@ const guestMatches = [
     salary: 'R$ 18,000 a month',
     work_location: { arrangement: 'remote', places: ['Brazil'] },
     needs_review: false,
+    relationship: 'target',
+    fit_reason: 'The role builds data pipelines using Python.',
   },
   {
     title: 'Analytics Engineer',
@@ -65,6 +67,8 @@ const guestMatches = [
     salary: null,
     work_location: null,
     needs_review: true,
+    relationship: 'adjacent',
+    fit_reason: 'The role uses SQL but focuses on analytics and reporting.',
   },
 ];
 const pendingVerifications = new Map();
@@ -315,6 +319,10 @@ createServer(async (request, response) => {
       focus_limit: 8,
     });
   }
+  if (request.method === 'GET' && url.pathname === '/internal/guest-preview/status') {
+    const previewId = url.searchParams.get('preview_id');
+    return sendJson(response, { revision: guestPreviews.get(previewId)?.revision ?? null });
+  }
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview/resume') {
     await text(request);
     const preview_id = request.headers['x-preview-id'] || randomUUID();
@@ -326,13 +334,20 @@ createServer(async (request, response) => {
   }
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
     const { preview_id = randomUUID(), answers } = await json(request);
-    if (guestPreviews.get(preview_id)?.titles.includes('Expired preview fixture')) {
-      return response.writeHead(410).end();
-    }
-    guestPreviews.set(preview_id, answers);
+    const stream = request.headers.accept === 'application/x-ndjson';
     if (answers.titles.includes('Expired preview fixture')) return response.writeHead(410).end();
+    const revision = new Date().toISOString().replace('Z', '+00:00');
+    guestPreviews.set(preview_id, { answers, revision });
     if (answers.titles.includes('Preview response lost')) return response.destroy();
-    return sendJson(response, { preview_id, matches: guestMatches });
+    if (stream) {
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      response.write('{"type":"checking","checked":2}\n');
+      await delay(750);
+      return response.end(
+        JSON.stringify({ type: 'result', status: 200, matches: guestMatches, revision }) + '\n',
+      );
+    }
+    return sendJson(response, { preview_id, matches: guestMatches, revision });
   }
   const authenticated = sessions.get(request.headers.authorization);
   const existingOnly = url.pathname === '/api/session/existing';
@@ -356,9 +371,11 @@ createServer(async (request, response) => {
     return response.end(JSON.stringify({ ok: true, open_signup_completed }));
   }
   if (authenticated && request.method === 'POST' && url.pathname === '/api/guest-preview/claim') {
-    const { preview_id } = await json(request);
-    guestClaims.set(authenticated.id, guestPreviews.get(preview_id) ?? null);
-    return sendJson(response, { claimed: guestPreviews.has(preview_id) });
+    const { preview_id, revision } = await json(request);
+    const saved = guestPreviews.get(preview_id);
+    const answers = !revision || saved?.revision === revision ? saved?.answers : null;
+    guestClaims.set(authenticated.id, answers ?? null);
+    return sendJson(response, { claimed: Boolean(answers) });
   }
   // Fixture only: what signup carried into the account.
   if (authenticated && request.method === 'GET' && url.pathname === '/api/guest-preview/claim') {

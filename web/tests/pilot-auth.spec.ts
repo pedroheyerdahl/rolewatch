@@ -754,6 +754,8 @@ test.describe('open signup', () => {
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('button', { name: /Back/ }).click();
     await expect(hybrid).toBeChecked();
+    await page.reload();
+    await expect(hybrid).toBeChecked();
     await page.getByRole('button', { name: 'Continue' }).click();
     await chooseOption(page.getByRole('combobox', { name: 'Pay currency' }), /^BRL /);
     await chooseOption(page.getByRole('combobox', { name: 'Pay period' }), 'Per month');
@@ -769,6 +771,10 @@ test.describe('open signup', () => {
     await expect(minimum).toBeFocused();
     await expect(minimum).toHaveAttribute('aria-invalid', 'true');
     expect(attempts).toHaveLength(0);
+    await minimum.fill('-100');
+    await expect(minimum).toHaveAttribute('aria-invalid', 'true');
+    await minimum.clear();
+    await expect(minimum).not.toHaveAttribute('aria-invalid', 'true');
     await paySlider.press('Home');
     await expect(paySlider).toHaveAttribute('aria-valuetext', 'No minimum');
     await paySlider.press('ArrowRight');
@@ -782,15 +788,29 @@ test.describe('open signup', () => {
     ).toBeFocused();
     await tryAgain.click();
 
+    await expect(page.getByRole('status')).toHaveText('Openings checked so far: 2');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your best matches today');
     expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
     expect(attempts[0]).toMatchObject({ skills: ['Python', 'Build data pipelines', 'dbt'] });
     const matches = page.getByRole('listitem').filter({ has: page.getByRole('heading') });
     await expect(matches).toHaveCount(2);
     await expect(matches.first()).toContainText('Remote · Brazil · R$ 18,000 a month');
+    await expect(matches.first()).toContainText(
+      'Why it fits The role builds data pipelines using Python.',
+    );
+    await expect(matches.last()).toContainText(
+      'Adjacent role The role uses SQL but focuses on analytics and reporting.',
+    );
     await expect(matches.last()).toContainText(
       'Check location Lumen Freight doesn’t say clearly where it hires.',
     );
+    await page.reload();
+    await expect(matches).toHaveCount(2);
+    await page.getByRole('link', { name: 'Create a free account' }).click();
+    await expect(page).toHaveURL(/\/sign-in/);
+    await page.goBack();
+    await expect(matches).toHaveCount(2);
+    expect(attempts).toHaveLength(3);
     await page.getByRole('button', { name: 'Open Data Engineer after you sign up' }).click();
     await expect(
       page.getByRole('heading', {
@@ -798,9 +818,26 @@ test.describe('open signup', () => {
       }),
     ).toBeFocused();
 
+    // Both tabs share the signed preview cookie. The restored tab must use its own answers.
+    const other = await context.newPage();
+    const changed = await other.request.post('/preview/matches', {
+      headers: { origin: new URL(page.url()).origin },
+      data: { titles: ['AI Engineer'], residence: 'BR', work_arrangements: ['remote'] },
+    });
+    expect(changed.ok()).toBe(true);
+    await other.close();
+    await page.getByRole('link', { name: 'Create a free account' }).click();
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: 'This preview changed. Check your answers and run it again.' }),
+    ).toBeVisible();
+    await expect(minimum).toHaveValue('500');
+    await showMatches.click();
+    await expect(matches).toHaveCount(2);
     await page.getByRole('link', { name: 'Create a free account' }).click();
     await expect(page).toHaveURL(
-      '/sign-in?mode=register&utm_source=community&signup_entry=preview',
+      /\/sign-in\?mode=register&utm_source=community&signup_entry=preview&preview_revision=/,
     );
     await fillSignupDetails(page, `preview-signup-${Date.now()}@example.test`);
     await submitSignupPasswords(page);
@@ -819,6 +856,34 @@ test.describe('open signup', () => {
     });
   });
 
+  test('the daily budget screen reloads to the saved answers after midnight', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-16T23:58:00Z'));
+    let full = true;
+    await page.route('**/preview/matches', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ json: full ? { full: true } : { matches: [] } })
+        : route.continue(),
+    );
+    await page.goto('/preview');
+    await page.getByRole('button', { name: /Start with job titles/ }).click();
+    const title = page.getByRole('textbox', { name: 'Add a job title' });
+    await title.fill('AI Engineer');
+    await title.press('Enter');
+    const next = page.getByRole('button', { name: 'Continue' });
+    await next.click();
+    await chooseOption(page.getByRole('combobox', { name: 'Country' }), 'Brazil');
+    await next.click();
+    await next.click();
+    const show = page.getByRole('button', { name: 'Show my matches' });
+    await show.click();
+    await expect(page.getByRole('heading', { name: 'Previews are full for today' })).toBeVisible();
+    await page.clock.setFixedTime(new Date('2026-12-17T00:01:00Z'));
+    full = false;
+    await page.reload();
+    await show.click();
+    await expect(page.getByRole('heading', { name: 'Nothing fits closely yet' })).toBeVisible();
+  });
+
   test('signup carries preview answers when the match response is lost', async ({
     page,
     baseURL,
@@ -835,9 +900,15 @@ test.describe('open signup', () => {
     const post = (data: typeof answers) =>
       page.request.post('/preview/matches', {
         data,
-        headers: { origin, 'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX' },
+        headers: {
+          origin,
+          accept: 'application/x-ndjson',
+          'x-turnstile-token': 'XXXX.DUMMY.TOKEN.XXXX',
+        },
       });
-    expect((await post({ ...answers, titles: ['Expired preview fixture'] })).status()).toBe(410);
+    const expired = await post({ ...answers, titles: ['Expired preview fixture'] });
+    expect(expired.status()).toBe(410);
+    expect(expired.headers()['set-cookie']).toContain('rolewatch-preview=');
     const preview = await post(answers);
     expect(preview.status()).toBe(502);
 

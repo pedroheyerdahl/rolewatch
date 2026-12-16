@@ -30,6 +30,7 @@ from .store import (bind_workspace, db, normalize_screening_posting, profile_dat
 # Screen a shortlist first. Keep the rest of the ranked pool for previews with too few matches.
 MAX_CANDIDATES = 65
 SCREEN_FIRST = 12
+FOCUS_SLOTS = 3
 RANK_SECONDS = 25
 # Stop starting checks with time left for in-flight reads before the web proxy's 120-second timeout.
 START_SCREENING_SECONDS = 60
@@ -72,6 +73,8 @@ class PreviewProgress:
     deadline: float
     matches: list[dict] = field(default_factory=list)
     timed_out: bool = False
+    checked: int | None = None
+    revision: datetime | None = None
 
 
 class PreviewInProgress(Exception):
@@ -105,6 +108,15 @@ def reserve_resume(preview_id: UUID | None):
         return _reserve_preview(conn, preview_id) or _reserve_preview(conn, None)
 
 
+def revision(preview_id: UUID):
+    with db(control=True) as conn:
+        row = conn.execute("""
+            SELECT created_at FROM rolewatch_control.guest_previews
+            WHERE id=%s AND created_at >= now() - interval '1 day'
+        """, (preview_id,)).fetchone()
+    return row["created_at"].astimezone(UTC).isoformat() if row else None
+
+
 def read_resume(text: str, filename: str, reservation):
     """Save the résumé profile and return starting job titles and skills for the search."""
     reservation = reservation or reserve_resume(None)
@@ -131,11 +143,16 @@ def _card(posting, result):
     salary = posting.get("salary")
     if not salary or salary.strip().casefold() in ("not disclosed", "undisclosed"):
         salary = result.get("published_pay_quote")
-    return {"title": posting["title"], "company": posting["company"], "location": posting.get("location") or None,
+    card = {"title": posting["title"], "company": posting["company"], "location": posting.get("location") or None,
             # The page names the mode in the visitor's language. Places stay as screening found them.
             "work_location": found and {"arrangement": found["arrangement"], "places": found["places"]},
             "salary": salary or None,
             "needs_review": result["outcome"] == "needs_review" or result.get("location_scope") == "unknown"}
+    if relationship := result.get("preview_relationship"):
+        card["relationship"] = relationship
+        if reason := result.get("preview_fit_reason"):
+            card["fit_reason"] = " ".join(reason.split())
+    return card
 
 
 @contextmanager
@@ -220,9 +237,11 @@ def _screen_candidates(candidates, profile, progress, start_before):
                     else:
                         score = result.get("preference_score", -1)
                         unplaced = score < 0 and result.get("location_scope") == "unknown"
-                        matches.append((-score, unplaced, rank, _card(posting, result)))
-            ranked = [card for _, _, _, card in sorted(matches)[:SHOWN]]
+                        direct = result.get("preview_relationship") == "target"
+                        matches.append((score < 0, not direct, -score, unplaced, rank, _card(posting, result)))
+            ranked = [match[-1] for match in sorted(matches)[:SHOWN]]
             progress.matches = ranked + [drafts[i] for i in sorted(drafts)[:SHOWN - len(ranked)]]
+            progress.checked = screened
     finally:
         # Keep the preview lease and budget until every started check has settled.
         wait([future for future in futures if not future.cancel()])
@@ -246,15 +265,15 @@ def _screen_best(criteria, profile, progress):
     settings = graph.settings({"profile": profile})
     with guest_spend():
         candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS,
-                                       queue_fact_reads=False)
+                                       queue_fact_reads=False, focus_slots=(SCREEN_FIRST - FOCUS_SLOTS, FOCUS_SLOTS))
+        progress.checked = 0
         screened, reason = _screen_candidates(candidates, profile, progress, start_before)
     event("guest_search_completed", reason=reason, candidates=len(candidates), seen=screened,
           shown=len(progress.matches))
 
 
-def preview(answers: Answers, progress: PreviewProgress):
-    """The preview's id and the best matches for the answers, best first, or None when today's guest budget is spent.
-    The answers are kept either way, so signing up can carry them over."""
+def start_match(answers: Answers, progress: PreviewProgress):
+    """Save the answers and take the lease before the API starts sending the response."""
     criteria = answers.criteria()
     with db(control=True) as conn:
         saved = _reserve_preview(conn, progress.preview_id)
@@ -270,28 +289,37 @@ def preview(answers: Answers, progress: PreviewProgress):
             # Another attempt owns this preview. Roll back the reservation too.
             raise PreviewInProgress
     progress.preview_id = saved["id"]
-    profile = {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}
+    progress.revision = saved["created_at"]
+    return {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}, lease["match_lease_expires_at"]
+
+
+def preview(reservation, progress: PreviewProgress):
+    """Screen under the admitted lease. None means today's guest budget is spent."""
+    profile, lease = reservation
     try:
-        _screen_best(criteria, profile, progress)
+        _screen_best(profile["criteria"], profile, progress)
     except PaidUsageLimit:
-        return saved["id"], None
+        return None
     finally:
         with db(control=True) as conn:
             conn.execute("""
                 UPDATE rolewatch_control.guest_previews SET match_lease_expires_at=NULL
                 WHERE id=%s AND match_lease_expires_at=%s
-            """, (saved["id"], lease["match_lease_expires_at"]))
-    return saved["id"], progress.matches
+            """, (progress.preview_id, lease))
+    return progress.matches
 
 
-def claim(preview_id: UUID):
+def claim(preview_id: UUID, revision: datetime | None = None):
     """Carry a preview's answers and résumé profile into the bound account, if it has none of its own yet. Its first search
     starts now when the guest described the work they want. Otherwise the account confirms it first. Returns whether the account took them."""
-    with db(control=True) as conn:
+    with db() as conn:
+        # Consume the control row and save the scoped profile in the same transaction.
+        conn.execute("SET LOCAL ROLE NONE")
         saved = conn.execute("""SELECT profile, criteria, match_lease_expires_at>now() AS matching
                                 FROM rolewatch_control.guest_previews
-                                WHERE id=%s AND created_at >= now() - interval '1 day' FOR UPDATE""",
-                             (preview_id,)).fetchone()
+                                WHERE id=%s AND created_at >= now() - interval '1 day'
+                                  AND (%s::timestamptz IS NULL OR created_at=%s)
+                                FOR UPDATE""", (preview_id, revision, revision)).fetchone()
         if saved is not None:
             if saved["matching"]:
                 conn.execute("""UPDATE rolewatch_control.guest_previews
@@ -300,9 +328,9 @@ def claim(preview_id: UUID):
                              (preview_id,))
             else:
                 conn.execute("DELETE FROM rolewatch_control.guest_previews WHERE id=%s", (preview_id,))
-    if saved is None or saved["criteria"] is None:
-        return False
-    with db() as conn:
+        if saved is None or saved["criteria"] is None:
+            return False
+        conn.execute("SET LOCAL ROLE rolewatch_workspace")
         current = profile_data(conn, lock=True)
         if current.get("criteria") or current["facts"]:
             return False

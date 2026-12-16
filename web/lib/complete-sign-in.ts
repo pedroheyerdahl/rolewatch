@@ -21,6 +21,7 @@ const admissionProblems: Record<number, SignInProblem> = {
 export async function completeSignIn(
   session: Parameters<typeof saveSession>[0],
   source: 'hosted' | 'social' | 'confirmed-password',
+  previewRevision?: string,
 ): Promise<{ problem: SignInProblem | null; destination?: typeof googleAdsSignupPath }> {
   const { accessToken, refreshToken, user, impersonator, authenticationMethod } = session;
   if (!accessToken || !refreshToken) return { problem: 'session' };
@@ -40,7 +41,7 @@ export async function completeSignIn(
       { accessToken, refreshToken, user, impersonator, authenticationMethod },
       callback.href,
     );
-    if (!existingOnly) await claimGuestPreview(accessToken);
+    if (!existingOnly) await claimGuestPreview(accessToken, previewRevision);
     const umami = process.env.UMAMI_WEBSITE_ID;
     const googleAds = googleAdsSignupSettings();
     if (!existingOnly && (umami || googleAds)) {

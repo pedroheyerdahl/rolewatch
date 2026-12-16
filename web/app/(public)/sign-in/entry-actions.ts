@@ -26,6 +26,7 @@ type PendingVerification = {
   email: string;
   token: string;
   userId: string;
+  previewRevision?: string;
 };
 
 export async function submitInviteRequest(
@@ -76,13 +77,19 @@ export async function signupVerificationEmail(mode: SignupMode) {
 async function finishSignup(
   mode: SignupMode,
   session: Parameters<typeof completeSignIn>[0],
+  previewRevision?: string,
 ): Promise<never> {
-  const { problem, destination } = await completeSignIn(session, 'confirmed-password');
+  const { problem, destination } = await completeSignIn(
+    session,
+    'confirmed-password',
+    previewRevision,
+  );
   redirect(problem ? `${signupPath(mode)}&problem=${problem}` : (destination ?? '/inbox'));
 }
 
 export async function startEmailSignup(
   mode: SignupMode,
+  previewRevision: string | undefined,
   _previous: SignupResult,
   formData: FormData,
 ): Promise<SignupResult> {
@@ -170,11 +177,12 @@ export async function startEmailSignup(
       email: account.email,
       token: error.pendingAuthenticationToken,
       userId: account.id,
+      previewRevision,
     };
     await session.save();
     redirect(`${signupPath(mode)}&verify=1`);
   }
-  return finishSignup(mode, auth);
+  return finishSignup(mode, auth, previewRevision);
 }
 
 export async function verifyEmailSignup(
@@ -214,5 +222,5 @@ export async function verifyEmailSignup(
     return { error: 'That code is incorrect or expired.' };
   }
   session.destroy();
-  return finishSignup(mode, auth);
+  return finishSignup(mode, auth, pending.previewRevision);
 }

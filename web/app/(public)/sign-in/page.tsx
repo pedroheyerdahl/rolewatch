@@ -14,12 +14,16 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
+import { previewChanged } from '../../../lib/guest-preview';
 import {
   campaignPath,
   campaignQuery,
   inviteRequestPath,
   inviteSource,
+  previewRevision,
+  previewRevisionParam,
   signupEntryParam,
+  withPreviewRevision,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
 import { findGuideVisit } from '../../../lib/guides';
@@ -105,7 +109,13 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const trackEntry =
     recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));
   const heading = t(entryText[view].heading);
-  const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
+  const revision = previewRevision(query[previewRevisionParam]);
+  if (signup && !verifying && revision && (await previewChanged(revision))) {
+    redirect(campaignPath('/preview?review=1', campaign));
+  }
+  const authStart = signup
+    ? withPreviewRevision(`/auth/start?mode=${signup}`, revision)
+    : '/auth/start';
   const providerQuery = signup ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
   const divider = providers.length > 0 && <div className="sign-in-divider">{t('or')}</div>;
@@ -192,7 +202,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                 </p>
               )}
               {signup && inviteNotice}
-              {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup)} />}
+              {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup, revision)} />}
               {(!signup || providers.length > 0) && (
                 <div className="sign-in-options">
                   {signup && divider}
