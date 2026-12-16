@@ -1606,13 +1606,13 @@ def guest_preview_options():
 
 @app.post("/internal/guest-preview")
 async def guest_matches(request: GuestPreviewRequest, http: Request):
-    progress = guest_preview.PreviewProgress(request.preview_id)
+    progress = guest_preview.PreviewProgress(request.preview_id, time.monotonic() + guest_preview.RESPONSE_SECONDS)
     with bind_connection_pool(http.app.state.guest_pool), stage("guest_preview"):
         # Shield the lease owner from HTTP cancellation. It releases the lease after its current reads settle.
         task = asyncio.create_task(run_in_threadpool(guest_preview.preview, request.answers, progress))
         task.add_done_callback(lambda finished: finished.exception() if not finished.cancelled() else None)
         try:
-            preview_id, matches = await asyncio.wait_for(asyncio.shield(task), guest_preview.RESPONSE_SECONDS)
+            preview_id, matches = await asyncio.wait_for(asyncio.shield(task), progress.deadline - time.monotonic())
         except guest_preview.PreviewInProgress:
             http.state.reason = "guest_preview_in_progress"
             return Response(status_code=409)

@@ -360,6 +360,21 @@ def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, mo
         assert unscored["outcome"] == result["outcome"] and "preference_score" not in unscored
 
 
+def test_guest_ranking_uses_only_time_left_before_the_response(model, reads, monkeypatch):
+    posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
+    monkeypatch.setattr(graph, "monotonic", lambda: 100)
+    assess = Mock(return_value=(70, 1))
+    monkeypatch.setattr(graph, "assess_preference", assess)
+
+    unscored = screen(posting, rank_deadline=101)["result"]
+    assert unscored["outcome"] == "strong" and "preference_score" not in unscored
+    assess.assert_not_called()
+
+    scored = screen(posting, rank_deadline=106)["result"]
+    assert scored["preference_score"] == 70
+    assert assess.call_args.kwargs == {"timeout": 5}
+
+
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     saved = {}
     store = graph.FactStore(lambda step, key: saved.get((step, key)),

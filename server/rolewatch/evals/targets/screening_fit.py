@@ -33,7 +33,7 @@ def cases(args):
 def run(case):
     state = {"input": case["input"], "stages": {}}
     state["check"] = check(graph.facts_of(state), graph.settings(case["input"]))
-    update = graph.fit(state, SimpleNamespace(context=None))
+    update = graph.fit(state, SimpleNamespace(context=None)).update
     return graph.card({**state, **update}, update["fit"])
 
 

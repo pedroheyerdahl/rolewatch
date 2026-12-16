@@ -29,11 +29,6 @@ STEPS = {
         "graph.RANK_PROMPT", "graph.PreferenceRank", "graph.RANK_MODEL", "graph.RANK_EFFORT",
         "graph.RANK_DESCRIPTION_CHARS",
     ),
-    "guest_preview_rank": (
-        "guest_preview.FINAL_RANK_PROMPT", "guest_preview.PreviewRank", "guest_preview.FINAL_RANK_MODEL",
-        "guest_preview.FINAL_RANK_EFFORT", "guest_preview.FINAL_RANK_DESCRIPTION_CHARS",
-        "guest_preview.SCREEN_FIRST", "guest_preview.MAX_CANDIDATES",
-    ),
     "preference_confirmation": (
         "graph.PREFERENCE_CONFLICT_PROMPT", "graph.ConflictConfirmation", "graph.CONFIRMATION_MODEL",
     ),

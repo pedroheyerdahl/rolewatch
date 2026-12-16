@@ -1648,58 +1648,42 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
 
-@pytest.mark.parametrize(("ranked_ids", "expected", "excluded_through"), [
-    pytest.param([14, 8, 5], [15, 9, 6], 5, id="ranked-shortlist"),
-    pytest.param([16, 14, 15], [17, 15, 16], 14, id="fills-a-sparse-shortlist"),
-    pytest.param([14, 8, 15], [6, 7, 8], 5, id="invalid-rank-falls-back"),
-    pytest.param(None, [1], 5, id="screening-deadline"),
+@pytest.mark.parametrize(("stop_at_deadline", "expected", "excluded_through"), [
+    pytest.param(False, list(range(guest_preview.SCREEN_FIRST, guest_preview.SCREEN_FIRST - 3, -1)), 5,
+                 id="ranked-shortlist"),
+    pytest.param(False, [17, 16, 15], 14, id="failed-fits-do-not-prevent-backfill"),
+    pytest.param(True, [1], 5, id="screening-deadline"),
 ])
-def test_guest_preview_compares_the_screened_shortlist(boards, monkeypatch, ranked_ids, expected, excluded_through):
+def test_guest_preview_ranks_completed_screening_first(boards, monkeypatch, stop_at_deadline, expected, excluded_through):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     with store.db(control=True) as conn:
-        for number in range(1, guest_preview.SCREEN_FIRST + guest_preview.SHOWN + 2):
+        for number in range(1, max(guest_preview.SCREEN_FIRST, max(expected)) + 2):
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    if ranked_ids is None:
+    if stop_at_deadline:
         ticks = iter([0, 0, guest_preview.START_SCREENING_SECONDS])
         monkeypatch.setattr(guest_preview, "monotonic", lambda: next(ticks))
 
     screened = []
-    dispatched = []
     slot_refilled = Event()
 
-    def screen(envelope, *, saved_facts_only):
+    def screen(envelope, *, saved_facts_only, deadline):
         posting = envelope["posting"]
         number = int(posting["title"].split()[-1])
         screened.append(number)
         assert saved_facts_only == (number > guest_preview.MAX_COLD_CANDIDATES)
-        if ranked_ids is not None:
+        if not stop_at_deadline:
             if number == 1:
                 assert slot_refilled.wait(timeout=5)
             elif number == guest_preview.PARALLEL + 1:
                 slot_refilled.set()
-        if number <= excluded_through and (ranked_ids is not None or number != 1):
-            return posting, graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", [])
-        return posting, {"outcome": "plausible"}
-
-    invoke_screening = graph.invoke_screening
-
-    def compare(schema, prompt, payload, **options):
-        dispatched.append(payload["openings"])
-        assert options["step"] == "guest_preview_rank"
-        assert store.current_workspace_id() == INDEX_WORKSPACE_ID
-        return invoke_screening(schema, prompt, payload, **options)
-
-    def dispatch(model, _messages, *, config):
-        assert model.schema is guest_preview.PreviewRank
-        assert config["configurable"]["rolewatch_openai_request"] == "budgeted"
-        config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = {
-            "input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
-        return {"parsed": guest_preview.PreviewRank(ordered_ids=ranked_ids), "raw": None, "parsing_error": None}
+        if excluded_through == 14 and number <= 3:
+            return posting, {"outcome": "needs_review", "reason": "The fit step did not finish."}, True
+        if number <= excluded_through and (not stop_at_deadline or number != 1):
+            return posting, graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", []), False
+        return posting, {"outcome": "plausible", "preference_score": number}, False
 
     monkeypatch.setattr(guest_preview, "_screen", screen)
-    monkeypatch.setattr(graph, "invoke_screening", compare)
-    monkeypatch.setattr(paid_usage._StructuredOpenAI, "invoke", dispatch)
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         response = TestClient(api.app).post("/internal/guest-preview", json={"answers": {
@@ -1709,21 +1693,10 @@ def test_guest_preview_compares_the_screened_shortlist(boards, monkeypatch, rank
 
     assert response.status_code == 200
     assert [card["title"] for card in response.json()["matches"]] == [f"Data Engineer {number}" for number in expected]
-    last_screened = max(guest_preview.SCREEN_FIRST, excluded_through + guest_preview.SHOWN) if ranked_ids else guest_preview.PARALLEL
+    last_screened = guest_preview.PARALLEL if stop_at_deadline else max(guest_preview.SCREEN_FIRST, max(expected))
     assert sorted(screened) == list(range(1, last_screened + 1))
-    if ranked_ids is None:
-        assert not dispatched
-    else:
-        openings, = dispatched
-        assert [(row["id"], row["title"]) for row in openings] == [
-            (index, f"Data Engineer {index + 1}") for index in range(excluded_through, last_screened)
-        ]
     with store.db(control=True) as conn:
         assert not conn.execute("SELECT 1 FROM rolewatch_index.read_demand LIMIT 1").fetchone()
-        if ranked_ids is not None:
-            usage = conn.execute("""SELECT calls, estimated_dollars FROM rolewatch_control.provider_usage
-                                    WHERE workspace_id=%s AND provider='openai'""", (INDEX_WORKSPACE_ID,)).fetchone()
-            assert usage["calls"] == 1 and usage["estimated_dollars"] > 0
 
 
 @pytest.mark.parametrize("match_ready", [False, True], ids=["retryable-timeout", "partial-matches"])
@@ -1736,14 +1709,14 @@ def test_guest_preview_responds_before_slow_screening_and_preserves_its_lease(bo
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     slow_started, finish, settled = Event(), Event(), Event()
 
-    def screen(envelope, *, saved_facts_only):
+    def screen(envelope, *, saved_facts_only, deadline):
         assert not saved_facts_only
         posting = envelope["posting"]
         if posting["title"] == "Data Engineer 1":
-            return posting, {"outcome": "strong"} if match_ready else None
+            return posting, {"outcome": "strong"} if match_ready else None, False
         slow_started.set()
         assert finish.wait(timeout=10)
-        return posting, {"outcome": "strong"}
+        return posting, {"outcome": "strong"}, False
 
     @asynccontextmanager
     async def test_lifespan(_app):
@@ -1816,7 +1789,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         config["callbacks"][0].usage_metadata[model.name.partition(":")[2]] = tokens
         if model.schema is description_facts.DetailReading:
             return detail
-        parsed = fit if model.schema is graph.FitAssessment else confirmation
+        parsed = {graph.FitAssessment: fit, graph.PreferenceRank: graph.PreferenceRank(score=60)}.get(model.schema, confirmation)
         return {"parsed": parsed, "raw": None, "parsing_error": None}
 
     monkeypatch.setattr(index_match, "query_vectors", query_vectors)
@@ -1840,7 +1813,7 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
 
     # The second guest reuses public facts and makes new private calls. The denied preview dispatches neither.
     assert calls == [description_facts.DetailReading,
-                     *([graph.FitAssessment, graph.ConflictConfirmation] * 2)]
+                     *([graph.FitAssessment, graph.ConflictConfirmation, graph.PreferenceRank] * 2)]
     model_cost = paid_usage._openai_cost(graph.FIT_MODEL.partition(":")[2], tokens)
     with store.db(control=True) as conn:
         assert conn.execute("SELECT count(*) AS n FROM screening_replies").fetchone()["n"] == 0
@@ -1849,11 +1822,11 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         assert (criteria["titles"], criteria["skills"]) == (answers["titles"], answers["skills"])
         assert [tuple(row.values()) for row in conn.execute("""SELECT budget, spent_dollars, reserved_dollars
             FROM rolewatch_control.daily_budgets WHERE workspace_id=%s ORDER BY budget""", (INDEX_WORKSPACE_ID,))] == [
-            ("guest_preview", 3 * matching_cost + 4 * model_cost, 0), ("shared_reads", model_cost, 0)]
+            ("guest_preview", 3 * matching_cost + 6 * model_cost, 0), ("shared_reads", model_cost, 0)]
         assert [tuple(row.values()) for row in conn.execute("""SELECT provider, calls, estimated_dollars,
             reserved_dollars, unreported_dollars FROM rolewatch_control.provider_usage
             WHERE workspace_id=%s ORDER BY provider""", (INDEX_WORKSPACE_ID,))] == [
-            ("embedding", 3, 3 * matching_cost, 0, 0), ("openai", 5, 5 * model_cost, 0, 0)]
+            ("embedding", 3, 3 * matching_cost, 0, 0), ("openai", 7, 7 * model_cost, 0, 0)]
 
 
 def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatch):
@@ -1939,7 +1912,7 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
 
     monkeypatch.setattr(guest_preview.read_reuse, "SAVED_FACTS", guest_preview.read_reuse.SAVED_FACTS._replace(claim=claim))
     monkeypatch.setattr(index_match, "match", match)
-    monkeypatch.setattr(guest_preview, "_rank_matches", lambda *_: None)
+    monkeypatch.setattr(graph, "assess_preference", lambda _envelope, **_options: (60, 0))
     monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), None))
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=3) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
