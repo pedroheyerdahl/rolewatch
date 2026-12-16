@@ -40,6 +40,6 @@ def migrate(conn, _version):
 
 def record_discovered_sources(conn, _version):
     conn.execute("""ALTER TABLE rolewatch_index.discovery_searches
-                    ADD COLUMN source_ids bigint[],
+                    ADD COLUMN IF NOT EXISTS source_ids bigint[],
                     DROP CONSTRAINT discovery_searches_scope_check,
                     ADD CHECK (scope IN ('ats','web','employer','demand'))""")
