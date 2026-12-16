@@ -22,3 +22,11 @@ def migrate(conn, _version):
         SET detail_read_at=now()-mod(abs(hashtext(posting_key)::bigint),10)*interval '12 hours';
         UPDATE rolewatch_index.leads SET detail_read_at=now()-mod(abs(hashtext(key)::bigint),10)*interval '12 hours';
     """)
+
+
+def add_exact_check_time(conn, _version):
+    conn.execute("""
+        ALTER TABLE rolewatch_index.posting_presence ADD COLUMN exact_checked_at timestamptz;
+        COMMENT ON COLUMN rolewatch_index.posting_presence.exact_checked_at IS
+            'When the last authoritative Workday closure check began, whether it found the posting live or gone.';
+    """)

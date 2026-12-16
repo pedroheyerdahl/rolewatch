@@ -764,7 +764,7 @@ def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, c
     if prior_state == "delayed":
         screening_runs.finish_assessment(conn, task, TimeoutError("Retry later"))
     elif prior_state == "billing pause":
-        screening_runs.release_replay(conn, task)
+        screening_runs.requeue_claimed_assessment(conn, task)
         conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (morning,))
     elif prior_state == "final attempt":
         assert screening_runs.start_final_attempt(conn, task)

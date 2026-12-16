@@ -70,7 +70,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
               (67, job_index.resume_held_boards), (68, index_facts.location_digest),
               (69, index_facts.workday_page_rechecks), (70, index_texts.migrate),
-              (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening))
+              (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening),
+              (73, workday_queue.add_exact_check_time))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -219,7 +220,7 @@ def stop_worker_work_on_exit():
     stopping = Event()
     token = _worker_stopping.set(stopping)
     try:
-        yield
+        yield stopping.set
     finally:
         stopping.set()
         _worker_stopping.reset(token)

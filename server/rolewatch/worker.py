@@ -4,7 +4,7 @@ import logging
 import os
 import signal
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
@@ -29,7 +29,8 @@ from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_po
                     check_run_cancelled, connection_pool, current_conninfo, db, drain_worker,
                     profile_data,
                     require_database_schema,
-                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, worker_draining)
+                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, worker_draining,
+                    worker_stopping)
 from .telemetry import context, event, failure_reason, stage
 
 
@@ -156,13 +157,13 @@ def process_run(run, submit_watch=None):
 def assess(task, graph, *, replay=False):
     """Screen one claimed check. A replay decides it from saved answers only: a check that needs a paid call, or whose
     read fails, goes back to the queue unchanged and runs there with paid calls and retries."""
-    if not replay and task["attempts"] < task["attempt"]:
-        with db() as conn:
-            if not screening_runs.start_final_attempt(conn, task):
-                return
     attempt = ScreeningAttempt(final=not replay and task["attempt"] == screening_runs.MAX_ATTEMPTS,
                                saved_facts=read_reuse.SAVED_FACTS)
     try:
+        if not replay and task["attempts"] < task["attempt"]:
+            with db() as conn:
+                if not screening_runs.start_final_attempt(conn, task):
+                    return
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
                 return
@@ -177,15 +178,22 @@ def assess(task, graph, *, replay=False):
     except CancelledError:
         return
     except Exception as exc:
-        with db() as conn:
-            if not replay:
+        if not replay:
+            # Shutdown can begin while the failed attempt is being saved.
+            with suppress(CancelledError), db() as conn:
                 screening_runs.finish_assessment(
                     conn, task, exc, issues=attempt.issues, draft_result=attempt.draft_result,
                 )
-                return
-            screening_runs.release_replay(conn, task)
-        if not isinstance(exc, PaidCallNeeded):
-            event("replay_released", level="warn", reason=failure_reason(exc))
+            return
+        if not worker_stopping():
+            with db() as conn:
+                screening_runs.requeue_claimed_assessment(conn, task)
+            if not isinstance(exc, PaidCallNeeded):
+                event("replay_released", level="warn", reason=failure_reason(exc))
+    finally:
+        if worker_stopping():
+            with db() as conn:
+                screening_runs.requeue_claimed_assessment(conn, task, attempts=None if replay else task["attempt"] - 1)
 
 
 def retire_assessment_inputs(conn):
@@ -357,6 +365,10 @@ def run_claimed(run, submit_watch=None):
             except WorkspaceBlocked:
                 with db() as conn:
                     screening_runs.requeue_claimed_run(conn, run)
+        finally:
+            if worker_stopping():
+                with db() as conn:
+                    screening_runs.requeue_claimed_run(conn, run)
 
 
 def deliver_invite_request_email(admin: str):
@@ -451,7 +463,7 @@ def lease_heartbeat(worker_id):
         thread.join()
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=None):  # noqa: C901
+def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=None, *, stop_work):  # noqa: C901
     active_runs = set()
     active_assessments = set()
     watched_refreshes = set()
@@ -474,9 +486,22 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
         if worker_draining():
             # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
             draining_since = draining_since or monotonic()
-            saved = not watched_refreshes and all(crawl is None or crawl.done() for crawl in crawls.values())
-            if saved or monotonic() - draining_since >= DRAIN_SECONDS:
-                event("worker_drained", outcome="saved" if saved else "timed_out")
+            crawl_futures = {crawl for crawl in crawls.values() if crawl is not None}
+            crawls_saved = not watched_refreshes and all(crawl.done() for crawl in crawl_futures)
+            active = active_runs | active_assessments | crawl_futures
+            if crawls_saved:
+                stop_work()
+            if crawls_saved and all(future.done() for future in active):
+                try:
+                    for future in active:
+                        future.result()
+                except Exception as exc:
+                    event("worker_drained", level="error", outcome="failed", reason=failure_reason(exc))
+                    raise
+                event("worker_drained", outcome="saved")
+                return
+            if monotonic() - draining_since >= DRAIN_SECONDS:
+                event("worker_drained", outcome="timed_out")
                 return
             sleep(1)
             continue
@@ -615,13 +640,14 @@ def main():
                   ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
                   ThreadPoolExecutor(max_workers=CONCURRENT_RUNS) as watch_pool,
-                  stop_worker_work_on_exit()):
+                  stop_worker_work_on_exit() as stop_work):
                 if not slot:
                     return
                 worker_id = uuid4()
                 queue_policy_rechecks()
                 with lease_heartbeat(worker_id):
-                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, watch_pool)
+                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, watch_pool,
+                                stop_work=stop_work)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise
