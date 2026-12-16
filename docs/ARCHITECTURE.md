@@ -137,8 +137,10 @@ Matching batches unseen titles against the workspace's Search Brief and caches t
 The [screening module](../server/rolewatch/screening_runs.py) decides which work a
 preferences save queues in the same transaction as the save. Ranking uses the
 whole brief. Only changes to screening inputs also queue a pass over open,
-undecided jobs. A search retries cancelled checks. When a deploy changes the
-screening policy, the worker queues one such pass in each account that shows a
+undecided jobs. A search retries cancelled checks and hands its queued assessments
+to screening as soon as collection ends. The screening worker reuses saved model
+replies and puts fresh checks ahead of rechecks within each priority. When a
+deploy changes the screening policy, the worker queues one such pass in each account that shows a
 result decided under the earlier policy. A rank-only change reuses a completed
 screening decision when its posting, board evidence, and screening profile
 still match. Postings with a readable application form or an employer-location

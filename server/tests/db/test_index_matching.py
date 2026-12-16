@@ -242,24 +242,18 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
     run()
     assert len(screen()) == 3
     profile["criteria"]["skills"] = ["Design event pipelines", "Build dashboards"]
-    missing = Mock(side_effect=paid_usage.PaidCallNeeded("openai", "screening_fit"))
-    monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=missing))
+    screen_inline = Mock(side_effect=AssertionError("Matching must hand rechecks to the assessment queue"))
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=screen_inline))
     refresh = run("search", scheduled_for=SLOT)
-    assert missing.call_count == 3
+    screen_inline.assert_not_called()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert conn.execute("SELECT state,worker_id FROM runs WHERE id=%s", (refresh,)).fetchone() == {
+            "state": "screening", "worker_id": None,
+        }
         assert conn.execute("UPDATE assessments SET attempts=1 WHERE run_id=%s", (refresh,)).rowcount == 3
         conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (refresh,))
 
-    replay = worker.replay_rechecks
-
-    def cancel_after_matching(run, tried):
-        replay(run, tried)
-        with store.db() as conn:
-            screening_runs.cancel_run(conn, run["id"])
-
-    monkeypatch.setattr(worker, "replay_rechecks", cancel_after_matching)
     monkeypatch.setattr(index_cascade, "candidate_limit", lambda: 1)
-    missing.reset_mock()
     # Reordering preferences requests a match while keeping the saved screening versions.
     criteria = profile["criteria"] | {"skills": list(reversed(profile["criteria"]["skills"]))}
     client = TestClient(api.app)
@@ -268,7 +262,7 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
         requested = screening_runs.claim_run(conn, uuid4())
         assert requested["requested"]
     worker.run_claimed(requested)
-    missing.assert_not_called()
+    screen_inline.assert_not_called()
     with store.db(control=True) as conn:
         (first,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
         assert (first["run_id"], first["attempt"], first["requested"]) == (refresh, 2, True)
