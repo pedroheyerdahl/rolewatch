@@ -144,15 +144,15 @@ def _claim_fact_read(step, read_digest):
         yield
 
 
-def _screen(envelope, *, saved_facts_only, deadline):
+def _screen(envelope, *, saved_facts_only, start_before, response_deadline):
+    if monotonic() >= start_before:
+        return None
     posting = envelope["posting"]
-    if monotonic() >= deadline:
-        return posting, None, False
     attempt = ScreeningAttempt(
         saved_facts=read_reuse.SAVED_FACTS._replace(claim=_claim_fact_read),
         saved_facts_only=saved_facts_only,
         show_deferred_facts=True,
-        rank_deadline=deadline,
+        rank_deadline=response_deadline,
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
@@ -167,7 +167,7 @@ def _screen(envelope, *, saved_facts_only, deadline):
     return posting, result, False
 
 
-def _screen_candidates(candidates, profile, progress, deadline):
+def _screen_candidates(candidates, profile, progress, start_before):
     matches = []
     drafts = {}
     screened = 0
@@ -181,7 +181,7 @@ def _screen_candidates(candidates, profile, progress, deadline):
             remaining = max(SCREEN_FIRST - next_rank, SHOWN - len(matches) - len(futures))
             to_start = min(remaining, PARALLEL - len(futures), len(candidates) - next_rank)
             if to_start > 0 and not (budget_error or progress.timed_out or reason == "time_limit"):
-                if monotonic() >= deadline:
+                if monotonic() >= start_before:
                     reason = "time_limit"
                 else:
                     end = next_rank + to_start
@@ -193,7 +193,7 @@ def _screen_candidates(candidates, profile, progress, deadline):
                     for envelope in envelopes:
                         future = _screening_pool.submit(copy_context().run, _screen, envelope,
                                                         saved_facts_only=next_rank >= MAX_COLD_CANDIDATES,
-                                                        deadline=progress.deadline)
+                                                        start_before=start_before, response_deadline=progress.deadline)
                         futures[future] = next_rank
                         next_rank += 1
             if not futures:
@@ -202,10 +202,14 @@ def _screen_candidates(candidates, profile, progress, deadline):
             for future in done:
                 rank = futures.pop(future)
                 try:
-                    posting, result, is_draft = future.result()
+                    screening = future.result()
                 except PaidUsageLimit as error:
                     budget_error = error
                     continue
+                if screening is None:
+                    reason = "time_limit"
+                    continue
+                posting, result, is_draft = screening
                 screened += 1
                 event("guest_candidate_screened", opening_id=candidates[rank]["id"],
                       outcome=result["outcome"] if result else "unavailable",
@@ -228,8 +232,7 @@ def _screen_candidates(candidates, profile, progress, deadline):
         reason = "budget"
     elif progress.timed_out or reason == "time_limit":
         reason = "time_limit"
-        if not progress.matches:
-            progress.timed_out = True
+        progress.timed_out = progress.timed_out or not progress.matches
     elif next_rank < len(candidates):
         reason = "shortlist_complete"
     return screened, reason
@@ -239,12 +242,12 @@ def _screen_best(criteria, profile, progress):
     """Screen and rank the shortlist, going deeper only when too few checks passed."""
     if progress.timed_out:
         return
-    deadline = monotonic() + START_SCREENING_SECONDS
+    start_before = min(monotonic() + START_SCREENING_SECONDS, progress.deadline)
     settings = graph.settings({"profile": profile})
     with guest_spend():
         candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS,
                                        queue_fact_reads=False)
-        screened, reason = _screen_candidates(candidates, profile, progress, deadline)
+        screened, reason = _screen_candidates(candidates, profile, progress, start_before)
     event("guest_search_completed", reason=reason, candidates=len(candidates), seen=screened,
           shown=len(progress.matches))
 

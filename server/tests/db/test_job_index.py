@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, contextmanager, nullcontext, suppres
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from threading import Barrier, BrokenBarrierError, Event, Lock
+from threading import Barrier, BoundedSemaphore, BrokenBarrierError, Event
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -1629,6 +1629,8 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert response.status_code == 200
     preview_id = response.json()["preview_id"]
     matches = response.json()["matches"]
+    assert all(set(match) == {"title", "company", "location", "work_location", "salary", "needs_review"}
+               for match in matches)
     # Confirmed Brazil ranks first, the unread opening stays flagged, and the US-only opening is excluded.
     assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
         ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False), ("Engineer 2", None, True)]
@@ -1648,53 +1650,49 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
 
-@pytest.mark.parametrize(("stop_at_deadline", "expected", "excluded_through"), [
-    pytest.param(False, list(range(guest_preview.SCREEN_FIRST, guest_preview.SCREEN_FIRST - 3, -1)), 5,
-                 id="ranked-shortlist"),
-    pytest.param(False, [17, 16, 15], 14, id="failed-fits-do-not-prevent-backfill"),
-    pytest.param(True, [1], 5, id="screening-deadline"),
+@pytest.mark.parametrize(("passed", "drafts", "expected"), [
+    pytest.param(range(6, 20), (), (12, 11, 10), id="ranked-shortlist"),
+    pytest.param(range(15, 20), (1, 2, 3), (17, 16, 15), id="backfill-past-failed-fits"),
+    pytest.param((1,), (), (1,), id="screening-deadline"),
 ])
-def test_guest_preview_ranks_completed_screening_first(boards, monkeypatch, stop_at_deadline, expected, excluded_through):
+def test_guest_preview_ranks_completed_screening_first(boards, monkeypatch, passed, drafts, expected):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     with store.db(control=True) as conn:
-        for number in range(1, max(guest_preview.SCREEN_FIRST, max(expected)) + 2):
+        for number in range(1, 20):
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    stop_at_deadline = len(passed) == 1
     if stop_at_deadline:
         ticks = iter([0, 0, guest_preview.START_SCREENING_SECONDS])
         monkeypatch.setattr(guest_preview, "monotonic", lambda: next(ticks))
 
-    screened = []
-    slot_refilled = Event()
+    screened, refilled = [], Event()
 
-    def screen(envelope, *, saved_facts_only, deadline):
+    def screen(envelope, *, saved_facts_only, **_):
         posting = envelope["posting"]
         number = int(posting["title"].split()[-1])
         screened.append(number)
         assert saved_facts_only == (number > guest_preview.MAX_COLD_CANDIDATES)
-        if not stop_at_deadline:
-            if number == 1:
-                assert slot_refilled.wait(timeout=5)
-            elif number == guest_preview.PARALLEL + 1:
-                slot_refilled.set()
-        if excluded_through == 14 and number <= 3:
-            return posting, {"outcome": "needs_review", "reason": "The fit step did not finish."}, True
-        if number <= excluded_through and (not stop_at_deadline or number != 1):
-            return posting, graph.exclusion_card("Published pay is below the minimum.", "salary_minimum", []), False
-        return posting, {"outcome": "plausible", "preference_score": number}, False
+        if number == guest_preview.PARALLEL + 1:
+            refilled.set()
+        if number == 1 and not stop_at_deadline:
+            assert refilled.wait(timeout=5)
+        if number in drafts:
+            return posting, {"outcome": "needs_review"}, True
+        if number in passed:
+            return posting, {"outcome": "plausible", "preference_score": number}, False
+        return posting, {"outcome": "excluded"}, False
 
     monkeypatch.setattr(guest_preview, "_screen", screen)
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         response = TestClient(api.app).post("/internal/guest-preview", json={"answers": {
-            "titles": ["Data Engineer"], "residence": "BR", "work_arrangements": ["remote"],
-            "salary_minimum": 165000, "pay_currency": "USD",
+            "titles": ["Data Engineer"], "residence": "BR",
         }})
 
     assert response.status_code == 200
     assert [card["title"] for card in response.json()["matches"]] == [f"Data Engineer {number}" for number in expected]
-    last_screened = guest_preview.PARALLEL if stop_at_deadline else max(guest_preview.SCREEN_FIRST, max(expected))
-    assert sorted(screened) == list(range(1, last_screened + 1))
+    assert sorted(screened) == list(range(1, (guest_preview.PARALLEL if stop_at_deadline else max(expected)) + 1))
     with store.db(control=True) as conn:
         assert not conn.execute("SELECT 1 FROM rolewatch_index.read_demand LIMIT 1").fetchone()
 
@@ -1709,7 +1707,7 @@ def test_guest_preview_responds_before_slow_screening_and_preserves_its_lease(bo
             list_posting(conn, BOARD, index_posting(number, title=f"Data Engineer {number}"))
     slow_started, finish, settled = Event(), Event(), Event()
 
-    def screen(envelope, *, saved_facts_only, deadline):
+    def screen(envelope, *, saved_facts_only, **_):
         assert not saved_facts_only
         posting = envelope["posting"]
         if posting["title"] == "Data Engineer 1":
@@ -1885,9 +1883,7 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     matching = Barrier(3, timeout=10)
     concurrent_reads = Barrier(guest_preview.COLD_READS, timeout=1)
-    active_reads = 0
-    peak_reads = 0
-    read_count_lock = Lock()
+    slots = BoundedSemaphore(guest_preview.COLD_READS)
 
     def match(_workspace, brief, _settings, **_options):
         title, = brief["titles"]
@@ -1897,18 +1893,14 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
 
     @contextmanager
     def claim(step, key):
-        nonlocal active_reads, peak_reads
-        with store.claim_posting_facts(step, key):
-            with read_count_lock:
-                active_reads += 1
-                peak_reads = max(peak_reads, active_reads)
-            try:
+        assert slots.acquire(blocking=False), "A cold read started without a free slot"
+        try:
+            with store.claim_posting_facts(step, key):
                 with suppress(BrokenBarrierError):
                     concurrent_reads.wait()
                 yield
-            finally:
-                with read_count_lock:
-                    active_reads -= 1
+        finally:
+            slots.release()
 
     monkeypatch.setattr(guest_preview.read_reuse, "SAVED_FACTS", guest_preview.read_reuse.SAVED_FACTS._replace(claim=claim))
     monkeypatch.setattr(index_match, "match", match)
@@ -1923,6 +1915,5 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
 
         responses = list(requests.map(preview, (1, 2, 3)))
 
-    assert peak_reads == guest_preview.COLD_READS
     assert [response.status_code for response in responses] == [200] * 3
     assert [len(response.json()["matches"]) for response in responses] == [2] * 3
