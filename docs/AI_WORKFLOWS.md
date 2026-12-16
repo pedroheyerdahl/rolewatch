@@ -392,13 +392,43 @@ each figure rests on.
 
 ### 5.12 Source discovery
 
-**Contract.** Each UTC day, within `SOURCE_DISCOVERY_DAILY_USD`, discovery looks for careers sites and ATS boards for named companies the index does not already read.
+**Contract.** Discovery adds careers sources for named employers and looks for
+openings relevant to active users' saved search preferences. The crawl verifies
+and indexes openings. Each workspace still matches them using its own settings.
 
-**Structure.** Discovery looks up companies that users asked to cover (5.3), then employers missed by the latest coverage audit. It tries any board or site named by an audit miss before paying Exa to find the employer's careers page. It validates sources through the same adapters as the Common Crawl harvest. An employer lookup that adds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time. The shared budget stops searches when the next call would exceed it. Provider refusals leave the day eligible to resume with its remaining budget.
+**Structure.** Companies users asked to cover (5.3) and employers missed by the
+coverage audit come first. Discovery tries public links it already has before
+paying Exa for a careers search. Unresolved employers back off for
+`EMPLOYER_BACKOFF_DAYS`. The planner then receives weighted groups of target
+titles, seniority, work arrangements, and residence. Each active workspace
+contributes one vote across the titles that map to public role labels in the
+index. The planner receives those labels without saved free text or workspace
+identifiers. The planner receives the number of Exa queries the remaining budget
+can cover. Exa receives the public queries the planner writes. Company and
+demand searches both pass candidate URLs to the
+same source validation and registration as the harvest. For a lead that links to
+an independent employer, the validator checks the linked job page before searching
+its site for a job sitemap. Paid responses are saved before validation. The
+validator links newly registered sources to the search in the same transaction,
+so the worker can resume after a stop. Candidates with transient validation
+failures remain in the saved response for up to a week. The next discovery run
+retries those candidates without another Exa search for them. Temporary provider
+pauses leave the day eligible to resume within `SOURCE_DISCOVERY_DAILY_USD`.
 
-**Benchmark.** Target `source_discovery`, on a frozen snapshot of the registry, recent rejections, bench misses, and the bench references the index missed. Each budget arm runs a day live in its own database, reads every source it added in one normal crawl, so openings are counted as the index saves them, deduplicated and with aggregator ads as leads, and reports spend, searches, sources added and yielding, openings, leads, employers, references covered per sample, and the cost per opening, with the incremental cost between arms.
+**Benchmark.** Run `source_discovery` with a frozen registry, rejections, audit
+misses and held-out references. The same evaluator runs employer lookups alone
+and employer lookups plus demand discovery at each budget. Set `search_briefs`
+to a mapping of case labels to representative saved criteria and `public_titles`
+to role titles drawn independently from the pre-run public index. For each
+independently reviewed eligible reference, set
+`matching_briefs` to the labels it would serve. The benchmark runs normal
+discovery and one normal crawl in a disposable database, then scores unique
+openings found for those briefs per dollar and how many briefs benefit. It
+also reports sources, coverage by sample, and all-in cost. Keep the briefs and
+references fixed for the live comparison.
 
-**Parameters to tune first.** The daily budget and employer lookup backoff.
+**Parameters to tune first.** The daily budget and relevant openings found
+with each query.
 
 ### 5.13 Long-tail extractor writer
 

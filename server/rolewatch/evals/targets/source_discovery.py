@@ -14,14 +14,17 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 
 from ... import config, index_crawl, index_dedup, index_store, source_discovery, store
+from ...criteria import criteria_from, search_setup_error
 from ...index_coverage import lookup_all
+from ...index_dedup import role_key
 from ..scorecard import completed
 
 HAS_IMPACT_GATE = False
 # The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
-STEPS = ("source_discovery_search", "index_dedup", "index_embedding")
+STEPS = ("source_discovery_planner", "source_discovery_search", "index_dedup", "index_embedding")
 _MIGRATION_LOCK = Lock()
 # Each case holds its admin session and a pool of up to _POOL_CONNECTIONS, and the CLI runs up to 24 cases at once. Cap
 # the databases open together so they fit PostgreSQL's default 100 connections.
@@ -38,10 +41,16 @@ def cases(args):
     if not os.environ.get("ROLEWATCH_EVAL_DB_URL"):
         raise ValueError("Set ROLEWATCH_EVAL_DB_URL to a local PostgreSQL server that can create databases.")
     snapshot = json.loads(args.dataset.read_text(encoding="utf-8"))
+    briefs = snapshot.get("search_briefs", {})
+    if any(set(ref.get("matching_briefs", ())) - briefs.keys() for ref in snapshot["references"]):
+        raise ValueError("Reference matching_briefs must name a case in search_briefs.")
+    if briefs and not snapshot.get("public_titles"):
+        raise ValueError("A demand comparison needs public_titles from the index snapshot.")
     for budget in snapshot["budgets"]:
-        yield {"id": f"budget-{budget}", "group": "budget", "split": "test", "expected": {},
-               "input": {"budget_usd": str(budget), "snapshot": snapshot}, "steps": STEPS,
-               "providers": ("openai", "exa")}
+        for strategy in ("employers", "demand") if briefs else ("employers",):
+            yield {"id": f"{strategy}-{budget}", "group": "budget", "split": "test", "expected": {},
+                   "input": {"budget_usd": str(budget), "snapshot": snapshot, "strategy": strategy}, "steps": STEPS,
+                   "providers": ("openai", "exa")}
 
 
 @contextmanager
@@ -77,7 +86,16 @@ def _disposable_database():
 
 
 def _seed(conn, snapshot):
-    """The registry as it was, its recent rejections, and the bench misses discovery starts from."""
+    """Seed the registry, audit misses, and the saved search parameters from the frozen case."""
+    for name, saved in snapshot.get("search_briefs", {}).items():
+        criteria = criteria_from({"criteria": saved})
+        if search_setup_error(criteria) or not criteria["titles"]:
+            raise ValueError(f"Incomplete search brief {name}.")
+        workspace_id = uuid4()
+        conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject,last_activity_at)
+                        VALUES (%s,%s,now())""", (workspace_id, str(workspace_id)))
+        conn.execute("INSERT INTO profile (workspace_id,data) VALUES (%s,%s)",
+                     (workspace_id, Jsonb({"criteria": criteria})))
     conn.cursor().executemany("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,aggregator)
                                  VALUES (%(kind)s,%(url)s,%(kind)s,'harvest',%(aggregator)s) ON CONFLICT DO NOTHING""",
                               [{"aggregator": False} | row for row in snapshot["registry"]])
@@ -100,10 +118,13 @@ def _crawl(source_ids):
 
 def run(case):
     snapshot, budget = case["input"]["snapshot"], Decimal(case["input"]["budget_usd"])
+    strategy = case["input"].get("strategy", "demand")
+    public_roles = {role_key(title) for title in snapshot.get("public_titles", ())} - {""}
     with disposable_database():
         with store.db(control=True) as conn:
             _seed(conn, snapshot)
-        report = source_discovery.run_day("discovery-eval", budget)
+        report = source_discovery.run_day("discovery-eval", budget, include_demand=strategy == "demand",
+                                          public_roles=public_roles)
         with store.db(control=True) as conn:
             added = [row["id"] for row in conn.execute(
                 "SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'")]
@@ -121,18 +142,25 @@ def run(case):
                                                AS yielding
                                     FROM rolewatch_index.openings WHERE state='open'""").fetchone()
             # The index here is a day old, so a find from earlier in the bench window counts if discovery now holds it.
-            found = lookup_all(conn, [ref | {"found_at": None} for ref in snapshot["references"]])
+            found = lookup_all(conn, [ref | {"found_at": None} for ref in snapshot["references"]],
+                               include_openings=True)
     by_sample = {}
+    demand_openings, demand_briefs = set(), set()
     for ref, result in zip(snapshot["references"], found):
         cell = by_sample.setdefault(ref["sample"], {"references": 0, "covered": 0})
         cell["references"] += 1
         cell["covered"] += result["found"]
-    return {"budget_usd": float(budget), "spent_usd": float(spent["total"]),
+        if (result.get("index_state") == "open" and result.get("matched_by") == "identity"
+                and (matching := ref.get("matching_briefs"))):
+            demand_openings.add(result["openings"][0])
+            demand_briefs.update(matching)
+    return {"strategy": strategy, "budget_usd": float(budget), "spent_usd": float(spent["total"]),
             "discovery_usd": float(spent["discovery"]),
             "searches": report.get("searches", {}).get("count", 0), "sources_added": len(added),
             "sources_failed": totals.get("failed_sources", 0), "sources_yielding": saved["yielding"],
             "openings": saved["openings"], "leads": saved["leads"], "employers": saved["employers"],
-            "misses_covered": by_sample, "added_by_kind": {kind: counts.get("new", 0) for kind, counts in report.items()
+            "misses_covered": by_sample, "demand_openings": len(demand_openings),
+            "demand_briefs_reached": len(demand_briefs), "added_by_kind": {kind: counts.get("new", 0) for kind, counts in report.items()
                                                            if kind != "searches"}}
 
 
@@ -141,24 +169,35 @@ def score(_case, output):
 
 
 def summary(rows):
-    rows = sorted((row for row in rows if completed(row)), key=lambda row: row["budget_usd"])
-    arms = [{key: row[key] for key in ("budget_usd", "spent_usd", "discovery_usd", "searches", "sources_added", "sources_yielding",
-                                        "openings", "leads", "employers", "misses_covered", "added_by_kind")}
-            | {"usd_per_opening": row["spent_usd"] / row["openings"] if row["openings"] else None} for row in rows]
-    for smaller, larger in zip(arms, arms[1:]):
-        extra = larger["openings"] - smaller["openings"]
-        larger["incremental_usd_per_opening"] = (larger["spent_usd"] - smaller["spent_usd"]) / extra if extra > 0 else None
+    rows = sorted((row for row in rows if completed(row)), key=lambda row: (row["budget_usd"], row.get("strategy", "")))
+    arms = []
+    previous = {}
+    for row in rows:
+        count, spent = row.get("demand_openings"), row["spent_usd"]
+        arm = {key: row.get(key) for key in ("strategy", "budget_usd", "spent_usd", "discovery_usd", "searches",
+                                            "sources_added", "sources_yielding", "openings", "leads", "employers",
+                                            "misses_covered", "demand_openings", "demand_briefs_reached", "added_by_kind")}
+        arm["usd_per_opening"] = spent / row["openings"] if row["openings"] else None
+        arm["demand_openings_per_usd"] = count / spent if count is not None and spent else None
+        if (smaller := previous.get(arm["strategy"])) and (extra := arm["openings"] - smaller["openings"]) > 0:
+            arm["incremental_usd_per_opening"] = (spent - smaller["spent_usd"]) / extra
+        previous[arm["strategy"]] = arm
+        arms.append(arm)
     return {"arms": arms, "primary_errors": 0, "primary_denominator": 0, "secondary_errors": 0,
             "secondary_denominator": 0}
 
 
 def markdown_details(report, _amount, _whole):
-    lines = ["", "| Budget | Spent (discovery) | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
-                 "$ per opening |", "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |"]
+    lines = ["", "| Strategy | Budget | Spent (discovery) | Searches | Sources added | Yielding | Openings | Leads | Employers | Misses covered | "
+                 "$ per opening | Relevant openings | Briefs reached | Relevant openings per $ |",
+                 "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |"]
     for arm in report["quality"]["arms"]:
         covered = ", ".join(f"{sample} {cell['covered']}/{cell['references']}"
                             for sample, cell in sorted(arm["misses_covered"].items()))
         per_opening = f"{arm['usd_per_opening']:.4f}" if arm["usd_per_opening"] is not None else "n/a"
-        lines.append(f"| {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} ({arm['discovery_usd']:.2f}) | {arm['searches']} | {arm['sources_added']}"
-                     f" | {arm['sources_yielding']} | {arm['openings']} | {arm['leads']} | {arm['employers']} | {covered} | {per_opening} |")
+        rate = arm["demand_openings_per_usd"]
+        rate_text = f"{rate:.2f}" if rate is not None else "n/a"
+        lines.append(f"| {arm['strategy'] or 'historical'} | {arm['budget_usd']:.2f} | {arm['spent_usd']:.2f} ({arm['discovery_usd']:.2f}) | {arm['searches']} | {arm['sources_added']}"
+                     f" | {arm['sources_yielding']} | {arm['openings']} | {arm['leads']} | {arm['employers']} | {covered} | {per_opening} | "
+                     f"{arm['demand_openings']} | {arm['demand_briefs_reached']} | {rate_text} |")
     return lines

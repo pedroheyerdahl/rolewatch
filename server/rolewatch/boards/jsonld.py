@@ -236,10 +236,11 @@ def _sample(pages, read):
     return [read[page] for page in pages]
 
 
-def _discover_host(host):
+def _discover_host(host, robots=None):
     """The host's job sitemaps. A sitemap or sample page that fails is passed over, so one broken file elsewhere on
     the site does not hide the job sitemaps."""
-    robots = _robots(host)
+    if robots is None:
+        robots = _robots(host)
     found, seen, read, failures = {}, set(), {}, []
     try:
         for root in _sitemap_roots(robots, host):
@@ -265,15 +266,37 @@ def _discover_host(host):
     return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in found]
 
 
-def discover(domain):
+def discover(domain, *, job_leads=()):
     """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register.
 
     A site may serve its sitemaps only on the www host, because the bare domain has nothing to read, does not
     resolve, or has no certificate. A network or server error on both hosts is transient, so the harvest tries again."""
+    lead_robots = {}
+    lead_failure = None
+    for lead in job_leads:
+        lead_host = urlsplit(lead).hostname
+        if lead_host not in lead_robots:
+            lead_robots[lead_host] = _robots(lead_host)
+        if not lead_robots[lead_host].can_fetch(lead, source_http.ROBOTS_AGENT):
+            continue
+        try:
+            if read_page(None, lead) is not None:
+                break
+        except (OSError, ValueError) as error:
+            if isinstance(error, HTTPError):
+                error.close()
+            if source_http.transient(error) and not isinstance(error, source_http.NonPublicAddress):
+                lead_failure = error
+    else:
+        if lead_failure is not None:
+            raise lead_failure
+        if job_leads:
+            raise PageWithoutPosting(f"{domain} does not link to a readable open posting")
+
     errors = []
     for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
         try:
-            return _discover_host(host)
+            return _discover_host(host, lead_robots.get(host))
         except (OSError, ValueError) as exc:
             if isinstance(exc, SiteBlocked) and not errors:
                 raise  # The main host refuses the crawler, so the site is blocked.
