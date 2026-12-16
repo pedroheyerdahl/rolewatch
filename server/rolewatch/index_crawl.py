@@ -409,23 +409,21 @@ def check_closure_candidates(check_cancelled, stop_when):
         source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"]}
         with db(control=True) as conn:
             rows = index_store.unresolved_closure_candidates(conn, source["id"], [row["posting_key"] for row in selected])
-        live, gone = {}, []
+        checks = {}
         for row in rows:
             try:
                 path = workday._detail_path(opening_path(url_parts(row["url"])))
+                started = datetime.now(UTC)
                 page = ADAPTERS["workday"].fetch_detail(source, path)
             except (workday.WorkdayRateLimited, source_http.ReadStopped):
                 break
             except (AttributeError, OSError, ValueError, TypeError):
                 continue  # Still a candidate.
-            if page is None:
-                gone.append(row["posting_key"])
-            else:
-                posting = normalize_board_rows(source, [page])[0]
-                if posting["key"] == row["posting_key"]:
-                    live[row["posting_key"]] = posting
-        if live or gone:
-            return index_store.record_closure_checks(source, {row["posting_key"]: row for row in rows}, live, gone)
+            posting = None if page is None else normalize_board_rows(source, [page])[0]
+            if posting is None or posting["key"] == row["posting_key"]:
+                checks[row["posting_key"]] = started, posting
+        if checks:
+            return index_store.record_closure_checks(source, {row["posting_key"]: row for row in rows}, checks)
         return {}
 
     def check_lane(boards):

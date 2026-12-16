@@ -405,6 +405,35 @@ def test_unreached_workday_board_gets_exact_checks_only_for_postings_still_due(d
     assert index_rows("SELECT summary FROM rolewatch_index.crawl_runs")[0]["summary"]["left_unread"] == 1
 
 
+@pytest.mark.parametrize("exact_live", [False, True])
+@pytest.mark.parametrize("order", ["stale_board_last", "fresh_board_last", "stale_exact_last"])
+def test_workday_board_read_and_exact_check_keep_the_newer_result(disposable_database, monkeypatch, exact_live, order):
+    nurse, porter = workday_posting("JR1", "Nurse"), workday_posting("JR2", "Porter")
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        list_posting(conn, WVU_SITES[0], nurse)
+        conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now(),check_due_at=now()")
+        row = conn.execute("SELECT id,kind,url,employer AS name FROM rolewatch_index.sources").fetchone()
+
+    def save_board(started):
+        index_crawl.save_read(claim(SLOT), row, 0, [porter] if exact_live else [porter, nurse], None,
+                              {"started": started, "gone": [nurse["key"]] if exact_live else []})
+
+    def fetch_detail(*_):
+        if order == "stale_exact_last":
+            save_board(datetime.now(UTC))
+        return {**nurse, "id": "JR1", "jobPostingInfo": {}} if exact_live else None
+
+    monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(fetch_detail=fetch_detail)})
+    started = datetime.now(UTC)
+    index_crawl.check_closure_candidates(lambda: None, lambda: False)
+    if order != "stale_exact_last":
+        assert openings()["Nurse"] == ("open" if exact_live else "closed")
+        save_board(started if order == "stale_board_last" else datetime.now(UTC))
+    nurse_open = exact_live if order == "stale_board_last" else not exact_live
+    assert openings() == {"Nurse": "open" if nurse_open else "closed", "Porter": "open"}
+
+
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(disposable_database, monkeypatch):
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
     with store.db(control=True) as conn:

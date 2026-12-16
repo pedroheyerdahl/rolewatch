@@ -233,6 +233,7 @@ def test_migration_and_crawls_keep_versions_of_postings_at_the_description_cap(b
             conn.execute("UPDATE rolewatch_index.posting_versions SET posting=%s WHERE (opening_id,version)=(%s,%s)",
                          (Jsonb(row["posting"]), row["opening_id"], row["version"]))
         conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP COLUMN description_digest")
+        conn.execute("ALTER TABLE rolewatch_index.posting_presence DROP COLUMN exact_checked_at")
         conn.execute("ALTER TABLE jobs DROP COLUMN description_digest, DROP CONSTRAINT jobs_description_is_a_text")
         conn.execute("""ALTER TABLE assessments DROP COLUMN description_digest, DROP COLUMN priority_requested,
                             DROP CONSTRAINT assessments_description_is_a_text""")
