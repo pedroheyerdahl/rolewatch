@@ -15,7 +15,9 @@ finishes, the worker queues matching for active accounts with saved search
 preferences. Saving preferences for the first time or changing them queues
 matching immediately. An account becomes inactive after 14 days without a
 sign-in or a save. It matches again at the first refresh after it returns.
-A queued search covers any refresh that finishes before it starts. Refresh
+A search can cover a refresh that finished before collection started, even
+when it was queued earlier. If it ends before matching, a newer refresh it
+could have covered can queue its own search. Refresh
 searches are ordered by refresh time and have priority over other queued runs.
 Collection that already started can resume after interruption.
 
@@ -66,7 +68,8 @@ that continue. The index's facts scan saves those keys once per posting
 version by running the location rules over its facts. Unknown facts never
 exclude at this step. Ranked openings still unread go to the front of the
 location reads. Each run evaluates the
-same free stages over the whole index. Ranking may still embed the Search Brief.
+same free stages over the whole index. The workspace reuses its saved Search
+Brief embeddings when the inputs and embedding model match.
 Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage). A matched job links to its index opening, which owns closure.
 
 ### Watched boards
@@ -134,7 +137,11 @@ preferences save queues in the same transaction as the save. Ranking uses the
 whole brief. Only changes to screening inputs also queue a pass over open,
 undecided jobs. A search retries cancelled checks. When a deploy changes the
 screening policy, the worker queues one such pass in each account that shows a
-result decided under the earlier policy.
+result decided under the earlier policy. A rank-only change reuses a completed
+screening decision when its posting, board evidence, and screening profile
+still match. Postings with a readable application form or an employer-location
+filter run screening with saved model replies so external evidence can be
+checked again. Only decisions that keep the opening reach the preference scorer.
 Switching models alone preserves assessments and title decisions whose inputs
 still match. A material change replaces the job's desired check and revokes
 the older check in one transaction. The inbox keeps the last published result

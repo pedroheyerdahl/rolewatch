@@ -196,7 +196,7 @@ def next_stage(state, result: Check):
         # a fact the description also reads waits for the description.
         if result.criterion in DESCRIPTION_RULES and FIT_INPUT_STAGE not in stages:
             return FIT_INPUT_STAGE
-        return "publish"
+        return "assemble_result"
     for name in STAGE_ORDER:
         if name in stages:
             continue
@@ -205,7 +205,7 @@ def next_stage(state, result: Check):
                                           for rule, fields in result.needs.items() if rules is None or rule in rules):
             return name
     # A location no source read is held back without the fit call: showing it would pass a failed read as uncertain.
-    return "publish" if unread_location(result) else "fit"
+    return "assemble_result" if unread_location(result) else "fit"
 
 
 def unconfirmed_rules(state):
@@ -224,7 +224,7 @@ def unconfirmed_rules(state):
 
 
 def check_node(state: State) -> Command[Literal["application_facts", "description_facts", "research_facts", "fit",
-                                                "publish"]]:
+                                                "assemble_result"]]:
     result = check(facts_of(state), settings(state["input"]), unconfirmed_rules(state))
     return Command(update={"check": result}, goto=next_stage(state, result))
 
@@ -656,7 +656,7 @@ def assess_fit(envelope, facts):
     return grounded_fit(assessment, posting, facts), assessment, 0 if reply.get("saved") else 1
 
 
-def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["rank"]]:
+def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["assemble_result"]]:
     envelope = state["input"]
     posting, profile = envelope["posting"], envelope["profile"]
     facts, attempt = profile_facts(profile), attempt_of(runtime)
@@ -685,7 +685,7 @@ def fit(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["ra
     cited = {fact_id for item in work["evidence"] for fact_id in item["fact_ids"]}
     return Command(update={"fit": {**work, "screening_model": FIT_MODEL} if assessment else work,
                            "profile_facts": [fact for fact in facts if fact["id"] in cited],
-                           "model_calls": state.get("model_calls", 0) + calls}, goto="rank")
+                           "model_calls": state.get("model_calls", 0) + calls}, goto="assemble_result")
 
 
 def assess_preference(envelope, *, timeout=None):
@@ -702,11 +702,11 @@ def assess_preference(envelope, *, timeout=None):
 def rank(state: State, runtime: Runtime[ScreeningAttempt]):
     """Scores a visible opening, which orders the inbox. Only openings screening keeps are scored, after every cheaper
     check, and the score never changes whether one is shown."""
-    work = state["fit"]
-    if work["outcome"] == "excluded":
+    result = state["result"]
+    if result["outcome"] == "excluded":
         return {}
     attempt = attempt_of(runtime)
-    attempt.draft_result = card(state, work)
+    attempt.draft_result = result
     try:
         if attempt.rank_deadline is None:
             score, calls = assess_preference(state["input"])
@@ -723,7 +723,8 @@ def rank(state: State, runtime: Runtime[ScreeningAttempt]):
         event("preference_rank_unavailable", level="warn",
               reason=error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error))
         return {}
-    return {"fit": {**work, "preference_score": score}, "model_calls": state.get("model_calls", 0) + calls}
+    model_calls = state.get("model_calls", 0) + calls
+    return {"result": {**result, "preference_score": score, "model_calls": model_calls}, "model_calls": model_calls}
 
 
 # The card the API and the web read
@@ -806,7 +807,7 @@ def card(state, work) -> dict:
     return decision
 
 
-def publish(state: State):
+def assemble_result(state: State):
     decision = card(state, state.get("fit"))
     if issues := state.get("screening_issues"):
         decision["screening_issues"] = issues
@@ -825,10 +826,11 @@ def build_graph():
     graph.add_node("check", check_node)
     graph.add_node("fit", fit)
     graph.add_node("rank", rank)
-    graph.add_node("publish", publish)
-    graph.add_edge(START, "board_facts")
-    graph.add_edge("rank", "publish")
-    graph.add_edge("publish", END)
+    graph.add_node("assemble_result", assemble_result)
+    graph.add_conditional_edges(START, lambda state: "rank" if "result" in state else "board_facts",
+                                ["rank", "board_facts"])
+    graph.add_edge("assemble_result", "rank")
+    graph.add_edge("rank", END)
     return graph.compile()
 
 

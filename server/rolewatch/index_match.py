@@ -17,12 +17,13 @@ from psycopg.errors import QueryCanceled
 from . import description_facts, index_store, index_text, index_version
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID, daily_ceilings
+from .content_hash import digest
 from .criteria import stage_brief
 from .eligibility import check, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge
-from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding
-from .store import bind_workspace, connect, current_conninfo, db
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding, provider_observer
+from .store import bind_workspace, connect, current_conninfo, current_workspace_id, db, saved_reply, save_reply
 from .telemetry import event, failure_reason
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -166,7 +167,17 @@ def query_vectors(brief):
     titles, skills = brief.get("titles", []), "\n".join(brief.get("skills", []))
     targets = titles or [""]
     texts = [BRIEF_TEXT.format(title=title, skills=skills).strip() for title in targets]
-    return embed(texts, step=QUERY_STEP)[0] if any(texts) else []
+    if not any(texts):
+        return []
+    if current_workspace_id() in (None, INDEX_WORKSPACE_ID) or provider_observer.get() is not None:
+        return embed(texts, step=QUERY_STEP)[0]
+    step = digest([QUERY_STEP, EMBEDDING_MODEL, EMBEDDING_DIMENSIONS])
+    key = digest([embedding_input(text) for text in texts])
+    if reply := saved_reply(step, key):
+        return reply["vectors"]
+    vectors, _ = embed(texts, step=QUERY_STEP)
+    save_reply(step, key, {"vectors": vectors})
+    return vectors
 
 
 def _embedding_batches(texts):
