@@ -70,17 +70,19 @@ RESCREEN_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
 
 
-def replay_rechecks(run, tried):
+def replay_rechecks(run, tried, *, versions=None, results=None):
     """Decide the run's queued re-checks from saved answers at once. One that needs a paid read or reply waits in the
     queue, behind first screenings, and its version joins `tried`."""
     while True:
         with db() as conn:
-            tasks = screening_runs.claim_replays(conn, run, tried, RESCREEN_BATCH_SIZE)
+            tasks = screening_runs.claim_replays(conn, run, tried, RESCREEN_BATCH_SIZE, versions=versions)
         if not tasks:
             return
         for task in tasks:
             tried.add(task["version"])
-            assess(task, SCREENING_GRAPH, replay=True)
+            outcome = assess(task, SCREENING_GRAPH, replay=True)
+            if results is not None:
+                results[outcome] += 1
 
 
 def replay_paused_screening(limit, *, after=None):
@@ -108,22 +110,17 @@ def replay_paused_screening(limit, *, after=None):
     for row in rows:
         grouped[row["workspace_id"], row["run_id"]].append(row["version"])
     worker_id = uuid4()
-    outcomes, missing = Counter(), Counter()
+    results = Counter()
     with lease_heartbeat(worker_id):
         for (workspace, run_id), versions in grouped.items():
             with bind_workspace(workspace):
-                for batch in batched(versions, RESCREEN_BATCH_SIZE):
-                    try:
-                        with db() as conn:
-                            tasks = screening_runs.claim_replays(
-                                conn, {"id": run_id, "worker_id": worker_id}, (), len(batch), versions=list(batch))
-                    except CancelledError:
-                        break
-                    for task in tasks:
-                        outcome, step = assess(task, SCREENING_GRAPH, replay=True)
-                        outcomes[outcome] += 1
-                        if step:
-                            missing[step] += 1
+                with suppress(CancelledError):
+                    replay_rechecks({"id": run_id, "worker_id": worker_id}, set(), versions=versions, results=results)
+    outcomes, missing = Counter(), Counter()
+    for (outcome, step), count in results.items():
+        outcomes[outcome] += count
+        if step:
+            missing[step] += count
     return {"selected": len(rows), "outcomes": dict(outcomes), "first_missing_reply": dict(missing),
             "next_cursor": next_cursor}
 
@@ -224,7 +221,7 @@ def assess(task, graph, *, replay=False):
                     state["result"] = task["checkpoint"]
                 result = graph.invoke(state, context=attempt)["result"]
             with db() as conn:
-                finished = screening_runs.finish_assessment(conn, task, result, issues=attempt.issues, notify=not replay)
+                finished = screening_runs.finish_assessment(conn, task, result, issues=attempt.issues)
         return finished or "claim_lost", None
     except CancelledError:
         return "claim_lost", None

@@ -24,7 +24,7 @@ from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessment
                                    process_next, record_presence, start_search)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, store,
+from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, pilot, store,
                        title_triage, worker)
 from rolewatch.boards.application import Form
 from rolewatch.posting_facts import PostingFacts
@@ -884,57 +884,56 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     read_board.assert_not_called()
 
 
-def test_paused_screening_replay_pages_past_missing_replies_and_settles_the_run(conn, monkeypatch):
-    monkeypatch.setattr(worker, "db", lambda **_: nullcontext(conn))
+def test_paused_replay_cli_continues_past_missing_replies_and_settles(workspace_database, monkeypatch, capsys):
     provider = Mock(side_effect=AssertionError("A saved-answer replay cannot call OpenAI"))
-    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: provider)
+    monkeypatch.setattr(paid_usage.ai_route, "run", provider)
 
-    class ReplayGraph:
-        def invoke(self, state, *, context):
-            posting = state["input"]["posting"]
-            if posting["title"] == uncached_title:
-                graph.invoke_screening(graph.PreferenceRank, "Rank", {}, step="preference_rank", model=OPENAI_MODEL)
-            return {"result": {"outcome": "excluded", "reason": "Saved evidence", "model_calls": 0}}
+    def replay(*args):
+        monkeypatch.setattr(sys, "argv", ["pilot", "replay-paused-screening", *args])
+        pilot.main()
+        return json.loads(capsys.readouterr().out.splitlines()[-1])
 
-    monkeypatch.setattr(worker, "SCREENING_GRAPH", ReplayGraph())
-    run = store.enqueue_run(conn, "search")
-    jobs = []
-    for index, title in enumerate(("First fixture", "Second fixture")):
-        posting = {**POSTING, "key": f"fixture:{index}", "title": title, "url": f"https://fixture.com/{index}"}
-        assert store.version_posting(conn, posting, DEMO_PROFILE, run)
-        jobs.append(store.posting_id(posting))
-    record_presence(conn, "fixture", jobs)
-    screening_runs.save_run_step(conn, run, "index_match", "Index matching")
-    conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
-    uncached, cached = conn.execute("""
-        SELECT a.workspace_id,a.version,j.title FROM jobs j JOIN assessments a ON a.version=j.current_version
-        ORDER BY a.workspace_id,a.version
-    """).fetchall()
-    uncached_title = uncached["title"]
-    conn.execute("UPDATE assessments SET attempts=1 WHERE version=%s", (uncached["version"],))
+    with store.db() as conn:
+        previous = store.enqueue_run(conn, "rescreen")
+        run = store.enqueue_run(conn, "search")
+        new_profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
+        for index in range(2):
+            posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://fixture.com/{index}",
+                       "title": f"Fixture {index}"}
+            assert store.version_posting(conn, posting, DEMO_PROFILE, previous)
+            conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
+                            WHERE job_id=%s""", (store.posting_id(posting),))
+            assert store.version_posting(conn, posting, new_profile, run)
+            record_presence(conn, "fixture", [store.posting_id(posting)])
+        screening_runs.save_run_step(conn, run, "index_match", "Index matching")
+        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
+        cold = conn.execute("""SELECT j.title,j.current_version,j.previous_assessment_version FROM jobs j
+                              ORDER BY j.current_version LIMIT 1""").fetchone()
+        conn.execute("UPDATE assessments SET attempts=1 WHERE version=%s", (cold["current_version"],))
+        conn.execute("""UPDATE assessments SET result='{"outcome":"plausible"}' WHERE version=%s""",
+                     (cold["previous_assessment_version"],))
 
-    first = worker.replay_paused_screening(1)
-    assert first == {
-        "selected": 1, "outcomes": {"missing_reply": 1}, "first_missing_reply": {"preference_rank": 1},
-        "next_cursor": f'{uncached["workspace_id"]}/{uncached["version"]}',
-    }
-    after = tuple(first["next_cursor"].split("/"))
-    assert worker.replay_paused_screening(1, after=after) == {
+    first = replay("--limit", "1")
+    assert first["first_missing_reply"] == {"preference_rank": 1}
+    assert first["selected"] == 1
+    assert replay("--limit", "1", "--after", first["next_cursor"]) == {
         "selected": 1, "outcomes": {"complete": 1}, "first_missing_reply": {}, "next_cursor": None,
     }
-    assert {row["version"]: (row["state"], row["attempts"]) for row in conn.execute(
-        "SELECT version,state,attempts FROM assessments"
-    )} == {uncached["version"]: ("queued", 1), cached["version"]: ("complete", 0)}
-    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
-
-    # The missing reply is now available. Settle through the regular assessment path with no CLI cleanup.
-    uncached_title = None
-    task, = screening_runs.claim_replays(conn, {"id": run, "worker_id": uuid4()}, (), 1, versions=[uncached["version"]])
-    assert worker.assess(task, worker.SCREENING_GRAPH, replay=True) == ("complete", None)
-    assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run,)).fetchone() == {
-        "state": "complete", "error": None,
-    }
-    provider.invoke.assert_not_called()
+    with store.db() as conn:
+        assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s",
+                            (cold["current_version"],)).fetchone() == {"state": "queued", "attempts": 1}
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
+    brief = graph.stage_brief(graph.criteria_from(new_profile), "ranking")
+    rank_input = {"preferences": brief, "title": cold["title"], "description": POSTING["description"]}
+    store.save_reply(graph.digests(["preference_rank"])["preference_rank"], graph.digest(rank_input), {"score": 65})
+    assert replay()["outcomes"] == {"complete": 1}
+    with store.db() as conn:
+        assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run,)).fetchone() == {
+            "state": "complete", "error": None,
+        }
+        assert conn.execute("""SELECT first_matches_email_due_at FROM rolewatch_control.workspaces
+                            WHERE id=current_setting('rolewatch.workspace_id')::uuid""").fetchone()["first_matches_email_due_at"]
+    provider.assert_not_called()
 
 
 def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_database, monkeypatch):
@@ -949,14 +948,12 @@ def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_
 
     monkeypatch.setattr(graph, "invoke_openai", request)
     profile = store.screening_profile(DEMO_PROFILE)
-    key = {"step": "preference_rank", "model": OPENAI_MODEL}
+    envelope = {"posting": POSTING, "profile": profile}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(copy_context().run, graph.assess_preference, {"posting": POSTING, "profile": profile})
+        first = pool.submit(copy_context().run, graph.assess_preference, envelope)
         try:
             assert started.wait(5)
-            second = pool.submit(copy_context().run, graph.invoke_screening, graph.PreferenceRank, graph.RANK_PROMPT,
-                                 {"title": POSTING["title"], "description": POSTING["description"]},
-                                 context={"preferences": graph.stage_brief(graph.criteria_from(profile), "ranking")}, **key)
+            second = pool.submit(copy_context().run, graph.assess_preference, envelope)
             with store.db(control=True) as control:
                 for _ in range(100):
                     if control.execute("""SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory'
@@ -969,7 +966,7 @@ def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_
         finally:
             release.set()
         assert first.result(timeout=5) == (65, 1)
-        assert second.result(timeout=5)["saved"]
+        assert second.result(timeout=5) == (65, 0)
     provider.assert_called_once()
 
 

@@ -778,7 +778,7 @@ def _verified_assessment_result(conn, task, outcome, result):
     return result
 
 
-def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=(), draft_result=None, notify=True):
+def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=(), draft_result=None):
     """Commit one claimed attempt. None means the source has no verified posting to screen."""
     if workspace_blocked(conn, lock=True):
         # A block during the model call must leave the worker stage as deferred, just like a block before it.
@@ -802,7 +802,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
     if job["current_version"] != task["version"]:
         store.supersede_assessment(conn, task["version"])
         if run_id:
-            settle_run(conn, run_id, notify=notify)
+            settle_run(conn, run_id)
         return "superseded"
     result = _verified_assessment_result(conn, task, outcome, result)
     if run_id:
@@ -822,7 +822,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
     if state == "error":
         event("assessment_failed", level="warn", reason=failure_reason(outcome))
     if run_id:
-        settle_run(conn, run_id, notify=notify)
+        settle_run(conn, run_id)
     if state != "queued":
         mark_inbox_changed(conn)
     return state
