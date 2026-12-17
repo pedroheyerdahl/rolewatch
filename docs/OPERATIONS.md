@@ -408,6 +408,19 @@ read or reply nobody saved wait in the queue, behind first screenings, and pay
 for it there. Saved application decisions stay. Search the worker logs for `replay_released` to see checks a
 replay sent back for a reason other than a paid call.
 
+When billing leaves existing runs paused, run the saved-answer replay from the deployed worker:
+
+```sh
+python -m rolewatch.pilot replay-paused-screening --limit 1000
+```
+
+It selects a bounded set of current checks, publishes results it can finish without paid calls, and reports the first
+missing reply for each check that needs one. Those checks stay queued with their original attempts and retry time.
+Pass the returned `next_cursor` to `--after` to continue through the queue without revisiting those checks.
+A null cursor means the command reached the end of the queue.
+The command can refresh public source pages and forms. It uses the same workspace and assessment claims as the
+worker, and does not change billing limits.
+
 ### Recover provider reservations after a forced stop
 
 Stop all API replicas, workers, and provider-calling commands. Inspect holds and

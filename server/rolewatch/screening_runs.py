@@ -463,23 +463,28 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     return (jobs[-1]["id"] if jobs else after), len(jobs)
 
 
-def claim_replays(conn, run, tried, limit):
+def claim_replays(conn, run, tried, limit, *, versions=None):
     """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
-    waits in the queue. `tried` lists the versions a replay already sent back."""
+    waits in the queue. `tried` lists the versions a replay already sent back. An operator can instead supply a
+    bounded set of versions from a billing-paused run, including first checks."""
     check_run_cancelled(conn, run["id"], lock=True)
     return _claimed(conn, conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             WHERE a.run_id=%s AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
-              AND {RECHECK} AND NOT a.version=ANY(%s)
+              AND NOT a.version=ANY(%s)
+              AND ((%s::text[] IS NULL AND {RECHECK}) OR (a.version=ANY(%s) AND EXISTS (
+                  SELECT FROM runs r WHERE r.id=a.run_id AND r.state='paused' AND r.error=%s
+              )))
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
             lease_expires_at=clock_timestamp()+%s
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,a.attempts+1 AS attempt
-    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall())
+    """, (run["id"], list(tried), versions, versions, OPENAI_QUOTA_ERROR,
+          limit, run["worker_id"], LEASE_DURATION)).fetchall())
 
 
 def requeue_claimed_assessment(conn, task, *, attempts=None):
@@ -558,13 +563,15 @@ def _rescreen_question_jobs(conn, profile, fact_id):
 
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    row = conn.execute("SELECT kind,state,error FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] in ("cancelled", "paused") or not (collected or row["state"] == "screening"):
+    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
+    if row["state"] == "paused" and (pending or row["error"] != OPENAI_QUOTA_ERROR):
+        return
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
@@ -607,12 +614,12 @@ def settle_drained_runs(conn, limit):
     """Finish runs whose last queued check was retired, even after a worker restart."""
     runs = conn.execute("""
         SELECT r.id FROM runs r
-        WHERE r.state='screening' AND NOT EXISTS (
+        WHERE (r.state='screening' OR (r.state='paused' AND r.error=%s)) AND NOT EXISTS (
             SELECT FROM assessments a WHERE (a.workspace_id,a.run_id)=(r.workspace_id,r.id)
               AND a.state IN ('queued','running')
         )
         ORDER BY r.created_at,r.id LIMIT %s FOR UPDATE OF r SKIP LOCKED
-    """, (limit,)).fetchall()
+    """, (OPENAI_QUOTA_ERROR, limit)).fetchall()
     for run in runs:
         settle_run(conn, run["id"])
 
@@ -796,7 +803,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
         store.supersede_assessment(conn, task["version"])
         if run_id:
             settle_run(conn, run_id)
-        return
+        return "superseded"
     result = _verified_assessment_result(conn, task, outcome, result)
     if run_id:
         for category in sorted(categories):
@@ -818,6 +825,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
         settle_run(conn, run_id)
     if state != "queued":
         mark_inbox_changed(conn)
+    return state
 
 
 def _assessment_retry_delay(exc, attempt):

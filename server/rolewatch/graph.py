@@ -32,7 +32,7 @@ from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsa
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
                             unread_facts)
 from .resume import experience_fact_id, profile_facts
-from .store import current_workspace_id, save_reply, saved_reply
+from .store import claim_screening_reply, current_workspace_id, save_reply, saved_reply
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 FIT_MODEL = OPENAI_MODEL
@@ -62,30 +62,40 @@ def invoke_screening(schema, prompt, data, *, step, model, key_data=None, contex
     the workspace's saved reply to the same input, marked `saved`. `context` is the part of the input many calls share,
     sent ahead of `data` so it caches. A reply is saved by `key_data` when that differs from what the model reads, and
     otherwise by `context` and `data` together. A refusal raises like any other failed call."""
+    def request():
+        structured = structured_model(model, schema, prompt, timeout=timeout, include_raw=True,
+                                      reasoning_effort=reasoning_effort)
+        with stage("model_call", provider="model", step=step):
+            reply = invoke_openai(structured, prompt, data, step=step, context=context)
+            if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
+                raise error
+        return reply
+
     read = {**(context or {}), **data}
     # Guest previews share the index workspace. Only signed-in workspaces can cache these private replies.
     # A benchmark or replay observes every call, so it always asks the model.
     key = ((digests([step])[step], digest(read if key_data is None else key_data)) if step in SAVED_REPLY_STEPS
            and current_workspace_id() not in (None, INDEX_WORKSPACE_ID) and provider_observer.get() is None else None)
-    if key:
-        # Replies saved before 2026-12-14 are keyed by the input the model read, and those saved before 2026-12-15 by
-        # the fit step at default effort, whose replies are kept. Each is saved again under the current key when first
-        # used. Unused replies expire after 30 days, and these lookups can go with them, after 2027-01-14.
-        earlier = [(step_digest, input_digest) for step_digest in (key[0], *KEPT_REPLIES.get(step, ()))
-                   for input_digest in dict.fromkeys((key[1], digest(read)))]
-        for found in earlier:
-            if (saved := saved_reply(*found)) is not None:
-                if found != key:
-                    save_reply(*key, saved)
-                return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
-    structured = structured_model(model, schema, prompt, timeout=timeout, include_raw=True, reasoning_effort=reasoning_effort)
-    with stage("model_call", provider="model", step=step):
-        reply = invoke_openai(structured, prompt, data, step=step, context=context)
-        if isinstance(error := reply.get("parsing_error"), ModelRefusalError):
-            raise error
-    if key and reply.get("parsing_error") is None and (parsed := reply.get("parsed")) is not None:
-        save_reply(*key, schema.model_validate(parsed).model_dump(mode="json"))
-    return reply
+    if not key:
+        return request()
+    # Replies saved before 2026-12-14 are keyed by the input the model read, and those saved before 2026-12-15 by
+    # the fit step at default effort, whose replies are kept. Each is saved again under the current key when first
+    # used. Unused replies expire after 30 days, and these lookups can go with them, after 2027-01-14.
+    earlier = [(step_digest, input_digest) for step_digest in (key[0], *KEPT_REPLIES.get(step, ()))
+               for input_digest in dict.fromkeys((key[1], digest(read)))]
+    for found in earlier:
+        if (saved := saved_reply(*found)) is not None:
+            if found != key:
+                save_reply(*key, saved)
+            return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
+    with claim_screening_reply(*key) as conn:
+        # The matching input may have been screened while this attempt waited for the claim.
+        if (saved := saved_reply(*key, conn=conn)) is not None:
+            return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
+        reply = request()
+        if reply.get("parsing_error") is None and (parsed := reply.get("parsed")) is not None:
+            save_reply(*key, schema.model_validate(parsed).model_dump(mode="json"), conn=conn)
+        return reply
 
 
 # The funnel

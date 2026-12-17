@@ -246,10 +246,10 @@ def check_provider_access():
                 check_claim(conn)
 
 
-def refuse_during_replay(provider):
+def refuse_during_replay(provider, step=None):
     """A replay decides from saved answers only, so it makes no provider request, free ones included."""
     if _saved_answers_only.get():
-        raise PaidCallNeeded(provider)
+        raise PaidCallNeeded(step or provider)
 
 
 def remaining_daily(conn, workspace, day, name, dollars):
@@ -542,6 +542,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step, context: dic
     measured = {}
 
     def invoke():
+        refuse_during_replay("openai", step)
         call = reserve_call("openai", maximum_cost)
         usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
         refused = False
@@ -690,6 +691,7 @@ def invoke_openai_responses(body, *, step):
     def attempt():
         started = monotonic()
         tokens, dollars = None, None
+        refuse_during_replay("openai", step)
         with OpenAI(timeout=60, max_retries=0, **ai_route.client_options()) as client:
             call = reserve_call("openai", response_maximum_cost(body, _sync_input_tokens(client, body)))
             try:
