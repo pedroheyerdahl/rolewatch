@@ -6,6 +6,7 @@ from rolewatch import boards, employer, exa_client
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
     ("https://jobs.ashbyhq.com/Acme/abc/application?utm_source=foo", "ashby", "abc"),
+    ("https://you.ashbyhq.com/Acme/abc/application", "ashby", "abc"),
     ("https://careers.turing.com/job/5819904004", "greenhouse", "5819904004"),
     ("https://careers.turing.com/job/apply/5819904004", "greenhouse", "5819904004"),
     ("https://jobs.eu.lever.co/acme/abc/apply", "lever", "abc"),
@@ -42,6 +43,12 @@ def test_no_key_fails_before_network(monkeypatch, exa_transport):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     with pytest.raises(exa_client.ExaError, match="EXA_API_KEY"):
         exa_client.post("search", {"query": "Test"}, step="source_discovery_search")
+    assert not exa_transport.requests
+
+
+def test_agent_rejects_run_id_with_path_segments(exa_transport):
+    with pytest.raises(ValueError, match="Invalid Exa Agent run ID"):
+        exa_client.agent_status("agent_run_../search", step="source_discovery_agent")
     assert not exa_transport.requests
 
 

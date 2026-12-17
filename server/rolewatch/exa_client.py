@@ -1,6 +1,7 @@
-"""Exa search."""
+"""Exa Search and fixed-effort Agent runs."""
 import json
 import math
+import re
 from contextlib import suppress
 from decimal import Decimal
 from time import monotonic
@@ -11,6 +12,10 @@ from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer
 from .store import current_workspace_id
 from .source_http import ResponseTooLarge, build_request, read_response
 from .telemetry import stage, event
+
+AGENT_EFFORT = "low"
+AGENT_COST = Decimal("0.025")
+AGENT_ENDPOINT = "agent/runs"
 
 
 class ExaError(RuntimeError):
@@ -33,9 +38,10 @@ def search_reservation(payload):
 
 def post(endpoint, payload, error_type=ExaError, *, step):
     """Post to a fixed Exa endpoint, with shared limits and failure handling."""
-    if endpoint != "search":
+    agent = endpoint == AGENT_ENDPOINT and payload.get("effort") == AGENT_EFFORT and not payload.get("dataSources")
+    if endpoint != "search" and not agent:
         raise ValueError("No provider reservation pricing for this Exa endpoint")
-    maximum_cost = search_reservation(payload)
+    maximum_cost = AGENT_COST if agent else search_reservation(payload)
     observer = provider_observer.get()
 
     def invoke():
@@ -64,7 +70,9 @@ def post(endpoint, payload, error_type=ExaError, *, step):
                     raise
                 return provider_reply(None, started, parsing_error=str(error))
             cost = result.get("costDollars")
-            amount = cost.get("total") if isinstance(cost, dict) else None
+            # A successfully submitted fixed-effort run is charged once, even if
+            # the worker resumes its free status reads in another UTC day.
+            amount = float(AGENT_COST) if agent else cost.get("total") if isinstance(cost, dict) else None
             if type(amount) in (float, int) and math.isfinite(amount) and amount >= 0:
                 total = amount
             event("exa_usage", provider="exa", step=step, endpoint=endpoint,
@@ -81,6 +89,28 @@ def post(endpoint, payload, error_type=ExaError, *, step):
     if reply["parsing_error"] is not None:
         raise error_type(reply["parsing_error"])
     return reply["parsed"]
+
+
+def agent_status(run_id, *, step):
+    if not valid_agent_id(run_id):
+        raise ValueError("Invalid Exa Agent run ID")
+    endpoint = f"{AGENT_ENDPOINT}/{run_id}"
+    observer = provider_observer.get()
+
+    def invoke():
+        started = monotonic()
+        request = build_request(f"https://api.exa.ai/{endpoint}", "application/json",
+                                headers={"x-api-key": exa_api_key()}, crawler=False)
+        result = _parse_result(_read_body(request, endpoint, ExaError, step=step), endpoint, ExaError)
+        return result if observer is None else provider_reply(result, started, dollars=0)
+
+    if observer is None:
+        return invoke()
+    return observe_provider_call("exa", step, {"endpoint": endpoint}, Decimal(0), invoke)["parsed"]
+
+
+def valid_agent_id(value):
+    return isinstance(value, str) and re.fullmatch(r"agent_run_[A-Za-z0-9_.:-]{1,180}", value) is not None
 
 
 def _read_body(request, endpoint, error_type, *, step):
@@ -104,6 +134,9 @@ def _parse_result(body, endpoint, error_type):
         result = json.loads(body)
     except ValueError:
         raise error_type(f"Exa did not return a readable {endpoint} response.") from None
-    if not isinstance(result, dict) or not isinstance(result.get("results"), list):
+    if endpoint.startswith(AGENT_ENDPOINT):
+        if not isinstance(result, dict) or not valid_agent_id(result.get("id")):
+            raise error_type("Exa did not return an Agent run ID.")
+    elif not isinstance(result, dict) or not isinstance(result.get("results"), list):
         raise error_type("Exa did not return a result list.")
     return result

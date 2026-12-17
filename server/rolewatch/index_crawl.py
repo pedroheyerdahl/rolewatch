@@ -17,7 +17,7 @@ from uuid import uuid4
 import psycopg
 
 from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, ats_lead, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, ats_lead, feeds, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
@@ -36,6 +36,7 @@ PLATFORM_HOST_CONCURRENCY = 8
 # to add or remove jobs midway, and a listing that keeps moving yields only a partial read.
 WORKDAY_LANE_CONCURRENCY = 1
 DETAILS_PER_PASS = 8
+ASHBY_EXACT_PER_READ = 8
 DETAIL_POLL_SECONDS = 60
 # Employer site reads and generation have their own bounded lane.
 EXTRACTOR_LANE_CONCURRENCY = 4
@@ -105,6 +106,23 @@ def read_source(source, *, outcomes):
     outcomes.setdefault("started", datetime.now(UTC))
     if source["kind"] == "extracted":
         return read_extractor(source, outcomes)
+    if source.get("discovery_exact"):
+        postings = collect(source)
+        with _known_reads, db(control=True) as conn:
+            targets = index_store.discovery_exact_targets(conn, source["id"], [p["key"] for p in postings], ASHBY_EXACT_PER_READ)
+        for target in targets:
+            key = target["posting_key"]
+            try:
+                raw = feeds.ashby_exact(source["url"], key.rsplit(":", 1)[-1])
+            except (OSError, ValueError) as error:
+                outcomes.setdefault("retry", set()).add(key)
+                event("discovery_exact_read_failed", level="warn", reason=failure_reason(error))
+                continue
+            if raw is None:
+                outcomes.setdefault("gone", set()).add(key)
+            else:
+                postings.extend(normalize_board_rows(source, [raw]))
+        return postings
     if source["kind"] == "greenhouse" and source.get("watched"):
         postings = collect(source)
         with _known_reads, db(control=True) as conn:

@@ -688,6 +688,7 @@ apply to the documented target schema and release.
 | 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
 | 74 → 75 | Workday verification holds. Replaces the partial assessment index so maintenance also finds results saved after the older Workday reader exhausted its retries. Builds an index without rewriting assessment rows. |
 | 75 → 76 | Legacy billing recovery. Moves old billing-paused runs to screening so the worker can pick them up after each assessment's existing retry time. The upgrade updates run rows only. Use a rollback build that includes migration 76 and per-assessment billing deferrals. |
+| 76 → 77 | Discovery follow-ups. Adds nullable demand, result URL, Agent run, follow-up and verified-yield fields to discovery receipts. A partial unique index allows one follow-up per initial search. A new table queues exact Ashby requisitions for the normal board crawl. Existing receipts remain readable. No backfill. |
 
 ## Backups and recovery
 
