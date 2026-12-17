@@ -83,8 +83,9 @@ def replay_rechecks(run, tried):
             assess(task, SCREENING_GRAPH, replay=True)
 
 
-def replay_paused_screening(limit):
-    """Try each selected check once, using the worker's normal claim, replay and publication paths."""
+def replay_paused_screening(limit, *, after=None):
+    """Try one page of checks using the worker's normal claim, replay and publication paths."""
+    after_workspace, after_version = after or (None, None)
     with db(control=True) as conn:
         rows = conn.execute("""
             SELECT a.workspace_id,a.run_id,a.version
@@ -94,9 +95,15 @@ def replay_paused_screening(limit):
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             WHERE r.state='paused' AND r.error=%s AND w.blocked_at IS NULL
               AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
-            ORDER BY a.priority_requested DESC,r.created_at DESC,a.workspace_id,a.version
+              AND (%s::uuid IS NULL OR (a.workspace_id,a.version)>(%s::uuid,%s))
+            ORDER BY a.workspace_id,a.version
             LIMIT %s
-        """, (OPENAI_QUOTA_ERROR, limit)).fetchall()
+        """, (OPENAI_QUOTA_ERROR, after_workspace, after_workspace, after_version, limit + 1)).fetchall()
+    next_cursor = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        last = rows[-1]
+        next_cursor = f'{last["workspace_id"]}/{last["version"]}'
     grouped = defaultdict(list)
     for row in rows:
         grouped[row["workspace_id"], row["run_id"]].append(row["version"])
@@ -117,15 +124,8 @@ def replay_paused_screening(limit):
                         outcomes[outcome] += 1
                         if step:
                             missing[step] += 1
-                with db() as conn:
-                    ready = conn.execute("""
-                        UPDATE runs r SET state='screening',error=NULL WHERE r.id=%s AND r.state='paused' AND r.error=%s
-                        AND NOT EXISTS (SELECT FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running'))
-                        RETURNING id
-                    """, (run_id, OPENAI_QUOTA_ERROR)).fetchone()
-                    if ready:
-                        screening_runs.settle_run(conn, run_id, notify=False)
-    return {"selected": len(rows), "outcomes": dict(outcomes), "first_missing_reply": dict(missing)}
+    return {"selected": len(rows), "outcomes": dict(outcomes), "first_missing_reply": dict(missing),
+            "next_cursor": next_cursor}
 
 
 def process_rescreen(run):

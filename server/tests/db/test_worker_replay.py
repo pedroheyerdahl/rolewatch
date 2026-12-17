@@ -884,7 +884,7 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     read_board.assert_not_called()
 
 
-def test_paused_screening_replay_is_bounded_and_never_calls_the_provider(conn, monkeypatch):
+def test_paused_screening_replay_pages_past_missing_replies_and_settles_the_run(conn, monkeypatch):
     monkeypatch.setattr(worker, "db", lambda **_: nullcontext(conn))
     provider = Mock(side_effect=AssertionError("A saved-answer replay cannot call OpenAI"))
     monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: provider)
@@ -892,31 +892,49 @@ def test_paused_screening_replay_is_bounded_and_never_calls_the_provider(conn, m
     class ReplayGraph:
         def invoke(self, state, *, context):
             posting = state["input"]["posting"]
-            if posting["title"] == "Uncached":
+            if posting["title"] == uncached_title:
                 graph.invoke_screening(graph.PreferenceRank, "Rank", {}, step="preference_rank", model=OPENAI_MODEL)
             return {"result": {"outcome": "excluded", "reason": "Saved evidence", "model_calls": 0}}
 
     monkeypatch.setattr(worker, "SCREENING_GRAPH", ReplayGraph())
     run = store.enqueue_run(conn, "search")
-    rows = {}
-    for title in ("Uncached", "Cached", "Outside the batch"):
-        posting = {**POSTING, "key": f"fixture:{title}", "title": title, "url": f"https://fixture.com/{len(rows)}"}
+    jobs = []
+    for index, title in enumerate(("First fixture", "Second fixture")):
+        posting = {**POSTING, "key": f"fixture:{index}", "title": title, "url": f"https://fixture.com/{index}"}
         assert store.version_posting(conn, posting, DEMO_PROFILE, run)
-        rows[title] = store.posting_id(posting)
-    record_presence(conn, "fixture", list(rows.values()))
+        jobs.append(store.posting_id(posting))
+    record_presence(conn, "fixture", jobs)
+    screening_runs.save_run_step(conn, run, "index_match", "Index matching")
     conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
-    conn.execute("UPDATE assessments SET priority_requested=true,attempts=1 WHERE job_id=ANY(%s)",
-                 ([rows["Uncached"], rows["Cached"]],))
+    uncached, cached = conn.execute("""
+        SELECT a.workspace_id,a.version,j.title FROM jobs j JOIN assessments a ON a.version=j.current_version
+        ORDER BY a.workspace_id,a.version
+    """).fetchall()
+    uncached_title = uncached["title"]
+    conn.execute("UPDATE assessments SET attempts=1 WHERE version=%s", (uncached["version"],))
 
-    assert worker.replay_paused_screening(2) == {
-        "selected": 2, "outcomes": {"complete": 1, "missing_reply": 1},
-        "first_missing_reply": {"preference_rank": 1},
+    first = worker.replay_paused_screening(1)
+    assert first == {
+        "selected": 1, "outcomes": {"missing_reply": 1}, "first_missing_reply": {"preference_rank": 1},
+        "next_cursor": f'{uncached["workspace_id"]}/{uncached["version"]}',
+    }
+    after = tuple(first["next_cursor"].split("/"))
+    assert worker.replay_paused_screening(1, after=after) == {
+        "selected": 1, "outcomes": {"complete": 1}, "first_missing_reply": {}, "next_cursor": None,
+    }
+    assert {row["version"]: (row["state"], row["attempts"]) for row in conn.execute(
+        "SELECT version,state,attempts FROM assessments"
+    )} == {uncached["version"]: ("queued", 1), cached["version"]: ("complete", 0)}
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
+
+    # The missing reply is now available. Settle through the regular assessment path with no CLI cleanup.
+    uncached_title = None
+    task, = screening_runs.claim_replays(conn, {"id": run, "worker_id": uuid4()}, (), 1, versions=[uncached["version"]])
+    assert worker.assess(task, worker.SCREENING_GRAPH, replay=True) == ("complete", None)
+    assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run,)).fetchone() == {
+        "state": "complete", "error": None,
     }
     provider.invoke.assert_not_called()
-    assert {row["title"]: (row["state"], row["attempts"]) for row in conn.execute("""
-        SELECT j.title,a.state,a.attempts FROM jobs j JOIN assessments a ON a.version=j.current_version
-    """)} == {"Uncached": ("queued", 1), "Cached": ("complete", 1), "Outside the batch": ("queued", 0)}
-    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
 
 
 def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_database, monkeypatch):

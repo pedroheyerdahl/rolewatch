@@ -563,13 +563,15 @@ def _rescreen_question_jobs(conn, profile, fact_id):
 
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    row = conn.execute("SELECT kind,state,error FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] in ("cancelled", "paused") or not (collected or row["state"] == "screening"):
+    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
+    if row["state"] == "paused" and (pending or row["error"] != OPENAI_QUOTA_ERROR):
+        return
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
@@ -612,12 +614,12 @@ def settle_drained_runs(conn, limit):
     """Finish runs whose last queued check was retired, even after a worker restart."""
     runs = conn.execute("""
         SELECT r.id FROM runs r
-        WHERE r.state='screening' AND NOT EXISTS (
+        WHERE (r.state='screening' OR (r.state='paused' AND r.error=%s)) AND NOT EXISTS (
             SELECT FROM assessments a WHERE (a.workspace_id,a.run_id)=(r.workspace_id,r.id)
               AND a.state IN ('queued','running')
         )
         ORDER BY r.created_at,r.id LIMIT %s FOR UPDATE OF r SKIP LOCKED
-    """, (limit,)).fetchall()
+    """, (OPENAI_QUOTA_ERROR, limit)).fetchall()
     for run in runs:
         settle_run(conn, run["id"])
 

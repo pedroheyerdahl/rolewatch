@@ -801,7 +801,8 @@ def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, c
     assert conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"] is None
 
 
-def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile):
+@pytest.mark.parametrize("billing_paused", [False, True])
+def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile, billing_paused):
     original = {**POSTING, "key": "fixture:obsolete-queue"}
     revised = {**original, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")
@@ -817,6 +818,8 @@ def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile)
     assert screening_runs.supersede_obsolete_assessments(conn, 10) == 0
     # Simulate a queued row inherited from an earlier worker.
     conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (original_version,))
+    if billing_paused:
+        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (morning,))
     assert not claim_test_assessments(conn)
     assert screening_runs.supersede_obsolete_assessments(conn, 10) == 1
     assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s", (original_version,)).fetchone() == {
