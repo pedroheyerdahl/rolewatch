@@ -189,7 +189,9 @@ def test_matching_resumes_billing_paused_work(client, monkeypatch, profile, fail
         assert store.version_posting(conn, POSTING, profile, run)
         screening_runs.settle_run(conn, run, collected=True)
         original, = claim_test_assessments(conn)
-        screening_runs.finish_assessment(conn, original, refusal)
+        # Exercise a run left paused by a worker from before billing waits moved to individual assessments.
+        screening_runs.requeue_claimed_assessment(conn, original, attempts=original["attempt"] - 1)
+        conn.execute("UPDATE runs SET state='paused',error=%s WHERE id=%s", (OPENAI_QUOTA_ERROR, run))
         assert not claim_test_assessments(conn)
         refreshed = conn.execute("SELECT clock_timestamp() AS at").fetchone()["at"]
 

@@ -13,11 +13,11 @@ import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from openai import RateLimitError
+from openai import APIStatusError, RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch import (
-    api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
+    ai_route, api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
     screening_runs, stops, store, worker,
 )
 from rolewatch.ai_steps import digests
@@ -274,6 +274,48 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
         worker.assess(first, ranked)
     ranked.invoke.assert_called_once()
     assert first["job_id"] in {job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]}
+
+
+def test_billing_defers_only_the_check_that_needs_a_provider(match_search, monkeypatch):
+    run, profile, screen = match_search
+    monkeypatch.setattr(index_cascade, "title_triage_enabled", lambda: False)
+    run()
+    assert len(screen()) == 3
+    profile["criteria"]["skills"] = ["Design event pipelines"]
+    refresh = run("search", scheduled_for=SLOT)
+    with store.db(control=True) as conn:
+        (paid,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
+
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "test-gateway")
+    monkeypatch.setenv("ROLEWATCH_AI_FALLBACK", "on")
+    monkeypatch.setattr(ai_route, "_gateway_until", 0)
+    monkeypatch.setattr(ai_route, "_paused_until", 0)
+    routes = []
+
+    def refuse():
+        route = ai_route.current_provider()
+        routes.append(route)
+        if route == ai_route.OPENAI:
+            request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+            raise RateLimitError("Quota exhausted", response=httpx.Response(429, request=request),
+                                 body={"code": "insufficient_quota"})
+        request = httpx.Request("POST", ai_route.GATEWAY_URL + "/responses")
+        raise APIStatusError("Credit exhausted", response=httpx.Response(402, request=request), body=None)
+
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        worker.assess(paid, SimpleNamespace(invoke=lambda *_args, **_kwargs: ai_route.run(refuse)))
+    assert routes == [ai_route.OPENAI, ai_route.GATEWAY]
+
+    client = TestClient(api.app)
+    assert client.get("/api/matching").json()["checking"]["delay"] is None
+    saved = screen()
+    assert len(saved) == 2 and all(task["recheck"] and task["run_id"] == refresh for task in saved)
+    assert client.get("/api/matching").json()["checking"] == {"count": 1, "delay": "billing", "resumes_at": None}
+    with store.db(control=True) as conn:
+        assert not screening_runs.claim_assessments(conn, uuid4())
+        conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (paid["version"],))
+        (retry,) = screening_runs.claim_assessments(conn, uuid4())
+    assert (retry["version"], retry["attempt"]) == (paid["version"], paid["attempt"])
 
 
 def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_inbox(match_search, boards, monkeypatch):

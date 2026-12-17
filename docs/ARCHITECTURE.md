@@ -165,8 +165,8 @@ First assessments take priority over rechecks. The inbox shows when deferred
 assessments resume, and Admin shows why a pass is waiting. See [title triage](AI_WORKFLOWS.md#51-title-triage) for its cache and failure behavior.
 Optional pay and eligibility evidence can remain unconfirmed at a limit. Users don't start, pause or cancel
 matching; the admin can cancel a stuck pass, and the next index refresh matches
-the account again. A match pass that ends without a billing refusal resumes
-billing-paused screening. The next refresh retries a failed preferences update.
+the account again. A billing refusal defers the affected assessment until the
+provider's cooldown ends. The next refresh retries a failed preferences update.
 [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries
