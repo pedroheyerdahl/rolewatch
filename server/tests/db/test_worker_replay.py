@@ -239,6 +239,48 @@ worker.main()
             }
 
 
+def test_worker_resumes_legacy_billing_runs_after_upgrade(unmigrated_database, local_workspace, tmp_path, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
+    with monkeypatch.context() as old:
+        old.setattr(store, "MIGRATIONS", tuple(migration for migration in store.MIGRATIONS if migration[0] <= 75))
+        store.migrate(provision_local=True)
+
+    deferred = {**POSTING, "key": "fixture:billing-cooldown"}
+    ready_id, deferred_id = map(store.posting_id, (POSTING, deferred))
+    read_deferred = "SELECT state,attempts,retry_at,error,budget_deferred FROM assessments WHERE job_id=%s"
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "search")
+        screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
+        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
+        for posting in (POSTING, deferred):
+            assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
+        record_presence(conn, "fixture", [ready_id, deferred_id])
+        conn.execute("""UPDATE assessments SET attempts=1,retry_at=now()+interval '10 minutes',
+                     error='openai_billing',budget_deferred=true WHERE job_id=%s""", (deferred_id,))
+        waiting = conn.execute(read_deferred, (deferred_id,)).fetchone()
+
+    store.migrate(provision_local=True)
+    log = tmp_path / "upgraded-worker.log"
+    with worker_process("""
+from types import SimpleNamespace
+from rolewatch import worker
+worker.SCREENING_GRAPH = SimpleNamespace(invoke=lambda *args, **kwargs: {"result": {"outcome": "strong"}})
+worker.main()
+""", log):
+        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM assessments WHERE job_id=%s AND state='complete'",
+                                                    (ready_id,)).fetchone(), log)
+        with store.db() as conn:
+            assert conn.execute(read_deferred, (deferred_id,)).fetchone() == waiting
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (deferred_id,))
+        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM runs WHERE id=%s AND state='complete'",
+                                                    (run_id,)).fetchone(), log)
+
+    with store.db() as conn:
+        assert conn.execute(read_deferred, (deferred_id,)).fetchone() == {
+            "state": "complete", "attempts": 2, "retry_at": None, "error": None, "budget_deferred": False,
+        }
+
+
 def test_worker_process_death_resumes_after_a_shared_board_read(workspace_database, tmp_path, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
     with store.db() as conn:

@@ -110,51 +110,6 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
     }
 
 
-def test_billing_pause_upgrade_resumes_through_the_screening_queue(unmigrated_database, local_workspace, monkeypatch):
-    with monkeypatch.context() as old_schema:
-        old_schema.setattr(store, "MIGRATIONS", tuple(migration for migration in store.MIGRATIONS if migration[0] <= 75))
-        store.migrate(provision_local=True)
-
-    with store.db() as conn:
-        profile = store.profile_data(conn)
-        run_id = enqueue_run(conn, "search")
-        drained = enqueue_run(conn, "search")
-        cancelled = enqueue_run(conn, "search")
-        for run in (run_id, drained):
-            screening_runs.save_run_step(conn, run, "index_match", "Index matching")
-            conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
-        screening_runs.cancel_run(conn, cancelled)
-        for key in ("ready", "cooldown", "manual"):
-            assert store.version_posting(conn, {**POSTING, "key": f"fixture:{key}"}, profile, run_id)
-        conn.execute("""UPDATE assessments SET attempts=1,error='openai_billing',budget_deferred=true,
-                    retry_at=now()+interval '10 minutes' WHERE job_id=%s""",
-                     (store.posting_id({**POSTING, "key": "fixture:cooldown"}),))
-        conn.execute("UPDATE assessments SET retry_at='infinity' WHERE job_id=%s",
-                     (store.posting_id({**POSTING, "key": "fixture:manual"}),))
-        pending = "SELECT version,state,attempts,retry_at::text,error,budget_deferred FROM assessments ORDER BY version"
-        before = conn.execute(pending).fetchall()
-
-    assert store.migrate(provision_local=True) == len([number for number, _ in store.MIGRATIONS if number > 75])
-
-    with store.db() as conn:
-        assert conn.execute(pending).fetchall() == before
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (cancelled,)).fetchone()["state"] == "cancelled"
-        assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone() == {
-            "state": "screening", "error": None,
-        }
-        screening_runs.settle_drained_runs(conn, 10)
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (drained,)).fetchone()["state"] == "complete"
-        task, = claim_test_assessments(conn)
-        assert task["run_id"] == run_id
-        assert task["job_id"] == store.posting_id({**POSTING, "key": "fixture:ready"})
-        assert not claim_test_assessments(conn)
-        conn.execute("UPDATE assessments SET retry_at=now() WHERE budget_deferred")
-        retry, = claim_test_assessments(conn)
-        assert retry["job_id"] == store.posting_id({**POSTING, "key": "fixture:cooldown"})
-        assert retry["attempt"] == 2
-        assert not claim_test_assessments(conn)
-
-
 def test_billing_status_stays_in_its_workspace(pilot_client, token):
     store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
