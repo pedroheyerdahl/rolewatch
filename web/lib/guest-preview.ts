@@ -144,19 +144,18 @@ export async function guestPreviewStep(
 }
 
 /** Carry a visitor's preview answers into the account that just signed in, which keeps its own if it has any. */
-export async function claimGuestPreview(accessToken: string, revision?: string) {
+export async function claimGuestPreview(accessToken: string, revision: string) {
   const session = await guestPreviewSession();
-  if (!session.previewId) return;
-  await fetch(`${apiOrigin()}/api/guest-preview/claim`, {
+  if (!session.previewId) return false;
+  const result = await fetch(`${apiOrigin()}/api/guest-preview/claim-selected`, {
     method: 'POST',
     headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
     body: JSON.stringify({ preview_id: session.previewId, revision }),
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
   })
-    .then((response) => response.json())
-    .then((result) => {
-      if (result?.claimed) session.destroy();
-    })
+    .then((response) => (response.ok ? response.json() : null))
     .catch(() => null);
+  session.destroy();
+  return result?.claimed === true || result?.status === 'existing_profile';
 }

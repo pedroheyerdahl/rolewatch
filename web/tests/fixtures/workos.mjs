@@ -48,6 +48,7 @@ const requests = new Map();
 const accounts = new Map([[user.email, { user, resendRequests: 0 }]]);
 const authorizationCodes = new Map();
 const guestPreviews = new Map();
+const previewResumes = new Map();
 const guestClaims = new Map();
 const guestMatches = [
   {
@@ -326,17 +327,27 @@ createServer(async (request, response) => {
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview/resume') {
     await text(request);
     const preview_id = request.headers['x-preview-id'] || randomUUID();
+    const resume_revision = randomUUID();
+    guestPreviews.delete(preview_id);
+    previewResumes.set(preview_id, resume_revision);
     return sendJson(response, {
       preview_id,
+      resume_revision,
       titles: ['Data Engineer', 'Analytics Engineer', 'Data Analyst', 'Data Lead'],
       skills: ['Python', 'SQL'],
     });
   }
   if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
-    const { preview_id = randomUUID(), answers } = await json(request);
+    const {
+      preview_id = randomUUID(),
+      answers,
+      revision = randomUUID(),
+      resume_revision,
+    } = await json(request);
     const stream = request.headers.accept === 'application/x-ndjson';
     if (answers.titles.includes('Expired preview fixture')) return response.writeHead(410).end();
-    const revision = new Date().toISOString().replace('Z', '+00:00');
+    if (resume_revision && previewResumes.get(preview_id) !== resume_revision)
+      return response.writeHead(412).end();
     guestPreviews.set(preview_id, { answers, revision });
     if (answers.titles.includes('Preview response lost')) return response.destroy();
     if (stream) {
@@ -370,10 +381,14 @@ createServer(async (request, response) => {
     workspaceOwners.add(authenticated.id);
     return response.end(JSON.stringify({ ok: true, open_signup_completed }));
   }
-  if (authenticated && request.method === 'POST' && url.pathname === '/api/guest-preview/claim') {
+  if (
+    authenticated &&
+    request.method === 'POST' &&
+    url.pathname === '/api/guest-preview/claim-selected'
+  ) {
     const { preview_id, revision } = await json(request);
     const saved = guestPreviews.get(preview_id);
-    const answers = !revision || saved?.revision === revision ? saved?.answers : null;
+    const answers = revision && saved?.revision === revision ? saved.answers : null;
     guestClaims.set(authenticated.id, answers ?? null);
     return sendJson(response, { claimed: Boolean(answers) });
   }

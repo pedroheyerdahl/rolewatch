@@ -1580,6 +1580,11 @@ def test_guest_resume_prefills_skills_and_rejects_a_superseded_upload(disposable
         stale = client.post("/internal/guest-preview/resume", content="Late résumé",
                             headers={"content-type": "text/plain", "x-preview-id": preview_id})
         assert stale.status_code == 422
+        mismatched = client.post("/internal/guest-preview", json={
+            "preview_id": preview_id, "resume_revision": str(uuid4()),
+            "answers": {"titles": ["Data Engineer"], "residence": "BR"},
+        })
+        assert mismatched.status_code == 412
     result = response.json()
     assert result["titles"] == titles[:4]
     assert result["skills"] == skills[:5]
@@ -1644,14 +1649,14 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     monkeypatch.setattr(screening_runs, "model_configured", lambda: True)
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace):
-        revision = datetime.fromisoformat(response.json()["revision"])
-        assert not guest_preview.claim(preview_id, revision - timedelta(microseconds=1))
+        revision = UUID(response.json()["revision"])
+        assert guest_preview.claim(preview_id, uuid4()) == "stale"
         with monkeypatch.context() as failed_save:
             failed_save.setattr(guest_preview, "save_profile", Mock(side_effect=ValueError("profile save failed")))
             with pytest.raises(ValueError, match="profile save failed"):
                 guest_preview.claim(preview_id, revision)
-        assert guest_preview.claim(preview_id, revision)
-        assert not guest_preview.claim(preview_id)
+        assert guest_preview.claim(preview_id, revision) == "claimed"
+        assert guest_preview.claim(preview_id, revision) == "stale"
         with store.db() as conn:
             saved = store.profile_data(conn)
             assert conn.execute("SELECT count(*) AS total FROM runs WHERE kind='search'").fetchone()["total"] == 1
@@ -1772,11 +1777,12 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
     monkeypatch.setenv("GUEST_PREVIEW_DAILY_USD", "1")
     quote = "Fluent German is mandatory."
     previews = [str(uuid4()), str(uuid4())]
+    resume_revision = str(uuid4())
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, index_posting(1, description=quote))
         for preview_id in previews:
             conn.execute("""INSERT INTO rolewatch_control.guest_previews (id, profile)
-                VALUES (%s, '{"languages":["German: beginner"]}')""", (preview_id,))
+                VALUES (%s, %s)""", (preview_id, Jsonb({"languages": ["German: beginner"], "_resume_revision": resume_revision})))
 
     matching_cost = Decimal("0.001")
 
@@ -1816,13 +1822,17 @@ def test_guest_preview_meters_screening_and_only_reuses_public_facts(boards, mon
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
         client = TestClient(api.app)
         for preview_id in previews:
-            response = client.post("/internal/guest-preview", json={"preview_id": preview_id, "answers": answers})
+            response = client.post("/internal/guest-preview", json={
+                "preview_id": preview_id, "answers": answers, "resume_revision": resume_revision,
+            })
             assert response.status_code == 200
             assert response.json()["preview_id"] == preview_id
             assert [card["title"] for card in response.json()["matches"]] == ["Data Engineer"]
         # Today's spend still leaves room for matching, but the next fit reservation is too large.
         monkeypatch.setenv("GUEST_PREVIEW_DAILY_USD", "0.004")
-        response = client.post("/internal/guest-preview", json={"preview_id": previews[-1], "answers": answers})
+        response = client.post("/internal/guest-preview", json={
+            "preview_id": previews[-1], "answers": answers, "resume_revision": resume_revision,
+        })
         assert response.status_code == 429
         assert response.json()["preview_id"] == previews[-1]
 
@@ -1880,7 +1890,7 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
                                        WHERE id=%s AND match_lease_expires_at>now()""",
                                     (preview_id,)).fetchone() == {"titles": ["Data Engineer"]}
             with store.bind_workspace(workspace):
-                assert guest_preview.claim(preview_id)
+                assert guest_preview.claim(preview_id, UUID(status()["revision"])) == "claimed"
             assert post().status_code == 409
             assert calls == [["Data Engineer"]]
         finally:
@@ -1893,13 +1903,16 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
         retried = post()
         assert (retried.status_code, retried.json()["preview_id"]) == (200, str(preview_id))
         with store.db(control=True) as conn:
+            conn.execute("SELECT FROM rolewatch_control.guest_previews WHERE id=%s FOR UPDATE", (preview_id,))
+            assert requests.submit(post).result(timeout=8).status_code == 409
+        with store.db(control=True) as conn:
             conn.execute("""UPDATE rolewatch_control.guest_previews SET created_at=now()-interval '2 days'
                             WHERE id=%s""", (preview_id,))
         # A stale cookie needs a new ID. An earlier signup claim cannot take the new preview.
         assert status()["revision"] is None
         assert post().status_code == 410
         with store.bind_workspace(workspace):
-            assert not guest_preview.claim(preview_id)
+            assert guest_preview.claim(preview_id, UUID(retried.json()["revision"])) == "stale"
         assert calls == [["Data Engineer"], ["Data Engineer"]]
 
 

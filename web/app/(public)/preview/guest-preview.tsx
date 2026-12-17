@@ -74,6 +74,7 @@ type SavedPreview = {
   answers: Answers;
   matches: GuestMatch[];
   revision?: string;
+  resumeRevision?: string;
   expiresAt: number;
 };
 
@@ -116,6 +117,7 @@ export function GuestPreview({
   focusLimit,
   signupHref,
   reviewAnswers,
+  signedIn,
 }: {
   siteKey?: string;
   countries: Record<string, string>;
@@ -123,6 +125,7 @@ export function GuestPreview({
   focusLimit: number;
   signupHref: string;
   reviewAnswers: boolean;
+  signedIn: boolean;
 }) {
   const t = useT(messages);
   const locale = useLocale();
@@ -142,6 +145,7 @@ export function GuestPreview({
   const [showMissing, setShowMissing] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
   const [revision, setRevision] = useState<string>();
+  const [resumeRevision, setResumeRevision] = useState<string>();
   const [restored, setRestored] = useState(false);
   const [checked, setChecked] = useState<number>();
   const expiresAt = useRef(0);
@@ -162,7 +166,8 @@ export function GuestPreview({
           setAnswers(saved.answers);
           setMatches(saved.matches);
           setRevision(saved.revision);
-          if (reviewAnswers && saved.step === 'results') {
+          setResumeRevision(saved.resumeRevision);
+          if (reviewAnswers && saved.answers.residence) {
             setStep('pay');
             setError('This preview changed. Check your answers and run it again.');
           } else {
@@ -186,7 +191,8 @@ export function GuestPreview({
       step: step === 'checking' || step === 'failed' || step === 'full' ? 'pay' : step,
       answers,
       matches: step === 'results' ? matches : [],
-      revision: step === 'results' ? revision : undefined,
+      revision,
+      resumeRevision,
       expiresAt: expiresAt.current,
     };
     try {
@@ -194,7 +200,7 @@ export function GuestPreview({
     } catch {
       // Storage limits should never block a search.
     }
-  }, [answers, matches, restored, revision, step]);
+  }, [answers, matches, restored, revision, resumeRevision, step]);
 
   const countryOptions = useMemo(() => {
     const names = new Intl.DisplayNames(locale, { type: 'region' });
@@ -272,12 +278,15 @@ export function GuestPreview({
       titles: result.titles,
       skills: result.skills ?? [],
     }));
+    setResumeRevision(result.resume_revision);
     go('titles');
     if (!result.titles.length)
       setError('We found no job titles in your résumé. Enter the ones you want.');
   }
 
-  async function findMatches(next = answers) {
+  async function findMatches(next = answers, selectedResume = resumeRevision) {
+    const selectedRevision = crypto.randomUUID();
+    setRevision(selectedRevision);
     setAnswers(next);
     expiresAt.current = Date.now() + previewLifetime;
     setChecked(undefined);
@@ -289,17 +298,53 @@ export function GuestPreview({
     }
     const response = await send('matches', {
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
-      body: JSON.stringify(next),
+      body: JSON.stringify({
+        answers: next,
+        revision: selectedRevision,
+        resume_revision: selectedResume || undefined,
+      }),
     });
     const result = await readMatches(response, setChecked);
-    setRevision(result.revision ?? undefined);
     if (result.status === 200 && Array.isArray(result.matches)) {
       setMatches(result.matches);
+      if (reviewAnswers) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('review');
+        window.history.replaceState(null, '', url);
+      }
       return go('results');
     }
     if (result.full) return go('full');
     go('failed');
-    setError(failure(result.status));
+    setError(
+      result.status === 412
+        ? 'Upload your résumé again or continue without it.'
+        : failure(result.status),
+    );
+  }
+
+  async function savePreview() {
+    if (!revision || pending) return;
+    setPending(true);
+    const result = await fetch('/preview/matches', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision }),
+    })
+      .then((response) => response.json())
+      .catch(() => null);
+    setPending(false);
+    if (result?.claimed) {
+      try {
+        sessionStorage.removeItem(previewStorageKey);
+      } catch {
+        // Storage access is optional.
+      }
+      window.location.assign('/inbox');
+    } else {
+      go('pay');
+      setError('This preview changed. Check your answers and run it again.');
+    }
   }
 
   function location(match: GuestMatch) {
@@ -312,7 +357,11 @@ export function GuestPreview({
   }
 
   const resultSignupHref = withPreviewRevision(signupHref, revision);
-  const signup = (
+  const signup = signedIn ? (
+    <button type="button" disabled={pending || !revision} onClick={savePreview}>
+      {t('Save my search preferences')}
+    </button>
+  ) : (
     <Link className="button-link" href={resultSignupHref} prefetch={false}>
       {t('Create a free account')}
     </Link>
@@ -544,9 +593,30 @@ export function GuestPreview({
         <section>
           {question(error ?? 'We couldn’t finish your preview.', 'Your answers are still here.')}
           <div className="guest-actions">
-            <button type="button" onClick={() => findMatches()}>
-              {t('Try again')}
-            </button>
+            {error === 'Upload your résumé again or continue without it.' ? (
+              <>
+                <button type="button" onClick={() => go('resume')}>
+                  {t('Read my résumé')}
+                </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => {
+                    setResumeRevision(undefined);
+                    void findMatches(answers, '');
+                  }}
+                >
+                  {t('Continue without my résumé')}
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => findMatches()}>
+                  {t('Try again')}
+                </button>
+                {!signedIn && revision && signup}
+              </>
+            )}
           </div>
         </section>
       )}
@@ -635,11 +705,15 @@ export function GuestPreview({
               </button>
             )}
           </div>
-          <p>
-            <Link href={resultSignupHref} prefetch={false}>
-              {t('Or create an account and we’ll tell you when a match arrives.')}
-            </Link>
-          </p>
+          {signedIn ? (
+            <div className="guest-actions">{signup}</div>
+          ) : (
+            <p>
+              <Link href={resultSignupHref} prefetch={false}>
+                {t('Or create an account and we’ll tell you when a match arrives.')}
+              </Link>
+            </p>
+          )}
         </section>
       )}
 

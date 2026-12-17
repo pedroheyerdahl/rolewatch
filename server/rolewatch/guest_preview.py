@@ -11,7 +11,8 @@ from datetime import UTC, datetime, timedelta
 from threading import BoundedSemaphore
 from time import monotonic
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
+from psycopg.errors import LockNotAvailable
 
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
@@ -74,7 +75,8 @@ class PreviewProgress:
     matches: list[dict] = field(default_factory=list)
     timed_out: bool = False
     checked: int | None = None
-    revision: datetime | None = None
+    revision: UUID | None = None
+    resume_revision: UUID | None = None
 
 
 class PreviewInProgress(Exception):
@@ -83,6 +85,10 @@ class PreviewInProgress(Exception):
 
 class PreviewExpired(Exception):
     """The browser needs a fresh preview ID before it can run another match."""
+
+
+class PreviewResumeChanged(Exception):
+    """The tab's selected résumé is no longer attached to the preview."""
 
 
 @contextmanager
@@ -105,16 +111,18 @@ def _reserve_preview(conn, preview_id):
 
 def reserve_resume(preview_id: UUID | None):
     with db(control=True) as conn:
-        return _reserve_preview(conn, preview_id) or _reserve_preview(conn, None)
+        reservation = _reserve_preview(conn, preview_id) or _reserve_preview(conn, None)
+        conn.execute("UPDATE rolewatch_control.guest_previews SET criteria=NULL WHERE id=%s", (reservation["id"],))
+        return reservation
 
 
 def revision(preview_id: UUID):
     with db(control=True) as conn:
         row = conn.execute("""
-            SELECT created_at FROM rolewatch_control.guest_previews
+            SELECT criteria->>'_revision' AS revision FROM rolewatch_control.guest_previews
             WHERE id=%s AND created_at >= now() - interval '1 day'
         """, (preview_id,)).fetchone()
-    return row["created_at"].astimezone(UTC).isoformat() if row else None
+    return row["revision"] if row else None
 
 
 def read_resume(text: str, filename: str, reservation):
@@ -123,11 +131,12 @@ def read_resume(text: str, filename: str, reservation):
     with guest_spend():
         draft = resume.preview(EMPTY_PROFILE, text, filename)
     profile = resume.merge(EMPTY_PROFILE, resume.ResumeImport.model_validate(draft), datetime.now(UTC).isoformat())
+    revision = uuid4()
     with db(control=True) as conn:
         saved = conn.execute("""
             UPDATE rolewatch_control.guest_previews SET profile=%s
             WHERE id=%s AND created_at=%s
-        """, (Jsonb(profile), reservation["id"], reservation["created_at"]))
+        """, (Jsonb({**profile, "_resume_revision": str(revision)}), reservation["id"], reservation["created_at"]))
         if not saved.rowcount:
             raise ValueError("The preview changed while reading this résumé.")
     titles = {}
@@ -135,7 +144,7 @@ def read_resume(text: str, filename: str, reservation):
         if (title := role["title"].strip()) and len(title) <= 100:
             titles.setdefault(title.casefold(), title)
     skills = [resume.skill_name(fact) for fact in profile["facts"] if fact["id"].startswith("skill-")]
-    return reservation["id"], list(titles.values())[:MAX_JOB_TITLES - 1], skills[:5]
+    return reservation["id"], list(titles.values())[:MAX_JOB_TITLES - 1], skills[:5], revision
 
 
 def _card(posting, result):
@@ -275,22 +284,37 @@ def _screen_best(criteria, profile, progress):
 def start_match(answers: Answers, progress: PreviewProgress):
     """Save the answers and take the lease before the API starts sending the response."""
     criteria = answers.criteria()
+    progress.revision = progress.revision or uuid4()
+    try:
+        return _admit_match(criteria, progress)
+    except LockNotAvailable as error:
+        raise PreviewInProgress from error
+
+
+def _admit_match(criteria, progress):
     with db(control=True) as conn:
+        conn.execute("SET LOCAL lock_timeout = '5s'")
         saved = _reserve_preview(conn, progress.preview_id)
         if saved is None:
             raise PreviewExpired
+        profile = saved["profile"]
+        if progress.resume_revision and profile.get("_resume_revision") != str(progress.resume_revision):
+            raise PreviewResumeChanged
+        # Preserve the upload for its own tab. Only attach it to a claim when this search selected it.
+        selection = {**criteria, "_revision": str(progress.revision),
+                     "_resume_revision": str(progress.resume_revision) if progress.resume_revision else None}
         lease = conn.execute("""
             UPDATE rolewatch_control.guest_previews
             SET match_lease_expires_at=clock_timestamp()+%s, criteria=%s
             WHERE id=%s AND (match_lease_expires_at IS NULL OR match_lease_expires_at<=clock_timestamp())
             RETURNING match_lease_expires_at
-        """, (MATCH_LEASE, Jsonb(criteria), saved["id"])).fetchone()
+        """, (MATCH_LEASE, Jsonb(selection), saved["id"])).fetchone()
         if lease is None:
             # Another attempt owns this preview. Roll back the reservation too.
             raise PreviewInProgress
     progress.preview_id = saved["id"]
-    progress.revision = saved["created_at"]
-    return {**EMPTY_PROFILE, **saved["profile"], "criteria": criteria}, lease["match_lease_expires_at"]
+    selected = {key: value for key, value in profile.items() if key != "_resume_revision"} if progress.resume_revision else {}
+    return {**EMPTY_PROFILE, **selected, "criteria": criteria}, lease["match_lease_expires_at"]
 
 
 def preview(reservation, progress: PreviewProgress):
@@ -309,17 +333,16 @@ def preview(reservation, progress: PreviewProgress):
     return progress.matches
 
 
-def claim(preview_id: UUID, revision: datetime | None = None):
-    """Carry a preview's answers and résumé profile into the bound account, if it has none of its own yet. Its first search
-    starts now when the guest described the work they want. Otherwise the account confirms it first. Returns whether the account took them."""
+def claim(preview_id: UUID, revision: UUID):
+    """Import the selected preview into the bound account when it has no preferences or profile facts of its own."""
     with db() as conn:
         # Consume the control row and save the scoped profile in the same transaction.
         conn.execute("SET LOCAL ROLE NONE")
         saved = conn.execute("""SELECT profile, criteria, match_lease_expires_at>now() AS matching
                                 FROM rolewatch_control.guest_previews
                                 WHERE id=%s AND created_at >= now() - interval '1 day'
-                                  AND (%s::timestamptz IS NULL OR created_at=%s)
-                                FOR UPDATE""", (preview_id, revision, revision)).fetchone()
+                                  AND criteria->>'_revision'=%s
+                                FOR UPDATE""", (preview_id, str(revision))).fetchone()
         if saved is not None:
             if saved["matching"]:
                 conn.execute("""UPDATE rolewatch_control.guest_previews
@@ -329,11 +352,16 @@ def claim(preview_id: UUID, revision: datetime | None = None):
             else:
                 conn.execute("DELETE FROM rolewatch_control.guest_previews WHERE id=%s", (preview_id,))
         if saved is None or saved["criteria"] is None:
-            return False
+            return "stale"
         conn.execute("SET LOCAL ROLE rolewatch_workspace")
         current = profile_data(conn, lock=True)
         if current.get("criteria") or current["facts"]:
-            return False
-        save_profile(conn, {**current, **saved["profile"], "criteria": criteria_from({"criteria": saved["criteria"]})})
+            return "existing_profile"
+        criteria = saved["criteria"]
+        profile = saved["profile"]
+        resume_revision = criteria.pop("_resume_revision")
+        criteria.pop("_revision")
+        selected = {key: value for key, value in profile.items() if key != "_resume_revision"} if resume_revision else {}
+        save_profile(conn, {**current, **selected, "criteria": criteria_from({"criteria": criteria})})
         screening_runs.queue_match(conn)
-    return True
+    return "claimed"

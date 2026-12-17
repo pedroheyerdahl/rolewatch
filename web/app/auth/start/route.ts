@@ -43,8 +43,14 @@ export async function GET(request: NextRequest) {
   const response = NextResponse.redirect(url);
   response.cookies.set({
     ...hostCookie(state, callback),
-    value: revision ? `${codeVerifier}|${revision}` : codeVerifier,
+    value: codeVerifier,
     maxAge: 600,
   });
+  if (revision)
+    response.cookies.set({
+      ...hostCookie(`${state}.preview`, callback),
+      value: revision,
+      maxAge: 600,
+    });
   return response;
 }

@@ -14,6 +14,7 @@ import {
 } from '../../../lib/auth-mode';
 import { completeSignIn } from '../../../lib/complete-sign-in';
 import { publicFormAttempt } from '../../../lib/public-form';
+import { withPreviewRevision } from '../../../lib/public-site';
 import type { PublicMessage } from '../public-messages';
 
 export type InviteRequestResult = { submitted: true } | { error: PublicMessage } | null;
@@ -84,7 +85,11 @@ async function finishSignup(
     'confirmed-password',
     previewRevision,
   );
-  redirect(problem ? `${signupPath(mode)}&problem=${problem}` : (destination ?? '/inbox'));
+  redirect(
+    problem
+      ? withPreviewRevision(`${signupPath(mode)}&problem=${problem}`, previewRevision)
+      : (destination ?? '/inbox'),
+  );
 }
 
 export async function startEmailSignup(
@@ -180,7 +185,7 @@ export async function startEmailSignup(
       previewRevision,
     };
     await session.save();
-    redirect(`${signupPath(mode)}&verify=1`);
+    redirect(withPreviewRevision(`${signupPath(mode)}&verify=1`, previewRevision));
   }
   return finishSignup(mode, auth, previewRevision);
 }

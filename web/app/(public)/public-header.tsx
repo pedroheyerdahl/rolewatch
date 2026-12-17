@@ -30,7 +30,7 @@ export async function PublicHeader({
   locale: Locale;
   campaign: URLSearchParams;
   languageLinks?: Partial<Record<Locale, string>>;
-  signupHref?: string;
+  signupHref?: string | null;
   trackSignup?: boolean;
 }) {
   const t = translator(locale, publicMessages);
@@ -56,7 +56,7 @@ export async function PublicHeader({
             ) : (
               <>
                 <LandingLink href={campaignPath('/sign-in', campaign)}>{t('Sign in')}</LandingLink>
-                {openSignupEnabled() && (
+                {openSignupEnabled() && signupHref && (
                   <LandingLink
                     href={signupHref}
                     event={trackSignup ? 'signup-cta-clicked' : undefined}

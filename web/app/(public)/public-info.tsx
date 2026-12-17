@@ -15,7 +15,7 @@ export async function PublicInfo({
   campaign: URLSearchParams;
   guideLocale?: Locale;
   languageLinks?: Partial<Record<Locale, string>>;
-  signupHref?: string;
+  signupHref?: string | null;
 }) {
   const locale = guideLocale ?? (await getLocale());
   return (

@@ -35,8 +35,7 @@ export function campaignPath(path: string, campaign: URLSearchParams) {
 }
 
 export function previewRevision(value: unknown) {
-  return typeof value === 'string' &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?\+00:00$/.test(value)
+  return typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(value)
     ? value
     : undefined;
 }

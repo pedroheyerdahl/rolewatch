@@ -702,7 +702,7 @@ test.describe('open signup', () => {
     const attempts: unknown[] = [];
     await page.route('**/preview/matches', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
-      attempts.push(route.request().postDataJSON());
+      attempts.push(route.request().postDataJSON().answers);
       if (attempts.length === 1) {
         return route.fulfill({ status: 504, contentType: 'text/html', body: 'Gateway Timeout' });
       }
@@ -822,7 +822,9 @@ test.describe('open signup', () => {
     const other = await context.newPage();
     const changed = await other.request.post('/preview/matches', {
       headers: { origin: new URL(page.url()).origin },
-      data: { titles: ['AI Engineer'], residence: 'BR', work_arrangements: ['remote'] },
+      data: {
+        answers: { titles: ['AI Engineer'], residence: 'BR', work_arrangements: ['remote'] },
+      },
     });
     expect(changed.ok()).toBe(true);
     await other.close();
@@ -835,14 +837,31 @@ test.describe('open signup', () => {
     await expect(minimum).toHaveValue('500');
     await showMatches.click();
     await expect(matches).toHaveCount(2);
+    await page.reload();
+    await expect(matches).toHaveCount(2);
     await page.getByRole('link', { name: 'Create a free account' }).click();
     await expect(page).toHaveURL(
       /\/sign-in\?mode=register&utm_source=community&signup_entry=preview&preview_revision=/,
     );
     await fillSignupDetails(page, `preview-signup-${Date.now()}@example.test`);
     await submitSignupPasswords(page);
+    await expect(page.getByRole('link', { name: 'Back to sign up' })).toHaveAttribute(
+      'href',
+      /preview_revision=/,
+    );
+    const duringVerification = await context.request.post('/preview/matches', {
+      headers: { origin: new URL(page.url()).origin },
+      data: { answers: { titles: ['Different tab'], residence: 'BR' } },
+    });
+    expect(duringVerification.ok()).toBe(true);
     await page.getByLabel('Verification code').fill('123456');
     await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/preview?review=1');
+    await expect(minimum).toHaveValue('500');
+    await showMatches.click();
+    await page.getByRole('button', { name: 'Continue without my résumé' }).click();
+    await expect(matches).toHaveCount(2);
+    await page.getByRole('button', { name: 'Save my search preferences' }).click();
     await expect(page).toHaveURL('/inbox');
     const claimed = await page.request.get('/api/guest-preview/claim');
     expect(await claimed.json()).toMatchObject({
@@ -897,9 +916,10 @@ test.describe('open signup', () => {
     const prepared = await page.request.put('/preview/matches', { headers: { origin } });
     expect(prepared.status()).toBe(204);
     expect(prepared.headers()['set-cookie']).toContain('rolewatch-preview=');
+    const revision = crypto.randomUUID();
     const post = (data: typeof answers) =>
       page.request.post('/preview/matches', {
-        data,
+        data: { answers: data, revision },
         headers: {
           origin,
           accept: 'application/x-ndjson',
@@ -912,7 +932,7 @@ test.describe('open signup', () => {
     const preview = await post(answers);
     expect(preview.status()).toBe(502);
 
-    await page.goto('/sign-in?mode=register&signup_entry=preview');
+    await page.goto(`/sign-in?mode=register&signup_entry=preview&preview_revision=${revision}`);
     await fillSignupDetails(page, `preview-lost-response-${Date.now()}@example.test`);
     await submitSignupPasswords(page);
     await page.getByLabel('Verification code').fill('123456');

@@ -1589,14 +1589,16 @@ async def create_resume_preview(request: Request):
 async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
     with bind_connection_pool(request.app.state.guest_pool):
         reservation = await run_in_threadpool(guest_preview.reserve_resume, x_preview_id) if x_preview_id else None
-        preview_id, titles, skills = await _read_resume(request, guest_preview.read_resume, reservation)
-    return {"preview_id": preview_id, "titles": titles, "skills": skills}
+        preview_id, titles, skills, revision = await _read_resume(request, guest_preview.read_resume, reservation)
+    return {"preview_id": preview_id, "titles": titles, "skills": skills, "resume_revision": revision}
 
 
 class GuestPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preview_id: UUID | None = None
     answers: guest_preview.Answers
+    revision: UUID | None = None
+    resume_revision: UUID | None = None
 
 
 @app.get("/internal/guest-preview")
@@ -1614,6 +1616,7 @@ def guest_preview_status(preview_id: UUID, http: Request):
 @app.post("/internal/guest-preview")
 async def guest_matches(request: GuestPreviewRequest, http: Request):
     progress = guest_preview.PreviewProgress(request.preview_id, time.monotonic() + guest_preview.RESPONSE_SECONDS)
+    progress.revision, progress.resume_revision = request.revision, request.resume_revision
     with bind_connection_pool(http.app.state.guest_pool):
         try:
             reservation = await run_in_threadpool(guest_preview.start_match, request.answers, progress)
@@ -1623,6 +1626,8 @@ async def guest_matches(request: GuestPreviewRequest, http: Request):
         except guest_preview.PreviewExpired:
             http.state.reason = "guest_preview_expired"
             return Response(status_code=410)
+        except guest_preview.PreviewResumeChanged:
+            return Response(status_code=412)
         # Work owns the lease once admitted, even when the browser leaves.
         task = asyncio.create_task(guest_match_result(reservation, http, progress))
         task.add_done_callback(lambda finished: finished.exception() if not finished.cancelled() else None)
@@ -1643,7 +1648,7 @@ async def guest_match_result(reservation, http, progress):
         except TimeoutError:
             progress.timed_out = True
             matches = progress.matches
-    identity = {"preview_id": str(progress.preview_id), "revision": progress.revision.astimezone(UTC).isoformat()}
+    identity = {"preview_id": str(progress.preview_id), "revision": str(progress.revision)}
     if matches is None:
         return 429, {**identity, "detail": "Previews are full for today."}
     if progress.timed_out and not matches:
@@ -1669,12 +1674,13 @@ async def guest_match_updates(task, progress):
 
 class GuestPreviewClaim(BaseModel):
     preview_id: UUID
-    revision: AwareDatetime | None = None
+    revision: UUID
 
 
-@app.post("/api/guest-preview/claim")
+@app.post("/api/guest-preview/claim-selected")
 def claim_guest_preview(request: GuestPreviewClaim):
-    return {"claimed": guest_preview.claim(request.preview_id, request.revision)}
+    status = guest_preview.claim(request.preview_id, request.revision)
+    return {"claimed": status == "claimed", "status": status}
 
 
 @app.put("/api/profile/resume")
