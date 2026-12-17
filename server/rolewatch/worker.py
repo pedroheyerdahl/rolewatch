@@ -102,28 +102,29 @@ def replay_paused_screening(limit):
         grouped[row["workspace_id"], row["run_id"]].append(row["version"])
     worker_id = uuid4()
     outcomes, missing = Counter(), Counter()
-    for (workspace, run_id), versions in grouped.items():
-        with bind_workspace(workspace):
-            for batch in batched(versions, RESCREEN_BATCH_SIZE):
-                try:
-                    with db() as conn:
-                        tasks = screening_runs.claim_replays(
-                            conn, {"id": run_id, "worker_id": worker_id}, (), len(batch), versions=list(batch))
-                except CancelledError:
-                    break
-                for task in tasks:
-                    outcome, step = assess(task, SCREENING_GRAPH, replay=True)
-                    outcomes[outcome] += 1
-                    if step:
-                        missing[step] += 1
-            with db() as conn:
-                ready = conn.execute("""
-                    UPDATE runs r SET state='screening',error=NULL WHERE r.id=%s AND r.state='paused' AND r.error=%s
-                    AND NOT EXISTS (SELECT FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running'))
-                    RETURNING id
-                """, (run_id, OPENAI_QUOTA_ERROR)).fetchone()
-                if ready:
-                    screening_runs.settle_run(conn, run_id, notify=False)
+    with lease_heartbeat(worker_id):
+        for (workspace, run_id), versions in grouped.items():
+            with bind_workspace(workspace):
+                for batch in batched(versions, RESCREEN_BATCH_SIZE):
+                    try:
+                        with db() as conn:
+                            tasks = screening_runs.claim_replays(
+                                conn, {"id": run_id, "worker_id": worker_id}, (), len(batch), versions=list(batch))
+                    except CancelledError:
+                        break
+                    for task in tasks:
+                        outcome, step = assess(task, SCREENING_GRAPH, replay=True)
+                        outcomes[outcome] += 1
+                        if step:
+                            missing[step] += 1
+                with db() as conn:
+                    ready = conn.execute("""
+                        UPDATE runs r SET state='screening',error=NULL WHERE r.id=%s AND r.state='paused' AND r.error=%s
+                        AND NOT EXISTS (SELECT FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running'))
+                        RETURNING id
+                    """, (run_id, OPENAI_QUOTA_ERROR)).fetchone()
+                    if ready:
+                        screening_runs.settle_run(conn, run_id, notify=False)
     return {"selected": len(rows), "outcomes": dict(outcomes), "first_missing_reply": dict(missing)}
 
 

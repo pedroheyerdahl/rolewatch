@@ -84,8 +84,10 @@ def main():
     elif args.command == "replay-paused-screening":
         if args.limit < 1:
             replay.error("--limit must be positive")
+        from .store import bind_connection_pool, connection_pool
         from .worker import replay_paused_screening
-        print(json.dumps(replay_paused_screening(args.limit), sort_keys=True))
+        with connection_pool(max_size=2) as pool, bind_connection_pool(pool):
+            print(json.dumps(replay_paused_screening(args.limit), sort_keys=True))
     else:
         invitation = allow_workspace_email(args.email)
         print({
