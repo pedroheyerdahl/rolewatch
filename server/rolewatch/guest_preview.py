@@ -156,7 +156,10 @@ def _screen(envelope, *, saved_facts_only, start_before, response_deadline):
         # A guest waits on the page, so the preview skips employer research. A fact it would find stays unknown.
         research=lambda _posting, **_needs: (None, None))
     try:
-        posting = index_store.collected_posting(posting)
+        collected = index_store.collected_posting(posting)
+        if collected is None:
+            return posting, None, False
+        posting = collected
         result = SCREENING_GRAPH.invoke({"input": {**envelope, "posting": posting}}, context=attempt)["result"]
     except PaidUsageLimit:
         raise

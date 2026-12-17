@@ -252,21 +252,6 @@ def test_a_remote_label_waits_for_the_form_of_a_remote_only_search(monkeypatch, 
     assert model.calls == []
 
 
-@pytest.mark.parametrize("missing", ["detail_unavailable", "detail_pending"])
-@pytest.mark.parametrize(("area", "outcome", "scope"), [
-    ("BR", "needs_review", "unknown"), ("US", "excluded", "excluded"),
-])
-def test_missing_detail_flags_a_match_but_keeps_an_explicit_conflict(model, reads, missing, area, outcome, scope):
-    reads["facts"] = PostingFacts.model_validate({"work_options": claim(
-        {"mode": "remote", "hiring_area": [area]}, f"Remote within {area}.")})
-    result = screen(opening({"workplaceType": "remote"}, **{missing: True}))["result"]
-    assert (result["outcome"], result["location_scope"]) == (outcome, scope)
-    # A result read while the page loads is checked again once it lands, whatever it decided.
-    assert result.get("detail_pending", False) == (missing == "detail_pending")
-    if outcome == "needs_review":
-        assert any("employer" in item for item in result["uncertainties"])
-
-
 def test_an_unstated_hiring_area_stays_visible_with_its_unknown(model, reads):
     reads["facts"] = PostingFacts.model_validate({"role_level": claim("senior", "Senior hands-on role.")})
     output = screen(opening({"workplaceType": "remote"}, description=f"{DUTY}\nSenior hands-on role."))

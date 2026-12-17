@@ -4,18 +4,20 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, index_text, screening_runs,
-                       store, workday_feed)
+from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, index_text, index_version,
+                       screening_runs, store, workday_feed, worker)
 from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
 from rolewatch.config import LOCAL_WORKSPACE_ID
-from rolewatch.queues import JOBS, TO_REVIEW
-from tests.index_fixtures import SLOT, WVU_SITES, claim, crawl, index_rows, list_posting, openings, workday_posting
+from rolewatch.posting_facts import PostingFacts
+from tests.index_fixtures import BOARD, SLOT, WVU_SITES, claim, crawl, index_rows, list_posting, openings, workday_posting
 
 
 def feed_row(requisition, title, seen, *, url_requisition=None, site="WVUH", listed=True):
@@ -49,9 +51,8 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     settings = Settings(residence="BR", work_arrangements=["remote"])
     match, = index_match.match(None, {}, settings)
     posting = store.screening_posting(match["posting"])
-    pending = {**posting, "detail_pending": True}
-    assert index_store.collected_posting(posting) == pending
-    assert index_store.collected_posting(posting) == pending
+    assert index_store.collected_posting(posting) is None
+    assert index_store.collected_posting(posting) is None
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     assert description_facts.labels(posting) == ["Remote Nationwide"]
 
@@ -66,13 +67,13 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     index_store.finish_workday_detail(request, throttled=0)
     for failures in (1, 2):
         index_crawl.collect_workday_details(lambda: None, lambda: False)
-        assert index_store.collected_posting(posting) == pending
+        assert index_store.collected_posting(posting) is None
         with store.db(control=True) as conn:
             assert conn.execute("UPDATE rolewatch_index.workday_details SET due_at=now() WHERE failures=%s",
                                 (failures,)).rowcount == 1
     index_crawl.collect_workday_details(lambda: None, lambda: False)
     verified = index_store.collected_posting(posting)
-    # The page's arrival, or the end of its retries, makes a new version that checks a pending result again.
+    # The assessment identity changes only when verified evidence arrives.
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
@@ -80,7 +81,7 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         page = store.screening_posting(match["posting"], conn=conn)[store.WORKDAY_PAGE]
     if not recovers:
-        assert (verified, page) == ({**posting, "detail_unavailable": True}, "unavailable")
+        assert verified is None and page == "pending"
         return
     assert page == description_facts.read_key(verified)
     assert description_facts.labels(verified) == ["Remote Nationwide\nUS"]
@@ -510,34 +511,112 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
         assert api.job_detail(conn, "nurse")["posting_closed_at"].date().isoformat() == "2026-12-01"
 
 
-def test_a_result_read_while_the_workday_page_loads_stays_shown_until_the_page_rechecks_it(workspace_database,
-                                                                                            monkeypatch):
-    listing = {"outcome": "needs_review", "location_scope": "unknown", "unknowns": [{"criterion": "residence"}],
-               "detail_pending": True}
-    with store.db() as conn:
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                        VALUES ('j','Engineer','Acme','https://example.test/j','a1','{"key":"workday:j"}')""")
-        conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('j','s')")
-        conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES ('a1','j','complete',%s,%s)",
-                     (Jsonb({"posting": {"index_board_version": "v1"}}), Jsonb(listing)))
-    monkeypatch.setattr(screening_runs, "rescreen_postings", rescreen := Mock())
+def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_results(workspace_database, monkeypatch):
+    listing = {**workday_posting("JR1", "Engineer"), "location": "Virtual, Georgia, United States of America"}
+    old = index_version.posting_version("workday", listing)
+    current = {**listing, "description": "Build production systems."}
+    version = index_version.posting_version("workday", current)
+    alias = "greenhouse:acme:42"
+    workspace_posting = store.stored_posting({**listing, "key": alias, index_version.INDEX_BOARD_VERSION: old})
+    job_id = store.posting_id(workspace_posting)
+    with store.db(control=True) as conn:
+        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "harvest")
+        list_posting(conn, BOARD, {**listing, "key": alias, "url": "https://job-boards.greenhouse.io/acme/jobs/42"})
+        opening = list_posting(conn, WVU_SITES[0], current)
+        conn.execute("INSERT INTO rolewatch_index.workday_details(version) VALUES (%s)", (old,))
 
-    def rechecks(page):
+    with store.db() as conn:
+        store.save_profile(conn, {"facts": [], "languages": [],
+                                  "criteria": {"residence": "BR", "work_arrangements": ["remote"]}})
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+                        SELECT id,%(title)s,%(company)s,%(url)s,id,%(posting)s,status
+                        FROM (VALUES (%(id)s,'Not applied yet'),('saved','Submitted')) AS j(id,status)""",
+                     listing | {"id": job_id, "posting": Jsonb(workspace_posting)})
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id,ranked) VALUES (%s,%s,true),('saved',%s,true)",
+                     (job_id, opening, opening))
+        legacy = {"outcome": "needs_review", "location_scope": "unknown", "uncertainties": [
+            "We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location.",
+        ]}
+        conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
+                        SELECT id,id,'complete',%s,%s FROM jobs""",
+                     (Jsonb({"posting": {index_version.INDEX_BOARD_VERSION: old}}), Jsonb(legacy)))
+        # A legacy workspace can keep a different, still-live ATS key for the same job.
+        for source_version in (None, old, version):
+            material = store.screening_posting(
+                {**workspace_posting, index_version.INDEX_BOARD_VERSION: source_version}, conn=conn)
+            assert (material["key"], workday.native_key(material)) == (alias, listing["key"])
+            assert material[store.WORKDAY_PAGE] == "pending"
+            if source_version is None:
+                assert index_store.collected_posting(material) is None
+
+    client = TestClient(api.app)
+
+    def jobs_in(queue):
+        response = client.get("/api/jobs/browse", params={"queue": queue})
+        assert response.status_code == 200, response.text
+        return [job["id"] for job in response.json()["jobs"]]
+
+    def screen(graph, expected):
         with store.db(control=True) as conn:
-            conn.execute("DELETE FROM rolewatch_index.workday_details")
-            conn.execute(f"INSERT INTO rolewatch_index.workday_details(version,page,due_at,expires_at) VALUES {page}")
-        with store.db() as conn:
-            return screening_runs.recheck_workday_pages(conn)
+            task, = screening_runs.claim_assessments(conn, uuid4())
+        assert task["job_id"] == job_id
+        assert task["input"]["posting"]["description"] == expected["description"]
+        worker.assess(task, graph)
 
-    # Still loading, or a page the version can no longer read: nothing to check again.
-    assert rechecks("('v1',NULL,now(),now()+interval '1 day')") == 0
-    assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,'epoch')""") == 0
-    assert rechecks("""('v1','{"detail_digest":"d1"}',NULL,now()+interval '1 day')""") == 1
-    assert [job["posting"] for job in rescreen.call_args.args[2]] == [{"key": "workday:j"}]
+    assert jobs_in("review") == []
+    worker.maintain_workspace()
     with store.db() as conn:
-        # The recheck carries the page state in its version, and the listing's result stays in the inbox meanwhile.
-        conn.execute("INSERT INTO assessments(version,job_id,input) VALUES ('a2','j',%s)",
-                     (Jsonb({"posting": {"index_board_version": "v1", store.WORKDAY_PAGE: "d1"}}),))
-        conn.execute("UPDATE jobs SET current_version='a2',previous_assessment_version='a1'")
-        assert conn.execute(f"SELECT a.version {JOBS} WHERE {TO_REVIEW}").fetchall() == [{"version": "a1"}]
-        assert screening_runs.recheck_workday_pages(conn) == 0
+        conn.execute("""INSERT INTO assessments(version,job_id,state,input,result) VALUES
+                        ('previous',%s,'complete','{}','{"outcome":"strong","location_scope":"eligible"}')""", (job_id,))
+        conn.execute("UPDATE jobs SET previous_assessment_version='previous' WHERE id=%s", (job_id,))
+    assert jobs_in("review") == []  # An earlier eligible result cannot stand in for the new listing.
+
+    graph = Mock()
+    screen(graph, current)
+    graph.invoke.assert_not_called()
+    with store.db(control=True) as conn:
+        conn.execute("""UPDATE rolewatch_index.workday_details SET due_at=NULL,failures=3,expires_at='epoch'
+                        WHERE version=%s""", (version,))
+    worker.maintain_workspace()
+
+    info = {"jobReqId": "JR1", "title": listing["title"], "location": listing["location"],
+            "remoteType": "Flexible", "jobDescription": current["description"],
+            "jobRequisitionLocation": {"descriptor": "USA-GA", "country": {"alpha2Code": "US"}}}
+    fetch = Mock(return_value={"jobPostingInfo": info})
+    monkeypatch.setattr(workday, "fetch_json", fetch)
+    monkeypatch.setattr(description_facts, "extract", lambda *_: (PostingFacts(), {}))
+
+    def fetch_and_resume():
+        index_crawl.collect_workday_details(lambda: None, lambda: False)
+        worker.maintain_workspace()
+        assert jobs_in("review") == []
+
+    fetch_and_resume()
+    assert fetch.call_count == 1
+    assert index_rows("SELECT version,failures FROM rolewatch_index.workday_details") == [{"version": version, "failures": 0}]
+    # Reopening the same assessment must work if the page expires before it runs and then reloads unchanged.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.workday_details SET expires_at='epoch'")
+    screen(graph, current)
+    graph.invoke.assert_not_called()
+    fetch_and_resume()
+
+    latest = {**current, "description": "Maintain production systems."}
+
+    def replace_during_screening(*args, **kwargs):
+        with store.db(control=True) as conn:
+            list_posting(conn, WVU_SITES[0], latest)
+        return {"result": {"outcome": "strong", "location_scope": "eligible"}}
+
+    screen(SimpleNamespace(invoke=replace_during_screening), current)
+    assert jobs_in("review") == []
+    worker.maintain_workspace()
+    screen(graph, latest)
+    graph.invoke.assert_not_called()
+    fetch.return_value = {"jobPostingInfo": {**info, "jobDescription": latest["description"]}}
+    fetch_and_resume()
+    screen(worker.SCREENING_GRAPH, latest)
+    assert jobs_in("review") == []
+    assert jobs_in("screened_out") == [job_id]
+    assert jobs_in("applications") == ["saved"]
