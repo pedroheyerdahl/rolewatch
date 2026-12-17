@@ -24,7 +24,7 @@ from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessment
                                    process_next, record_presence, start_search)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, pilot, store,
+from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, store,
                        title_triage, worker)
 from rolewatch.boards.application import Form
 from rolewatch.posting_facts import PostingFacts
@@ -884,57 +884,6 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     read_board.assert_not_called()
 
 
-def test_paused_replay_cli_continues_past_missing_replies_and_settles(workspace_database, monkeypatch, capsys):
-    provider = Mock(side_effect=AssertionError("A saved-answer replay cannot call OpenAI"))
-    monkeypatch.setattr(paid_usage.ai_route, "run", provider)
-
-    def replay(*args):
-        monkeypatch.setattr(sys, "argv", ["pilot", "replay-paused-screening", *args])
-        pilot.main()
-        return json.loads(capsys.readouterr().out.splitlines()[-1])
-
-    with store.db() as conn:
-        previous = store.enqueue_run(conn, "rescreen")
-        run = store.enqueue_run(conn, "search")
-        new_profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
-        for index in range(2):
-            posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://fixture.com/{index}",
-                       "title": f"Fixture {index}"}
-            assert store.version_posting(conn, posting, DEMO_PROFILE, previous)
-            conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
-                            WHERE job_id=%s""", (store.posting_id(posting),))
-            assert store.version_posting(conn, posting, new_profile, run)
-            record_presence(conn, "fixture", [store.posting_id(posting)])
-        screening_runs.save_run_step(conn, run, "index_match", "Index matching")
-        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
-        cold = conn.execute("""SELECT j.title,j.current_version,j.previous_assessment_version FROM jobs j
-                              ORDER BY j.current_version LIMIT 1""").fetchone()
-        conn.execute("UPDATE assessments SET attempts=1 WHERE version=%s", (cold["current_version"],))
-        conn.execute("""UPDATE assessments SET result='{"outcome":"plausible"}' WHERE version=%s""",
-                     (cold["previous_assessment_version"],))
-
-    first = replay("--limit", "1")
-    assert first["first_missing_reply"] == {"preference_rank": 1}
-    assert first["selected"] == 1
-    assert replay("--limit", "1", "--after", first["next_cursor"]) == {
-        "selected": 1, "outcomes": {"complete": 1}, "first_missing_reply": {}, "next_cursor": None,
-    }
-    with store.db() as conn:
-        assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s",
-                            (cold["current_version"],)).fetchone() == {"state": "queued", "attempts": 1}
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
-    brief = graph.stage_brief(graph.criteria_from(new_profile), "ranking")
-    rank_input = {"preferences": brief, "title": cold["title"], "description": POSTING["description"]}
-    store.save_reply(graph.digests(["preference_rank"])["preference_rank"], graph.digest(rank_input), {"score": 65})
-    assert replay()["outcomes"] == {"complete": 1}
-    with store.db() as conn:
-        assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run,)).fetchone() == {
-            "state": "complete", "error": None,
-        }
-        assert conn.execute("""SELECT first_matches_email_due_at FROM rolewatch_control.workspaces
-                            WHERE id=current_setting('rolewatch.workspace_id')::uuid""").fetchone()["first_matches_email_due_at"]
-    provider.assert_not_called()
-
 
 def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_database, monkeypatch):
     started, release = Event(), Event()
@@ -1396,8 +1345,9 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         waiting = detail("ambiguous")
         assert waiting["review_pending"] and waiting["review_question"]
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
-        with store.db() as conn:  # As when provider billing pauses screening.
-            conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET retry_at=now()+interval '10 minutes' WHERE job_id=%s",
+                         (ids["agent"],))
         response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
             "decision": "accept", "version": waiting["version"],
         })

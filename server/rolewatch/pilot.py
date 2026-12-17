@@ -1,7 +1,5 @@
 """Rolewatch database migration, invitation, and dedup recheck commands."""
 import argparse
-import json
-from uuid import UUID
 
 from .auth import local_workspace_id
 from . import index_dedup, index_store
@@ -74,31 +72,12 @@ def main():
     recheck = commands.add_parser("recheck-merges",
                                   help="Count, or with --apply reverse, past dedup merges today's rules would not make")
     recheck.add_argument("--apply", action="store_true")
-    replay = commands.add_parser("replay-paused-screening", help="Try a bounded set of billing-paused checks without paid calls")
-    replay.add_argument("--limit", type=int, default=1000)
-    replay.add_argument("--after", metavar="CURSOR", help="Continue after the previous page's next_cursor")
     args = parser.parse_args()
 
     if args.command == "migrate":
         print(f"Applied {migrate(provision_local=local_workspace_id() is not None)} database migrations")
     elif args.command == "recheck-merges":
         recheck_merges(args.apply)
-    elif args.command == "replay-paused-screening":
-        if args.limit < 1:
-            replay.error("--limit must be positive")
-        after = None
-        if args.after is not None:
-            workspace, _, version = args.after.partition("/")
-            try:
-                after = (UUID(workspace), version)
-                if len(version) != 64 or any(char not in "0123456789abcdef" for char in version):
-                    raise ValueError
-            except ValueError:
-                replay.error("--after must be a next_cursor returned by an earlier page")
-        from .store import bind_connection_pool, connection_pool
-        from .worker import replay_paused_screening
-        with connection_pool(max_size=2) as pool, bind_connection_pool(pool):
-            print(json.dumps(replay_paused_screening(args.limit, after=after), sort_keys=True))
     else:
         invitation = allow_workspace_email(args.email)
         print({

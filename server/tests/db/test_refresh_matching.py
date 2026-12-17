@@ -2,20 +2,15 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timedelta, UTC
-from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import RateLimitError
-from psycopg.errors import LockNotAvailable
 
 from tests.search_fixtures import POSTING, claim_test_assessments, process_next, refresh_index
 
 from rolewatch import api, screening_runs, stops, store, worker
-from rolewatch.telemetry import OPENAI_QUOTA_ERROR
 
 CRITERIA = {"residence": "BR", "skills": ["Build pipelines"]}
 
@@ -159,74 +154,6 @@ def test_a_due_search_takes_priority_between_preference_update_batches(conn, mon
     assert process_next(None)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (rescreen,)).fetchone()["state"] == "queued"
     assert screening_runs.claim_run(conn, uuid4())["kind"] == "search"
-
-
-@pytest.mark.parametrize("failure", [None, "timeout", "ranking_billing", "triage_billing", "expired_lease"])
-def test_matching_resumes_billing_paused_work(client, monkeypatch, profile, failure):
-    response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
-    message = "You have no credits remaining. Add credits to continue using the API."
-    refusal = RateLimitError(message, response=response, body={"message": message})
-    rank_errors = {"ranking_billing": refusal, "timeout": TimeoutError("Index ranking timed out")}
-
-    def rank(*_args, **_kwargs):
-        if error := rank_errors.get(failure):
-            raise error
-        if failure == "expired_lease":
-            with store.db() as conn:
-                conn.execute("UPDATE runs SET lease_expires_at=clock_timestamp() WHERE state='running'")
-        return []
-
-    monkeypatch.setattr(worker.index_cascade.index_match, "match", rank)
-    monkeypatch.setattr(worker.index_crawl, "refresh_watched", lambda run: False)
-    if failure == "triage_billing":
-        monkeypatch.setattr(worker.index_cascade, "_triage", lambda *_: SimpleNamespace(
-            issue=OPENAI_QUOTA_ERROR, skipped=set(),
-        ))
-
-    with store.db() as conn:
-        run = store.enqueue_run(conn, "search")
-        screening_runs.save_run_step(conn, run, "index_match", "Index matching")
-        assert store.version_posting(conn, POSTING, profile, run)
-        screening_runs.settle_run(conn, run, collected=True)
-        original, = claim_test_assessments(conn)
-        # Exercise a run left paused by a worker from before billing waits moved to individual assessments.
-        screening_runs.requeue_claimed_assessment(conn, original, attempts=original["attempt"] - 1)
-        conn.execute("UPDATE runs SET state='paused',error=%s WHERE id=%s", (OPENAI_QUOTA_ERROR, run))
-        assert not claim_test_assessments(conn)
-        refreshed = conn.execute("SELECT clock_timestamp() AS at").fetchone()["at"]
-
-    if failure is None:
-        def retire(conn):
-            # Cancellation locks the run before it writes the inbox revision.
-            with pytest.raises(LockNotAvailable), store.db() as competing:
-                competing.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE NOWAIT", (run,))
-            return True
-
-        monkeypatch.setattr(worker.index_store, "watched_ads", lambda _: (True, {}, {}))
-        retirement = Mock(side_effect=retire)
-        monkeypatch.setattr(worker.index_store, "retire_watched_sightings", retirement)
-
-    assert client.get("/api/matching").json()["checking"] == {"count": 1, "delay": "billing", "resumes_at": None}
-    refresh_index(refreshed)
-    # Preferences queue their own match after the refresh, so maintenance inserts no search.
-    assert client.put("/api/criteria", json=CRITERIA).status_code == 200
-    worker.maintenance_tick()
-    assert process_next(None)
-    worker.maintenance_tick()
-
-    recovered = failure in (None, "timeout")
-    assert client.get("/api/matching").json()["checking"]["delay"] == (None if recovered else "billing")
-    with store.db() as conn:
-        tasks = claim_test_assessments(conn)
-        if recovered:
-            resumed, = tasks
-            assert (resumed["version"], resumed["attempt"]) == (original["version"], original["attempt"])
-        else:
-            assert not tasks
-        assert not claim_test_assessments(conn)
-    assert len(searches()) == 2
-    if failure is None:
-        retirement.assert_called_once()
 
 
 def test_a_refresh_requeues_a_failed_preference_update(conn, monkeypatch, profile):

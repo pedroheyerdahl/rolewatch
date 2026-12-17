@@ -30,3 +30,9 @@ def drop_pause(conn, _version):
 
 def prioritize_screening(conn, _version):
     conn.execute("ALTER TABLE assessments ADD COLUMN priority_requested boolean NOT NULL DEFAULT false")
+
+
+
+def resume_legacy_billing_runs(conn, _version):
+    """Put legacy billing-paused runs back under the normal screening worker."""
+    conn.execute("UPDATE runs SET state='screening',error=NULL WHERE state='paused'")

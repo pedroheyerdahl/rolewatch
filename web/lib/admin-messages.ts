@@ -162,7 +162,6 @@ export const adminMessages = {
   Complete: ['Concluída', 'Completa'],
   Collecting: ['Coletando', 'Recopilando'],
   Screening: ['Avaliando', 'Evaluando'],
-  'Paused for billing': ['Pausada por cobrança', 'Pausada por facturación'],
   Partial: ['Parcial', 'Parcial'],
   Cancelled: ['Cancelada', 'Cancelada'],
   'Sources read': ['Fontes lidas', 'Fuentes leídas'],

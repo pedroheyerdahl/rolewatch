@@ -255,7 +255,6 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
             "state": "screening", "worker_id": None,
         }
         assert conn.execute("UPDATE assessments SET attempts=1 WHERE run_id=%s", (refresh,)).rowcount == 3
-        conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (refresh,))
 
     monkeypatch.setattr(index_cascade, "candidate_limit", lambda: 1)
     # Reordering preferences requests a match while keeping the saved screening versions.
