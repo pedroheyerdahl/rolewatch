@@ -148,7 +148,6 @@ def process_run(run, submit_watch=None):
         for batch in batched(job_ids, RESCREEN_BATCH_SIZE):
             with db() as conn:
                 screening_runs.prepare_search_rechecks(conn, run, list(batch))
-        replay_rechecks(run, set())
         with db() as conn:
             check_run_cancelled(conn, run_id, lock=True)
             screening_runs.settle_run(conn, run_id, collected=True)

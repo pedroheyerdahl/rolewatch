@@ -289,8 +289,9 @@ A daily limit holds the assessment until the next UTC day, and the monthly limit
 until the 1st of the next month. A
 stage that cannot be read after the worker's last attempt publishes the opening
 with that stage's facts marked unread, and the card lists them under Things to
-confirm. When billing pauses a run, restore credit. The next matching pass
-that finishes without a billing refusal resumes it.
+confirm. If every provider route refuses for billing, restore credit. Checks
+that need the provider retry after its cooldown. Checks that can finish from
+saved answers keep running.
 
 ### Long-tail index sources
 

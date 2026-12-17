@@ -138,8 +138,10 @@ Matching batches unseen titles against the workspace's Search Brief and caches t
 The [screening module](../server/rolewatch/screening_runs.py) decides which work a
 preferences save queues in the same transaction as the save. Ranking uses the
 whole brief. Only changes to screening inputs also queue a pass over open,
-undecided jobs. A search retries cancelled checks. When a deploy changes the
-screening policy, the worker queues one such pass in each account that shows a
+undecided jobs. A search retries cancelled checks and hands its queued assessments
+to screening as soon as collection ends. The screening worker reuses saved model
+replies and puts fresh checks ahead of rechecks within each priority. When a
+deploy changes the screening policy, the worker queues one such pass in each account that shows a
 result decided under the earlier policy. A rank-only change reuses a completed
 screening decision when its posting, board evidence, and screening profile
 still match. Postings with a readable application form or an employer-location
@@ -164,8 +166,8 @@ First assessments take priority over rechecks. The inbox shows when deferred
 assessments resume, and Admin shows why a pass is waiting. See [title triage](AI_WORKFLOWS.md#51-title-triage) for its cache and failure behavior.
 Optional pay and eligibility evidence can remain unconfirmed at a limit. Users don't start, pause or cancel
 matching; the admin can cancel a stuck pass, and the next index refresh matches
-the account again. A match pass that ends without a billing refusal resumes
-billing-paused screening. The next refresh retries a failed preferences update.
+the account again. A billing refusal defers the affected assessment until the
+provider's cooldown ends. The next refresh retries a failed preferences update.
 [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries

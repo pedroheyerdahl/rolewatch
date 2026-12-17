@@ -6,7 +6,7 @@ from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from . import index_text, index_version, store
+from . import ai_route, index_text, index_version, store
 from .boards import workday
 from .boards.application import form_target
 from .config import model_configured
@@ -534,7 +534,7 @@ def requeue_claimed_run(conn, run):
 
 
 def resume_billing_screening(conn):
-    """Resume billing-paused screening after a match pass without a billing refusal."""
+    """Resume runs paused for billing by an older worker after a successful match pass."""
     for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
         settle_run(conn, run["id"])
 
@@ -712,15 +712,12 @@ def _defer_if_needed(conn, task, exc):
     retry_at = None
     if isinstance(exc, WorkspaceBlocked):
         reason = str(exc)
-    elif (task["run_id"] and failure_reason(exc) == OPENAI_QUOTA_ERROR
-          and conn.execute("""UPDATE runs SET state='paused',error=%s
-                              WHERE id=%s AND state IN ('screening','paused')""",
-                           (OPENAI_QUOTA_ERROR, task["run_id"])).rowcount):
-        # A billing refusal, or the pause that follows one, holds the whole run until a match pass gets through.
-        # This assessment is still running under its claim, so the run has pending work.
-        reason = None
     elif isinstance(exc, PaidUsageLimit) and exc.work_deferred:
         reason, retry_at = exc.reason, exc.retry_at
+    elif failure_reason(exc) == OPENAI_QUOTA_ERROR:
+        # Wait on the provider's cooldown without holding checks that can finish from saved answers.
+        reason = OPENAI_QUOTA_ERROR
+        retry_at = datetime.now(UTC) + timedelta(seconds=max(1, ai_route.paused_seconds()))
     else:
         return False
     conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
