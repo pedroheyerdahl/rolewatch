@@ -3,6 +3,7 @@ import gc
 import logging
 import os
 import signal
+from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from contextvars import copy_context
@@ -31,7 +32,7 @@ from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_po
                     require_database_schema,
                     refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, worker_draining,
                     worker_stopping)
-from .telemetry import context, event, failure_reason, stage
+from .telemetry import OPENAI_QUOTA_ERROR, context, event, failure_reason, stage
 
 
 def periodic_jobs():
@@ -80,6 +81,50 @@ def replay_rechecks(run, tried):
         for task in tasks:
             tried.add(task["version"])
             assess(task, SCREENING_GRAPH, replay=True)
+
+
+def replay_paused_screening(limit):
+    """Try each selected check once, using the worker's normal claim, replay and publication paths."""
+    with db(control=True) as conn:
+        rows = conn.execute("""
+            SELECT a.workspace_id,a.run_id,a.version
+            FROM runs r
+            JOIN assessments a ON (a.workspace_id,a.run_id)=(r.workspace_id,r.id)
+            JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
+            JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
+            WHERE r.state='paused' AND r.error=%s AND w.blocked_at IS NULL
+              AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
+            ORDER BY a.priority_requested DESC,r.created_at DESC,a.workspace_id,a.version
+            LIMIT %s
+        """, (OPENAI_QUOTA_ERROR, limit)).fetchall()
+    grouped = defaultdict(list)
+    for row in rows:
+        grouped[row["workspace_id"], row["run_id"]].append(row["version"])
+    worker_id = uuid4()
+    outcomes, missing = Counter(), Counter()
+    for (workspace, run_id), versions in grouped.items():
+        with bind_workspace(workspace):
+            for batch in batched(versions, RESCREEN_BATCH_SIZE):
+                try:
+                    with db() as conn:
+                        tasks = screening_runs.claim_replays(
+                            conn, {"id": run_id, "worker_id": worker_id}, (), len(batch), versions=list(batch))
+                except CancelledError:
+                    break
+                for task in tasks:
+                    outcome, step = assess(task, SCREENING_GRAPH, replay=True)
+                    outcomes[outcome] += 1
+                    if step:
+                        missing[step] += 1
+            with db() as conn:
+                ready = conn.execute("""
+                    UPDATE runs r SET state='screening',error=NULL WHERE r.id=%s AND r.state='paused' AND r.error=%s
+                    AND NOT EXISTS (SELECT FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running'))
+                    RETURNING id
+                """, (run_id, OPENAI_QUOTA_ERROR)).fetchone()
+                if ready:
+                    screening_runs.settle_run(conn, run_id, notify=False)
+    return {"selected": len(rows), "outcomes": dict(outcomes), "first_missing_reply": dict(missing)}
 
 
 def process_rescreen(run):
@@ -165,7 +210,7 @@ def assess(task, graph, *, replay=False):
                     return
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
-                return
+                return "replaced_or_superseded", None
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
               saved_answers_only(replay),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
@@ -178,9 +223,10 @@ def assess(task, graph, *, replay=False):
                     state["result"] = task["checkpoint"]
                 result = graph.invoke(state, context=attempt)["result"]
             with db() as conn:
-                screening_runs.finish_assessment(conn, task, result, issues=attempt.issues)
+                finished = screening_runs.finish_assessment(conn, task, result, issues=attempt.issues, notify=not replay)
+        return finished or "claim_lost", None
     except CancelledError:
-        return
+        return "claim_lost", None
     except Exception as exc:
         if not replay:
             # Shutdown can begin while the failed attempt is being saved.
@@ -192,8 +238,10 @@ def assess(task, graph, *, replay=False):
         if not worker_stopping():
             with db() as conn:
                 screening_runs.requeue_claimed_assessment(conn, task)
-            if not isinstance(exc, PaidCallNeeded):
-                event("replay_released", level="warn", reason=failure_reason(exc))
+            if isinstance(exc, PaidCallNeeded):
+                return "missing_reply", str(exc)
+            event("replay_released", level="warn", reason=failure_reason(exc))
+        return "deferred", None
     finally:
         if worker_stopping():
             with db() as conn:

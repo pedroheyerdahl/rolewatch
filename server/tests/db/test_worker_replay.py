@@ -3,7 +3,7 @@ import json
 import sys
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
 from subprocess import STDOUT, Popen
@@ -882,6 +882,77 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
         rank.assert_not_called()
     assert result == expected
     read_board.assert_not_called()
+
+
+def test_paused_screening_replay_is_bounded_and_never_calls_the_provider(conn, monkeypatch):
+    monkeypatch.setattr(worker, "db", lambda **_: nullcontext(conn))
+    provider = Mock(side_effect=AssertionError("A saved-answer replay cannot call OpenAI"))
+    monkeypatch.setattr(graph, "structured_model", lambda *args, **kwargs: provider)
+
+    class ReplayGraph:
+        def invoke(self, state, *, context):
+            posting = state["input"]["posting"]
+            if posting["title"] == "Uncached":
+                graph.invoke_screening(graph.PreferenceRank, "Rank", {}, step="preference_rank", model=OPENAI_MODEL)
+            return {"result": {"outcome": "excluded", "reason": "Saved evidence", "model_calls": 0}}
+
+    monkeypatch.setattr(worker, "SCREENING_GRAPH", ReplayGraph())
+    run = store.enqueue_run(conn, "search")
+    rows = {}
+    for title in ("Uncached", "Cached", "Outside the batch"):
+        posting = {**POSTING, "key": f"fixture:{title}", "title": title, "url": f"https://fixture.com/{len(rows)}"}
+        assert store.version_posting(conn, posting, DEMO_PROFILE, run)
+        rows[title] = store.posting_id(posting)
+    record_presence(conn, "fixture", list(rows.values()))
+    conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
+    conn.execute("UPDATE assessments SET priority_requested=true,attempts=1 WHERE job_id=ANY(%s)",
+                 ([rows["Uncached"], rows["Cached"]],))
+
+    assert worker.replay_paused_screening(2) == {
+        "selected": 2, "outcomes": {"complete": 1, "missing_reply": 1},
+        "first_missing_reply": {"preference_rank": 1},
+    }
+    provider.invoke.assert_not_called()
+    assert {row["title"]: (row["state"], row["attempts"]) for row in conn.execute("""
+        SELECT j.title,a.state,a.attempts FROM jobs j JOIN assessments a ON a.version=j.current_version
+    """)} == {"Uncached": ("queued", 1), "Cached": ("complete", 1), "Outside the batch": ("queued", 0)}
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
+
+
+def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_database, monkeypatch):
+    started, release = Event(), Event()
+    provider = Mock()
+
+    def request(*args, **kwargs):
+        provider(*args, **kwargs)
+        started.set()
+        assert release.wait(5)
+        return {"parsed": {"score": 65}, "parsing_error": None}
+
+    monkeypatch.setattr(graph, "invoke_openai", request)
+    profile = store.screening_profile(DEMO_PROFILE)
+    key = {"step": "preference_rank", "model": OPENAI_MODEL}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(copy_context().run, graph.assess_preference, {"posting": POSTING, "profile": profile})
+        try:
+            assert started.wait(5)
+            second = pool.submit(copy_context().run, graph.invoke_screening, graph.PreferenceRank, graph.RANK_PROMPT,
+                                 {"title": POSTING["title"], "description": POSTING["description"]},
+                                 context={"preferences": graph.stage_brief(graph.criteria_from(profile), "ranking")}, **key)
+            with store.db(control=True) as control:
+                for _ in range(100):
+                    if control.execute("""SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory'
+                                          AND NOT granted AND database=(SELECT oid FROM pg_database
+                                          WHERE datname=current_database())) AS pending""").fetchone()["pending"]:
+                        break
+                    sleep(0.02)
+                else:
+                    pytest.fail("The second assessment did not wait for the first reply")
+        finally:
+            release.set()
+        assert first.result(timeout=5) == (65, 1)
+        assert second.result(timeout=5)["saved"]
+    provider.assert_called_once()
 
 
 def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needing_a_paid_call(

@@ -1,5 +1,6 @@
 """Rolewatch database migration, invitation, and dedup recheck commands."""
 import argparse
+import json
 
 from .auth import local_workspace_id
 from . import index_dedup, index_store
@@ -72,12 +73,19 @@ def main():
     recheck = commands.add_parser("recheck-merges",
                                   help="Count, or with --apply reverse, past dedup merges today's rules would not make")
     recheck.add_argument("--apply", action="store_true")
+    replay = commands.add_parser("replay-paused-screening", help="Try a bounded set of billing-paused checks without paid calls")
+    replay.add_argument("--limit", type=int, default=1000)
     args = parser.parse_args()
 
     if args.command == "migrate":
         print(f"Applied {migrate(provision_local=local_workspace_id() is not None)} database migrations")
     elif args.command == "recheck-merges":
         recheck_merges(args.apply)
+    elif args.command == "replay-paused-screening":
+        if args.limit < 1:
+            replay.error("--limit must be positive")
+        from .worker import replay_paused_screening
+        print(json.dumps(replay_paused_screening(args.limit), sort_keys=True))
     else:
         invitation = allow_workspace_email(args.email)
         print({

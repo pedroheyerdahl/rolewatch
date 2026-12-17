@@ -463,23 +463,28 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     return (jobs[-1]["id"] if jobs else after), len(jobs)
 
 
-def claim_replays(conn, run, tried, limit):
+def claim_replays(conn, run, tried, limit, *, versions=None):
     """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
-    waits in the queue. `tried` lists the versions a replay already sent back."""
+    waits in the queue. `tried` lists the versions a replay already sent back. An operator can instead supply a
+    bounded set of versions from a billing-paused run, including first checks."""
     check_run_cancelled(conn, run["id"], lock=True)
     return _claimed(conn, conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             WHERE a.run_id=%s AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
-              AND {RECHECK} AND NOT a.version=ANY(%s)
+              AND NOT a.version=ANY(%s)
+              AND ((%s::text[] IS NULL AND {RECHECK}) OR (a.version=ANY(%s) AND EXISTS (
+                  SELECT FROM runs r WHERE r.id=a.run_id AND r.state='paused' AND r.error=%s
+              )))
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
             lease_expires_at=clock_timestamp()+%s
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,a.attempts+1 AS attempt
-    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall())
+    """, (run["id"], list(tried), versions, versions, OPENAI_QUOTA_ERROR,
+          limit, run["worker_id"], LEASE_DURATION)).fetchall())
 
 
 def requeue_claimed_assessment(conn, task, *, attempts=None):
@@ -771,7 +776,7 @@ def _verified_assessment_result(conn, task, outcome, result):
     return result
 
 
-def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=(), draft_result=None):
+def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=(), draft_result=None, notify=True):
     """Commit one claimed attempt. None means the source has no verified posting to screen."""
     if workspace_blocked(conn, lock=True):
         # A block during the model call must leave the worker stage as deferred, just like a block before it.
@@ -795,8 +800,8 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
     if job["current_version"] != task["version"]:
         store.supersede_assessment(conn, task["version"])
         if run_id:
-            settle_run(conn, run_id)
-        return
+            settle_run(conn, run_id, notify=notify)
+        return "superseded"
     result = _verified_assessment_result(conn, task, outcome, result)
     if run_id:
         for category in sorted(categories):
@@ -815,9 +820,10 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
     if state == "error":
         event("assessment_failed", level="warn", reason=failure_reason(outcome))
     if run_id:
-        settle_run(conn, run_id)
+        settle_run(conn, run_id, notify=notify)
     if state != "queued":
         mark_inbox_changed(conn)
+    return state
 
 
 def _assessment_retry_delay(exc, attempt):

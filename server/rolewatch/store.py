@@ -316,16 +316,25 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
                      (step_digest, read_digest, Jsonb(payload), reading_digest, None if reply is None else Jsonb(reply)))
 
 
-def saved_reply(step_digest: str, input_digest: str) -> dict | None:
-    """The bound workspace's saved model reply to this exact input, marked used."""
+@contextmanager
+def claim_screening_reply(step_digest: str, input_digest: str):
+    """Only one assessment buys an exact reply for the bound workspace at a time."""
     with db() as conn:
+        key = f"screening:{current_workspace_id()}:{step_digest}:{input_digest}"
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (key, FACT_READ_LOCK))
+        yield conn
+
+
+def saved_reply(step_digest: str, input_digest: str, *, conn=None) -> dict | None:
+    """The bound workspace's saved model reply to this exact input, marked used."""
+    with (db() if conn is None else nullcontext(conn)) as conn:
         row = conn.execute("""UPDATE screening_replies SET used_at=now() WHERE step_digest=%s AND input_digest=%s
                               RETURNING reply""", (step_digest, input_digest)).fetchone()
     return None if row is None else row["reply"]
 
 
-def save_reply(step_digest: str, input_digest: str, reply: dict) -> None:
-    with db() as conn:
+def save_reply(step_digest: str, input_digest: str, reply: dict, *, conn=None) -> None:
+    with (db() if conn is None else nullcontext(conn)) as conn:
         conn.execute("""INSERT INTO screening_replies (step_digest, input_digest, reply) VALUES (%s,%s,%s)
                         ON CONFLICT (workspace_id, step_digest, input_digest)
                         DO UPDATE SET reply=EXCLUDED.reply, used_at=now()""", (step_digest, input_digest, Jsonb(reply)))
