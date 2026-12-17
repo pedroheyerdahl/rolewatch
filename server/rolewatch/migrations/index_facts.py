@@ -86,3 +86,13 @@ def workday_page_rechecks(conn, _version):
             WHERE state='complete' AND result ? 'detail_pending';
         GRANT SELECT (version, page, due_at, expires_at) ON rolewatch_index.workday_details TO rolewatch_workspace;
     """)
+
+
+def index_workday_holds(conn, _version):
+    from ..queues import WORKDAY_HOLD_RESULT
+
+    conn.execute(f"""
+        CREATE INDEX IF NOT EXISTS assessments_workday_hold ON assessments(workspace_id)
+            WHERE state='complete' AND {WORKDAY_HOLD_RESULT.format(row="")};
+        DROP INDEX IF EXISTS assessments_detail_pending;
+    """)

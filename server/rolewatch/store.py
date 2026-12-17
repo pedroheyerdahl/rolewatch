@@ -36,7 +36,7 @@ from .migrations import (companies_to_cover, consolidate, continuous_matching, c
                          slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue,
                          workspace_texts)
 from .posting_facts import PostingFacts
-from .queues import PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT
+from .queues import LINKED_WORKDAY_KEY, PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT, WORKDAY_HOLD_RESULT
 from .employer_names import employer_key
 from .text import text_key
 
@@ -73,7 +73,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (67, job_index.resume_held_boards), (68, index_facts.location_digest),
               (69, index_facts.workday_page_rechecks), (70, index_texts.migrate),
               (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening),
-              (73, workday_queue.add_exact_check_time), (74, source_discovery.record_discovered_sources))
+              (73, workday_queue.add_exact_check_time), (74, source_discovery.record_discovered_sources),
+              (75, index_facts.index_workday_holds))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -904,12 +905,17 @@ def check_run_cancelled(conn, run_id, *, lock=False):
 ASSESSMENT_POSTING_METADATA = {index_version.INDEX_BOARD_VERSION}
 
 
+def assessment_posting_metadata(posting):
+    # The Workday page check follows a specific source version, even when two listings have identical screening text.
+    return set() if WORKDAY_PAGE in posting else ASSESSMENT_POSTING_METADATA
+
+
 def screening_content(posting: dict, employer: str | None = None) -> dict:
     """The posting content a saved assessment answered. The employer counts by its registry key, which an assessment
     saves beside its input: the registry's better name for an employer, as `LinkedIn Job Wrapping` for
     `artefactlinkedin`, is no new content. Inputs saved before the key fall back to their company's key."""
     content = {key: value for key, value in posting.items()
-               if key not in ASSESSMENT_POSTING_METADATA | {"countries", "url", "application_url"}}
+               if key not in assessment_posting_metadata(posting) | {"countries", "url", "application_url"}}
     if "company" in content:
         content["company"] = employer or employer_key(content["company"])
     for key in ("location", "location_evidence"):
@@ -943,7 +949,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 
 def assessment_version(posting, profile, policy):
-    material = {key: value for key, value in posting.items() if key not in ASSESSMENT_POSTING_METADATA}
+    material = {key: value for key, value in posting.items() if key not in assessment_posting_metadata(posting)}
     return content_hash.digest([material, profile, policy, "model", RESULT_SALT])
 
 
@@ -975,7 +981,7 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
                budget_deferred=(assessments.state='superseded' AND assessments.budget_deferred),
                input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest,
                priority_requested=excluded.priority_requested
-           WHERE assessments.state=ANY(%(retryable)s) AND (
+           WHERE (assessments.state=ANY(%(retryable)s) OR ({WORKDAY_READY_RETRY})) AND (
                assessments.state<>'superseded' OR (
                    assessments.attempts<%(max_attempts)s AND (
                        EXISTS (SELECT FROM paused_owner) OR NOT EXISTS (
@@ -989,7 +995,7 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
          "envelope": Jsonb({key: value for key, value in envelope.items() if key != "profile"}),
          "description": None if description is None else index_text.digest(description),
          "retryable": list(RETRYABLE_ASSESSMENT_STATES), "priority": priority_requested,
-         "max_attempts": MAX_ASSESSMENT_ATTEMPTS},
+         "max_attempts": MAX_ASSESSMENT_ATTEMPTS, "page_ready": workday_page_ready(posting)},
     ).fetchone() is not None
 
 
@@ -1038,13 +1044,27 @@ def with_board_facts(posting, job=None, reread=False, *, conn=None):
     if index_version.INDEX_BOARD_VERSION in posting:
         board = posting.get("board_facts")
         if board is None or reread:
-            row = conn.execute(
-                index_version.workspace_version(index_version.BOARD_FACTS_COLUMNS, "%(version)s", "%(key)s"),
-                {"version": posting[index_version.INDEX_BOARD_VERSION], "key": posting["key"],
-                 "board_revision": index_version.BOARD_FACTS_REVISION}).fetchone()
+            columns = f"{index_version.BOARD_FACTS_COLUMNS},v.posting->>'key' AS source_key"
+            lookup = index_version.workspace_version(columns, "%(version)s", "%(key)s")
+            params = {"version": posting[index_version.INDEX_BOARD_VERSION], "key": workday.native_key(posting),
+                      "board_revision": index_version.BOARD_FACTS_REVISION}
+            row = conn.execute(lookup, params).fetchone()
+            if ((row is None or row["board_version"] is None)
+                    and (lead := ats_lead(posting.get("url", ""))) and lead[0]["kind"] == "workday"):
+                # The old index version can disappear before a legacy job records its native Workday key.
+                linked = conn.execute(f"SELECT {LINKED_WORKDAY_KEY} AS key FROM jobs j WHERE j.id=%s",
+                                      (posting_id(posting),)).fetchone()
+                if linked and linked["key"] and linked["key"] != params["key"]:
+                    row = conn.execute(lookup, {**params, "key": linked["key"]}).fetchone()
             if row is None:
                 raise BoardFactsUnavailable(
                     f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
+            source_key = row["source_key"]
+            if source_key and source_key.startswith("workday:") and source_key != posting["key"]:
+                posting = {**posting, workday.SOURCE_POSTING_KEY: source_key}
+            if row["board_version"] is None and workday.native_key(posting).startswith("workday:"):
+                # Keep this snapshot identifiable as obsolete. Maintenance will rescreen the full current listing.
+                return {**posting, "board_facts": PostingFacts().model_dump(mode="json")}
             board = index_version.board_facts_of(row)
             posting = {**posting, index_version.INDEX_BOARD_VERSION: row["board_version"]}
         return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
@@ -1066,25 +1086,32 @@ def normalize_screening_posting(posting):
 def screening_posting(posting, *, conn=None):
     # Raw ATS representations include display markup and volatile fetch metadata. The employer key only finds the job's
     # employer, which its company already names.
-    material = {key: value for key, value in posting.items() if key not in ("raw", "employer_key", WORKDAY_PAGE)}
-    return with_workday_page(with_board_facts(material, posting, conn=conn), conn)
-
-
-# The state of the requisition page an unplaced Workday listing waits for: its digest once it arrived, or
-# "unavailable" once retries ran out. A result screened while it was pending is checked again when it changes.
-WORKDAY_PAGE = "workday_page"
-WORKDAY_PAGE_STATE = """CASE WHEN d.page IS NOT NULL THEN d.page->>'detail_digest'
-                             WHEN d.due_at IS NULL THEN 'unavailable' END"""
-
-
-def with_workday_page(material, conn):
-    if conn is None or index_version.INDEX_BOARD_VERSION not in material \
-            or not workday.needs_detail(material, material["board_facts"]):
+    material = with_board_facts({key: value for key, value in posting.items()
+                                 if key not in ("raw", "employer_key", WORKDAY_PAGE)}, posting, conn=conn)
+    version = material.get(index_version.INDEX_BOARD_VERSION)
+    if conn is None or index_version.INDEX_BOARD_VERSION not in material or not workday.needs_detail(material, material["board_facts"]):
         return material
-    row = conn.execute(f"""SELECT {WORKDAY_PAGE_STATE} AS state FROM rolewatch_index.workday_details d
-                           WHERE d.version=%s AND d.expires_at>now()""",
-                       (material[index_version.INDEX_BOARD_VERSION],)).fetchone()
-    return {**material, WORKDAY_PAGE: row["state"]} if row and row["state"] else material
+    row = conn.execute("""SELECT page->>'detail_digest' AS digest FROM rolewatch_index.workday_details
+                           WHERE version=%s AND expires_at>now()""", (version,)).fetchone()
+    return {**material, WORKDAY_PAGE: (row["digest"] if row else None) or "pending"}
+
+
+# An unverified Workday listing starts pending. Its verified page contributes a digest when available.
+WORKDAY_PAGE = "workday_page"
+WORKDAY_READY_RETRY = f"""%(page_ready)s AND assessments.state='complete'
+    AND {WORKDAY_HOLD_RESULT.format(row="assessments.")} AND assessments.review IS NULL
+    AND assessments.result->>'reviewed_by_user' IS DISTINCT FROM 'true'"""
+
+
+def workday_page_ready(posting):
+    return posting.get(WORKDAY_PAGE) not in (None, "pending", "unavailable")
+
+
+def request_workday_pages(conn, versions):
+    conn.execute("""INSERT INTO rolewatch_index.workday_details AS d(version)
+                    SELECT DISTINCT version FROM unnest(%s::text[]) AS requested(version)
+                    ON CONFLICT(version) DO UPDATE SET due_at=now(),failures=0,page=NULL,expires_at=DEFAULT
+                    WHERE d.expires_at<=now()""", (versions,))
 
 
 def screening_envelope(posting, profile, *, conn=None):
@@ -1098,7 +1125,7 @@ def screening_envelope(posting, profile, *, conn=None):
 JOB_TEXT = index_text.body_of("j.description_digest")
 JOB_RAW = f"""CASE WHEN j.posting ? '{index_version.INDEX_BOARD_VERSION}' THEN (SELECT found.raw FROM ({
     index_version.workspace_version("v.posting->'raw' AS raw", f"j.posting->>'{index_version.INDEX_BOARD_VERSION}'",
-                                    "j.posting->>'key'")}) found) END"""
+                                    f"COALESCE(j.posting->>'{workday.SOURCE_POSTING_KEY}',j.posting->>'key')")}) found) END"""
 JOB_CONTENT = f"{JOB_TEXT} AS description_body, {JOB_RAW} AS index_raw"
 
 
@@ -1165,9 +1192,12 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
         if updates or review_changed:
             conn.execute(f"""UPDATE jobs SET url=%(url)s,posting=posting || %(updates)s,{PUBLISHED},
                                  review_fingerprint=%(fingerprint)s WHERE id=%(id)s""", job | {"updates": Jsonb(updates)})
-        existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
+        existing = conn.execute(f"""SELECT state,({WORKDAY_READY_RETRY}) AS detail_retry
+            FROM assessments WHERE version=%(version)s""",
+            {"version": version, "page_ready": workday_page_ready(material)}).fetchone()
         if existing:
-            retry = existing["state"] in RETRYABLE_ASSESSMENT_STATES and queue_assessment(conn, version, job_id, run_id, envelope)
+            retry = ((existing["detail_retry"] or existing["state"] in RETRYABLE_ASSESSMENT_STATES)
+                     and queue_assessment(conn, version, job_id, run_id, envelope))
             if retry:
                 record_run_posting(conn, run_id, job_id, "updated")
             return retry
@@ -1274,6 +1304,8 @@ def ingest_posting(conn, opening, profile, run_id, *, reposts=(), allow_new=True
             remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet" or active_board:
             return job_id, False
+        if index_version.INDEX_BOARD_VERSION in posting and workday.native_key(posting).startswith("workday:"):
+            posting = {**posting, workday.SOURCE_POSTING_KEY: workday.native_key(posting)}
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
         return job_id, queued
     if not match and conn.execute(

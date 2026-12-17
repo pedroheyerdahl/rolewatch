@@ -171,13 +171,14 @@ def assess(task, graph, *, replay=False):
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"], replay=replay)):
             posting = index_store.collected_posting(task["input"]["posting"])
-            state = {"input": {**task["input"], "posting": posting}}
-            # A Workday detail page can change after the assessment was queued.
-            if "checkpoint" in task and posting == task["input"]["posting"]:
-                state["result"] = task["checkpoint"]
-            output = graph.invoke(state, context=attempt)
+            result = None
+            if posting is not None:
+                state = {"input": {**task["input"], "posting": posting}}
+                if "checkpoint" in task and posting == task["input"]["posting"]:
+                    state["result"] = task["checkpoint"]
+                result = graph.invoke(state, context=attempt)["result"]
             with db() as conn:
-                screening_runs.finish_assessment(conn, task, output["result"], issues=attempt.issues)
+                screening_runs.finish_assessment(conn, task, result, issues=attempt.issues)
     except CancelledError:
         return
     except Exception as exc:
