@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import Script from 'next/script';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TagList, toggleValue } from '../../../components/input-controls';
@@ -128,6 +129,7 @@ export function GuestPreview({
   signedIn: boolean;
 }) {
   const t = useT(messages);
+  const router = useRouter();
   const locale = useLocale();
   const [step, setStep] = useState<Step>('start');
   const [answers, setAnswers] = useState<Answers>({
@@ -340,7 +342,7 @@ export function GuestPreview({
       } catch {
         // Storage access is optional.
       }
-      window.location.assign('/inbox');
+      router.replace('/inbox');
     } else {
       go('pay');
       setError('This preview changed. Check your answers and run it again.');
