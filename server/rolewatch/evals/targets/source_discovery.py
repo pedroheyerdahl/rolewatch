@@ -1,8 +1,9 @@
 """Measure what a day of source discovery adds to the index at a given budget, against the coverage bench's misses.
 
-A case is one budget over a frozen snapshot: the registry and recent rejections, the bench misses discovery starts
-from, and the bench references the index missed. Each case runs a day of discovery live in its own database, reads every
-source it added in one normal crawl, and scores the openings that crawl saved against the references, as the bench does."""
+A case uses one budget and a frozen registry, recent rejections, audit misses,
+and held-out references. It crawls initial sources before running and crawling
+any demand follow-ups within that same budget."""
+from collections import Counter
 import json
 import os
 from contextlib import contextmanager
@@ -24,7 +25,7 @@ from ..scorecard import completed
 
 HAS_IMPACT_GATE = False
 # The crawl of discovered sources dedups and embeds what it saves, so those steps' settings shape the result too.
-STEPS = ("source_discovery_planner", "source_discovery_search", "index_dedup", "index_embedding")
+STEPS = ("source_discovery_planner", "source_discovery_search", "source_discovery_agent", "index_dedup", "index_embedding")
 _MIGRATION_LOCK = Lock()
 # Each case holds its admin session and a pool of up to _POOL_CONNECTIONS, and the CLI runs up to 24 cases at once. Cap
 # the databases open together so they fit PostgreSQL's default 100 connections.
@@ -116,6 +117,13 @@ def _crawl(source_ids):
     return totals | index_dedup.dedup_new_openings(lambda: None) | {"embedded": index_crawl.embed_tick()}
 
 
+def _exact_sources(conn, *, followup=False):
+    return {row["source_id"] for row in conn.execute("""SELECT DISTINCT e.source_id
+        FROM rolewatch_index.discovery_exact_postings e
+        JOIN rolewatch_index.discovery_searches q ON q.id=e.search_id
+        WHERE (q.parent_search_id IS NOT NULL)=%s""", (followup,))}
+
+
 def run(case):
     snapshot, budget = case["input"]["snapshot"], Decimal(case["input"]["budget_usd"])
     strategy = case["input"].get("strategy", "demand")
@@ -128,7 +136,19 @@ def run(case):
         with store.db(control=True) as conn:
             added = [row["id"] for row in conn.execute(
                 "SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'")]
-        totals = _crawl(added)
+            exact = _exact_sources(conn)
+        totals = Counter(_crawl(sorted(set(added) | exact)))
+        if strategy == "demand":
+            second = source_discovery.resume_day("discovery-eval", budget, public_roles=public_roles)
+            with store.db(control=True) as conn:
+                extra = [row["id"] for row in conn.execute(
+                    """SELECT id FROM rolewatch_index.sources WHERE origin='discovery' AND state='active'
+                       AND NOT (id=ANY(%s::bigint[]))""", (added,))]
+                exact = _exact_sources(conn, followup=True)
+            totals.update(_crawl(sorted(set(extra) | exact)))
+            added.extend(extra)
+            for kind, counts in second.items():
+                report[kind] = dict(Counter(report.get(kind, {})) + Counter(counts))
         with store.db(control=True) as conn:
             # Discovery's own budget, and every paid call of the arm, including its dedup and embeddings.
             spent = conn.execute("""SELECT

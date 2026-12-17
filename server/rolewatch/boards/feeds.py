@@ -1,6 +1,8 @@
 """Single-feed adapters for Ashby, Greenhouse, Lever, and Workable."""
 import json
 import re
+from datetime import UTC, datetime
+from urllib.error import HTTPError
 from urllib.parse import parse_qs
 
 from .. import source_http
@@ -18,6 +20,7 @@ PUBLIC_FEEDS = {
     "apply.workable.com": ("workable", "https://apply.workable.com/api/v1/widget/accounts/{}", r"/([^/]+)/j/([A-Za-z0-9]+)"),
 }
 PUBLIC_FEEDS["boards.greenhouse.io"] = PUBLIC_FEEDS["job-boards.greenhouse.io"]
+PUBLIC_FEEDS["you.ashbyhq.com"] = PUBLIC_FEEDS["jobs.ashbyhq.com"]
 
 
 def _public_lead(kind):
@@ -94,6 +97,46 @@ def _ashby_places(raw):
             label = f"{label}, {country}"
         places.append(label)
     return places
+
+
+def ashby_exact(board, requisition):
+    """Read the exact public Ashby page, including postings missing from its board feed."""
+    slug = board.rstrip("/").rsplit("/", 1)[-1]
+    path = f"/{slug}/{requisition}"
+    if not re.fullmatch(_OPENING, path):
+        raise ValueError("Invalid Ashby requisition")
+    url = f"https://jobs.ashbyhq.com{path}/application"
+    try:
+        page = source_http.fetch(url, "text/html", timeout=8).decode("utf-8", errors="replace")
+    except HTTPError as error:
+        if error.code not in (404, 410):
+            raise
+        error.close()
+        return None
+    marker = re.search(r"window\.__appData\s*=\s*", page)
+    if not marker:
+        raise ValueError("Missing public Ashby posting data")
+    data, _ = json.JSONDecoder().raw_decode(page[marker.end():])
+    raw = data.get("posting") if isinstance(data, dict) else None
+    if not isinstance(raw, dict) or raw.get("id") != requisition:
+        raise ValueError("Ashby page did not confirm the requested requisition")
+    if raw.get("isConfidential") is True:
+        return None
+    if deadline := raw.get("applicationDeadline"):
+        if not isinstance(deadline, str):
+            raise ValueError("Invalid Ashby application deadline")
+        end = datetime.fromisoformat(deadline)
+        if end.replace(tzinfo=end.tzinfo or UTC) <= datetime.now(UTC):
+            return None
+    if not raw.get("title") or not raw.get("descriptionHtml"):
+        raise ValueError("Incomplete Ashby posting")
+    organization = data.get("organization")
+    return {
+        **raw, "jobUrl": url.removesuffix("/application"), "applyUrl": url,
+        "company": organization.get("name") if isinstance(organization, dict) else None,
+        "location": raw.get("locationName"), "address": raw.get("locationAddress"),
+        "secondaryLocations": [{"location": name} for name in raw.get("secondaryLocationNames") or []],
+    }
 
 
 def _ashby_salary(raw):

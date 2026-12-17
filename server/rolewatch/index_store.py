@@ -164,6 +164,10 @@ def finish_harvest(conn, crawl, report):
                  ("failed" if report is None else "complete", None if report is None else Jsonb(report), crawl))
 
 
+def harvest_complete(conn, crawl):
+    return conn.execute("SELECT 1 FROM rolewatch_index.harvests WHERE crawl=%s AND state='complete'", (crawl,)).fetchone() is not None
+
+
 def due_slot(now):
     """Return the latest crawl slot at or before now."""
     slots = [datetime.combine(now.date() - timedelta(days=days), time.fromisoformat(slot), UTC)
@@ -379,7 +383,10 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         )
         SELECT i.id, i.kind, i.url, i.employer AS name, i.aggregator, i.last_complete_read,
                EXISTS (SELECT FROM sources w WHERE w.watched AND {SAME_BOARD}) AS watched,
-               i.host_sources>=%(platform)s AS platform
+               i.host_sources>=%(platform)s AS platform,
+               CASE WHEN i.kind='ashby' THEN EXISTS (
+                   SELECT FROM rolewatch_index.discovery_exact_postings e WHERE e.source_id=i.id
+               ) ELSE false END AS discovery_exact
         FROM active i LEFT JOIN rolewatch_index.extractors x ON x.source_id=i.id
         WHERE (i.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
           AND CASE WHEN %(ids)s::bigint[] IS NULL
@@ -1389,9 +1396,11 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                 present, changed, leads, counts = _save_postings(conn, source, accepted, fresh)
             counts["feed_leads"] = len(leads)
             with _crawl_write_phase(source, "close_absent"):
+                listed, exact = _discovery_exact_presence(conn, source, listed)
                 # A protected live posting still counts toward the size of the board for the mass-drop guard.
                 preserved = _listed_openings(conn, source["id"], protected) if protected else set()
-                closed, held = close_absent(conn, source["id"], listed, present | preserved, [*keys, *protected],
+                closed, held = close_absent(conn, source["id"], listed, present | preserved,
+                                            [*keys, *protected, *(exact - gone_keys)],
                                             gone_keys=gone_keys, complete_read=read if complete else None)
             if source["kind"] == "workday" and (gone_keys := sorted(gone_keys - set(keys))):
                 prefix = ats_identity_key(posting_key("workday", source["url"], ""))
@@ -1414,6 +1423,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped - protected, keys, set(retry) - protected)
         if complete:
+            if source.get("discovery_exact"):
+                record_discovery_exact_checks(conn, source["id"], keys, retry, gone_keys)
             _completed(conn, source["id"], datetime.now(UTC), seen)
             _resume(conn, source["id"])
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
@@ -2093,19 +2104,140 @@ def saved_discovery_queries(conn, crawl, scope):
                                                     WHERE crawl=%s AND scope=%s""", (crawl, scope))}
 
 
-def save_discovery_search(conn, crawl, scope, query, urls, links):
+def save_discovery_search(conn, crawl, scope, query, urls, links, *, demand=None, parent=None, result_count=None):
     return conn.execute("""INSERT INTO rolewatch_index.discovery_searches
-                            (crawl,query,scope,results,candidates,new_sources,source_ids,pending_links)
-                            VALUES (%s,%s,%s,%s,0,0,'{}',%s) RETURNING id,scope,candidates,pending_links""",
-                        (crawl, query, scope, len(urls), Jsonb({"urls": urls, "links": links}))).fetchone()
+                            (crawl,query,scope,results,candidates,new_sources,source_ids,pending_links,
+                             demand,result_urls,parent_search_id)
+                            VALUES (%s,%s,%s,%s,0,0,'{}',%s,%s,%s,%s)
+                            RETURNING id,scope,candidates,pending_links""",
+                        (crawl, query, scope, len(urls) if result_count is None else result_count,
+                         Jsonb({"urls": urls, "links": links}),
+                         Jsonb(demand) if demand is not None else None, urls if demand is not None else None,
+                         parent)).fetchone()
 
 
-def pending_discovery_searches(conn):
+_DISCOVERY_READ_READY = """q.pending_links IS NULL AND NOT EXISTS (
+                                      SELECT FROM rolewatch_index.sources s WHERE s.id=ANY(q.source_ids)
+                                      AND s.state='active' AND NOT s.aggregator AND s.last_complete_read IS NULL
+                                      AND (s.feed_read_at IS NULL OR s.feed_read_at < q.searched_at)
+                                  ) AND NOT EXISTS (
+                                      SELECT FROM rolewatch_index.discovery_exact_postings e
+                                      JOIN rolewatch_index.sources s ON s.id=e.source_id
+                                      WHERE e.search_id=q.id AND e.checked_at IS NULL AND s.state='active'
+                                  )"""
+
+
+def pending_discovery_cycles(conn, since):
+    return conn.execute(f"""SELECT q.id,q.query,q.result_urls,q.source_ids,q.searched_at,q.agent_run_id,q.parent_search_id,
+                                  COALESCE(q.demand,p.demand) AS demand,{_DISCOVERY_READ_READY} AS ready
+        FROM rolewatch_index.discovery_searches q LEFT JOIN rolewatch_index.discovery_searches p ON p.id=q.parent_search_id
+        WHERE q.searched_at>now()-%s AND q.verified_employers IS NULL
+          AND (q.demand IS NOT NULL OR q.parent_search_id IS NOT NULL)
+        ORDER BY q.id""", (since,)).fetchall()
+
+
+def record_discovery_yield(conn, search_id, count):
+    conn.execute("UPDATE rolewatch_index.discovery_searches SET verified_employers=%s WHERE id=%s", (count, search_id))
+
+
+def discovery_cooled_groups(conn, since):
+    return {row["key"] for row in conn.execute("""SELECT p.demand->>'key' AS key
+        FROM rolewatch_index.discovery_searches p
+        LEFT JOIN rolewatch_index.discovery_searches q ON q.parent_search_id=p.id
+        WHERE p.searched_at>now()-%s AND p.demand IS NOT NULL
+          AND p.verified_employers=0 AND (q.id IS NULL OR q.verified_employers=0)""", (since,))}
+
+
+def discovery_groups_started(conn, label):
+    return {row["key"] for row in conn.execute("""SELECT COALESCE(q.demand,p.demand)->>'key' AS key
+               FROM rolewatch_index.discovery_searches q
+               LEFT JOIN rolewatch_index.discovery_searches p ON p.id=q.parent_search_id
+               WHERE q.crawl=%s AND (q.demand IS NOT NULL OR p.demand IS NOT NULL)""", (label,))}
+
+
+def save_discovery_agent(conn, search_id, run_id):
+    conn.execute("UPDATE rolewatch_index.discovery_searches SET agent_run_id=%s WHERE id=%s", (run_id, search_id))
+
+
+def queue_discovery_exact(conn, leads):
+    if leads:
+        conn.execute("""INSERT INTO rolewatch_index.discovery_exact_postings(source_id,posting_key,search_id)
+            SELECT s.id,e.posting_key,e.search_id
+            FROM unnest(%s::text[],%s::bigint[],%s::text[],%s::text[])
+                WITH ORDINALITY AS e(posting_key,search_id,board,identity,position)
+            JOIN rolewatch_index.sources s ON s.kind='ashby' AND lower(s.url)=lower(e.board)
+            WHERE s.state='active' AND NOT s.aggregator
+            AND NOT EXISTS (SELECT FROM rolewatch_index.openings o
+                            WHERE o.state='open' AND o.identity_keys @> ARRAY[e.identity])
+            ORDER BY e.position ON CONFLICT DO NOTHING""", tuple(map(list, zip(*leads, strict=True))))
+
+
+def discovery_exact_targets(conn, source_id, listed, limit):
+    return conn.execute("""SELECT posting_key FROM rolewatch_index.discovery_exact_postings
+        WHERE source_id=%s AND posting_key<>ALL(%s::text[])
+        ORDER BY attempted_at NULLS FIRST,posting_key LIMIT %s""", (source_id, listed, limit)).fetchall()
+
+
+def _discovery_exact_presence(conn, source, listed):
+    """Feed omissions do not close requisitions that this board reads by exact page."""
+    if not source.get("discovery_exact"):
+        return listed, set()
+    exact = {row["posting_key"] for row in conn.execute("""
+        SELECT posting_key FROM rolewatch_index.discovery_exact_postings WHERE source_id=%s
+    """, (source["id"],))}
+    return set(listed) - exact, exact
+
+
+def record_discovery_exact_checks(conn, source_id, keys, retry, gone):
+    conn.execute("""UPDATE rolewatch_index.discovery_exact_postings
+        SET checked_at=CASE WHEN posting_key=ANY(%s) THEN now() ELSE checked_at END,attempted_at=now()
+        WHERE source_id=%s AND posting_key=ANY(%s)""", (keys, source_id, sorted(set(keys) | set(retry))))
+    conn.execute("""DELETE FROM rolewatch_index.discovery_exact_postings
+        WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, sorted(gone)))
+
+
+def discovery_feedback(conn, cycle, url_keys, limit):
+    # Read source-local posting presence first. Joining versions by their primary
+    # key keeps the feedback read independent of the size of the shared index.
+    recent = conn.execute(f"""WITH observed AS (
+        SELECT p.opening_id FROM unnest(%s::bigint[]) a(source_id)
+        JOIN rolewatch_index.sources s ON s.id=a.source_id AND NOT s.aggregator
+        JOIN rolewatch_index.posting_presence p ON p.source_id=s.id AND p.present
+        UNION SELECT p.opening_id FROM rolewatch_index.discovery_exact_postings e
+        JOIN rolewatch_index.posting_presence p USING (source_id,posting_key)
+        WHERE e.search_id=%s AND p.present
+      )
+        SELECT DISTINCT ON (o.employer_key) o.employer_key,v.posting->>'url' AS url
+        FROM observed p JOIN rolewatch_index.openings o ON o.id=p.opening_id
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        {index_version.BOARD_FACTS_JOIN}
+        WHERE o.state='open' AND o.first_seen>=%s AND o.role_key=%s AND o.employer_key IS NOT NULL AND EXISTS (
+            SELECT FROM jsonb_array_elements(b.facts#>'{{work_options,claims}}') c
+            CROSS JOIN LATERAL (SELECT c->'value' AS option) w
+            WHERE NOT COALESCE((w.option->>'uncertain')::boolean,false)
+              AND (cardinality(%s::text[])=0 OR w.option->>'mode'=ANY(%s::text[]))
+              AND (w.option->>'hiring_area'='anywhere' OR w.option->'hiring_area' ? %s
+                   OR (w.option->>'hiring_area' IS NULL AND w.option->>'mode' IN ('onsite','hybrid')
+                       AND w.option->'worksite_countries' ? %s))
+        )
+        ORDER BY o.employer_key,o.id LIMIT %s""",
+        (cycle["source_ids"], cycle["id"], cycle["searched_at"], cycle["demand"]["title"],
+         cycle["demand"]["work_arrangements"], cycle["demand"]["work_arrangements"],
+         cycle["demand"]["residence"], cycle["demand"]["residence"], limit)).fetchall()
+    indexed = conn.execute("""SELECT identity_keys,state FROM rolewatch_index.openings
+                            WHERE identity_keys && %s::text[] AND state IN ('open','closed')""",
+                           (list(url_keys),)).fetchall() if url_keys else []
+    return recent, indexed
+
+
+def pending_discovery_searches(conn, *, new_only=False):
     # Retry validation for a week. Keep unread paid responses until they have been processed once.
-    conn.execute("""UPDATE rolewatch_index.discovery_searches SET pending_links=NULL
+    if not new_only:
+        conn.execute("""UPDATE rolewatch_index.discovery_searches SET pending_links=NULL
                     WHERE pending_links ? 'boards' AND searched_at <= now() - %s""", (timedelta(days=7),))
     return conn.execute("""SELECT id,scope,candidates,pending_links FROM rolewatch_index.discovery_searches
-                           WHERE pending_links IS NOT NULL ORDER BY id""").fetchall()
+                           WHERE pending_links IS NOT NULL AND (NOT %s OR pending_links ? 'urls') ORDER BY id""",
+                        (new_only,)).fetchall()
 
 
 def record_discovery_validation(conn, counts, retryable):
@@ -2123,8 +2255,11 @@ def public_discovery_roles(conn, keys):
 
 
 def recent_discovery_searches(conn, since, limit):
-    return conn.execute("""SELECT query,results,candidates,new_sources FROM rolewatch_index.discovery_searches
-                           WHERE scope='demand' AND searched_at>now()-%s ORDER BY id DESC LIMIT %s""",
+    return conn.execute("""SELECT q.query,q.results,q.candidates,q.new_sources,q.verified_employers,
+                                  COALESCE(q.demand,p.demand)-'key' AS demand
+                           FROM rolewatch_index.discovery_searches q
+                           LEFT JOIN rolewatch_index.discovery_searches p ON p.id=q.parent_search_id
+                           WHERE q.scope='demand' AND q.searched_at>now()-%s ORDER BY q.id DESC LIMIT %s""",
                         (since, limit)).fetchall()
 
 
