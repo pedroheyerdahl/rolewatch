@@ -133,13 +133,30 @@ def carry_posting(step, read_digest, posting) -> PostingFacts | None:
 SAVED_FACTS = FactStore(store.saved_posting_facts, store.save_posting_facts, store.claim_posting_facts, carry_posting)
 
 
-# Open versions with an earlier read the step's current digest may carry and no read at that digest yet.
+# Find missing read keys before touching posting versions. Joining first makes PostgreSQL scan the open index
+# and probe saved facts for each version, even when all or almost all earlier reads have already carried.
 UNCARRIED = """
-    SELECT DISTINCT ON (f.read_digest) f.read_digest, v.opening_id, v.version FROM rolewatch_index.saved_facts f
-    JOIN rolewatch_index.posting_versions v ON v.read_digest=f.read_digest
-    JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='open'
-    WHERE f.step_digest<>%(step)s AND (f.step_digest=ANY(%(digests)s) OR f.reading_digest=%(reading)s)
-      AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts c WHERE c.step_digest=%(step)s AND c.read_digest=f.read_digest)
+    WITH missing AS MATERIALIZED (
+        SELECT prior.read_digest
+        FROM (
+            SELECT read_digest FROM rolewatch_index.saved_facts
+            WHERE step_digest=ANY(%(digests)s) AND step_digest<>%(step)s
+            UNION
+            SELECT read_digest FROM rolewatch_index.saved_facts
+            WHERE reading_digest=%(reading)s AND step_digest<>%(step)s
+        ) prior
+        WHERE NOT EXISTS (
+            SELECT FROM rolewatch_index.saved_facts c
+            WHERE c.step_digest=%(step)s AND c.read_digest=prior.read_digest
+        )
+    )
+    SELECT missing.read_digest, active.opening_id, active.version
+    FROM missing CROSS JOIN LATERAL (
+        SELECT v.opening_id,v.version FROM rolewatch_index.posting_versions v
+        JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='open'
+        WHERE v.read_digest=missing.read_digest
+        LIMIT 1
+    ) active
 """
 
 

@@ -20,7 +20,7 @@ from rolewatch import (
     ai_route, api, description_facts, graph, index_cascade, index_crawl, index_match, index_store, index_version, paid_usage,
     screening_runs, stops, store, worker,
 )
-from rolewatch.ai_steps import digests
+from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.boards.facts import board_facts
 from rolewatch.boards import ats_identity_key, ats_lead, posting_key, with_greenhouse_pay, workday
@@ -49,7 +49,8 @@ def settled_scan(conn, opening_ids=None):
     return keys._replace(horizon=conn.execute("SELECT pg_current_xact_id() AS xid").fetchone()["xid"])
 
 
-def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(boards, monkeypatch):
+@pytest.mark.parametrize("compatible_reading", [False, True])
+def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(boards, monkeypatch, compatible_reading):
     step = description_facts.STEP
     description = "You must be authorized to work in the United States."
     posting = index_posting(1, description=description, raw={"location": {"name": "Remote"}})
@@ -62,10 +63,13 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     }
     location, detail = index_match.fact_steps()
     key = description_facts.read_key(posting)
+    previous = ("f" * 64, reading_digests([step])[step]) if compatible_reading else (
+        read_reuse.KEPT[step][-1].step_digest, "old"
+    )
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
-        store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", reply), conn=conn)
+        store.save_posting_facts(previous[0], key, PostingFacts(), (previous[1], reply), conn=conn)
         store.save_posting_facts(location, index_store.location_digest(posting, index_version.read_board_facts("greenhouse", posting)), PostingFacts(), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
     assert len(index_match.match(None, {}, settings)) == 1
