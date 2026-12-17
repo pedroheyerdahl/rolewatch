@@ -91,7 +91,31 @@ export const previewMessages = {
     'Opcional. Los empleos que publican un salario menor quedan fuera. Los que no lo publican se mantienen.',
   ],
   'Show my matches': ['Ver minhas vagas', 'Ver mis vacantes'],
+  'Save my search preferences': [
+    'Salvar minhas preferências de busca',
+    'Guardar mis preferencias de búsqueda',
+  ],
+  'Upload your résumé again or continue without it.': [
+    'Envie seu currículo novamente ou continue sem ele.',
+    'Vuelve a subir tu currículum o continúa sin él.',
+  ],
+  'Continue without my résumé': ['Continuar sem meu currículo', 'Continuar sin mi currículum'],
+  'This preview changed. Check your answers and run it again.': [
+    'Esta prévia mudou. Confira suas respostas e pesquise novamente.',
+    'Esta vista previa cambió. Revisa tus respuestas y vuelve a buscar.',
+  ],
   'Finding your best matches…': ['Buscando suas melhores vagas…', 'Buscando tus mejores empleos…'],
+  'Searching open jobs…': ['Buscando vagas abertas…', 'Buscando vacantes abiertas…'],
+  'Checking the first openings against your answers…': [
+    'Comparando as primeiras vagas com suas respostas…',
+    'Comparando las primeras vacantes con tus respuestas…',
+  ],
+  'Openings checked so far: {count}': [
+    'Vagas verificadas até agora: {count}',
+    'Vacantes revisadas hasta ahora: {count}',
+  ],
+  'Why it fits': ['Por que combina', 'Por qué encaja'],
+  'Adjacent role': ['Cargo relacionado', 'Puesto relacionado'],
   'Your best matches today': ['Suas melhores vagas hoje', 'Tus mejores empleos de hoy'],
   '{company} doesn’t say clearly where it hires. We kept it and flagged it so you can check.': [
     '{company} não deixa claro onde contrata. Mantivemos a vaga e marcamos para você conferir.',

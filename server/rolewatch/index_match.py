@@ -162,11 +162,13 @@ def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
 
 
-def query_vectors(brief):
+def query_vectors(brief, *, include_titles=False):
     brief = stage_brief(brief, "index_match")
     titles, skills = brief.get("titles", []), "\n".join(brief.get("skills", []))
     targets = titles or [""]
     texts = [BRIEF_TEXT.format(title=title, skills=skills).strip() for title in targets]
+    if include_titles:
+        texts = titles + texts
     if not any(texts):
         return []
     if current_workspace_id() in (None, INDEX_WORKSPACE_ID) or provider_observer.get() is not None:
@@ -530,7 +532,7 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
                     return
 
 
-def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fact_reads=True):
+def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fact_reads=True, focus_slots=None):
     """Return the ranked postings that pass eligibility in one read snapshot."""
     limit = MATCH_CANDIDATES if limit is None else limit
     rank_seconds = MATCH_SECONDS if rank_seconds is None else rank_seconds
@@ -540,9 +542,13 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
     if workspace is not None:
         with bind_workspace(workspace), db() as conn:
             excluded = index_store.decided_openings(conn)
-    vectors = query_vectors(brief)
+    title_count = len(brief.get("titles", [])) if focus_slots and brief.get("skills") else 0
+    vectors = query_vectors(brief, include_titles=True) if title_count else query_vectors(brief)
+    focused = vectors[title_count:] if title_count else []
+    if focused:
+        vectors = vectors[:title_count]
     steps = fact_steps()
-    candidates, unread = [], []
+    unread = []
     detail_candidates = set() if queue_fact_reads else None
     with db(control=True, read_snapshot=True) as conn:
         cut = []
@@ -555,17 +561,34 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
             except RankingCut:
                 cut.append(True)
 
-        token = _deadline.set(monotonic() + rank_seconds)
-        try:
+        def collect(vectors, count, excluded_ids):
+            found = []
             for ref, result, needs_location in checked_openings(
-                    conn, until_cut(ordered_candidates(conn, vectors, settings, limit, excluded)), settings, steps,
-                    limit=limit, detail_candidates=detail_candidates):
+                    conn, until_cut(ordered_candidates(conn, vectors, settings, count, excluded_ids)), settings, steps,
+                    limit=count, detail_candidates=detail_candidates):
                 if queue_fact_reads and needs_location:
                     unread.append(ref)
                 if result.outcome == "continue":
-                    candidates.append(ref)
+                    found.append(ref)
+            return found
+
+        deadline = monotonic() + rank_seconds
+        focus_seconds = min(6, rank_seconds / 3) if focused else 0
+        token = _deadline.set(deadline - focus_seconds)
+        try:
+            candidates = collect(vectors, limit, excluded)
         finally:
             _deadline.reset(token)
+        if focused:
+            # The title list still leads. Reserve part of the shortlist for work found by title and focus.
+            title_slots, count = focus_slots
+            first = candidates[:title_slots]
+            token = _deadline.set(min(deadline, monotonic() + focus_seconds))
+            try:
+                extra = collect(focused, count, [*excluded, *(ref[0] for ref in first)])
+            finally:
+                _deadline.reset(token)
+            candidates = list(dict.fromkeys([*first, *extra, *candidates[title_slots:]]))[:limit]
         if cut:
             # Screen what was found rather than hold the snapshot. The next search ranks again.
             event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=rank_seconds,

@@ -9,6 +9,11 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
+import {
+  previewRevision,
+  previewRevisionParam,
+  withPreviewRevision,
+} from '../../../lib/public-site';
 
 export async function GET(request: NextRequest) {
   if (!pilotEnabled()) notFound();
@@ -20,7 +25,8 @@ export async function GET(request: NextRequest) {
   const social = enabledSocialProviders().find(({ id }) => id === provider);
   if (provider !== null && !social) notFound();
   const signup = signupMode(mode);
-  if (signup && !social) redirect(signupPath(signup));
+  const revision = previewRevision(params.get(previewRevisionParam));
+  if (signup && !social) redirect(withPreviewRevision(signupPath(signup), revision));
 
   const callback = pilotCallback();
   const workos = getWorkOS();
@@ -40,5 +46,11 @@ export async function GET(request: NextRequest) {
     value: codeVerifier,
     maxAge: 600,
   });
+  if (revision)
+    response.cookies.set({
+      ...hostCookie(`${state}.preview`, callback),
+      value: revision,
+      maxAge: 600,
+    });
   return response;
 }

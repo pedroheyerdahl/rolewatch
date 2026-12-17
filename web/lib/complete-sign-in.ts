@@ -21,7 +21,11 @@ const admissionProblems: Record<number, SignInProblem> = {
 export async function completeSignIn(
   session: Parameters<typeof saveSession>[0],
   source: 'hosted' | 'social' | 'confirmed-password',
-): Promise<{ problem: SignInProblem | null; destination?: typeof googleAdsSignupPath }> {
+  previewRevision?: string,
+): Promise<{
+  problem: SignInProblem | null;
+  destination?: typeof googleAdsSignupPath | '/preview?review=1';
+}> {
   const { accessToken, refreshToken, user, impersonator, authenticationMethod } = session;
   if (!accessToken || !refreshToken) return { problem: 'session' };
   const existingOnly =
@@ -40,7 +44,9 @@ export async function completeSignIn(
       { accessToken, refreshToken, user, impersonator, authenticationMethod },
       callback.href,
     );
-    if (!existingOnly) await claimGuestPreview(accessToken);
+    const previewNeedsReview = Boolean(
+      !existingOnly && previewRevision && !(await claimGuestPreview(accessToken, previewRevision)),
+    );
     const umami = process.env.UMAMI_WEBSITE_ID;
     const googleAds = googleAdsSignupSettings();
     if (!existingOnly && (umami || googleAds)) {
@@ -54,7 +60,7 @@ export async function completeSignIn(
         };
         if (umami) cookieStore.set(signupCompletedCookie, '1', { ...options, path: '/' });
         if (googleAds && cookieStore.get(googleAdsClickCookie)?.value === '1') {
-          cookieStore.set(googleAdsSignupCookie, '1', {
+          cookieStore.set(googleAdsSignupCookie, previewNeedsReview ? 'review' : '1', {
             ...options,
             httpOnly: true,
             path: googleAdsSignupPath,
@@ -63,7 +69,7 @@ export async function completeSignIn(
         }
       }
     }
-    return { problem: null };
+    return { problem: null, destination: previewNeedsReview ? '/preview?review=1' : undefined };
   } catch {
     return { problem: 'session' };
   }

@@ -14,6 +14,7 @@ import {
 } from '../../../lib/auth-mode';
 import { completeSignIn } from '../../../lib/complete-sign-in';
 import { publicFormAttempt } from '../../../lib/public-form';
+import { withPreviewRevision } from '../../../lib/public-site';
 import type { PublicMessage } from '../public-messages';
 
 export type InviteRequestResult = { submitted: true } | { error: PublicMessage } | null;
@@ -26,6 +27,7 @@ type PendingVerification = {
   email: string;
   token: string;
   userId: string;
+  previewRevision?: string;
 };
 
 export async function submitInviteRequest(
@@ -76,13 +78,23 @@ export async function signupVerificationEmail(mode: SignupMode) {
 async function finishSignup(
   mode: SignupMode,
   session: Parameters<typeof completeSignIn>[0],
+  previewRevision?: string,
 ): Promise<never> {
-  const { problem, destination } = await completeSignIn(session, 'confirmed-password');
-  redirect(problem ? `${signupPath(mode)}&problem=${problem}` : (destination ?? '/inbox'));
+  const { problem, destination } = await completeSignIn(
+    session,
+    'confirmed-password',
+    previewRevision,
+  );
+  redirect(
+    problem
+      ? withPreviewRevision(`${signupPath(mode)}&problem=${problem}`, previewRevision)
+      : (destination ?? '/inbox'),
+  );
 }
 
 export async function startEmailSignup(
   mode: SignupMode,
+  previewRevision: string | undefined,
   _previous: SignupResult,
   formData: FormData,
 ): Promise<SignupResult> {
@@ -170,11 +182,12 @@ export async function startEmailSignup(
       email: account.email,
       token: error.pendingAuthenticationToken,
       userId: account.id,
+      previewRevision,
     };
     await session.save();
-    redirect(`${signupPath(mode)}&verify=1`);
+    redirect(withPreviewRevision(`${signupPath(mode)}&verify=1`, previewRevision));
   }
-  return finishSignup(mode, auth);
+  return finishSignup(mode, auth, previewRevision);
 }
 
 export async function verifyEmailSignup(
@@ -214,5 +227,5 @@ export async function verifyEmailSignup(
     return { error: 'That code is incorrect or expired.' };
   }
   session.destroy();
-  return finishSignup(mode, auth);
+  return finishSignup(mode, auth, pending.previewRevision);
 }

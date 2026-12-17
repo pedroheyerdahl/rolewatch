@@ -131,6 +131,7 @@
 .public-info .guest-matches p {
   margin: 0;
 }
+.public-info .guest-matches .guest-match-fit,
 .public-info .guest-matches .guest-match-flag {
   margin-top: 8px;
   font-size: var(--text-meta);

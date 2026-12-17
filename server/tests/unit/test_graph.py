@@ -355,8 +355,8 @@ def test_guest_check_waiting_in_the_pool_skips_work_after_its_cutoff(monkeypatch
 def test_guest_ranking_uses_only_time_left_before_the_response(model, reads, monkeypatch):
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
     monkeypatch.setattr(graph, "monotonic", lambda: 100)
-    assess = Mock(return_value=(70, 1))
-    monkeypatch.setattr(graph, "assess_preference", assess)
+    assess = Mock(return_value=({"preference_score": 70}, 1))
+    monkeypatch.setattr(graph, "assess_preview_preference", assess)
 
     unscored = screen(posting, rank_deadline=101)["result"]
     assert unscored["outcome"] == "strong" and "preference_score" not in unscored
@@ -365,6 +365,24 @@ def test_guest_ranking_uses_only_time_left_before_the_response(model, reads, mon
     scored = screen(posting, rank_deadline=106)["result"]
     assert scored["preference_score"] == 70
     assert assess.call_args.kwargs == {"timeout": 5}
+
+
+@pytest.mark.parametrize("quote", [DUTY, "An invented responsibility."])
+def test_guest_preview_only_explains_a_relationship_with_posting_evidence(monkeypatch, quote):
+    profile = {"criteria": {"titles": ["AI Engineer"], "skills": ["data engineering"]}}
+    reason = "The role builds data pipelines that support ML rather than owning model development."
+    invoke = Mock(return_value={"parsed": {"score": 65, "relationship": "adjacent", "fit_reason": reason,
+                                           "duty_quote": quote}})
+    monkeypatch.setattr(graph, "invoke_screening", invoke)
+
+    ranking, calls = graph.assess_preview_preference({"posting": {"title": "Data Engineer", "description": DUTY},
+                                                       "profile": profile}, timeout=12)
+
+    assert (ranking["preference_score"], calls) == (65, 1)
+    assert ranking.get("preview_relationship") == ("adjacent" if quote == DUTY else None)
+    assert ranking.get("preview_fit_reason") == (reason if quote == DUTY else None)
+    assert invoke.call_args.kwargs["context"]["preferences"]["titles"] == ["AI Engineer"]
+    assert invoke.call_args.kwargs["context"]["preferences"]["skills"] == ["data engineering"]
 
 
 def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):

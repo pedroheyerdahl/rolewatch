@@ -14,12 +14,16 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
+import { previewChanged } from '../../../lib/guest-preview';
 import {
   campaignPath,
   campaignQuery,
   inviteRequestPath,
   inviteSource,
+  previewRevision,
+  previewRevisionParam,
   signupEntryParam,
+  withPreviewRevision,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
 import { findGuideVisit } from '../../../lib/guides';
@@ -88,7 +92,8 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const t = translator(locale, publicMessages);
   const query = await searchParams;
   const campaign = campaignQuery(query);
-  const registrationPath = signupEntryPath(campaign);
+  const revision = previewRevision(query[previewRevisionParam]);
+  const registrationPath = withPreviewRevision(signupEntryPath(campaign), revision);
   const signInPath = campaignPath('/sign-in', campaign);
   const { problem, request, mode, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();
@@ -105,8 +110,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const trackEntry =
     recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));
   const heading = t(entryText[view].heading);
-  const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
-  const providerQuery = signup ? '&provider=' : '?provider=';
+  if (signup && !verifying && revision && (await previewChanged(revision))) {
+    redirect(campaignPath('/preview?review=1', campaign));
+  }
+  const authStart = withPreviewRevision(
+    signup ? `/auth/start?mode=${signup}` : '/auth/start',
+    revision,
+  );
+  const providerQuery = authStart.includes('?') ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
   const divider = providers.length > 0 && <div className="sign-in-divider">{t('or')}</div>;
   const inviteNotice = !open && (
@@ -173,7 +184,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                   {t('This verification expired. Start signup again to request a new code.')}
                 </p>
               )}
-              <a className="sign-in-back" href={signupPath(signup)}>
+              <a className="sign-in-back" href={withPreviewRevision(signupPath(signup), revision)}>
                 {t('Back to sign up')}
               </a>
             </>
@@ -192,7 +203,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                 </p>
               )}
               {signup && inviteNotice}
-              {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup)} />}
+              {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup, revision)} />}
               {(!signup || providers.length > 0) && (
                 <div className="sign-in-options">
                   {signup && divider}

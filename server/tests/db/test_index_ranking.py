@@ -35,6 +35,26 @@ def test_query_embedding_reuses_only_the_same_workspace_brief(workspace_database
     assert embed.call_count == 3
 
 
+def test_preview_reserves_screening_slots_for_focus_without_duplicate_openings(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(number) for number in range(1, 15)]
+    crawl()
+    embed = Mock(return_value=([[1, 0], [0, 1]], 0))
+    monkeypatch.setattr(index_match, "embed", embed)
+    with store.db(control=True) as conn:
+        conn.execute("""
+            INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
+            SELECT v.embedding_key,%s,CASE WHEN o.id <= 12 THEN '[1,0]' ELSE '[0,1]' END::halfvec
+            FROM rolewatch_index.openings o
+            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        """, (index_match.embedding_model(),))
+
+    matches = index_match.match(None, {"titles": ["Software Engineer"], "skills": ["Rust"]},
+                              Settings(), limit=14, queue_fact_reads=False, focus_slots=(9, 3))
+
+    assert [row["id"] for row in matches] == [*range(1, 10), 13, 14, 10, 11, 12]
+    embed.assert_called_once_with(["Software Engineer", "Software Engineer\nRust"], step=index_match.QUERY_STEP)
+
+
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],

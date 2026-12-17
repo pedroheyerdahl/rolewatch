@@ -2,6 +2,7 @@ export const siteOrigin = 'https://rolewatch.app';
 export const landingPaths = { en: '/', 'pt-BR': '/pt-br', es: '/es' } as const;
 export const guidesPath = '/guides';
 export const signupEntryParam = 'signup_entry';
+export const previewRevisionParam = 'preview_revision';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 export const inviteRequestPath = '/sign-in?request=invite';
 export const signupCompletedCookie = 'rolewatch-signup-completed';
@@ -31,6 +32,18 @@ export function campaignPath(path: string, campaign: URLSearchParams) {
   if (url?.origin !== siteOrigin || url.protocol !== 'https:') return path;
   for (const [key, value] of campaign) url.searchParams.set(key, value);
   return url.pathname.startsWith('//') ? url.href : `${url.pathname}${url.search}${url.hash}`;
+}
+
+export function previewRevision(value: unknown) {
+  return typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(value)
+    ? value
+    : undefined;
+}
+
+export function withPreviewRevision(path: string, revision?: string) {
+  return revision
+    ? campaignPath(path, new URLSearchParams({ [previewRevisionParam]: revision }))
+    : path;
 }
 
 export function encodeJsonLd(value: unknown) {

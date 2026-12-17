@@ -10,12 +10,14 @@ export async function PublicInfo({
   guideLocale,
   languageLinks,
   signupHref,
+  signupLink,
 }: {
   children: ReactNode;
   campaign: URLSearchParams;
   guideLocale?: Locale;
   languageLinks?: Partial<Record<Locale, string>>;
   signupHref?: string;
+  signupLink?: ReactNode;
 }) {
   const locale = guideLocale ?? (await getLocale());
   return (
@@ -25,6 +27,7 @@ export async function PublicInfo({
         campaign={campaign}
         languageLinks={languageLinks}
         signupHref={signupHref}
+        signupLink={signupLink}
       />
       <main id="public-content" tabIndex={-1}>
         {children}

@@ -12,6 +12,8 @@ export type GuestMatch = {
   work_location: { arrangement: 'remote' | 'hybrid' | 'onsite'; places: string[] } | null;
   salary: string | null;
   needs_review: boolean;
+  relationship?: 'target' | 'adjacent';
+  fit_reason?: string;
 };
 
 const verifiedFor = 30 * 60_000;
@@ -32,6 +34,21 @@ async function guestPreviewSession() {
     ttl: 24 * 60 * 60,
     cookieOptions,
   });
+}
+
+export async function previewChanged(revision: string) {
+  const { previewId, verifiedUntil } = await guestPreviewSession();
+  if (!previewId || !verifiedUntil) return true;
+  const result = await fetch(
+    `${apiOrigin()}/internal/guest-preview/status?preview_id=${encodeURIComponent(previewId)}`,
+    {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000),
+    },
+  )
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+  return result && result.revision !== revision;
 }
 
 /** Give the browser its retry cookie before it starts a request that can time out. */
@@ -83,18 +100,41 @@ export async function guestPreviewStep(
     session.verifiedUntil = Date.now() + verifiedFor;
   }
   const timeout = AbortSignal.timeout(120_000);
+  const options = init(session.previewId);
+  const headers = new Headers(options.headers);
+  const streaming =
+    path === 'guest-preview' &&
+    session.previewId &&
+    request.headers.get('accept') === 'application/x-ndjson';
+  if (streaming) headers.set('accept', 'application/x-ndjson');
   const response = await fetch(`${apiOrigin()}/internal/${path}`, {
     method: 'POST',
     cache: 'no-store',
     signal: path === 'guest-preview/resume' ? AbortSignal.any([timeout, request.signal]) : timeout,
-    ...init(session.previewId),
+    ...options,
+    headers,
   }).catch(() => null);
+  if (
+    streaming &&
+    response?.ok &&
+    response.headers.get('content-type') === 'application/x-ndjson'
+  ) {
+    await session.save();
+    return new Response(response.body, {
+      headers: {
+        'content-type': 'application/x-ndjson',
+        'cache-control': 'no-store, no-transform',
+        'x-accel-buffering': 'no',
+      },
+    });
+  }
   const result = await response?.json().catch(() => null);
   // A spent daily budget still keeps the answers, so signup can carry them over.
   if (path === 'guest-preview' && response?.status === 410) session.previewId = crypto.randomUUID();
   else if (result?.preview_id) session.previewId = result.preview_id;
   await session.save();
-  if (response?.status === 429) return Response.json({ full: true }, { status: 503 });
+  if (response?.status === 429)
+    return Response.json({ full: true, revision: result?.revision }, { status: 503 });
   if (!response?.ok)
     return Response.json({}, { status: response?.status ?? (timeout.aborted ? 504 : 502) });
   if (!result) return Response.json({}, { status: timeout.aborted ? 504 : 502 });
@@ -104,15 +144,18 @@ export async function guestPreviewStep(
 }
 
 /** Carry a visitor's preview answers into the account that just signed in, which keeps its own if it has any. */
-export async function claimGuestPreview(accessToken: string) {
+export async function claimGuestPreview(accessToken: string, revision: string) {
   const session = await guestPreviewSession();
-  if (!session.previewId) return;
-  await fetch(`${apiOrigin()}/api/guest-preview/claim`, {
+  if (!session.previewId) return false;
+  const result = await fetch(`${apiOrigin()}/api/guest-preview/claim-selected`, {
     method: 'POST',
     headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ preview_id: session.previewId }),
+    body: JSON.stringify({ preview_id: session.previewId, revision }),
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
-  }).catch(() => null);
+  })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
   session.destroy();
+  return result?.claimed === true || result?.status === 'existing_profile';
 }
