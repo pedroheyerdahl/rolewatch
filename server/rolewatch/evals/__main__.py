@@ -308,6 +308,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
         refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
+        refs.update(getattr(target, "EVAL_OVERRIDES", ()))
         overrides = overrides_for(args.set, refs - ai_steps.FIXED_EVAL_REFS, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):

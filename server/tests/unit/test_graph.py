@@ -577,6 +577,29 @@ def test_a_language_conflict_is_confirmed_against_the_saved_languages(monkeypatc
     assert result["evidence"] == [{"quote": requirement, "fact_ids": [], "source_url": posting["url"]}]
 
 
+@pytest.mark.parametrize(("excerpt_confirms", "duplicate_quote", "calls"), [(False, False, 1), (True, False, 2), (True, True, 1)])
+def test_confirmation_excerpt_cannot_exclude_without_the_full_posting(monkeypatch, excerpt_confirms, duplicate_quote, calls):
+    quote = "Fluent German is required."
+    description = f"{'Introduction. ' * 80}\nLanguages\n{quote}\nDetails\n{'Company. ' * 80}"
+    if duplicate_quote:
+        description += f"\n{quote}"
+    inputs = []
+
+    def invoke(_schema, _prompt, data, **_options):
+        inputs.append(data["description"])
+        return {"parsed": {"confirmed": excerpt_confirms and data["description"] != description}}
+
+    monkeypatch.setattr(graph, "invoke_screening", invoke)
+    proposal = graph.Exclusion({"evidence": [{"quote": quote}]}, graph.LanguageConflict(quote=quote))
+    assert graph.confirm_conflict(proposal, {"description": description}, REMOTE, [], context_chars=4) == (False, calls)
+    if duplicate_quote:
+        assert inputs == [description]
+    else:
+        assert inputs[0] == f"Languages\n{quote}\nDetails"
+        if excerpt_confirms:
+            assert inputs[1] == description
+
+
 def test_code_detects_an_excluded_posting_language_with_no_model_call(model, reads):
     german = ("Wir suchen eine erfahrene Person, die unsere Datenplattform aufbaut, betreibt und gemeinsam mit "
               "den Fachbereichen weiterentwickelt, mit Fokus auf Qualität und Zuverlässigkeit.")

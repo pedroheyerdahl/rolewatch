@@ -25,6 +25,8 @@ from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, 
 from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
+CONFIRMATION_CONTEXT_CHARS = 0
+EVAL_OVERRIDES = ("evals.targets.screening.CONFIRMATION_CONTEXT_CHARS",)
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
                    "primary_work", "screening_criterion", "screening_stage", "unknowns"}
@@ -421,6 +423,7 @@ def run(case):
         attempt = graph.ScreeningAttempt(read_form=saved_form(posting["application"]))
     else:
         attempt = graph.ScreeningAttempt()
+    attempt.confirmation_context_chars = CONFIRMATION_CONTEXT_CHARS
     output = case["compiled"].invoke({"input": envelope}, context=attempt)
     if case.get("decisions") and not output.get("screening_issues"):
         # Only the facts available before ranking count. An early exclusion can skip the reads

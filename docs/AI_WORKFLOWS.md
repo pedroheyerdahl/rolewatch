@@ -302,6 +302,13 @@ The incident set holds a synthetic rewrite of every posting that reached an inbo
 
 **Parameters to tune first.** The order of stages 2 and 3, whether extraction is one request or one per fact group, the engine for each fact stage, and whether `fit` reads facts or the description.
 
+The screening evaluator can try excerpt-first conflict confirmation with
+`--set evals.targets.screening.CONFIRMATION_CONTEXT_CHARS=300`. It keeps whole lines around
+a uniquely located quote. An excerpt can dismiss a proposed conflict. Any
+confirmation still requires the ordinary full-posting check. The worker uses
+the full posting. Compare the candidate with the default on the same challenge
+and decision sets, charging for both calls whenever it needs confirmation.
+
 ### 5.6 Inbox and profile questions
 
 These are product contracts over the screening result, checked through the worker and the API with replayed provider replies. The checks cover which openings qualify for Recommended, whether evidence renders, whether a question was warranted, whether a saved answer rechecks the openings waiting on it, whether a human decision survives reassessment, and what the user sees after a failed or deferred check.
