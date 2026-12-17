@@ -744,7 +744,7 @@ def test_jev_provider_limit_stops_a_judge_call_before_the_request(conn, monkeypa
         jev.evaluate({}, {"match": {"type": "boolean"}}, step="eval_judge")
 
 
-@pytest.mark.parametrize("prior_state", ["running", "delayed", "billing pause", "final attempt"])
+@pytest.mark.parametrize("prior_state", ["running", "delayed", "final attempt"])
 def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, conn, profile, prior_state):
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
@@ -763,16 +763,11 @@ def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, c
     (task,) = claim_test_assessments(conn)
     if prior_state == "delayed":
         screening_runs.finish_assessment(conn, task, TimeoutError("Retry later"))
-    elif prior_state == "billing pause":
-        screening_runs.requeue_claimed_assessment(conn, task)
-        conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (morning,))
     elif prior_state == "final attempt":
         assert screening_runs.start_final_attempt(conn, task)
     retry = conn.execute("SELECT attempts,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert version_posting(conn, changed, profile, evening)
     assert not claim_test_assessments(conn)
-    if prior_state == "billing pause":
-        screening_runs.settle_drained_runs(conn, 10)
     restored = version_posting(conn, old, profile, evening)
     if prior_state == "final attempt":
         assert not restored
@@ -790,19 +785,15 @@ def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, c
     if prior_state == "delayed":
         assert retry["retry_at"] and not claim_test_assessments(conn)
         conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
-    elif prior_state == "billing pause":
-        assert not claim_test_assessments(conn)
-        screening_runs.resume_billing_screening(conn)
     (current,) = claim_test_assessments(conn)
     assert current["version"] == task["version"]
-    assert current["run_id"] == (morning if prior_state == "billing pause" else evening)
+    assert current["run_id"] == evening
     assert current["claim_id"] != task["claim_id"]
     screening_runs.finish_assessment(conn, task, {"outcome": "strong"})
     assert conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"] is None
 
 
-@pytest.mark.parametrize("billing_paused", [False, True])
-def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile, billing_paused):
+def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile):
     original = {**POSTING, "key": "fixture:obsolete-queue"}
     revised = {**original, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")
@@ -818,8 +809,6 @@ def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile,
     assert screening_runs.supersede_obsolete_assessments(conn, 10) == 0
     # Simulate a queued row inherited from an earlier worker.
     conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (original_version,))
-    if billing_paused:
-        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (morning,))
     assert not claim_test_assessments(conn)
     assert screening_runs.supersede_obsolete_assessments(conn, 10) == 1
     assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s", (original_version,)).fetchone() == {

@@ -395,7 +395,7 @@ The worker upgrades actionable queued assessments before any model call. It
 keeps the saved posting, profile and last result while screening is pending.
 A previous result with unknown location waits outside the inbox while the new
 check is queued or running. A manual restore or cancellation keeps it visible. A policy-only change reuses saved facts. The combined location reader requires a new read for unresolved postings because earlier description-only answers lack the board evidence. Requests
-deferred for budget or in paused runs wait until they can be claimed. The same sequence
+deferred for budget or billing wait until their retry times. The same sequence
 applies to rollback. Build the rollback release with the queue guard and the
 previous screening policy together. Keep workers stopped if the only rollback
 image available predates the guard.
@@ -407,19 +407,6 @@ refused, and publishes the new result at once. Only jobs whose new rules need a
 read or reply nobody saved wait in the queue, behind first screenings, and pay
 for it there. Saved application decisions stay. Search the worker logs for `replay_released` to see checks a
 replay sent back for a reason other than a paid call.
-
-When billing leaves existing runs paused, run the saved-answer replay from the deployed worker:
-
-```sh
-python -m rolewatch.pilot replay-paused-screening --limit 1000
-```
-
-It selects a bounded set of current checks, publishes results it can finish without paid calls, and reports the first
-missing reply for each check that needs one. Those checks stay queued with their original attempts and retry time.
-Pass the returned `next_cursor` to `--after` to continue through the queue without revisiting those checks.
-A null cursor means the command reached the end of the queue.
-The command can refresh public source pages and forms. It uses the same workspace and assessment claims as the
-worker, and does not change billing limits.
 
 ### Recover provider reservations after a forced stop
 
@@ -700,6 +687,7 @@ apply to the documented target schema and release.
 | 72 → 73 | Workday exact-check observations. Adds a nullable timestamp to shared posting presence so an older board read cannot overwrite a newer exact check. Brief table lock, with no rewrite or backfill. |
 | 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
 | 74 → 75 | Workday verification holds. Replaces the partial assessment index so maintenance also finds results saved after the older Workday reader exhausted its retries. Builds an index without rewriting assessment rows. |
+| 75 → 76 | Legacy billing recovery. Moves old billing-paused runs to screening so the worker can pick them up after each assessment's existing retry time. The upgrade updates run rows only. Use a rollback build that includes migration 76 and per-assessment billing deferrals. |
 
 ## Backups and recovery
 

@@ -24,7 +24,7 @@ from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessment
                                    process_next, record_presence, start_search)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, pilot, store,
+from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_crawl, index_match, index_store, index_text, store,
                        title_triage, worker)
 from rolewatch.boards.application import Form
 from rolewatch.posting_facts import PostingFacts
@@ -237,6 +237,48 @@ worker.main()
             assert conn.execute("SELECT notification_due_at FROM rolewatch_control.invite_requests").fetchone() == {
                 "notification_due_at": None,
             }
+
+
+def test_worker_resumes_legacy_billing_runs_after_upgrade(unmigrated_database, local_workspace, tmp_path, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
+    with monkeypatch.context() as old:
+        old.setattr(store, "MIGRATIONS", tuple(migration for migration in store.MIGRATIONS if migration[0] <= 75))
+        store.migrate(provision_local=True)
+
+    deferred = {**POSTING, "key": "fixture:billing-cooldown"}
+    ready_id, deferred_id = map(store.posting_id, (POSTING, deferred))
+    read_deferred = "SELECT state,attempts,retry_at,error,budget_deferred FROM assessments WHERE job_id=%s"
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "search")
+        screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
+        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
+        for posting in (POSTING, deferred):
+            assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
+        record_presence(conn, "fixture", [ready_id, deferred_id])
+        conn.execute("""UPDATE assessments SET attempts=1,retry_at=now()+interval '10 minutes',
+                     error='openai_billing',budget_deferred=true WHERE job_id=%s""", (deferred_id,))
+        waiting = conn.execute(read_deferred, (deferred_id,)).fetchone()
+
+    store.migrate(provision_local=True)
+    log = tmp_path / "upgraded-worker.log"
+    with worker_process("""
+from types import SimpleNamespace
+from rolewatch import worker
+worker.SCREENING_GRAPH = SimpleNamespace(invoke=lambda *args, **kwargs: {"result": {"outcome": "strong"}})
+worker.main()
+""", log):
+        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM assessments WHERE job_id=%s AND state='complete'",
+                                                    (ready_id,)).fetchone(), log)
+        with store.db() as conn:
+            assert conn.execute(read_deferred, (deferred_id,)).fetchone() == waiting
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (deferred_id,))
+        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM runs WHERE id=%s AND state='complete'",
+                                                    (run_id,)).fetchone(), log)
+
+    with store.db() as conn:
+        assert conn.execute(read_deferred, (deferred_id,)).fetchone() == {
+            "state": "complete", "attempts": 2, "retry_at": None, "error": None, "budget_deferred": False,
+        }
 
 
 def test_worker_process_death_resumes_after_a_shared_board_read(workspace_database, tmp_path, monkeypatch):
@@ -884,57 +926,6 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     read_board.assert_not_called()
 
 
-def test_paused_replay_cli_continues_past_missing_replies_and_settles(workspace_database, monkeypatch, capsys):
-    provider = Mock(side_effect=AssertionError("A saved-answer replay cannot call OpenAI"))
-    monkeypatch.setattr(paid_usage.ai_route, "run", provider)
-
-    def replay(*args):
-        monkeypatch.setattr(sys, "argv", ["pilot", "replay-paused-screening", *args])
-        pilot.main()
-        return json.loads(capsys.readouterr().out.splitlines()[-1])
-
-    with store.db() as conn:
-        previous = store.enqueue_run(conn, "rescreen")
-        run = store.enqueue_run(conn, "search")
-        new_profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
-        for index in range(2):
-            posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://fixture.com/{index}",
-                       "title": f"Fixture {index}"}
-            assert store.version_posting(conn, posting, DEMO_PROFILE, previous)
-            conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
-                            WHERE job_id=%s""", (store.posting_id(posting),))
-            assert store.version_posting(conn, posting, new_profile, run)
-            record_presence(conn, "fixture", [store.posting_id(posting)])
-        screening_runs.save_run_step(conn, run, "index_match", "Index matching")
-        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run,))
-        cold = conn.execute("""SELECT j.title,j.current_version,j.previous_assessment_version FROM jobs j
-                              ORDER BY j.current_version LIMIT 1""").fetchone()
-        conn.execute("UPDATE assessments SET attempts=1 WHERE version=%s", (cold["current_version"],))
-        conn.execute("""UPDATE assessments SET result='{"outcome":"plausible"}' WHERE version=%s""",
-                     (cold["previous_assessment_version"],))
-
-    first = replay("--limit", "1")
-    assert first["first_missing_reply"] == {"preference_rank": 1}
-    assert first["selected"] == 1
-    assert replay("--limit", "1", "--after", first["next_cursor"]) == {
-        "selected": 1, "outcomes": {"complete": 1}, "first_missing_reply": {}, "next_cursor": None,
-    }
-    with store.db() as conn:
-        assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s",
-                            (cold["current_version"],)).fetchone() == {"state": "queued", "attempts": 1}
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run,)).fetchone()["state"] == "paused"
-    brief = graph.stage_brief(graph.criteria_from(new_profile), "ranking")
-    rank_input = {"preferences": brief, "title": cold["title"], "description": POSTING["description"]}
-    store.save_reply(graph.digests(["preference_rank"])["preference_rank"], graph.digest(rank_input), {"score": 65})
-    assert replay()["outcomes"] == {"complete": 1}
-    with store.db() as conn:
-        assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run,)).fetchone() == {
-            "state": "complete", "error": None,
-        }
-        assert conn.execute("""SELECT first_matches_email_due_at FROM rolewatch_control.workspaces
-                            WHERE id=current_setting('rolewatch.workspace_id')::uuid""").fetchone()["first_matches_email_due_at"]
-    provider.assert_not_called()
-
 
 def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_database, monkeypatch):
     started, release = Event(), Event()
@@ -1396,8 +1387,9 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         waiting = detail("ambiguous")
         assert waiting["review_pending"] and waiting["review_question"]
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
-        with store.db() as conn:  # As when provider billing pauses screening.
-            conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET retry_at=now()+interval '10 minutes' WHERE job_id=%s",
+                         (ids["agent"],))
         response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
             "decision": "accept", "version": waiting["version"],
         })

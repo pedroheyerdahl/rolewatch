@@ -110,26 +110,15 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
     }
 
 
-def test_a_refresh_closes_a_paused_run_with_no_remaining_assessments(conn):
-    run_id = enqueue_run(conn, "search")
-    conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
-    screening_runs.save_run_step(conn, run_id, "board", "Board")
-
-    screening_runs.resume_billing_screening(conn)
-
-    assert conn.execute("SELECT state,finished_at IS NOT NULL AS finished FROM runs").fetchone() == {
-        "state": "complete", "finished": True,
-    }
-    with pytest.raises(screening_runs.RunControlError):
-        screening_runs.cancel_run(conn, run_id)
-
-
 def test_billing_status_stays_in_its_workspace(pilot_client, token):
     store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = enqueue_run(conn, "search")
-        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
+        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+        assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
+        conn.execute("""UPDATE assessments SET error='openai_billing',budget_deferred=true,
+                     retry_at=now()+interval '10 minutes' WHERE run_id=%s""", (run_id,))
 
     store.allow_workspace_email("bob@example.test")
     store.provision_workspace("user_bob", "bob@example.test")
@@ -158,8 +147,6 @@ def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
     assert checking["delay"] == "limit" and checking["count"] == 2
     worker.maintenance_tick()
     with store.db() as conn:
-        conn.execute("UPDATE runs SET state='paused',error='openai_billing' WHERE id=%s", (run_id,))
-        screening_runs.resume_billing_screening(conn)
         assert conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall() == existing_retries
         assert not claim_test_assessments(conn)
 

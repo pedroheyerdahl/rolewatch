@@ -57,9 +57,9 @@ def cancel_run(conn, run_id):
     state = _lock_search_run_state(conn, run_id)
     if state == "cancelled":
         return
-    if state not in ("queued", "running", "screening", "paused"):
+    if state not in ("queued", "running", "screening"):
         raise RunControlError("conflict", "This run has already finished.")
-    conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
+    conn.execute("""UPDATE runs SET cancelled_after_collection=(state='screening'),
                     state='cancelled',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
     conn.execute("UPDATE run_steps SET state='cancelled' WHERE run_id=%s AND state='running'", (run_id,))
     cancelled = conn.execute("""UPDATE assessments SET state='cancelled',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,retry_at=NULL,budget_deferred=false,error=NULL
@@ -153,7 +153,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             LEFT JOIN runs r ON (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
             WHERE a.state='queued' AND a.attempts<%(max_attempts)s AND w.blocked_at IS NULL
-              AND (a.run_id IS NULL OR r.state NOT IN ('queued','running','paused'))
+              AND (a.run_id IS NULL OR r.state NOT IN ('queued','running'))
               AND (a.retry_at IS NULL OR a.retry_at<=now())
         ), ranked AS (
             SELECT *,{priority} AS queue_priority,row_number() OVER priority AS turn,
@@ -463,28 +463,23 @@ def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     return (jobs[-1]["id"] if jobs else after), len(jobs)
 
 
-def claim_replays(conn, run, tried, limit, *, versions=None):
+def claim_replays(conn, run, tried, limit):
     """Claim queued re-checks of the run, of jobs already decided once, to decide each from saved answers before it
-    waits in the queue. `tried` lists the versions a replay already sent back. An operator can instead supply a
-    bounded set of versions from a billing-paused run, including first checks."""
+    waits in the queue. `tried` lists the versions a replay already sent back."""
     check_run_cancelled(conn, run["id"], lock=True)
     return _claimed(conn, conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             WHERE a.run_id=%s AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
-              AND NOT a.version=ANY(%s)
-              AND ((%s::text[] IS NULL AND {RECHECK}) OR (a.version=ANY(%s) AND EXISTS (
-                  SELECT FROM runs r WHERE r.id=a.run_id AND r.state='paused' AND r.error=%s
-              )))
+              AND NOT a.version=ANY(%s) AND {RECHECK}
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
             lease_expires_at=clock_timestamp()+%s
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,a.attempts+1 AS attempt
-    """, (run["id"], list(tried), versions, versions, OPENAI_QUOTA_ERROR,
-          limit, run["worker_id"], LEASE_DURATION)).fetchall())
+    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall())
 
 
 def requeue_claimed_assessment(conn, task, *, attempts=None):
@@ -538,12 +533,6 @@ def requeue_claimed_run(conn, run):
     """, (run["id"], run["claim_id"]))
 
 
-def resume_billing_screening(conn):
-    """Resume runs paused for billing by an older worker after a successful match pass."""
-    for run in conn.execute("UPDATE runs SET state='screening' WHERE state='paused' RETURNING id").fetchall():
-        settle_run(conn, run["id"])
-
-
 def retry_failed_rescreen(conn):
     # A rescreen run always sweeps every job when it runs again, so the latest failed one stands in for the failed
     # update even when a narrower rescreen (an answered question) came after it. One already waiting covers it.
@@ -563,15 +552,13 @@ def _rescreen_question_jobs(conn, profile, fact_id):
 
 def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT kind,state,error FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
+    if not row or row["state"] == "cancelled" or not (collected or row["state"] == "screening"):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
-    if row["state"] == "paused" and (pending or row["error"] != OPENAI_QUOTA_ERROR):
-        return
     steps = conn.execute("""SELECT count(*) AS total,
         count(*) FILTER (WHERE state IN ('error','partial')) AS failures
         FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
@@ -614,12 +601,12 @@ def settle_drained_runs(conn, limit):
     """Finish runs whose last queued check was retired, even after a worker restart."""
     runs = conn.execute("""
         SELECT r.id FROM runs r
-        WHERE (r.state='screening' OR (r.state='paused' AND r.error=%s)) AND NOT EXISTS (
+        WHERE r.state='screening' AND NOT EXISTS (
             SELECT FROM assessments a WHERE (a.workspace_id,a.run_id)=(r.workspace_id,r.id)
               AND a.state IN ('queued','running')
         )
         ORDER BY r.created_at,r.id LIMIT %s FOR UPDATE OF r SKIP LOCKED
-    """, (OPENAI_QUOTA_ERROR, limit)).fetchall()
+    """, (limit,)).fetchall()
     for run in runs:
         settle_run(conn, run["id"])
 
@@ -803,7 +790,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
         store.supersede_assessment(conn, task["version"])
         if run_id:
             settle_run(conn, run_id)
-        return "superseded"
+        return
     result = _verified_assessment_result(conn, task, outcome, result)
     if run_id:
         for category in sorted(categories):
@@ -825,7 +812,6 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
         settle_run(conn, run_id)
     if state != "queued":
         mark_inbox_changed(conn)
-    return state
 
 
 def _assessment_retry_delay(exc, attempt):
