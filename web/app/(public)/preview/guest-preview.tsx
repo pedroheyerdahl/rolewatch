@@ -3,7 +3,16 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Script from 'next/script';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { LandingLink } from '../../../components/landing-analytics';
 import { TagList, toggleValue } from '../../../components/input-controls';
 import { useLocale, useT } from '../../../components/locale-provider';
 import { PayPreferences } from '../../../components/pay-preferences';
@@ -17,6 +26,7 @@ import { WorkspaceSelect } from '../../../components/workspace-select';
 import type { GuestMatch } from '../../../lib/guest-preview';
 import { previewMessages } from '../../../lib/preview-messages';
 import { withPreviewRevision } from '../../../lib/public-site';
+import { publicMessages } from '../public-messages';
 import '../../../components/settings.css';
 import './preview.css';
 
@@ -69,6 +79,26 @@ function focusQuestion(node: HTMLHeadingElement | null) {
 
 const previewStorageKey = 'rolewatch.guest-preview.v2';
 const previewLifetime = 24 * 60 * 60_000;
+
+const PreviewRevision = createContext<{
+  revision?: string;
+  setRevision: (revision: string | undefined) => void;
+}>({ setRevision: () => {} });
+
+export function GuestPreviewFlow({ children }: { children: ReactNode }) {
+  const [revision, setRevision] = useState<string>();
+  return (
+    <PreviewRevision.Provider value={{ revision, setRevision }}>
+      {children}
+    </PreviewRevision.Provider>
+  );
+}
+
+export function PreviewSignupLink({ href }: { href: string }) {
+  const { revision } = useContext(PreviewRevision);
+  const t = useT(publicMessages);
+  return <LandingLink href={withPreviewRevision(href, revision)}>{t('Sign up')}</LandingLink>;
+}
 
 type SavedPreview = {
   step: Step;
@@ -146,7 +176,7 @@ export function GuestPreview({
   const [pending, setPending] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const [matches, setMatches] = useState<GuestMatch[]>([]);
-  const [revision, setRevision] = useState<string>();
+  const { revision, setRevision } = useContext(PreviewRevision);
   const [resumeRevision, setResumeRevision] = useState<string>();
   const [restored, setRestored] = useState(false);
   const [checked, setChecked] = useState<number>();
@@ -170,6 +200,7 @@ export function GuestPreview({
           setRevision(saved.revision);
           setResumeRevision(saved.resumeRevision);
           if (reviewAnswers && saved.answers.residence) {
+            setRevision(undefined);
             setStep('pay');
             setError('This preview changed. Check your answers and run it again.');
           } else {
@@ -184,7 +215,7 @@ export function GuestPreview({
       setRestored(true);
     });
     return () => cancelAnimationFrame(restore);
-  }, [reviewAnswers]);
+  }, [reviewAnswers, setRevision]);
 
   useEffect(() => {
     if (!restored || step === 'start' || step === 'resume') return;
@@ -221,6 +252,7 @@ export function GuestPreview({
       resumeRequest.current = null;
       setPending(false);
     }
+    if (next === 'titles' || next === 'resume' || next === 'start') setRevision(undefined);
     setError(undefined);
     setShowMissing(false);
     setStep(next);

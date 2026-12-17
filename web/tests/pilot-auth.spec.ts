@@ -806,6 +806,8 @@ test.describe('open signup', () => {
     );
     await page.reload();
     await expect(matches).toHaveCount(2);
+    const headerSignup = page.getByRole('banner').getByRole('link', { name: 'Sign up' });
+    await expect(headerSignup).toHaveAttribute('href', /preview_revision=/);
     await page.getByRole('link', { name: 'Create a free account' }).click();
     await expect(page).toHaveURL(/\/sign-in/);
     await page.goBack();
@@ -828,7 +830,7 @@ test.describe('open signup', () => {
     });
     expect(changed.ok()).toBe(true);
     await other.close();
-    await page.getByRole('link', { name: 'Create a free account' }).click();
+    await headerSignup.click();
     await expect(
       page
         .getByRole('alert')

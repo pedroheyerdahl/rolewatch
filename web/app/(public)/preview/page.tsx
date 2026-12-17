@@ -11,7 +11,7 @@ import { campaignQuery, signupEntryParam } from '../../../lib/public-site';
 import { getLocale } from '../../../lib/server-locale';
 import { PublicInfo } from '../public-info';
 import { canOpenWorkspace } from '../public-header';
-import { GuestPreview } from './guest-preview';
+import { GuestPreview, GuestPreviewFlow, PreviewSignupLink } from './guest-preview';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = translator(await getLocale(), previewMessages);
@@ -38,19 +38,21 @@ export default async function Preview({ searchParams }: PageProps<'/preview'>) {
   const signupHref = signupEntryPath(campaign, guide?.entry ?? 'preview');
   const websiteId = process.env.UMAMI_WEBSITE_ID;
   return (
-    <PublicInfo campaign={campaign} signupHref={null}>
-      {guide && websiteId && (
-        <GuideView websiteId={websiteId} campaign={campaign.toString()} guide={guide} preview />
-      )}
-      <GuestPreview
-        siteKey={process.env.TURNSTILE_SITE_KEY}
-        countries={catalog?.countries ?? {}}
-        titleLimit={catalog?.title_limit ?? 5}
-        focusLimit={catalog?.focus_limit ?? 8}
-        signupHref={signupHref}
-        reviewAnswers={query.review === '1'}
-        signedIn={await canOpenWorkspace()}
-      />
-    </PublicInfo>
+    <GuestPreviewFlow>
+      <PublicInfo campaign={campaign} signupLink={<PreviewSignupLink href={signupHref} />}>
+        {guide && websiteId && (
+          <GuideView websiteId={websiteId} campaign={campaign.toString()} guide={guide} preview />
+        )}
+        <GuestPreview
+          siteKey={process.env.TURNSTILE_SITE_KEY}
+          countries={catalog?.countries ?? {}}
+          titleLimit={catalog?.title_limit ?? 5}
+          focusLimit={catalog?.focus_limit ?? 8}
+          signupHref={signupHref}
+          reviewAnswers={query.review === '1'}
+          signedIn={await canOpenWorkspace()}
+        />
+      </PublicInfo>
+    </GuestPreviewFlow>
   );
 }

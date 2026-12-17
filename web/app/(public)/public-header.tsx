@@ -1,7 +1,7 @@
 import { withAuth } from '@workos-inc/authkit-nextjs';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
-import { cache } from 'react';
+import { cache, type ReactNode } from 'react';
 import { LandingLink } from '../../components/landing-analytics';
 import { LanguageMenu } from '../../components/locale-provider';
 import {
@@ -25,12 +25,14 @@ export async function PublicHeader({
   campaign,
   languageLinks,
   signupHref = signupEntryPath(campaign),
+  signupLink,
   trackSignup = false,
 }: {
   locale: Locale;
   campaign: URLSearchParams;
   languageLinks?: Partial<Record<Locale, string>>;
-  signupHref?: string | null;
+  signupHref?: string;
+  signupLink?: ReactNode;
   trackSignup?: boolean;
 }) {
   const t = translator(locale, publicMessages);
@@ -56,14 +58,15 @@ export async function PublicHeader({
             ) : (
               <>
                 <LandingLink href={campaignPath('/sign-in', campaign)}>{t('Sign in')}</LandingLink>
-                {openSignupEnabled() && signupHref && (
-                  <LandingLink
-                    href={signupHref}
-                    event={trackSignup ? 'signup-cta-clicked' : undefined}
-                  >
-                    {t('Sign up')}
-                  </LandingLink>
-                )}
+                {openSignupEnabled() &&
+                  (signupLink ?? (
+                    <LandingLink
+                      href={signupHref}
+                      event={trackSignup ? 'signup-cta-clicked' : undefined}
+                    >
+                      {t('Sign up')}
+                    </LandingLink>
+                  ))}
               </>
             )}
           </nav>
