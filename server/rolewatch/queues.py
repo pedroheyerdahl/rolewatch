@@ -35,6 +35,12 @@ JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at,ranked) 
             FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
             WHERE l.state='merged'
         )"""
+LINKED_WORKDAY_KEY = f"""({JOB_OPENINGS}
+    SELECT p.posting_key FROM lineage l
+    JOIN rolewatch_index.posting_presence p ON p.opening_id=l.id AND p.present
+    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+    WHERE l.state='open' AND p.posting_key LIKE 'workday:%%' AND v.posting->>'url'=j.url
+    ORDER BY p.source_id LIMIT 1)"""
 ON_BOARD = f"""(EXISTS ({JOB_OPENINGS}
         SELECT FROM lineage l WHERE l.state='open' AND (l.ranked OR j.status<>'Not applied yet' OR EXISTS (
             SELECT FROM rolewatch_index.posting_presence p
@@ -58,6 +64,12 @@ INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
 AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
 LOCATION_SCOPE = "a.result->>'location_scope'"
+# Older workers saved exhausted page checks as a normal review card with this notice.
+WORKDAY_HOLD_RESULT = """({row}result ? 'detail_pending' OR {row}result->'uncertainties'
+    ? 'We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location.')"""
+POSTING_UNVERIFIED = WORKDAY_HOLD_RESULT.format(row="a.")
+WORKDAY_REPLACEMENT_PENDING = """(current_assessment.state IN ('queued','running','error')
+    AND current_assessment.input #>> '{posting,workday_page}' IS NOT NULL)"""
 # An assessment saves its profile once per workspace, by digest, instead of a copy in every input.
 PROFILE_DIGEST = "encode(sha256(convert_to(({})::text,'UTF8')),'hex')"
 # The input the screening graph reads: the saved envelope with its profile.
@@ -72,7 +84,7 @@ NOT_BLOCKED = """NOT EXISTS (
 QUESTION_FACT_ID = "a.result#>>'{profile_question,fact_id}'"
 CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
     AND a.version=j.current_version AND a.state='complete' AND a.result->>'outcome'='needs_review'
-    AND {QUESTION_FACT_ID} IS NOT NULL"""
+    AND {QUESTION_FACT_ID} IS NOT NULL AND {POSTING_UNVERIFIED} IS NOT TRUE"""
 UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
@@ -83,15 +95,15 @@ INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN {INBOX_OUTCOMES}))"""
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
-# A cancelled recheck or a manual restore keeps the previous result. While a recheck runs, an earlier result shows
-# unless it left the job's location unconfirmed, except one read from the listing while the employer's page loaded:
-# that is the job's flagged result until the recheck with the page finishes.
+# A cancelled recheck or a manual restore keeps the previous result. An active recheck keeps a location-confirmed
+# result visible until the new result arrives.
 SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT IN ('queued','running')
-    OR a.result ? 'detail_pending'
     OR COALESCE({LOCATION_SCOPE}='eligible', NOT EXISTS (
         SELECT FROM jsonb_array_elements(a.result->'unknowns') u
         WHERE u->>'criterion' IN {LOCATION_CRITERIA})))"""
-TO_REVIEW = f"{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}) OR j.restore_override IS NOT NULL)"
+TO_REVIEW = f"""{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
+    AND (({POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
+         OR a.result->>'reviewed_by_user'='true')) OR j.restore_override IS NOT NULL)"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"

@@ -685,6 +685,7 @@ apply to the documented target schema and release.
 | 70 → 71 | Workspace jobs and assessments name shared texts. `jobs.posting` and the posting in `assessments.input` lose their copy of the description and name it by `description_digest`, a foreign key to `rolewatch_index.texts`; a job from the index also leaves its board payload to its index version and keeps only the publisher it was first seen with, and a job the index does not hold has its payload cut to the fields a reader uses. `jobs.posting_published` becomes a plain column the writer fills. One transaction: texts not stored yet are saved, then both tables are rewritten once under an exclusive lock, so the API waits for it (a 4% sample of production took 4 seconds; expect one to three minutes) and the old tables' space returns to the volume. Have free disk for one new copy of both tables. Stop the worker before merging and start it after the API has applied the migration: a release from before it cannot write either table (check constraints refuse a `description` key), and a failed upgrade rolls back whole and can run again. Rolling back to 70 restores a schema-70 backup. |
 | 72 → 73 | Workday exact-check observations. Adds a nullable timestamp to shared posting presence so an older board read cannot overwrite a newer exact check. Brief table lock, with no rewrite or backfill. |
 | 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
+| 74 → 75 | Workday verification holds. Replaces the partial assessment index so maintenance also finds results saved after the older Workday reader exhausted its retries. Builds an index without rewriting assessment rows. |
 
 ## Backups and recovery
 
@@ -971,16 +972,19 @@ at most once a minute, and on idle ticks. It honors per-IP cooldowns. A check
 leases a version for two minutes and releases its database connection before
 HTTP. A mismatch or failed read retries after 15 minutes, up to three attempts.
 A refused request counts as an attempt. Waiting for an existing cooldown
-does not. After three failures, screening uses the original feed evidence.
-Surviving matches show as `needs_review` with a reminder to check the opening
-and its hiring area. A successful page serves every account for 15 days or
-until the board reader changes.
+does not. After three failures, the job stays outside the automatic inbox.
+Workspace maintenance requests another check after a six-hour cooldown while
+the listing remains open and an automatic assessment is waiting for it.
+A successful page serves every account for 15 days or until the board reader
+changes.
 
-While waiting, an assessment checks again after five minutes without using an
-attempt. Identify pending rows by `due_at IS NOT NULL` and fallbacks by
-`failures >= 3`. Check the worker's Workday scope and
-`workday_detail_failed` events before retrying. Pausing the Workday scope
-also pauses collection of these pages.
+Workspace maintenance rechecks held assessments when a verified page arrives or
+the listing changes. It finds replacement versions by native posting key.
+The crawler drops requests whose source versions disappeared and emits
+`workday_detail_version_missing`. Identify active requests by
+`due_at IS NOT NULL` and exhausted requests by `failures >= 3`. Check the worker's
+Workday scope and `workday_detail_failed` events when diagnosing failed reads.
+Pausing the Workday scope also pauses collection of these pages.
 
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in

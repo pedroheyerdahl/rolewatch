@@ -25,7 +25,7 @@ from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
 from .screening_runs import LEASE_DURATION
 from .store import (APPLICATION_STAGES, WORKDAY_PAGE, add_source,
-                    check_worker_stopping, db, identity_keys)
+                    check_worker_stopping, db, identity_keys, request_workday_pages)
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -816,30 +816,30 @@ def _listed_keys(conn, source_id):
 
 
 def collected_posting(posting):
-    """Use the verified page, or flag the listing while the page is pending or once retries ran out. A result screened
-    while pending is checked again when the page lands (screening_runs.recheck_workday_pages)."""
+    """Return screening evidence, or None while the current Workday requisition cannot be verified."""
     posting = {key: value for key, value in posting.items() if key != WORKDAY_PAGE}
-    version = posting.get(index_version.INDEX_BOARD_VERSION)
-    if not version or not workday.needs_detail(posting, posting["board_facts"]):
+    if index_version.INDEX_BOARD_VERSION not in posting or not workday.needs_detail(posting, posting["board_facts"]):
         return posting
+    if not (version := posting[index_version.INDEX_BOARD_VERSION]):
+        return None
+    current = index_version.current_listing("v.version", "%(key)s", "%(version)s")
     with db(control=True) as conn:
-        row = conn.execute("""SELECT page->'posting' AS fields, due_at FROM rolewatch_index.workday_details
-                              WHERE version=%s AND expires_at>now()""", (version,)).fetchone()
-        if row is None:
-            conn.execute("""INSERT INTO rolewatch_index.workday_details AS d(version) VALUES (%s)
-                            ON CONFLICT(version) DO UPDATE SET due_at=now(),failures=0,page=NULL,expires_at=DEFAULT
-                            WHERE d.expires_at<=now()""", (version,))
-        elif row["fields"] is not None:
-            return {**posting, **row["fields"]}
-        elif row["due_at"] is None:
-            return {**posting, "detail_unavailable": True}
-    return {**posting, "detail_pending": True}
+        row = conn.execute(f"""SELECT live.version,d.version AS requested,d.page->'posting' AS fields
+            FROM ({current}) live
+            LEFT JOIN rolewatch_index.workday_details d ON d.version=live.version AND d.expires_at>now()""",
+            {"key": workday.native_key(posting), "version": version}).fetchone()
+        if row and row["version"] == version:
+            if row["fields"] is not None:
+                return {**posting, **row["fields"]}
+            if row["requested"] is None:
+                request_workday_pages(conn, [version])
 
 
 def claim_workday_detail():
     """Lease one version without holding a connection during HTTP. Only the index supplies the URL."""
+    listing = index_version.version_by_digest("v.posting", "c.version")
     with db(control=True) as conn:
-        return conn.execute("""
+        return conn.execute(f"""
             WITH claimed AS (
                 UPDATE rolewatch_index.workday_details SET due_at=now()+interval '2 minutes'
                 WHERE version=(SELECT version FROM rolewatch_index.workday_details
@@ -847,11 +847,7 @@ def claim_workday_detail():
                 RETURNING version,due_at
             )
             SELECT c.version,c.due_at,v.posting FROM claimed c
-            LEFT JOIN LATERAL (
-                SELECT v.posting FROM rolewatch_index.version_board_facts b
-                JOIN rolewatch_index.posting_versions v USING (opening_id,version)
-                WHERE b.version=c.version LIMIT 1
-            ) v ON true
+            LEFT JOIN LATERAL ({listing} LIMIT 1) v ON true
         """).fetchone()
 
 
@@ -864,9 +860,16 @@ def finish_workday_detail(request, detail=None, *, throttled=None):
         page = Jsonb({"posting": fields, "location_digest": description_facts.read_key(source, description_facts.LOCATION_STEP),
                       "detail_digest": description_facts.read_key(source), "silent": description_facts.location_silent(source)})
     with db(control=True) as conn:
+        if request["posting"] is None:
+            # The current listing is recovered by workspace maintenance. Retire this version's leased request.
+            conn.execute("DELETE FROM rolewatch_index.workday_details WHERE version=%s AND due_at=%s",
+                         (request["version"], request["due_at"]))
+            return
         conn.execute("""
             UPDATE rolewatch_index.workday_details SET page=%(page)s,
-                failures=failures+%(failed)s, expires_at=DEFAULT,
+                failures=failures+%(failed)s,
+                expires_at=now()+CASE WHEN %(failed)s=1 AND failures>=2 THEN interval '6 hours'
+                                     ELSE interval '15 days' END,
                 due_at=CASE WHEN %(rest)s::float IS NOT NULL THEN now()+%(rest)s*interval '1 second'
                             WHEN %(failed)s=1 AND failures<2 THEN now()+interval '15 minutes' END
             WHERE version=%(version)s AND due_at=%(due)s

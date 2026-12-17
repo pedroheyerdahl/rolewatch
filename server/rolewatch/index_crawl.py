@@ -376,8 +376,12 @@ def collect_workday_details(check_cancelled, stop_when):
         if stop_when() or not (request := index_store.claim_workday_detail()):
             return
         listing = request["posting"]
+        if listing is None:
+            index_store.finish_workday_detail(request)
+            event("workday_detail_version_missing", level="warn")
+            continue
         try:
-            lead = ats_lead(listing["url"]) if listing else None
+            lead = ats_lead(listing["url"])
             if not lead or lead[0]["kind"] != "workday":
                 raise ValueError("Missing Workday listing")
             pages = context.run(collect, lead[0], exact_urls=[listing["url"]])
