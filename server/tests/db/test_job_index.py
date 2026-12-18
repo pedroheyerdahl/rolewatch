@@ -122,7 +122,7 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
 ENGINEERS = {f"Engineer {n}" for n in range(1, 6)}
 
 
-def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch):
+def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch, capsys):
     long_text = "Build data pipelines. " * 200
     # Ten more listings stay open, so closing four isn't held as a mass closure.
     stay = [listing(n) for n in range(6, 16)]
@@ -186,6 +186,13 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert versions() == before
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
     assert card["scorecard"]["applied"] is False
+    storage = card["scorecard"]["saved_facts_storage"]
+    assert storage == dry["saved_facts_storage"]
+    assert 0 < storage["estimated_live_tuple_bytes"] < storage["heap_bytes"] < storage["total_bytes"]
+    logged, = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+               if '"message":"index_retention_saved"' in line]
+    assert logged["applied"] is False
+    assert {key: logged[f"saved_facts_{key}"] for key in storage} == storage
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
@@ -288,6 +295,9 @@ def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boa
     assert dry["steps"]["retired_reads"]["rows"] == 2 and left() == list("abcdef")
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["retired_reads"]["rows"] == 2 and left() == list("cdef")
+    assert applied["saved_facts_storage"]["heap_bytes"] == dry["saved_facts_storage"]["heap_bytes"]
+    assert (dry["saved_facts_storage"]["estimated_live_tuple_bytes"] -
+            applied["saved_facts_storage"]["estimated_live_tuple_bytes"]) == applied["steps"]["retired_reads"]["bytes"]
 
 
 def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards):
