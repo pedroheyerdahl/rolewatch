@@ -807,15 +807,15 @@ def save_leads(conn, source_id, postings, gone, fetched):
 
 def posting_hosts(conn):
     """One open posting URL for each host the index's openings are published on."""
-    # OFFSET 0 keeps the subquery apart, so the sort carries the host and URL, not each posting (it outgrew
-    # temp_file_limit and failed every Common Crawl harvest).
+    # Only the host and URL leave the versions scan (OFFSET 0 keeps it apart), so neither the join nor the sort carries
+    # whole postings, which outgrew temp_file_limit and failed every Common Crawl harvest.
     return conn.execute("""
         SELECT DISTINCT ON (host) host, url FROM (
-            SELECT lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host, v.posting->>'url' AS url
-            FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE o.state='open' OFFSET 0) postings
-        WHERE host IS NOT NULL ORDER BY host
+            SELECT v.opening_id, v.version, v.posting->>'url' AS url,
+                   lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host
+            FROM rolewatch_index.posting_versions v OFFSET 0) v
+        JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
+        WHERE o.state='open' AND host IS NOT NULL ORDER BY host
     """).fetchall()
 
 
