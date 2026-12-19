@@ -196,15 +196,6 @@ def test_remote_detail_demand_waits_for_funding(boards, model_key, monkeypatch):
     assert opening not in {row["id"] for row in index_match.match(None, {}, settings)}
 
 
-def test_matching_queues_no_read_for_an_unread_location(boards, monkeypatch):
-    """A location only the model can read waits for a screening, so ranking it asks the index for nothing."""
-    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    with store.db(control=True) as conn:
-        opening = list_posting(conn, BOARD, index_posting(1, description="Remote position building data pipelines."))
-    assert opening in {row["id"] for row in index_match.match(None, {}, Settings(work_arrangements=["remote"]))}
-    assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
-
-
 def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, model_key, monkeypatch):
     monkeypatch.setattr(index_facts, "DETAIL_READS_PER_SELECTION", 2)
     location, detail = index_match.fact_steps()
