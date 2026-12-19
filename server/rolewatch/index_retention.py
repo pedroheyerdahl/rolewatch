@@ -340,9 +340,28 @@ def _drop_texts(conn, apply, totals, _bench):
 STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _delete_openings, _drop_texts)
 
 
+def _saved_facts_storage(conn):
+    # Read about 4 MiB of heap pages, even if the cache has grown to several GB, and extrapolate from their live rows.
+    # A row's size counts its out-of-line values, so it compares with the heap plus TOAST, not the heap alone.
+    return conn.execute("""
+        WITH sample AS (
+            SELECT least(100.0, 100.0 * 4194304 / greatest(pg_relation_size('rolewatch_index.saved_facts'), 1)) AS percent
+        ), tuples AS (
+            SELECT sum(pg_column_size(f)) AS bytes
+            FROM rolewatch_index.saved_facts f TABLESAMPLE SYSTEM ((SELECT percent FROM sample))
+        )
+        SELECT pg_table_size('rolewatch_index.saved_facts') AS table_bytes,
+               pg_total_relation_size('rolewatch_index.saved_facts') AS total_bytes,
+               CASE WHEN percent = 100 THEN coalesce(bytes, 0)
+                    ELSE round(bytes * 100.0 / percent)::bigint
+               END AS estimated_live_tuple_bytes
+        FROM sample CROSS JOIN tuples
+        """).fetchone()
+
+
 def trim(check_stopping, *, apply):
     """Run every step, committing each batch, so locks stay short and a stopping worker loses one batch. Returns each
-    step's rows and bytes, removed or, in a dry run, due."""
+    step's rows and bytes, removed or, in a dry run, due, and the observed saved-facts cache size."""
     bench = bench_digests()
     totals = {}
     # Without it, keeping a shared saved read scans every version. While another process builds it, the worker retries
@@ -363,11 +382,13 @@ def trim(check_stopping, *, apply):
                 for _ in step(conn, apply, totals, bench):
                     conn.commit()
                     check_stopping()
+            saved_facts_storage = _saved_facts_storage(conn)
         finally:
             conn.rollback()
             conn.execute("DROP TABLE IF EXISTS pg_temp.retention_pinned")
             conn.execute("RESET statement_timeout")
-    return {"applied": apply, "seconds": round(monotonic() - started), "steps": totals}
+    return {"applied": apply, "seconds": round(monotonic() - started), "steps": totals,
+            "saved_facts_storage": saved_facts_storage}
 
 
 def retention_tick():
