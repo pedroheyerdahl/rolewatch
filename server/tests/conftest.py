@@ -115,7 +115,7 @@ def pytest_sessionfinish(session):
         with suppress(psycopg.OperationalError), psycopg.connect(os.environ["ROLEWATCH_TEST_DB_URL"],
                                                                  autocommit=True) as admin:
             for local in (False, True):
-                admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(template_name(local))))
+                admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(template_name(local))))
 
 
 def template_name(local):
