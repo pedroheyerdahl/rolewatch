@@ -835,7 +835,10 @@ detail pages all fail, at least five, fails as a whole, and its pages are retrie
 page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
-that whole read completes; a change feed's windows move its cursor on the way. A board read that would close more
+that whole read completes; a change feed's windows move its cursor on the way. A board whose provider still answers
+404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
+again, and the daily digest counts it (`index_source_retired`). To bring one back, set its `state` to `active` and
+`read_started_at` to NULL. A board read that would close more
 than half of what it listed closes nothing until a later complete read leaves out the same postings. A change feed
 batch that would do so pauses the feed for review, which clears the failure count, so that source stays paused. To pause registered sources by adapter, stop new
 searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear

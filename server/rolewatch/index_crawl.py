@@ -241,7 +241,8 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               generation_deferred=isinstance(
                                                   failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
                                               extractor_terminal=isinstance(failure, extracted.Unsupported),
-                                              stopped=stopped)
+                                              stopped=stopped,
+                                              board_gone=isinstance(failure, HTTPError) and failure.code in (404, 410))
     except CancelledError:
         raise
     except Exception as exc:
