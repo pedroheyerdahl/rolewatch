@@ -88,6 +88,7 @@ def test_restore_and_skip_save_the_location_quote_the_job_shows(conn, api_client
     api_client.post("/api/jobs/office/undo", json={**body, "decision_id": restored["decision_id"]})
     assert api_client.post("/api/jobs/office/skip", json=body).json()["skipped"] is True
     saved = conn.execute("SELECT evidence FROM decision_feedback WHERE job_id='office' AND action='skip'").fetchone()
+    assert saved["evidence"]["screening_criterion"] == "location"
     assert saved["evidence"]["evidence"][0]["quote"] == "Work from our Berlin office"
 
 
@@ -95,9 +96,11 @@ def test_screen_out_reasons_reach_the_web_as_codes(api_client, screened_jobs):
     # The web words the reason in the reader's language, so each kind of screen-out names its code.
     screened_jobs("office", result={"outcome": "excluded", "location_scope": "excluded"})
     screened_jobs("unread", result={"outcome": "excluded", "location_scope": "unread"})
+    # An older location exclusion with its own reason keeps it: the fallback code would word a different reason.
+    screened_jobs("legacy", result={"outcome": "excluded", "location_scope": "excluded", "reason": "Outside the target work."})
     screened_jobs("duty", result={"outcome": "excluded", "screening_criterion": "avoid_required_duties",
                                   "preference_conflict": {"preference": "on-call rotations"}})
     rows = api_client.get("/api/jobs/browse?queue=screened_out&title=Restore+regression+role").json()["jobs"]
     assert {row["id"]: (row["screening_criterion"], row["avoided_duty"]) for row in rows} == {
         "geo": ("residence", None), "office": ("location", None), "unread": ("unplaced", None),
-        "duty": ("avoid_required_duties", "on-call rotations")}
+        "duty": ("avoid_required_duties", "on-call rotations"), "legacy": (None, None)}

@@ -313,8 +313,17 @@ SCREENING_LOCATION = "COALESCE(a.result#>>'{remote_evidence,quote}', work_locati
 # the reason the fit step wrote.
 SCREENING_CRITERION = f"""CASE
     WHEN {ASSESSED_RESULT}->>'outcome'='excluded' AND {LOCATION_SCOPE}='unread' THEN 'unplaced'
-    ELSE COALESCE({ASSESSED_RESULT}->>'screening_criterion', CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'location' END)
+    ELSE COALESCE({ASSESSED_RESULT}->>'screening_criterion',
+                  CASE WHEN {LOCATION_SCOPE}='excluded' AND COALESCE({ASSESSED_RESULT}->>'reason','')='' THEN 'location' END)
 END"""
+# The reason a skip or restore saves, so the feedback page can word it later.
+def saved_reason(job):
+    result = job["result"] or {}
+    return {"reason": result.get("reason") or "", "screening_criterion": job["screening_criterion"],
+            "avoided_duty": (result.get("preference_conflict") or {}).get("preference")}
+
+
+
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
 def review_ads(*, same_fingerprint=False):
     terms = "split_part(j.review_fingerprint,':',1)"
@@ -591,7 +600,7 @@ def skip(job_id: str, request: DecisionRequest):
     with db() as conn:
         job = conn.execute(
             f"""SELECT j.current_version, j.status, a.result, {LOCATION_SCOPE} AS location_scope,
-                       {SCREENING_LOCATION} AS location
+                       {SCREENING_CRITERION} AS screening_criterion, {SCREENING_LOCATION} AS location
                 {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""",
             {"id": job_id}).fetchone()
         if not job:
@@ -603,7 +612,7 @@ def skip(job_id: str, request: DecisionRequest):
         if request.reason == "target-level-mismatch" and (quote := (result.get("role_level") or {}).get("quote")):
             if not any(item["quote"] == quote for item in quotes):
                 quotes = [*quotes, {"quote": quote, "fact_ids": []}]
-        evidence = {"reason": result.get("reason", ""), "evidence": quotes, "previous_status": job["status"]}
+        evidence = {**saved_reason(job), "evidence": quotes, "previous_status": job["status"]}
         record_status(conn, job_id, "Decided not to apply")
         decision_id = record_decision(conn, job_id, request.version, "skip", "review", request.reason, evidence)
     return {"skipped": True, "decision_id": decision_id}
@@ -640,9 +649,7 @@ def restore(job_id: str, request: DecisionRequest):
         result = job["result"] or {}
         geography = job["location_scope"] == "excluded"
         evidence = screening_evidence(result, job["location_scope"], job["location"])
-        snapshot = {"version": request.version, "outcome": result.get("outcome") or "excluded",
-                    "reason": result.get("reason", ""), "screening_criterion": job["screening_criterion"],
-                    "avoided_duty": (result.get("preference_conflict") or {}).get("preference"),
+        snapshot = {"version": request.version, "outcome": result.get("outcome") or "excluded", **saved_reason(job),
                     "evidence": evidence, "screening_stage": "geography" if geography else result.get("screening_stage")}
         previous = job["restore_override"]
         if job["status"] == "Decided not to apply":
