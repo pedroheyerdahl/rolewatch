@@ -212,6 +212,12 @@ replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
 `--replay` can restore provider settings when run without a baseline.
 
+A recording can hold cases that already fail, and comparing a replay with its
+own recording never shows them. `server/tests/fixtures/recordings/known_misses.json`
+lists each accepted failing case by recording, with the reason and the owner.
+CI fails when a case outside the list fails, and when a listed case passes, so
+remove a case from the list in the change that fixes it.
+
 A change to a step's prompt, schema, model or other digested constant fails the
 build until the committed digests match. From `server/`, run
 `python -m rolewatch.ai_steps --write` to regenerate
@@ -219,6 +225,7 @@ build until the committed digests match. From `server/`, run
 
 From `server/`, run `python -m rolewatch.evals --affected` to compare the
 committed step digests with each recording and see its re-recording command.
+CI prints the same list as a warning.
 If replay completes every case with the same recorded calls, run
 `python -m rolewatch.evals <target> --replay <recording-dir> --rewrite-report`
 to refresh the results and step digests while keeping the recording's timings.

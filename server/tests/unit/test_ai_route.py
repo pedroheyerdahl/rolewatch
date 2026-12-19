@@ -160,6 +160,8 @@ def test_gateway_chat_input_is_priced_at_the_cache_write_rate_it_is_billed_at():
     assert paid_usage._openai_cost("gpt-6-luna", paid_usage._gateway_billed(flex)) == standard / 2
     cached = {**usage, "input_token_details": {"cache_read": 1000, "cache_creation": 100}}
     assert paid_usage._gateway_billed(cached) is cached
+    # Past 272,000 input tokens the whole request costs double for input and half again for output.
+    assert paid_usage._openai_cost("gpt-6-luna", {"input_tokens": 300_000, "output_tokens": 1_000}) == paid_usage.Decimal("0.06075")
 
 
 def test_a_call_is_settled_on_the_route_that_served_it(monkeypatch):

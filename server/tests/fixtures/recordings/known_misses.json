@@ -1,0 +1,14 @@
+{
+ "application_facts": {
+  "incident-greenhouse-worksites-attendance-form#1": "One run in three misses the attendance requirement. Owner: screening."
+ },
+ "screening": {
+  "tiered-usd-pay": "Two salary tiers that both apply read as unknown pay, so the job stays visible below the minimum. Failing since 2026-12-09. Owner: screening."
+ },
+ "screening_incidents": {
+  "rule-pay-below-minimum-for-all-markets": "Pay stated for every country is not applied to Brazil, so the job stays visible below the minimum. Owner: screening.",
+  "rule-residence-time-zone-overlap-only": "A time-zone overlap requirement does not raise the residence unknown. Owner: screening.",
+  "rule-residence-separate-residency-line-office-only": "A headquarters line does not raise the residence unknown. Owner: screening.",
+  "rule-residency-question-asks-country": "A posting with no residence statement does not raise the residence unknown. Owner: screening."
+ }
+}

@@ -749,6 +749,12 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert replayed["cost"]["estimated_spend_usd"] == 0
     assert live == [model, graph.RANK_MODEL]
 
+    # The panel's one case passes, so only an empty list of accepted misses matches the replay.
+    misses = tmp_path / "known_misses.json"
+    for accepted, code in (({}, 0), ({"recording": {"opening": "Accepted until the pay reader lands."}}, 2)):
+        misses.write_text(json.dumps(accepted))
+        assert cli.main([*replay_args, "--known-misses", str(misses)]) == code
+
     changed = json.loads(baseline.read_text())
     changed["items"][0]["result"]["reason"] = "Different supported reason."
     baseline.write_text(json.dumps(changed))

@@ -77,6 +77,7 @@ def location_batch(monkeypatch):
 
     class Batch:
         terminal = False
+        status = "completed"
         submitted = None
         on_submit = None
         silent = set()
@@ -118,8 +119,9 @@ def location_batch(monkeypatch):
 
         def retrieve(self, batch_id):
             assert batch_id == "batch-1"
-            return SimpleNamespace(status="completed" if self.terminal else "in_progress",
-                                   output_file_id="file-output", error_file_id=None)
+            return SimpleNamespace(status=self.status if self.terminal else "in_progress",
+                                   output_file_id="file-output" if self.status == "completed" else None,
+                                   error_file_id=None)
 
         def outputs(self, file_id):
             assert file_id == "file-output"
@@ -861,6 +863,21 @@ def test_crawl_reserves_batch_cost_after_the_crawl_and_settles_it_after_a_restar
     else:
         assert row["summary"]["description_facts"]["by_source_kind"]["greenhouse"]["unread"] == 1
         assert row["summary"]["description_facts"]["silent_share"] == 1
+    assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
+
+
+@pytest.mark.parametrize("status,spend,assumed", [("failed", 0, 0), ("expired", Decimal("0.00205425"), 1),
+                                                   ("cancelled", Decimal("0.00205425"), 1)])
+def test_a_batch_that_ends_without_replies_settles_its_hold(boards, location_batch, caplog, status, spend, assumed):
+    """A batch that failed validation ran nothing. One that expired or was cancelled may have run, so it costs its hold."""
+    boards.rows[BOARD] = [listing(1, content="Workplace missing.")]
+    crawl_with_facts()
+    location_batch.terminal, location_batch.status = True, status
+    index_facts.run_index_facts()
+    ledger, = index_rows("SELECT spent_dollars,reserved_dollars FROM rolewatch_control.daily_budgets WHERE budget='index_facts'")
+    assert ledger == {"spent_dollars": spend, "reserved_dollars": 0}
+    settled, = (event for event in caplog.records if event.message == "index_location_batch_finished")
+    assert (settled.status, settled.seen, settled.assumed_reads) == (status, 0, assumed)
     assert not index_rows("SELECT batch_id FROM rolewatch_index.description_batches")
 
 
