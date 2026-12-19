@@ -11,9 +11,12 @@ SELECT 'CREATE ROLE rolewatch_app LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles 
 ALTER ROLE rolewatch_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'app_password';
 GRANT rolewatch_workspace TO rolewatch_app WITH INHERIT FALSE, SET TRUE;
 
-BEGIN;
--- Changing an owner locks the table. Give up rather than queue the live app behind a long query; rerun later.
-SET LOCAL lock_timeout = '5s';
+-- Changing an owner locks the table, and the worker holds long transactions. Each change commits on its own and
+-- gives up rather than queue the live app behind a long query; rerun until the check at the end returns no rows.
+-- The app keeps working meanwhile, as the superuser it still logs in as can use objects of any owner.
+SET lock_timeout = '2s';
+-- A busy table must not stop the others.
+\set ON_ERROR_STOP off
 -- The database owner owns the public schema (pg_database_owner) and may create schemas.
 SELECT format('ALTER DATABASE %I OWNER TO rolewatch_app', current_database())
 \gexec
@@ -35,7 +38,6 @@ WHERE n.nspname IN ('public', 'rolewatch_control', 'rolewatch_index')
   AND p.proowner <> 'rolewatch_app'::regrole
   AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
 \gexec
-COMMIT;
 
 -- Expect no rows: everything the app made belongs to rolewatch_app.
 SELECT n.nspname, c.relname, pg_get_userbyid(c.relowner) AS owner
