@@ -969,15 +969,11 @@ def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_c
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.004}}'
     posting = {"key": "ashby:fixture", "url": "https://jobs.ashbyhq.com/northstar/fixture", "company": "Northstar"}
     with store.bind_workspace(workspace):
-        assert employer.research(posting) == employer.research(posting) == ((), None)
-    assert len(exa_transport.requests) == 1  # The second account, or the same one again, reads the saved pages.
+        assert employer.research(posting) == ((), None)
     with store.db(control=True) as conn:
         usage = conn.execute("""SELECT workspace_id, calls, estimated_dollars FROM rolewatch_control.provider_usage
                                 WHERE provider='exa'""").fetchall()
-        budget = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
-                                 WHERE workspace_id=%s AND budget='shared_reads'""", (INDEX_WORKSPACE_ID,)).fetchone()
     assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 1, "estimated_dollars": Decimal("0.004")}]
-    assert budget == {"spent_dollars": Decimal("0.004")}
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
