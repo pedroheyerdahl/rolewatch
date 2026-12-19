@@ -111,19 +111,15 @@ def test_a_failed_validation_frees_what_its_frames_held_without_a_full_collectio
 
     from rolewatch import index_harvest
 
-    class Body:
+    class Body:  # A sitemap body the read had in hand.
         pass
 
     bodies = []
 
     def fails(_board):
-        body = Body()  # A sitemap body the read had in hand.
+        body = Body()
         bodies.append(weakref.ref(body))
-        errors = []
-        try:
-            raise ValueError("lists no job sitemap")
-        except ValueError as error:
-            errors.append(error)  # The failure now holds the frame that holds it, as jsonld.discover's does.
+        errors = [ValueError("lists no job sitemap")]  # The frame holds the failure that holds it, as discover's does.
         raise errors[0]
 
     monkeypatch.setattr(index_harvest, "_validate", fails)
