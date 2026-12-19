@@ -365,7 +365,7 @@ def cases(args):  # noqa: C901
         panel = None
 
     # A fixture holds its form and first-party pages. Saved traffic reads them again.
-    steps, providers = (*FACT_STEPS, *FIT_STEPS, "preference_rank"), ("openai",)
+    steps, providers = (*FACT_STEPS, "screening_route", *FIT_STEPS, "preference_rank"), ("openai",)
     if panel is None:
         steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form", "workday")
         if exa_configured():
