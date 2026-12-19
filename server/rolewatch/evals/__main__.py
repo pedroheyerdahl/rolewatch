@@ -433,17 +433,10 @@ def main(argv=None):  # noqa: C901
             return 2
         if args.rewrite_report:
             return 0
-        if args.known_misses:
-            accepted = read_json(args.known_misses).get(args.directory.name, {})
-            failing = report["quality"].get("failures", {}).keys()
-            if new := sorted(failing - accepted.keys()):
-                print(f"Failing cases outside {args.known_misses}: {', '.join(new)}. Fix them, or accept each with a "
-                      "reason and an owner.", file=sys.stderr)
-            if fixed := sorted(accepted.keys() - failing):
-                print(f"Accepted misses that now pass: {', '.join(fixed)}. Remove them from {args.known_misses}.",
-                      file=sys.stderr)
-            if new or fixed:
-                return 2
+        if args.known_misses and (problems := scorecard.miss_changes(
+                report, read_json(args.known_misses).get(args.directory.name, {}))):
+            print(f"{args.known_misses}: " + " ".join(problems), file=sys.stderr)
+            return 2
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if scorecard.insufficient_coverage(report) or (
