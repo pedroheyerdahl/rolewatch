@@ -783,7 +783,8 @@ created the cluster stays for the backup and for operators. pgvector is not a tr
 needs a new extension has the superuser install it first.
 
 [`ops/app-role.sql`](../ops/app-role.sql) creates the login and hands it every object the app made. Run it as the
-superuser, outside the crawl slots (it gives up after a 5-second lock wait and can run again):
+superuser, outside the crawl slots (it gives up after a 5-second lock wait and can run again). Run it again after
+creating a table by hand as the superuser, so the app can use it:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_PASSWORD" -d "$ADMIN_DATABASE_URL" -f ops/app-role.sql
