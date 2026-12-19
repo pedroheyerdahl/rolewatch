@@ -359,7 +359,9 @@ for the slot logs nothing and ends when its deploy is replaced. Each Railway ser
 service itself (not in this repository): `api` and `worker` use `/server/**` and `web` uses `/web/**`, so a commit
 that touches only workflows, docs or other folders deploys nothing, while a dependency update under `/server` or
 `/web` (such as `server/uv.lock`) still deploys the services that read it. To check or restore them, set and read back
-`watchPatterns` on each service instance through the Railway API.
+`watchPatterns` on each service instance through the Railway API. Each of the three also has "Wait for CI" on
+(`checkSuites` on its deployment trigger): Railway deploys a commit on `main` only after every GitHub workflow that runs
+on that push (CI and Dependency audit) has passed, and skips the deploy if one fails. A later green commit deploys as usual.
 
 Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
 is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
