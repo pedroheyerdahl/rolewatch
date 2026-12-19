@@ -206,7 +206,7 @@ export function ProfileCredentials({
   );
 }
 
-export function workHistoryForSave(roles: WorkRole[] | undefined) {
+export function workHistoryForSave(roles: WorkRole[] | null | undefined) {
   return roles?.map((role) => ({
     ...role,
     responsibilities: role.responsibilities.map((value) => value.trim()).filter(Boolean),

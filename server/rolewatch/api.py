@@ -5,7 +5,7 @@ import time
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
 from datetime import datetime, UTC
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -17,10 +17,12 @@ from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg import sql
 from psycopg.types.json import Jsonb
+from pydantic.json_schema import models_json_schema
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, index_text, resume, screening_runs, stops, web_bot_auth
+from .api_responses import (ApplicationSaved, CompanySettings, JobBrowse, JobDetail, JobMetadata, JobQueueCounts, LocationCatalog, MatchingStatus, ParsedResume, ResponseSchema, Restored, SavedProfile, ScreenOuts, ScreeningFeedback, Skipped)
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
@@ -275,12 +277,14 @@ TARGET_LEVEL_MATCH = f"""(
 PREFERENCE_SCORE = f"({ASSESSED_RESULT}->>'preference_score')::int"
 
 # A JSON null records that screening rejected the posting's options. A missing key still allows board labels.
+# The card carries the arrangement and place names; the web words them. `posted` marks names taken from the board's
+# own label where screening placed none. A place filter is `arrangement|place`, with `|` alone for an unknown location.
 WORK_LOCATION_JOIN = """
     CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding) saved
     CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
-        CASE (CASE WHEN saved.finding IS NOT NULL THEN saved.finding->>'arrangement'
-                   ELSE j.posting->>'workplace' END)
-        WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
+        (SELECT mode FROM (SELECT CASE WHEN saved.finding IS NOT NULL THEN saved.finding->>'arrangement'
+                                       ELSE j.posting->>'workplace' END AS mode) stated
+         WHERE mode IN ('remote', 'hybrid', 'onsite')) AS mode) geo
     CROSS JOIN LATERAL (SELECT
         CASE WHEN saved.finding IS DISTINCT FROM 'null'::jsonb AND cardinality(geo.names)=0 THEN ARRAY(
             SELECT trim(place) FROM unnest(string_to_array(translate(j.posting->>'location', ';', '|'), '|')) AS place
@@ -288,15 +292,13 @@ WORK_LOCATION_JOIN = """
                 ('', 'not disclosed', 'undisclosed', 'unknown', 'location unclear', 'remote', 'hybrid', 'on-site', 'onsite')
         ) ELSE ARRAY[]::text[] END AS names) posted
     CROSS JOIN LATERAL (SELECT
-        CASE WHEN cardinality(posted.names)>0 THEN concat(
-                 CASE WHEN saved.finding IS NOT NULL THEN geo.mode || ' · Posted in ' END,
-                 array_to_string(posted.names, ' / '))
-             WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN 'Remote anywhere'
-             ELSE concat(geo.mode || ' · ', COALESCE(NULLIF(array_to_string(geo.names, ' / '),''),'Location unclear')) END AS location,
-        CASE WHEN cardinality(posted.names)>0 THEN posted.names
-             WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN ARRAY['Remote anywhere']
-             ELSE ARRAY(SELECT concat(geo.mode || ' · ', place)
-                   FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY['Location unclear'] ELSE geo.names END) AS place) END AS places,
+        CASE WHEN cardinality(posted.names)>0 THEN jsonb_build_object(
+                 'arrangement', CASE WHEN saved.finding IS NOT NULL THEN geo.mode END,
+                 'places', posted.names, 'posted', true)
+             ELSE jsonb_build_object('arrangement', geo.mode, 'places', geo.names, 'posted', false) END AS card,
+        CASE WHEN cardinality(posted.names)>0 THEN ARRAY(SELECT '|' || place FROM unnest(posted.names) AS place)
+             ELSE ARRAY(SELECT concat(geo.mode, '|', place)
+                   FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY[''] ELSE geo.names END) AS place) END AS places,
         CASE WHEN cardinality(posted.names)>0 THEN j.url
              ELSE saved.finding#>>ARRAY['evidence','source_url'] END AS source_url,
         CASE WHEN saved.finding IS DISTINCT FROM 'null'::jsonb THEN
@@ -306,7 +308,13 @@ WORK_LOCATION_JOIN = """
 """
 # The location quote a user sees on a screened job, and the one a skip or restore saves.
 SCREENING_LOCATION = "COALESCE(a.result#>>'{remote_evidence,quote}', work_location.evidence)"
-LOCATION_EXCLUDED_REASON = "Location did not match the search criteria."
+# Why a job was screened out, as the code the web words: the setting or profile rule that decided it, `unplaced` for a
+# location no rule could read, and `location` for a location exclusion saved without a rule. A card with no code keeps
+# the reason the fit step wrote.
+SCREENING_CRITERION = f"""CASE
+    WHEN {ASSESSED_RESULT}->>'outcome'='excluded' AND {LOCATION_SCOPE}='unread' THEN 'unplaced'
+    ELSE COALESCE({ASSESSED_RESULT}->>'screening_criterion', CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'location' END)
+END"""
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
 def review_ads(*, same_fingerprint=False):
     terms = "split_part(j.review_fingerprint,':',1)"
@@ -330,7 +338,7 @@ def review_ads(*, same_fingerprint=False):
                                                split_part(j.review_fingerprint,':',2)),
                             split_part(j.review_fingerprint,':',2)), geo.mode,
                         ARRAY(SELECT DISTINCT lower(name) FROM unnest(geo.names) AS name ORDER BY lower(name)),
-                        CASE WHEN geo.mode<>'Remote' THEN j.posting->>'location_evidence' END,
+                        CASE WHEN geo.mode<>'remote' THEN j.posting->>'location_evidence' END,
                         {LOCATION_SCOPE})::text
                     ELSE j.id END AS group_key
         {JOBS} {WORK_LOCATION_JOIN}
@@ -347,7 +355,7 @@ POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES
 END"""
 
 JOB_CARD_COLUMNS = f"""
-       j.id,j.title,j.company,j.url,work_location.location,
+       j.id,j.title,j.company,j.url,work_location.card AS work_location,
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        {POSTING_STATUS} AS posting_status,
        j.posting->>'application_url' AS application_url,
@@ -356,8 +364,9 @@ JOB_CARD_COLUMNS = f"""
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT},
             'pay', CASE WHEN {ASSESSED} THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
-       COALESCE({ASSESSED_RESULT}->>'reason',
-                CASE WHEN {LOCATION_SCOPE}='excluded' THEN '{LOCATION_EXCLUDED_REASON}' END, '') AS reason,
+       {SCREENING_CRITERION} AS screening_criterion,
+       {ASSESSED_RESULT}#>>'{{preference_conflict,preference}}' AS avoided_duty,
+       COALESCE({ASSESSED_RESULT}->>'reason', '') AS reason,
        COALESCE({REVIEW_PENDING}, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
@@ -418,13 +427,13 @@ def job_choices(params, *, ordered: bool = False):
     """
 
 
-@app.get("/api/jobs/browse")
+@app.get("/api/jobs/browse", response_model=JobBrowse)
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
                 sort: Literal["recommended", "newest"] = "recommended",
                 params: dict = Depends(job_filters)):
     recommended = params["queue"] == "review" and sort == "recommended"
     params.update(limit=limit + 1, offset=offset, sort=sort, recommended=recommended)
-    skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
+    skip_reason_column = f", COALESCE({SKIP_REASON}, '') AS skip_reason" if params["queue"] == "skipped" else ""
     group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
     group_order = f"ORDER BY group_key, {JOB_SORT_ORDER}, can_apply DESC, {JOB_TIE_BREAKERS}" if group_selection else ""
     with db() as conn:
@@ -466,7 +475,7 @@ JOB_QUEUE_COUNTS = f"""
 """
 
 
-@app.get("/api/jobs/metadata")
+@app.get("/api/jobs/metadata", response_model=JobQueueCounts | JobMetadata)
 def jobs_metadata(scope: Literal["filtered", "queues"],
                   params: dict = Depends(job_filters)):
     with db() as conn:
@@ -501,7 +510,7 @@ def screening_evidence(result, location_scope, location_evidence):
     return evidence
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/jobs/{job_id}", response_model=JobDetail)
 def detail(job_id: str):
     with db() as conn:
         job = job_detail(conn, job_id)
@@ -577,7 +586,7 @@ def record_decision(conn, job_id, version, action, source, reason, evidence):
     return row["id"]
 
 
-@app.post("/api/jobs/{job_id}/skip")
+@app.post("/api/jobs/{job_id}/skip", response_model=Skipped)
 def skip(job_id: str, request: DecisionRequest):
     with db() as conn:
         job = conn.execute(
@@ -600,7 +609,7 @@ def skip(job_id: str, request: DecisionRequest):
     return {"skipped": True, "decision_id": decision_id}
 
 
-@app.get("/api/screening-feedback")
+@app.get("/api/screening-feedback", response_model=ScreeningFeedback)
 def feedback():
     with db() as conn:
         entries = conn.execute(
@@ -611,14 +620,14 @@ def feedback():
     return {"entries": entries}
 
 
-@app.post("/api/jobs/{job_id}/restore")
+@app.post("/api/jobs/{job_id}/restore", response_model=Restored)
 def restore(job_id: str, request: DecisionRequest):
     params = {"id": job_id}
     with db() as conn:
         job = conn.execute(
             f"""SELECT j.current_version, j.status, j.restore_override, ({SCREENED_OUT}) AS eligible,
                        ({NOT_BLOCKED}) AS employer_allowed,
-                       {LOCATION_SCOPE} AS location_scope,
+                       {LOCATION_SCOPE} AS location_scope, {SCREENING_CRITERION} AS screening_criterion,
                        {SCREENING_LOCATION} AS location, a.result
                 {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""", params).fetchone()
         if not job:
@@ -632,7 +641,8 @@ def restore(job_id: str, request: DecisionRequest):
         geography = job["location_scope"] == "excluded"
         evidence = screening_evidence(result, job["location_scope"], job["location"])
         snapshot = {"version": request.version, "outcome": result.get("outcome") or "excluded",
-                    "reason": result.get("reason") or (LOCATION_EXCLUDED_REASON if geography else ""),
+                    "reason": result.get("reason", ""), "screening_criterion": job["screening_criterion"],
+                    "avoided_duty": (result.get("preference_conflict") or {}).get("preference"),
                     "evidence": evidence, "screening_stage": "geography" if geography else result.get("screening_stage")}
         previous = job["restore_override"]
         if job["status"] == "Decided not to apply":
@@ -724,7 +734,7 @@ def update_posting_click(job_id: str, request: PostingClickRequest):
     return {"saved": True}
 
 
-@app.patch("/api/jobs/{job_id}/application")
+@app.patch("/api/jobs/{job_id}/application", response_model=ApplicationSaved)
 def application(job_id: str, request: ApplicationRequest):
     stage = request.model_dump(include={"closed_at_stage"}, exclude_unset=True)
     if stage and request.status not in CLOSED_APPLICATION_STATUSES:
@@ -1191,7 +1201,7 @@ MATCHING_STATUS = f"""
 """
 
 
-@app.get("/api/matching")
+@app.get("/api/matching", response_model=MatchingStatus)
 def matching_status():
     """The inbox's matching status. Board failures stay out of it: the index retries them at its next refresh."""
     with db() as conn:
@@ -1230,7 +1240,7 @@ SCREEN_OUTS = f"""
 """
 
 
-@app.get("/api/matching/screen-outs")
+@app.get("/api/matching/screen-outs", response_model=ScreenOuts)
 def screen_outs():
     """What an inbox that never had a match suggests changing: the setting behind most screen-outs, with its share."""
     with db() as conn:
@@ -1297,7 +1307,7 @@ def watched_boards(conn, key: str | None = None):
     return [board for board in boards if key is None or board["key"] == key]
 
 
-@app.get("/api/companies")
+@app.get("/api/companies", response_model=CompanySettings)
 def companies():
     with db() as conn:
         boards = watched_boards(conn)
@@ -1436,14 +1446,14 @@ def public_profile(data):
     return {**profile, "revision": digest(profile)}
 
 
-@app.get("/api/profile")
+@app.get("/api/profile", response_model=SavedProfile)
 def profile():
     with db() as conn:
         saved = profile_data(conn)
         return public_profile({**saved, "facts": resume.profile_facts(saved)})
 
 
-@app.put("/api/profile")
+@app.put("/api/profile", response_model=SavedProfile)
 def update_profile(profile: Profile):
     languages = sorted({language.strip().casefold() for language in profile.languages if language.strip()})
     with db() as conn:
@@ -1481,18 +1491,18 @@ def update_profile(profile: Profile):
     return public_profile(saved)
 
 
-@app.get("/api/countries")
+@app.get("/api/countries", response_model=LocationCatalog)
 def countries():
     return {"countries": COUNTRIES["names"], "regions": EMPLOYER_REGIONS, "subregions": EMPLOYER_SUBREGIONS}
 
 
-@app.get("/api/criteria")
+@app.get("/api/criteria", response_model=SearchCriteria)
 def get_criteria():
     with db() as conn:
         return saved_criteria(conn)
 
 
-@app.post("/api/profile/work-suggestions")
+@app.post("/api/profile/work-suggestions", response_model=resume.SearchTargetSuggestions)
 def work_suggestions(request: SearchTargetPrompt, http_request: Request):
     if not model_configured():
         http_request.state.reason = "model_unconfigured"
@@ -1514,7 +1524,7 @@ class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
 
 
-@app.put("/api/criteria")
+@app.put("/api/criteria", response_model=SearchCriteria)
 def update_criteria(criteria: SearchCriteriaRequest):
     settings = criteria.model_dump()
     if error := search_setup_error(settings):
@@ -1575,7 +1585,7 @@ async def _read_resume(request: Request, read, *args):
         raise HTTPException(422, str(exc)) from exc
 
 
-@app.post("/api/profile/resume/preview")
+@app.post("/api/profile/resume/preview", response_model=ParsedResume)
 async def create_resume_preview(request: Request):
     return await _read_resume(request, preview_resume)
 
@@ -1678,7 +1688,7 @@ def claim_guest_preview(request: GuestPreviewClaim):
     return {"claimed": status == "claimed", "status": status}
 
 
-@app.put("/api/profile/resume")
+@app.put("/api/profile/resume", response_model=SavedProfile)
 def save_resume(request: resume.ResumeImport):
     # Reject stale drafts before saving can silently discard their standalone experience.
     if request.candidates:
@@ -1692,3 +1702,17 @@ def save_resume(request: resume.ResumeImport):
         update_skill_gaps(saved, None)
         save_profile(conn, saved)
     return public_profile(saved)
+
+
+def response_schema():
+    """The declared responses as an OpenAPI document, which `npm run api-types` in web/ turns into the web's types."""
+    models = {route.response_model for route in app.routes if getattr(route, "response_model", None)}
+    flat = {model for declared in models for model in (get_args(declared) or (declared,))}
+    _, schema = models_json_schema([(model, "serialization") for model in sorted(flat, key=lambda m: m.__name__)],
+                                   ref_template="#/components/schemas/{model}", schema_generator=ResponseSchema)
+    return {"openapi": "3.1.0", "info": {"title": "Rolewatch API responses", "version": "1"}, "paths": {},
+            "components": {"schemas": schema["$defs"]}}
+
+
+if __name__ == "__main__":
+    print(json.dumps(response_schema(), indent=2, sort_keys=True))

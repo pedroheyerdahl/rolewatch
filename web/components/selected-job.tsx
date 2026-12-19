@@ -6,8 +6,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiQuery } from '../lib/api-client';
 import { PostingActions } from './posting-actions';
 import type { JobAction, JobActions } from './use-job-workspace';
-import { JobDate, JobFacts, jobLocationLabel, StatusBadge } from './job-card';
-import { restoreReasons, skipReasons } from '../lib/screening-reasons';
+import { JobDate, JobFacts, StatusBadge } from './job-card';
+import { restoreReasons, screenOutReason, skipReasons } from '../lib/screening-reasons';
+import { workLocationLabel } from '../lib/work-location';
 import { WorkspaceIcon } from './workspace-icon';
 import {
   APPLICATION_STAGES,
@@ -21,7 +22,7 @@ import {
   jobStatusLabel,
   type ClosedApplicationStatus,
 } from '../lib/job-status';
-import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail, type Unknown } from '../lib/types';
+import { ROLE_LEVEL_LABELS, type JobDetail, type Unknown } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
@@ -125,16 +126,18 @@ function useUnknownSentences(unknowns: Unknown[]) {
 
 function ScreeningDecision({
   title,
-  reason,
-  stage,
-  evidence,
+  screening,
 }: {
   title: string;
-  reason: string;
-  stage: string | null;
-  evidence: Evidence[];
+  screening: Pick<
+    JobDetail,
+    'screening_criterion' | 'avoided_duty' | 'reason' | 'screening_stage' | 'evidence'
+  >;
 }) {
+  const t = useT(jobMessages);
   const text = useTranslateText(jobMessages);
+  const reason = screenOutReason(screening, t);
+  const stage = screening.screening_stage;
   const stages: Record<string, string> = {
     geography: 'Location eligibility',
     board_facts: 'Job board details',
@@ -152,7 +155,7 @@ function ScreeningDecision({
       <h3>{title}</h3>
       {stage && <small>{text(stages[stage] ?? stage)}</small>}
       {reason && <p>{reason}</p>}
-      {evidence.map((item, index) => (
+      {screening.evidence.map((item, index) => (
         <EvidenceQuote key={index} evidence={item} />
       ))}
     </section>
@@ -317,12 +320,13 @@ function JobPanel({
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
   const restored = job.restored_screening;
-  const original = restored && 'outcome' in restored ? restored : null;
+  const original = restored?.outcome ? restored : null;
   const roleLevel = job.role_level;
   const locationSource =
     inInbox && job.location_source === job.posting_url ? null : job.location_source;
-  const locationSummarized = !!job.location && jobLocationLabel(job) !== job.location;
+  const locationSummarized = job.work_location.places.length > 2;
   const showFullLocation = !inInbox || locationSummarized;
+  const reason = screenOutReason(job, t);
   const closingOutcome = isClosedApplication(job.status) ? job.status : null;
   const statuses = STATUSES.filter(
     (status) => status !== SKIPPED || unacted || job.status === status,
@@ -450,14 +454,7 @@ function JobPanel({
       ) : (
         <JobFacts job={job} />
       )}
-      {job.screened_out && (
-        <ScreeningDecision
-          title={t('Screened out')}
-          reason={job.reason}
-          stage={job.screening_stage}
-          evidence={job.evidence}
-        />
-      )}
+      {job.screened_out && <ScreeningDecision title={t('Screened out')} screening={job} />}
       {job.posting_closed_at && (
         <p className="uncertain">
           {t('The employer closed this posting on {date}.', {
@@ -484,9 +481,7 @@ function JobPanel({
           <summary>{t('Original screening before restore')}</summary>
           <ScreeningDecision
             title={original.outcome === 'needs_review' ? t('Screening notes') : t('Screened out')}
-            reason={original.reason}
-            stage={original.screening_stage}
-            evidence={original.evidence}
+            screening={original}
           />
         </details>
       )}
@@ -659,7 +654,7 @@ function JobPanel({
               <>
                 <dt>{applicationView ? t('Location') : t('Work location')}</dt>
                 <dd>
-                  {showFullLocation && (job.location || t('Location unclear'))}
+                  {showFullLocation && workLocationLabel(job.work_location, t)}
                   {showFullLocation && locationSource && ' '}
                   {locationSource && (
                     <a
@@ -710,7 +705,7 @@ function JobPanel({
             {job.previous_assessment ? t('Previous screening') : t('Screening assessment')}
           </summary>
           {assessment}
-          {job.reason && <p>{job.reason}</p>}
+          {reason && <p>{reason}</p>}
           {job.evidence.map((item, index) => (
             <EvidenceQuote key={index} evidence={item} />
           ))}

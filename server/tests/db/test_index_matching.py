@@ -368,7 +368,8 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]
     assert sorted((job["title"], job["fit"]["location"]) for job in jobs) == [
         ("Data Engineer", "eligible"), ("Engineer 2", "eligible"), ("Engineer 3", "unknown")]
-    assert next(job["location"] for job in jobs if job["title"] == "Engineer 2") == "Remote · Brazil"
+    assert next(job["work_location"] for job in jobs if job["title"] == "Engineer 2") == {
+        "arrangement": "remote", "places": ["Brazil"], "posted": False}
     # A new search reuses those reads before ranking, including keys computed before either read existed.
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
