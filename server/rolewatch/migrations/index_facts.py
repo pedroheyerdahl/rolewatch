@@ -108,5 +108,13 @@ def read_on_first_need(conn, _version):
         ALTER TABLE rolewatch_index.version_board_facts ADD COLUMN IF NOT EXISTS location_checked text;
         COMMENT ON COLUMN rolewatch_index.version_board_facts.location_checked IS
             'The location step digest at which code checked this version and could not settle its location.';
-        DELETE FROM rolewatch_index.read_demand WHERE NOT detail_due;
+        DO $$ BEGIN
+            IF EXISTS (SELECT FROM information_schema.columns WHERE (table_schema,table_name,column_name)=
+                       ('rolewatch_index','read_demand','detail_due')) THEN
+                DELETE FROM rolewatch_index.read_demand WHERE NOT detail_due;
+                ALTER TABLE rolewatch_index.read_demand DROP COLUMN detail_due;
+            END IF;
+        END $$;
+        CREATE INDEX IF NOT EXISTS read_demand_detail ON rolewatch_index.read_demand
+            (detail_selected_at NULLS FIRST, opening_id, version);
     """)

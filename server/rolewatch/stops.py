@@ -169,7 +169,7 @@ def watch():
     checks["index_facts_stalled"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
                 WHERE {index_store.FULL_BOARDS_CRAWL}
                 ORDER BY finished_at DESC LIMIT 1) latest
-            WHERE latest.finished_at<now()-interval '3 hours' AND NOT latest.summary ? 'description_facts')""", ())
+            WHERE latest.finished_at<now()-interval '3 hours' AND NOT coalesce(latest.summary ? 'description_facts',false))""", ())
     if workday_feed_enabled():
         # The dataset publishes a file a day, and its closure candidates that a workspace needs must be checked within
         # two days, so neither the file nor the checks stall silently.

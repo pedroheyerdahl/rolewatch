@@ -1754,7 +1754,7 @@ def demand_detail_reads(conn, versions):
     """Queue the detail reads of versions a search ranked whose remote hiring area is still open.
     Acquire row locks in the same key order as the worker completing demand."""
     with conn.cursor() as cursor:
-        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version,detail_due) VALUES (%s,%s,true)
+        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version) VALUES (%s,%s)
                               ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""",
                            sorted(set(versions)))
 
@@ -1763,12 +1763,12 @@ def detail_demand_page(conn, step_digest, detail_digest, limit):
     """Pick a bounded page before joining the current openings. Repeated ranking does not reset the pass."""
     return conn.execute("""
         WITH page AS MATERIALIZED (
-            SELECT opening_id,version,free_checked_at,detail_due FROM rolewatch_index.read_demand
+            SELECT opening_id,version,free_checked_at FROM rolewatch_index.read_demand
             ORDER BY free_checked_at NULLS FIRST,opening_id,version
             LIMIT %(limit)s
         )
         SELECT p.opening_id,p.version,v.version IS NOT NULL AS active,f.read_digest IS NOT NULL AS saved,
-               p.detail_due AND NOT EXISTS (
+               NOT EXISTS (
                    SELECT FROM rolewatch_index.saved_facts
                    WHERE step_digest=%(detail)s AND read_digest=v.read_digest) AS detail_pending
         FROM page p
@@ -1790,7 +1790,7 @@ def detail_read_demand(conn, detail, limit):
             JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             JOIN rolewatch_index.posting_versions v USING (opening_id,version)
             JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
-            WHERE d.detail_due AND b.revision=%(board_revision)s AND b.location_digest IS NOT NULL AND NOT EXISTS (
+            WHERE b.revision=%(board_revision)s AND b.location_digest IS NOT NULL AND NOT EXISTS (
                 SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s)
             ORDER BY d.detail_selected_at NULLS FIRST,d.opening_id,d.version
             LIMIT %(limit)s
@@ -1820,7 +1820,7 @@ def finish_detail_demand(conn, page, ready, step_digest, detail_digest, keys_rev
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
     conn.execute(f"""
         WITH checked AS MATERIALIZED (
-            SELECT d.opening_id,d.version,d.detail_due
+            SELECT d.opening_id,d.version
             FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) p(opening_id,version)
             JOIN rolewatch_index.read_demand d USING (opening_id,version)
             ORDER BY d.opening_id,d.version
@@ -1830,7 +1830,7 @@ def finish_detail_demand(conn, page, ready, step_digest, detail_digest, keys_rev
             LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             {index_version.BOARD_FACTS_JOIN}
-            WHERE o.id IS NULL OR b.location_digest IS NULL OR NOT d.detail_due OR (
+            WHERE o.id IS NULL OR b.location_digest IS NULL OR (
                 d.opening_id=ANY(%(ready)s) AND EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=b.location_digest)
                 AND EXISTS (

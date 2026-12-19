@@ -185,8 +185,8 @@ def test_remote_detail_demand_waits_for_funding(boards, model_key, monkeypatch):
         unfunded.setenv("INFERENCE_DAILY_USD", "0")
         assert not index_facts.poll_index_facts(select=True)
     assert not calls
-    assert index_rows("SELECT opening_id,detail_due FROM rolewatch_index.read_demand") == [
-        {"opening_id": opening, "detail_due": True},
+    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [
+        {"opening_id": opening},
     ]
     assert not index_facts.poll_index_facts(select=True)
     assert calls == [text]
@@ -236,7 +236,7 @@ def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, model_ke
     assert index_rows("SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail) == [
         {"read_digest": keys[-1]},
     ]
-    assert len(index_rows("SELECT 1 FROM rolewatch_index.read_demand WHERE detail_due")) == 3
+    assert len(index_rows("SELECT 1 FROM rolewatch_index.read_demand")) == 3
 
 
 def test_a_selection_carries_old_detail_replies(boards, monkeypatch):
