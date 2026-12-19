@@ -106,7 +106,8 @@ def pytest_collection_modifyitems(items):
 
 def pytest_configure(config):
     # Parallel workers inherit the name, so one run migrates once and every test database is a copy.
-    os.environ.setdefault("ROLEWATCH_TEST_TEMPLATE", f"rolewatch_template_{uuid4().hex}")
+    if not hasattr(config, "workerinput"):
+        os.environ["ROLEWATCH_TEST_TEMPLATE"] = f"rolewatch_template_{uuid4().hex}"
 
 
 def pytest_sessionfinish(session):
