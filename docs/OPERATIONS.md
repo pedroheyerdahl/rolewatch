@@ -967,7 +967,7 @@ ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scor
   WHERE sample='retention' ORDER BY created_at DESC LIMIT 1"
 ```
 
-The scorecard's `saved_facts_storage` and the `index_retention_saved` log record the
+The scorecard's `saved_facts_storage` records the
 table bytes (heap and TOAST), total relation bytes including indexes, and sampled
 live tuple bytes. Compare table bytes with live tuple bytes over several runs after
 a large `retired_reads` deletion. The sample estimates tuple bytes before page

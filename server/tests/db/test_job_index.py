@@ -122,7 +122,7 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
 ENGINEERS = {f"Engineer {n}" for n in range(1, 6)}
 
 
-def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch, capsys):
+def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_open_posting_needs(boards, monkeypatch):
     long_text = "Build data pipelines. " * 200
     # Ten more listings stay open, so closing four isn't held as a mass closure.
     stay = [listing(n) for n in range(6, 16)]
@@ -189,10 +189,6 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     storage = card["scorecard"]["saved_facts_storage"]
     assert storage == dry["saved_facts_storage"]
     assert 0 < storage["estimated_live_tuple_bytes"] < storage["table_bytes"] < storage["total_bytes"]
-    logged, = [json.loads(line) for line in capsys.readouterr().out.splitlines()
-               if '"message":"index_retention_saved"' in line]
-    assert logged["applied"] is False
-    assert {key: logged[f"saved_facts_{key}"] for key in storage} == storage
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1

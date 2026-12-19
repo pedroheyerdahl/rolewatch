@@ -408,10 +408,8 @@ def retention_tick():
         # A failed run must not stop the worker. The next hourly check retries it.
         event("index_retention_failed", level="error", reason=failure_reason(exc))
         return
-    event("index_retention_saved", applied=card["applied"], seconds=card["seconds"],
-          retired_reads_bytes=card["steps"].get("retired_reads", {}).get("bytes", 0),
-          **{f"{step}_rows": total["rows"] for step, total in card["steps"].items()},
-          **{f"saved_facts_{key}": value for key, value in card["saved_facts_storage"].items()})
+    event("index_retention_saved", applied=card["applied"], seconds=card["seconds"], **{
+        f"{step}_rows": total["rows"] for step, total in card["steps"].items()})
 
 
 def main(argv=None):
