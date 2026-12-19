@@ -1,5 +1,6 @@
 """Every fixed message the API shows a user has a translation in the web's error catalog."""
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -44,3 +45,19 @@ def catalog_keys():
 def test_api_messages_are_translated():
     missing = sorted(api_messages() - catalog_keys())
     assert not missing, f"Add these to web/lib/api-messages.ts: {missing}"
+
+
+def test_committed_response_schema_matches_the_api():
+    from rolewatch import api
+
+    committed = json.loads((ROOT / "web" / "lib" / "api-schema.json").read_text())
+    assert committed == api.response_schema(), "Run `npm run api-schema` in web/ and commit the result."
+
+
+def test_the_web_words_every_screen_out_code():
+    from rolewatch import graph
+
+    catalog = (ROOT / "web" / "lib" / "screening-reasons.ts").read_text()
+    reasons = {**graph.EXCLUSION_REASONS, "unplaced": graph.UNPLACED_REASON}
+    missing = sorted(code for code, text in reasons.items() if not re.search(rf"\b{code}:\s+'{re.escape(text)}'", catalog))
+    assert not missing, f"Add these to screenOutReasons in web/lib/screening-reasons.ts: {missing}"

@@ -122,8 +122,6 @@ export const previewMessages = {
     '{company} no deja claro dónde contrata. Mantuvimos el empleo y lo marcamos para que lo revises.',
   ],
   'Check location': ['Confira o local', 'Revisa la ubicación'],
-  'Remote anywhere': ['Remoto em qualquer lugar', 'Remoto desde cualquier lugar'],
-  'Location unclear': ['Local não informado', 'Ubicación no indicada'],
   'Open {title} after you sign up': [
     'Abra {title} depois de criar sua conta',
     'Abre {title} después de crear tu cuenta',

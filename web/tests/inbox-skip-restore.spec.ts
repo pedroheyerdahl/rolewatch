@@ -246,7 +246,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   const currentJob = () => ({
     ...pollingJob,
     status: skipped ? 'Decided not to apply' : pollingJob.status,
-    ...(skipped && { skip_reason: null }),
+    ...(skipped && { skip_reason: '' }),
   });
   const restoreStarted = Promise.withResolvers<void>();
   const releaseRestore = Promise.withResolvers<void>();
