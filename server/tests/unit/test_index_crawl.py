@@ -169,30 +169,15 @@ def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
         {"message": "gc_pause", "level": "warn", "generation": 2, "seconds": 3.0}]
 
 
-def test_the_memory_report_names_the_largest_allocation_sites(monkeypatch, capsys):
-    import tracemalloc
-
+def test_the_memory_report_tells_memory_in_use_from_memory_the_allocator_keeps(capsys):
     from rolewatch import worker
 
-    monkeypatch.setenv("ROLEWATCH_MEMORY_REPORT", "on")
-    monkeypatch.setattr(worker, "MEMORY_REPORT_SECONDS", 0.01)
-    with worker.worker_memory_report():
-        held = bytearray(3 << 20)  # noqa: F841 - the report's largest site
-        while not (lines := capsys.readouterr().out.splitlines()):
-            pass
-    assert not tracemalloc.is_tracing()
+    held = [bytes(50_000) for _ in range(400)]  # 19 MB, below the size the allocator maps on its own
+    worker.memory_report()
+    del held[::2]
+    worker.memory_report()
 
-    report = json.loads(lines[0])
-    assert report["message"] == "worker_memory" and report["traced_mb"] >= 3 and report["threads"] >= 2
-    size, _, newest_call = report["top"][0].split()[:3]
-    assert size == "3MB" and newest_call.startswith("test_index_crawl.py:")
-
-
-def test_the_memory_report_is_off_unless_asked_for(monkeypatch):
-    import tracemalloc
-
-    from rolewatch import worker
-
-    monkeypatch.delenv("ROLEWATCH_MEMORY_REPORT", raising=False)
-    with worker.worker_memory_report():
-        assert not tracemalloc.is_tracing()
+    before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
+    assert before["message"] == "worker_memory" and before["rss_mb"] > 19 and before["threads"] >= 1
+    assert after["malloc_used_mb"] <= before["malloc_used_mb"] - 8
+    assert after["malloc_free_mb"] >= before["malloc_free_mb"] + 8

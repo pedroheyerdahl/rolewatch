@@ -98,15 +98,6 @@ def workday_feed_enabled() -> bool:
     return value == "on"
 
 
-def memory_report_enabled() -> bool:
-    """Whether the worker traces its allocations and logs what holds its memory. Tracing slows it, so it is off
-    unless the owner is diagnosing memory growth."""
-    value = os.getenv("ROLEWATCH_MEMORY_REPORT", "off")
-    if value not in ("on", "off"):
-        raise RuntimeError("ROLEWATCH_MEMORY_REPORT must be on or off")
-    return value == "on"
-
-
 def exa_configured():
     if (providers := replay_providers.get()) is not None:
         return "exa" in providers

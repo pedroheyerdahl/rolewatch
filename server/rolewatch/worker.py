@@ -1,10 +1,11 @@
 """Dispatch index-refresh searches, collection, and assessment across workspaces."""
+import ctypes
 import gc
 import logging
 import os
 import signal
+import sys
 import threading
-import tracemalloc
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from contextvars import copy_context
@@ -22,7 +23,7 @@ from psycopg.errors import LockNotAvailable
 
 from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
                index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
-from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd, memory_report_enabled,
+from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
                      model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
                      workday_feed_enabled)
 from .graph import ScreeningAttempt, build_graph
@@ -591,8 +592,6 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
 
 GC_PAUSE_LOG_SECONDS = 1
 MEMORY_REPORT_SECONDS = 600
-MEMORY_REPORT_SITES = 15
-MEMORY_TRACE_FRAMES = 6
 
 
 @contextmanager
@@ -621,35 +620,36 @@ def worker_garbage_collection():
         gc.set_threshold(*previous_thresholds)
 
 
-def memory_report():
-    """Log the worker's resident memory beside the Python heap and the heap's largest allocation sites.
+class _Mallinfo(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_size_t) for name in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                                                     "fsmblks", "uordblks", "fordblks", "keepcost")]
 
-    Resident memory far above the traced heap means the allocator is keeping freed memory, not that objects are
-    alive. Each site reads newest call first."""
-    try:
-        rss_mb = int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20
-    except OSError:  # Only Linux has /proc.
-        rss_mb = None
-    sites = tracemalloc.take_snapshot().statistics("traceback")[:MEMORY_REPORT_SITES]
-    event("worker_memory", rss_mb=rss_mb, traced_mb=tracemalloc.get_traced_memory()[0] >> 20,
-          threads=threading.active_count(),
-          top=[f"{site.size >> 20}MB {site.count} "
-               + " < ".join(f"{Path(frame.filename).name}:{frame.lineno}" for frame in reversed(site.traceback))
-               for site in sites])
+
+def memory_report():
+    """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
+
+    Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
+    a large free figure means fragmentation and a large used one means live objects."""
+    mallinfo = ctypes.CDLL(None).mallinfo2
+    mallinfo.restype = _Mallinfo
+    heap = mallinfo()
+    event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
+          malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
+          python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
 
 
 @contextmanager
 def worker_memory_report():
-    """With ROLEWATCH_MEMORY_REPORT=on, trace allocations and log memory_report() every few minutes."""
-    if not memory_report_enabled():
-        yield
-        return
-    tracemalloc.start(MEMORY_TRACE_FRAMES)
+    """Log memory_report() every few minutes for the lifetime of this worker."""
     stopped = Event()
 
     def report():
         while not stopped.wait(MEMORY_REPORT_SECONDS):
-            memory_report()
+            try:
+                memory_report()
+            except (OSError, AttributeError) as exc:  # Only Linux with glibc has /proc and mallinfo2.
+                event("worker_memory", level="warn", reason=failure_reason(exc))
+                return
 
     thread = Thread(target=report, name="memory-report", daemon=True)
     thread.start()
@@ -658,7 +658,6 @@ def worker_memory_report():
     finally:
         stopped.set()
         thread.join()
-        tracemalloc.stop()
 
 
 @worker_memory_report()
