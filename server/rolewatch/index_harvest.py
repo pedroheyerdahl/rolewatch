@@ -370,7 +370,7 @@ def main():
     report = run_harvest(crawl)
     if report is None:
         raise SystemExit(f"{crawl} is already harvested or a harvest of it is running.")
-    columns = ("candidates", "known", "rejected_earlier", "validated", "new", "not_found", "blocked", "invalid",
+    columns = ("candidates", "decided_earlier", "known", "rejected_earlier", "validated", "new", "not_found", "blocked", "invalid",
                "failed")
     print(f"{crawl}\n{'kind':<16}" + "".join(f"{column:>18}" for column in columns))
     for kind, counts in report.items():
