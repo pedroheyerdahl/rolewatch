@@ -21,7 +21,7 @@ from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import screening_runs, api, exa_client, paid_usage, resume, source_http, stops, store, worker
+from rolewatch import screening_runs, api, employer, exa_client, paid_usage, resume, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID, OPENAI_MODEL
 from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, background_work, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
@@ -954,6 +954,30 @@ def test_a_shared_read_is_billed_to_the_index_and_keeps_the_share_background_wor
                                  WHERE workspace_id=%s AND budget='shared_reads'""", (INDEX_WORKSPACE_ID,)).fetchone()
     assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 2, "estimated_dollars": Decimal("0.01")}]
     assert budget == {"spent_dollars": Decimal("0.01")}
+
+
+def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_client, token, monkeypatch,
+                                                                         exa_transport):
+    """The saved pages serve every account, so an account with no budget left still gets the search."""
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    workspace = store.workspace_id_for_subject("user_alice")
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,estimated_dollars)
+                        VALUES (%s,%s,'openai',1,%s)""", (workspace, datetime.now(UTC).date(), MONTHLY_PROVIDER_BUDGET))
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = b'{"results":[],"costDollars":{"total":0.004}}'
+    posting = {"key": "ashby:fixture", "url": "https://jobs.ashbyhq.com/northstar/fixture", "company": "Northstar"}
+    with store.bind_workspace(workspace):
+        assert employer.research(posting) == employer.research(posting) == ((), None)
+    assert len(exa_transport.requests) == 1  # The second account, or the same one again, reads the saved pages.
+    with store.db(control=True) as conn:
+        usage = conn.execute("""SELECT workspace_id, calls, estimated_dollars FROM rolewatch_control.provider_usage
+                                WHERE provider='exa'""").fetchall()
+        budget = conn.execute("""SELECT spent_dollars FROM rolewatch_control.daily_budgets
+                                 WHERE workspace_id=%s AND budget='shared_reads'""", (INDEX_WORKSPACE_ID,)).fetchone()
+    assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 1, "estimated_dollars": Decimal("0.004")}]
+    assert budget == {"spent_dollars": Decimal("0.004")}
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):

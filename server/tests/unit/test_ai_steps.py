@@ -23,6 +23,13 @@ def test_step_digests_match_fixture():
     )
 
 
+def test_every_kept_digest_still_names_a_current_step(monkeypatch):
+    kept = ai_steps.SAVED_AS
+    monkeypatch.setattr(ai_steps, "SAVED_AS", {})
+    computed = {*ai_steps.digests().values(), *ai_steps.reading_digests(ai_steps.STEPS).values()}
+    assert kept.keys() <= computed, "A step changed, so its SAVED_AS entry no longer applies. Remove it."
+
+
 def test_provider_step_literals_are_registered():
     literals = {
         node.value.value
