@@ -5,6 +5,7 @@ import csv
 import gzip
 import io
 import json
+import traceback
 import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
@@ -155,7 +156,7 @@ def _outcome(error):
         return "unverified_lead"
     if isinstance(error, ValueError):
         return "invalid"
-    return "failed"  # Transient: read again at the end of this harvest, and not recorded.
+    return "failed"  # Transient: read again at the end of this harvest.
 
 
 def _validate(board):
@@ -175,6 +176,22 @@ def _validate(board):
         adapter.detail_targets({**board, "url": validate_source(board["kind"], board["url"])}, {}, exact_only=False)
     else:
         collect(board)  # A finished future keeps its result, so drop the listing here.
+
+
+def _read_outcome(board):
+    """Validate a board and return its outcome. A failure's frames are cleared now: they hold sitemap bodies in
+    reference cycles that only a full collection frees, and the worker runs those rarely."""
+    try:
+        _validate(board)
+    except CancelledError:
+        raise
+    except Exception as error:
+        outcome, failure = _outcome(error), error
+        while failure is not None:
+            traceback.clear_frames(failure.__traceback__)
+            failure = failure.__context__
+        return outcome
+    return "validated"
 
 
 def boards_in(urls, label, *, tenants=None):
@@ -226,9 +243,11 @@ def harvest(crawl):
 
 
 def register_boards(label, boards, listed, origin):
-    """Validate and register the named sources. Return counts and boards whose reads can be retried."""
+    """Validate and register the named sources. Return counts and boards whose reads can be retried.
+
+    Every outcome is saved, so a run the worker restarts skips what it already decided."""
     with db(control=True) as conn:
-        known, rejected = index_store.harvest_skips(conn, label)
+        known, rejected, decided = index_store.harvest_skips(conn, label)
     report = defaultdict(Counter)
 
     def record(board, outcome):
@@ -237,12 +256,14 @@ def register_boards(label, boards, listed, origin):
         with db(control=True) as conn:
             counts["new"] += len(index_store.record_harvested_board(conn, label, board, outcome, origin))
 
-    pending = []
+    pending, retryable = [], [board for board in boards.values() if decided.get(board["url"]) == "failed"]
     for board in boards.values():
         counts = report[board["kind"]]
         counts["candidates"] += 1
+        if board["url"] in decided:
+            counts["decided_earlier"] += 1
         # A known site is validated again, so a job sitemap it added since is registered too.
-        if board_identity(board["kind"], board["url"]) in known:
+        elif board_identity(board["kind"], board["url"]) in known:
             counts["known"] += 1
         elif board["url"] in rejected:
             counts["rejected_earlier"] += 1
@@ -262,15 +283,14 @@ def register_boards(label, boards, listed, origin):
             pools[kind] = ThreadPoolExecutor(max_workers=workers)
         return pools[kind]
 
-    retryable = []
     try:
         # A transient failure is read once more after the others, since a Web Data Commons release is harvested once.
         for attempt in (1, 2):
-            reads = {pool(board["kind"]).submit(copy_context().run, _validate, board): board for board in pending}
+            reads = {pool(board["kind"]).submit(copy_context().run, _read_outcome, board): board for board in pending}
             pending = []
             for read in as_completed(reads):
                 check_worker_stopping()
-                board, outcome = reads[read], _outcome(read.exception())
+                board, outcome = reads.pop(read), read.result()
                 if outcome == "failed":
                     if attempt == 1:
                         pending.append(board)

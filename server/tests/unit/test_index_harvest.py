@@ -103,3 +103,33 @@ def test_harvest_takes_the_newest_wdc_release_and_skips_years_not_yet_published(
     monkeypatch.setattr(index_harvest, "datetime", Now)
     monkeypatch.setattr(index_harvest, "_read", read)
     assert index_harvest.newest_wdc_release() == "WDC-2024-12"
+
+
+def test_a_failed_validation_frees_what_its_frames_held_without_a_full_collection(monkeypatch):
+    import gc
+    import weakref
+
+    from rolewatch import index_harvest
+
+    class Body:
+        pass
+
+    bodies = []
+
+    def fails(_board):
+        body = Body()  # A sitemap body the read had in hand.
+        bodies.append(weakref.ref(body))
+        errors = []
+        try:
+            raise ValueError("lists no job sitemap")
+        except ValueError as error:
+            errors.append(error)  # The failure now holds the frame that holds it, as jsonld.discover's does.
+        raise errors[0]
+
+    monkeypatch.setattr(index_harvest, "_validate", fails)
+    gc.disable()
+    try:
+        assert index_harvest._read_outcome({"kind": "jsonld"}) == "invalid"
+        assert bodies[0]() is None
+    finally:
+        gc.enable()

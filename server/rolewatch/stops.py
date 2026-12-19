@@ -42,6 +42,7 @@ STOPS = {
     "index_retention_failed": "Index retention failed",
     "index_source_paused": "An index source was paused",
     "workday_feed_failed": "The daily Workday dataset import failed",
+    "workday_manifest_unavailable": "The hourly Workday dataset check could not read the manifest",
     "worker_pass_failed": "The worker stopped on an error",
     "worker_recovered": "Work was requeued after its worker lost it",
     "run_failed": "A search run failed",
@@ -71,9 +72,10 @@ def _stop(record):
     """The stop an event reports as (kind, reason, workspace id), or None."""
     fields = record.__dict__
     reason = " ".join(str(part) for part in (fields.get("provider"), fields.get("reason")) if part)
-    if fields.get("reason") in BILLING:
-        return "provider_billing", fields["reason"], None
     kind = record.getMessage()
+    # The gateway fallback names the billing refusal it routes around, while calls go on.
+    if fields.get("reason") in BILLING and kind != "ai_route_gateway_fallback":
+        return "provider_billing", fields["reason"], None
     if kind not in STOPS:
         return None
     workspace = fields.get("workspace_id") or context_fields().get("workspace_id")

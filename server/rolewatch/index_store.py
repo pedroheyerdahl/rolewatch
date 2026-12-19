@@ -124,13 +124,16 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered boards by board_identity, and the URLs this crawl or a recent one rejected."""
+    """Registered boards by board_identity, the URLs this crawl or a recent one rejected, and the outcome of each URL
+    this crawl's unfinished run already decided."""
     known = {board_identity(row["kind"], row["url"]) for row in conn.execute("SELECT kind,url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
            WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
         (crawl, SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
-    return known, rejected
+    decided = {row["url"]: row["outcome"] for row in conn.execute(
+        "SELECT url,outcome FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))}
+    return known, rejected, decided
 
 
 def renew_harvest(conn, crawl):
@@ -140,6 +143,8 @@ def renew_harvest(conn, crawl):
 def record_harvested_board(conn, crawl, board, outcome, origin):
     """Return newly registered source IDs, or record a permanent rejection."""
     renew_harvest(conn, crawl)
+    conn.execute("""INSERT INTO rolewatch_index.harvest_reads (crawl,url,outcome) VALUES (%s,%s,%s)
+                    ON CONFLICT (crawl,url) DO UPDATE SET outcome=EXCLUDED.outcome""", (crawl, board["url"], outcome))
     if outcome == "validated":
         # A site's validation finds its sources. A board is its own source.
         ids = [register_source(conn, source["kind"], source["url"], source["name"], origin,
@@ -160,6 +165,8 @@ def record_harvested_board(conn, crawl, board, outcome, origin):
 
 
 def finish_harvest(conn, crawl, report):
+    if report is not None:  # A failed run is claimed again and resumes from its decided reads.
+        conn.execute("DELETE FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))
     conn.execute("""UPDATE rolewatch_index.harvests SET state=%s,finished_at=now(),report=%s WHERE crawl=%s""",
                  ("failed" if report is None else "complete", None if report is None else Jsonb(report), crawl))
 
@@ -800,12 +807,14 @@ def save_leads(conn, source_id, postings, gone, fetched):
 
 def posting_hosts(conn):
     """One open posting URL for each host the index's openings are published on."""
+    # OFFSET 0 keeps the subquery apart, so the sort carries the host and URL, not each posting (it outgrew
+    # temp_file_limit and failed every Common Crawl harvest).
     return conn.execute("""
         SELECT DISTINCT ON (host) host, url FROM (
             SELECT lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host, v.posting->>'url' AS url
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE o.state='open') postings
+            WHERE o.state='open' OFFSET 0) postings
         WHERE host IS NOT NULL ORDER BY host
     """).fetchall()
 

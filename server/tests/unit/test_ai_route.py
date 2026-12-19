@@ -23,7 +23,9 @@ def gateway(monkeypatch):
     monkeypatch.setattr(ai_route, "_paused_until", 0.0)
 
 
-def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch):
+def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch, caplog):
+    from rolewatch import stops
+
     routes = []
 
     def call():
@@ -34,6 +36,10 @@ def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch):
 
     assert ai_route.run(call) == "ok"
     assert routes == [None, ai_route.GATEWAY_URL]
+    # Calls go on, so the fallback is a digest stop, not an urgent billing alert.
+    fallback, = (stops._stop(record) for record in caplog.records if record.getMessage() == "ai_route_gateway_fallback")
+    assert fallback == ("ai_route_gateway_fallback", f"openai {OPENAI_QUOTA_ERROR}", None)
+    assert not stops._urgent(*fallback)
     assert ai_route.client_options()["api_key"] == "gateway-key"
     clock = ai_route.monotonic() + ai_route.PROBE_SECONDS + 1
     monkeypatch.setattr(ai_route, "monotonic", lambda: clock)

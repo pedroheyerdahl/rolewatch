@@ -146,6 +146,10 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
                         SELECT DISTINCT 'location',location_digest,'{}'::jsonb FROM rolewatch_index.version_board_facts
                         WHERE opening_id=%s""", (ids["Engineer 5"],))
+        # Dedup compared Engineer 5, which retention deletes, with the open Engineer 1, on both sides.
+        conn.cursor().executemany("""INSERT INTO rolewatch_index.dedup_decisions (opening_id,other_id,verdict,method,evidence)
+                                     VALUES (%s,%s,'different','similarity','{}')""",
+                                  [(ids["Engineer 5"], ids["Engineer 1"]), (ids["Engineer 1"], ids["Engineer 5"])])
         shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
                                      SELECT read_digest FROM rolewatch_index.posting_versions
                                      WHERE opening_id=%s AND description_digest=%s)
@@ -189,6 +193,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.dedup_decisions") == [{"n": 0}]
     # Engineer 2's last text gave way to its excerpt; the first text stays with the postings that share it.
     assert applied["steps"]["texts"]["rows"] == 1
     assert len(index_rows("SELECT FROM rolewatch_index.texts WHERE digest=ANY(%s)", own)) == 2
@@ -1127,7 +1132,9 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'")[0]["n"] == 0
 
 
-def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch):
+@pytest.mark.parametrize("failure", [ValueError("invalid reply"),
+                                     paid_usage.PaidUsageLimit("spent", None, reason="daily_budget")])
+def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch, failure):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
@@ -1143,15 +1150,18 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_t
 
     def fail_data_engineer(new, olders, postings, totals):
         if postings[new]["title"] == "Data Engineer":
-            raise ValueError("invalid reply")
+            raise failure
         return compare(new, olders, postings, totals)
 
     monkeypatch.setattr(index_dedup, "_decide_new", fail_data_engineer)
     crawl(12)
     index_dedup.dedup_tick()
     rows = index_rows("""SELECT title,state,dedup_checked_at IS NOT NULL AS checked FROM rolewatch_index.openings
-                         WHERE id>2 ORDER BY id""")
-    assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
+                         ORDER BY id""")
+    # The first openings had nothing older to compare, so they are checked even by a pass the budget cut short.
+    assert rows == [{"title": "Data Engineer", "state": "open", "checked": True},
+                    {"title": "Product Manager", "state": "open", "checked": True},
+                    {"title": "Data Engineer", "state": "open", "checked": False},
                     {"title": "Product Manager", "state": "merged", "checked": True}]
 
 

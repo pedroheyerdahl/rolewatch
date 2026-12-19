@@ -20,3 +20,17 @@ def migrate(conn, _version):
             rejected_at timestamptz NOT NULL DEFAULT now()
         );
     """)
+
+
+def resume_reads(conn, _version):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS rolewatch_index.harvest_reads (
+            crawl text NOT NULL,
+            url text NOT NULL,
+            outcome text NOT NULL,
+            PRIMARY KEY (crawl, url)
+        );
+        COMMENT ON TABLE rolewatch_index.harvest_reads IS
+            'Each candidate an unfinished harvest or discovery day already decided, so a restarted run resumes instead '
+            'of reading every candidate again. A completed run deletes its rows.';
+    """)
