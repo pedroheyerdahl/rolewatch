@@ -1,4 +1,5 @@
 import json
+import sys
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -169,6 +170,7 @@ def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
         {"message": "gc_pause", "level": "warn", "generation": 2, "seconds": 3.0}]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")
 def test_the_memory_report_tells_memory_in_use_from_memory_the_allocator_keeps(capsys):
     from rolewatch import worker
 

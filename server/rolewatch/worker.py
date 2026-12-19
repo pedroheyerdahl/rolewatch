@@ -640,16 +640,16 @@ def memory_report():
 
 @contextmanager
 def worker_memory_report():
-    """Log memory_report() every few minutes for the lifetime of this worker."""
+    """Log memory_report() every few minutes for the lifetime of this worker, where it runs on Linux: the hosted
+    image's glibc and /proc supply the figures, and a local macOS worker has neither."""
+    if sys.platform != "linux":
+        yield
+        return
     stopped = Event()
 
     def report():
         while not stopped.wait(MEMORY_REPORT_SECONDS):
-            try:
-                memory_report()
-            except (OSError, AttributeError) as exc:  # Only Linux with glibc has /proc and mallinfo2.
-                event("worker_memory", level="warn", reason=failure_reason(exc))
-                return
+            memory_report()
 
     thread = Thread(target=report, name="memory-report", daemon=True)
     thread.start()
