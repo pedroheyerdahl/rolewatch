@@ -323,7 +323,6 @@ def saved_reason(job):
             "avoided_duty": (result.get("preference_conflict") or {}).get("preference")}
 
 
-
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
 def review_ads(*, same_fingerprint=False):
     terms = "split_part(j.review_fingerprint,':',1)"
