@@ -111,13 +111,13 @@ def saved(conn, step, keys) -> dict[str, list[Saved]]:
     return found
 
 
-def carry(conn, step, postings: dict[str, dict], *, save=True) -> dict[str, PostingFacts]:
+def carry(conn, step, postings: dict[str, dict]) -> dict[str, PostingFacts]:
     """Save the facts the step's current digest takes from earlier reads of these postings, keyed by read key, and
-    return them. A read saved meanwhile stays. With save off, nothing is saved."""
+    return them. A read saved meanwhile stays."""
     step_digest = ai_steps.digests([step])[step]
     rows = saved(conn, step, postings)
     kept = {key: result for key, found in rows.items() if (result := carried(step, found, postings[key])) is not None}
-    for key, result in kept.items() if save else ():
+    for key, result in kept.items():
         reading = None if result.reading is None else (result.reading_digest, result.reading)
         store.save_posting_facts(step_digest, key, result.facts, reading, conn=conn, replace=False)
     return {key: result.facts for key, result in kept.items()}
@@ -166,7 +166,7 @@ def uncarried(conn, step) -> dict[str, tuple]:
             for row in conn.execute(UNCARRIED, earlier(step, ()))}
 
 
-def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str, PostingFacts]:
+def carry_versions(conn, step, refs: dict[str, tuple]) -> dict[str, PostingFacts]:
     """Carry earlier reads to these index versions, keyed by read key. Only versions with an earlier read load their
     text."""
     candidates = {row["read_digest"]: refs[row["read_digest"]]
@@ -175,4 +175,4 @@ def carry_versions(conn, step, refs: dict[str, tuple], *, save=True) -> dict[str
         return {}
     postings = index_store.postings_for_facts(conn, candidates.values(), active=True, board=step == description_facts.LOCATION_STEP)
     return carry(conn, step, {key: postings[ref] for key, ref in candidates.items()
-                              if ref in postings and description_facts.read_key(postings[ref], step) == key}, save=save)
+                              if ref in postings and description_facts.read_key(postings[ref], step) == key})

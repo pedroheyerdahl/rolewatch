@@ -360,13 +360,6 @@ def remaining_background(conn):
     return max(Decimal(0), min(background_ceiling - background, total_ceiling - total))
 
 
-def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0):
-    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens,
-             "input_token_details": {"cache_read": cached, "cache_creation": written}}
-    cost = _openai_cost(model, usage)
-    return cost * OPENAI_BATCH_RATE if cost is not None else None
-
-
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
     workspace, day, provider, reserved, budget_hold = call
     cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None

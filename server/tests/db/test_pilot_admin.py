@@ -403,9 +403,9 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
                             (id,auth_subject,email,first_matches_email_due_at,first_matches_email_retry_at)
                         VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours',
                                 now()+interval '5 minutes')""")
-        # A crawl finished hours ago and nothing was read since. Today's discovery ran.
+        # A crawl finished hours ago with its coverage report. Today's discovery ran.
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
-                        VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
+                        VALUES (now(),'complete',now()-interval '4 hours','{"description_facts":{"unread":3}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
                      (f"discovery-{datetime.now(UTC).date().isoformat()}",))
         # A Workday site the daily dataset leaves out has gone two days without a complete read.
@@ -427,11 +427,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     # A backlog allowance left set after its last day.
     monkeypatch.setenv("INFERENCE_BACKLOG_USD", "10")
     monkeypatch.setenv("INFERENCE_BACKLOG_UNTIL", (datetime.now(UTC).date() - timedelta(days=1)).isoformat())
-    # With every opening read, quiet reads are healthy.
+    # Openings waiting for a screening to read them are healthy. A crawl the facts pass never reported is not.
     stops.watch()
     with store.db(control=True) as conn:
-        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_reads_idle'").fetchone() is None
-        conn.execute("""UPDATE rolewatch_index.crawl_runs SET summary='{"description_facts":{"unread":3}}'""")
+        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_facts_stalled'").fetchone() is None
+        conn.execute("UPDATE rolewatch_index.crawl_runs SET summary='{}'")
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
     stops.deliver_alerts("user_alice", now=before_digest)
@@ -446,7 +446,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["to"] == ["alice@example.test"]
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
-    assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
+    assert "(index_facts_stalled)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_blocked)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]

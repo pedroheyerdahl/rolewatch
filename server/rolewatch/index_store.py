@@ -255,29 +255,6 @@ def record_crawl_facts(conn, run_id, report):
                     WHERE id=%s""", (Jsonb(report), run_id))
 
 
-def claim_description_facts(conn, claim_id):
-    return conn.execute("""
-        INSERT INTO rolewatch_index.description_facts_lease (claim_id,expires_at)
-        VALUES (%s,clock_timestamp()+interval '5 minutes')
-        ON CONFLICT (singleton) DO UPDATE SET claim_id=excluded.claim_id,expires_at=excluded.expires_at
-        WHERE description_facts_lease.expires_at<=clock_timestamp()
-        RETURNING true
-    """, (claim_id,)).fetchone() is not None
-
-
-def renew_description_facts(conn, claim_id):
-    # A lapsed lease is still ours until another claim replaces it, and that replacement is what stops a stale poll.
-    renewed = conn.execute("""UPDATE rolewatch_index.description_facts_lease
-        SET expires_at=clock_timestamp()+interval '5 minutes'
-        WHERE claim_id=%s""", (claim_id,)).rowcount
-    if not renewed:
-        raise CancelledError
-
-
-def release_description_facts(conn, claim_id):
-    conn.execute("DELETE FROM rolewatch_index.description_facts_lease WHERE claim_id=%s", (claim_id,))
-
-
 def queue_extractors(conn, misses):
     """Queue long-tail candidates from the sites harvest rejected for having no job sitemap and the employers discovery recorded."""
     records = conn.execute("""
@@ -905,7 +882,7 @@ def _write_board_facts(conn, facts_by_version, *, first_read=False):
         # Fence an older reader at publication time, after parsing, so activation only waits for writes.
         query = """
             UPDATE rolewatch_index.version_board_facts b SET facts=read.facts,revision=%(revision)s,
-                location_digest=read.digest
+                location_digest=read.digest,location_checked=NULL
             FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[],%(digests)s::text[])
                 AS read(opening_id,version,facts,digest)
             WHERE (b.version,b.opening_id)=(read.version,read.opening_id) AND b.revision<>%(revision)s
@@ -1742,68 +1719,55 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def unread_versions(conn, step_digest, limit=None):
-    """Stream the first `limit` (all when None) of the open index's current versions with no saved read at the step:
-    the ones a search ranked, most recently demanded first, then every one newest first, with whether each was
-    demanded and the board facts that order the reads. A demanded version comes again in the second part; callers
-    keep its first appearance. The board refresh publishes the read key with the labels.
-    Until then screening can still read a version directly from its frozen payload.
-
-    Read demand separately so a misestimate of the open versions cannot rescan read_demand for each opening.
-    Sort the combined keys once. The ordered lookup adds board facts after the cut without sorting those facts."""
-    unread = """o.state='open' AND b.revision=%(board_revision)s AND b.location_digest IS NOT NULL
-                AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                                WHERE f.step_digest=%(step)s AND f.read_digest=b.location_digest)"""
-    with conn.cursor("unread_versions") as cursor:
-        cursor.execute(f"""
-            WITH picked AS (
-                SELECT v.opening_id,v.version,b.location_digest,true AS demanded,d.demanded_at,NULL::timestamptz AS seen_at
-                FROM rolewatch_index.read_demand d
-                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(d.opening_id,d.version)
-                JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
-                JOIN rolewatch_index.version_board_facts b ON (b.opening_id,b.version)=(v.opening_id,v.version)
-                WHERE {unread}
-                UNION ALL
-                SELECT v.opening_id,v.version,b.location_digest,false,NULL,v.seen_at
-                FROM rolewatch_index.openings o
-                JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-                JOIN rolewatch_index.version_board_facts b ON (b.opening_id,b.version)=(v.opening_id,v.version)
-                WHERE {unread}
-                ORDER BY demanded DESC,demanded_at DESC,seen_at DESC,opening_id DESC
-                LIMIT %(limit)s
-            )
-            SELECT p.opening_id,p.version,p.location_digest,p.demanded,b.facts AS board_facts
-            FROM picked p JOIN LATERAL (
-                SELECT facts FROM rolewatch_index.version_board_facts b
-                WHERE (b.opening_id,b.version)=(p.opening_id,p.version) LIMIT 1
-            ) b ON true
-            ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
-        """, {"step": step_digest, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
-        for row in cursor:
-            yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
+def unchecked_versions(conn, step_digest, after, limit):
+    """The next open openings after `after`, by ID, whose current version has no saved location read at the step and
+    that code has not checked at it. A version waiting for its Workday page has no read key yet and is left out."""
+    return conn.execute("""
+        SELECT o.id AS opening_id,b.version,b.location_digest
+        FROM rolewatch_index.openings o
+        CROSS JOIN LATERAL (
+            SELECT b.version,b.location_digest FROM rolewatch_index.version_board_facts b
+            WHERE (b.version,b.opening_id)=(o.current_version,o.id) AND b.revision=%(board_revision)s
+              AND b.location_digest IS NOT NULL AND b.location_checked IS DISTINCT FROM %(step)s
+              AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
+                              WHERE f.step_digest=%(step)s AND f.read_digest=b.location_digest)
+            LIMIT 1  -- Keeps a lookup per opening: unlimited, the planner hashes the whole facts table.
+        ) b
+        WHERE o.state='open' AND o.id>%(after)s
+        ORDER BY o.id LIMIT %(limit)s
+    """, {"step": step_digest, "after": after, "limit": limit,
+          "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
 
 
-def demand_reads(conn, versions, *, detail=()):
-    """Prioritize versions a search ranked, including remote details still due after a location read.
+def mark_location_checked(conn, step_digest, rows):
+    """Record that code checked these versions at the step and could not settle them, so the next check skips them
+    until their read key or the step changes."""
+    conn.execute("""
+        UPDATE rolewatch_index.version_board_facts b SET location_checked=%(step)s
+        FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) checked(opening_id,version)
+        WHERE (b.version,b.opening_id)=(checked.version,checked.opening_id)
+    """, {"step": step_digest, "ids": [row["opening_id"] for row in rows],
+          "versions": [row["version"] for row in rows]})
+
+
+def demand_detail_reads(conn, versions):
+    """Queue the detail reads of versions a search ranked whose remote hiring area is still open.
     Acquire row locks in the same key order as the worker completing demand."""
-    detail = set(detail)
     with conn.cursor() as cursor:
-        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version,detail_due) VALUES (%s,%s,%s)
-                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now(),
-                                  detail_due=read_demand.detail_due OR EXCLUDED.detail_due""",
-                           [(opening, version, (opening, version) in detail)
-                            for opening, version in sorted(set(versions) | detail)])
+        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version,detail_due) VALUES (%s,%s,true)
+                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""",
+                           sorted(set(versions)))
 
 
-def free_read_demand(conn, step_digest, detail_digest, limit):
-    """Pick a bounded page before joining the current openings. Repeated ranking does not reset the free pass."""
+def detail_demand_page(conn, step_digest, detail_digest, limit):
+    """Pick a bounded page before joining the current openings. Repeated ranking does not reset the pass."""
     return conn.execute("""
         WITH page AS MATERIALIZED (
             SELECT opening_id,version,free_checked_at,detail_due FROM rolewatch_index.read_demand
             ORDER BY free_checked_at NULLS FIRST,opening_id,version
             LIMIT %(limit)s
         )
-        SELECT p.opening_id,p.version,b.location_digest,v.version IS NOT NULL AS active,f.read_digest IS NOT NULL AS saved,
+        SELECT p.opening_id,p.version,v.version IS NOT NULL AS active,f.read_digest IS NOT NULL AS saved,
                p.detail_due AND NOT EXISTS (
                    SELECT FROM rolewatch_index.saved_facts
                    WHERE step_digest=%(detail)s AND read_digest=v.read_digest) AS detail_pending
@@ -1852,7 +1816,7 @@ LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_d
     {MATCH_READS.format(location="b.location_digest", detail="v.read_digest")}"""
 
 
-def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
+def finish_detail_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
     conn.execute(f"""
         WITH checked AS MATERIALIZED (
@@ -1866,11 +1830,11 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_
             LEFT JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             LEFT JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             {index_version.BOARD_FACTS_JOIN}
-            WHERE o.id IS NULL OR b.location_digest IS NULL OR (
+            WHERE o.id IS NULL OR b.location_digest IS NULL OR NOT d.detail_due OR (
                 d.opening_id=ANY(%(ready)s) AND EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=b.location_digest)
-                AND (NOT d.detail_due OR EXISTS (
-                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest))
+                AND EXISTS (
+                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest)
                 AND EXISTS (
                     SELECT FROM rolewatch_index.location_keys k
                     WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
@@ -1982,26 +1946,6 @@ def prune_location_keys(conn):
         DELETE FROM rolewatch_index.location_keys k WHERE NOT EXISTS (
             SELECT FROM rolewatch_index.openings o WHERE (o.id,o.current_version)=(k.opening_id,k.version) AND o.state='open'
         )""").rowcount
-
-
-def saved_reads(conn, step_digest, read_digests):
-    """The given read digests that have a saved read at the step."""
-    return {row["read_digest"] for row in conn.execute(
-        "SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=ANY(%s)",
-        (step_digest, read_digests))}
-
-
-def counted_input_tokens(conn, step_digest, read_digests):
-    """The provider's saved input count for each given read's request, None where it rejected the request."""
-    return {row["read_digest"]: row["input_tokens"] for row in conn.execute(
-        """SELECT read_digest,input_tokens FROM rolewatch_index.read_input_tokens
-           WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, read_digests))}
-
-
-def save_input_tokens(conn, step_digest, counts):
-    conn.cursor().executemany("""INSERT INTO rolewatch_index.read_input_tokens (step_digest,read_digest,input_tokens)
-                                 VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
-                              [(step_digest, key, tokens) for key, tokens in counts.items()])
 
 
 def postings_for_facts(conn, refs, *, active=False, board=False):

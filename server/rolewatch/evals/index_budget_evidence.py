@@ -1,16 +1,12 @@
-"""Read-only idx-7 budget evidence from production SQL and completed provider batches."""
+"""Read-only idx-7 budget evidence from production SQL."""
 import argparse
-import json
 import re
 import subprocess
-from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
 from pathlib import Path
 
-from openai import OpenAI
 
-from .. import ai_steps, description_facts, index_facts_batch
+from .. import ai_steps, description_facts
 from ..config import INDEX_WORKSPACE_ID
 
 SQL_GATEWAY = Path(__file__).resolve().parents[3] / "ops/prod-sql.sh"
@@ -155,53 +151,6 @@ def discovery(start, end):
     """)
 
 
-def batch_usage(rows):
-    usage = Counter()
-    total = Decimal(0)
-    seen = set()
-    for row in rows:
-        key = row["custom_id"]
-        if key in seen:
-            continue
-        result = index_facts_batch.result_usage(row)
-        if result is None:
-            continue
-        seen.add(key)
-        usage.update({"paid_reads": result.reported, "cache_hit_reads": result.cached_tokens > 0,
-                      "cached_tokens": result.cached_tokens, "written_tokens": result.written_tokens,
-                      "input_tokens": result.input_tokens, "output_tokens": result.output_tokens})
-        if result.cost is None:
-            usage["unpriced"] += 1
-        else:
-            total += result.cost
-    return dict(usage) | {"accounted_requests": len(seen), "usage_dollars": str(total)}
-
-
-def batch_evidence(client, batch_id):
-    batch = client.batches.retrieve(batch_id)
-    if batch.endpoint != description_facts.LOCATION_ENDPOINT or batch.status != "completed":
-        raise ValueError(f"{batch_id} is {batch.status} at {batch.endpoint}. Need a completed Responses batch.")
-    if client.files.retrieve(batch.input_file_id).filename != "location.jsonl":
-        raise ValueError(f"{batch_id} did not use the index location input file.")
-
-    def rows():
-        for file_id in (batch.output_file_id, batch.error_file_id):
-            if file_id:
-                with client.files.with_streaming_response.content(file_id) as response:
-                    for line in response.iter_lines():
-                        if line:
-                            yield json.loads(line)
-
-    usage = batch_usage(rows())
-    requested = batch.request_counts.total
-    missing = requested - usage["accounted_requests"]
-    paid = usage.get("paid_reads", 0)
-    per_read = Decimal(usage["usage_dollars"]) / paid if paid and missing == 0 and not usage.get("unpriced") else None
-    return usage | {"id": batch_id, "requested": requested, "completed": batch.request_counts.completed,
-                    "failed": batch.request_counts.failed, "missing_usage": missing,
-                    "dollars_per_paid_read": str(per_read) if per_read is not None else None}
-
-
 def utc_day(value):
     return datetime.combine(date.fromisoformat(value), time.min, UTC)
 
@@ -215,8 +164,6 @@ def main(argv=None):
         daily = commands.add_parser(command)
         daily.add_argument("start", type=utc_day, help="Inclusive UTC date")
         daily.add_argument("end", type=utc_day, help="Exclusive UTC date")
-    batches = commands.add_parser("batch")
-    batches.add_argument("ids", nargs="+", help="Production-confirmed location batch IDs")
     args = parser.parse_args(argv)
     step = ai_steps.digests((description_facts.LOCATION_STEP,))[description_facts.LOCATION_STEP]
     try:
@@ -224,9 +171,6 @@ def main(argv=None):
             if args.previous_step and not re.fullmatch("[a-f0-9]{64}", args.previous_step):
                 parser.error("Invalid --previous-step digest")
             print(backlog(step, args.previous_step), end="")
-        elif args.command == "batch":
-            with OpenAI(timeout=60, max_retries=0) as client:
-                print(json.dumps([batch_evidence(client, batch_id) for batch_id in args.ids], indent=2))
         elif args.end <= args.start or args.end - args.start > timedelta(days=7):
             parser.error("Specify a positive window of at most seven UTC days")
         elif args.command == "sample":
