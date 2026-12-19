@@ -713,12 +713,14 @@ archive, use the verifier from `rolewatch-workspace-schema-v26` before rehearsin
 the upgrade to shared storage.
 
 For a production restore onto a new PostgreSQL cluster, create the
-`rolewatch_workspace` role and grant membership to the application login as
-the database administrator. Substitute the actual login for `rolewatch_app`.
+`rolewatch_workspace` role and the [application login](#application-login) as
+the database administrator, and make the login the owner of the target database.
 
 ```sql
 CREATE ROLE rolewatch_workspace NOLOGIN;
+CREATE ROLE rolewatch_app LOGIN PASSWORD '...';
 GRANT rolewatch_workspace TO rolewatch_app WITH INHERIT FALSE, SET TRUE;
+ALTER DATABASE rolewatch OWNER TO rolewatch_app;
 ```
 
 Have the database administrator install pgvector in the target database. Load
