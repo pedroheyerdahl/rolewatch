@@ -10,7 +10,7 @@ import pytest
 
 @pytest.mark.skipif(shutil.which("psql") is None, reason="the database health report requires psql")
 @pytest.mark.parametrize("row_count", [0, 4096])
-def test_database_health_reports_same_named_tables_separately(unmigrated_database, row_count):
+def test_database_health_reports_same_named_tables_separately(operator_url, row_count):
     url = os.environ["DATABASE_URL"]
     with psycopg.connect(url) as conn:
         conn.execute("CREATE SCHEMA rolewatch_control")
@@ -29,7 +29,7 @@ def test_database_health_reports_same_named_tables_separately(unmigrated_databas
 
     root = Path(__file__).resolve().parents[3]
     result = subprocess.run(
-        ["psql", "-X", "-qAt", "-d", url, "-f", "ops/database-health.sql"],
+        ["psql", "-X", "-qAt", "-d", operator_url, "-f", "ops/database-health.sql"],
         cwd=root, capture_output=True, text=True, check=True, timeout=20,
     )
     tables = json.loads(result.stdout)["largest_tables"]
