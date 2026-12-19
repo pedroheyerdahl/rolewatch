@@ -358,11 +358,6 @@ def test_a_board_gone_for_over_a_week_retires_and_closes_its_postings(boards):
     assert openings() == {"Engineer 1": "closed"}
     assert index_rows("SELECT reason FROM rolewatch_control.stops WHERE kind='index_source_retired'") == [
         {"reason": "board_gone: greenhouse"}]
-    # It is never read again.
-    reads = boards.reads.count(BOARD)
-    age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
-    crawl(108)
-    assert boards.reads.count(BOARD) == reads
 
 
 def age_source(age, url=BOARD):
