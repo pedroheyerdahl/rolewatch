@@ -72,10 +72,9 @@ def _stop(record):
     """The stop an event reports as (kind, reason, workspace id), or None."""
     fields = record.__dict__
     reason = " ".join(str(part) for part in (fields.get("provider"), fields.get("reason")) if part)
-    kind = record.getMessage()
-    # The gateway fallback names the billing refusal it routes around, while calls go on.
-    if fields.get("reason") in BILLING and kind != "ai_route_gateway_fallback":
+    if fields.get("reason") in BILLING:
         return "provider_billing", fields["reason"], None
+    kind = record.getMessage()
     if kind not in STOPS:
         return None
     workspace = fields.get("workspace_id") or context_fields().get("workspace_id")

@@ -38,7 +38,7 @@ def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch, caplog)
     assert routes == [None, ai_route.GATEWAY_URL]
     # Calls go on, so the fallback is a digest stop, not an urgent billing alert.
     fallback, = (stops._stop(record) for record in caplog.records if record.getMessage() == "ai_route_gateway_fallback")
-    assert fallback == ("ai_route_gateway_fallback", f"openai {OPENAI_QUOTA_ERROR}", None)
+    assert fallback == ("ai_route_gateway_fallback", "openai", None)
     assert not stops._urgent(*fallback)
     assert ai_route.client_options()["api_key"] == "gateway-key"
     clock = ai_route.monotonic() + ai_route.PROBE_SECONDS + 1

@@ -124,13 +124,13 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered boards by board_identity, the URLs this crawl or a recent one rejected, and the outcome of each URL
-    this crawl's unfinished run already decided."""
+    """Registered boards by board_identity, the URLs a recent crawl rejected, and the outcome of each URL this crawl's
+    unfinished run already decided."""
     known = {board_identity(row["kind"], row["url"]) for row in conn.execute("SELECT kind,url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
-           WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
-        (crawl, SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
+           WHERE rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
+        (SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
     decided = {row["url"]: row["outcome"] for row in conn.execute(
         "SELECT url,outcome FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))}
     return known, rejected, decided
