@@ -42,6 +42,7 @@ STOPS = {
     "index_retention_failed": "Index retention failed",
     "index_source_paused": "An index source was paused",
     "workday_feed_failed": "The daily Workday dataset import failed",
+    "workday_manifest_unavailable": "The hourly Workday dataset check could not read the manifest",
     "worker_pass_failed": "The worker stopped on an error",
     "worker_recovered": "Work was requeued after its worker lost it",
     "run_failed": "A search run failed",
