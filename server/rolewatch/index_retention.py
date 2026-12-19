@@ -145,8 +145,8 @@ def _drop_retired_reads(conn, apply, totals, _bench):
     live = sorted(set(ai_steps.digests().values())
                   | {kept.step_digest for steps in read_reuse.KEPT.values() for kept in steps})
     readings = sorted(set(ai_steps.reading_digests(ai_steps.STEPS).values()))
-    # shortcut: a step that saved no read in the days before it changed gets less grace, upgrade to a recorded change
-    # time if such a step's reads become costly to buy again.
+    # shortcut: a digest nothing was saved under in the days before it retired (a quiet step, or one `read_reuse.KEPT`
+    # listed) gets less grace, upgrade to a recorded change time if such reads become costly to buy again.
     retired = [row["step_digest"] for row in conn.execute(f"""
         SELECT step_digest FROM rolewatch_index.saved_facts WHERE step_digest<>ALL(%s)
         GROUP BY step_digest HAVING max(saved_at)<now()-make_interval(days=>{RETIRED_READ_DAYS})""", (live,))]
