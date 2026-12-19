@@ -99,7 +99,10 @@ def test_screen_out_reasons_reach_the_web_as_codes(api_client, screened_jobs):
     screened_jobs("legacy", result={"outcome": "excluded", "location_scope": "excluded", "reason": "Outside the target work."})
     screened_jobs("duty", result={"outcome": "excluded", "screening_criterion": "avoid_required_duties",
                                   "preference_conflict": {"preference": "on-call rotations"}})
+    screened_jobs("old", result={"outcome": "excluded", "screening_stage": "eligibility",
+                                 "reason": "The opening is office-based or not open to work from your country of residence."})
     rows = api_client.get("/api/jobs/browse?queue=screened_out&title=Restore+regression+role").json()["jobs"]
     assert {row["id"]: (row["screening_criterion"], row["avoided_duty"]) for row in rows} == {
+        "old": ("location", None),
         "geo": ("residence", None), "office": ("location", None), "unread": ("unplaced", None),
         "duty": ("avoid_required_duties", "on-call rotations"), "legacy": (None, None)}

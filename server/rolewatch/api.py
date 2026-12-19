@@ -309,12 +309,14 @@ WORK_LOCATION_JOIN = """
 # The location quote a user sees on a screened job, and the one a skip or restore saves.
 SCREENING_LOCATION = "COALESCE(a.result#>>'{remote_evidence,quote}', work_location.evidence)"
 # Why a job was screened out, as the code the web words: the setting or profile rule that decided it, `unplaced` for a
-# location no rule could read, and `location` for a location exclusion saved without a rule. A card with no code keeps
-# the reason the fit step wrote.
+# location no rule could read, and `location` for a location exclusion saved without a rule or reason. Screenings from
+# before the codes saved one sentence for most location exclusions, which is `location` too. A card with no code keeps
+# the reason its screening saved.
 SCREENING_CRITERION = f"""CASE
     WHEN {ASSESSED_RESULT}->>'outcome'='excluded' AND {LOCATION_SCOPE}='unread' THEN 'unplaced'
-    ELSE COALESCE({ASSESSED_RESULT}->>'screening_criterion',
-                  CASE WHEN {LOCATION_SCOPE}='excluded' AND COALESCE({ASSESSED_RESULT}->>'reason','')='' THEN 'location' END)
+    ELSE COALESCE({ASSESSED_RESULT}->>'screening_criterion', CASE
+        WHEN {LOCATION_SCOPE}='excluded' AND COALESCE({ASSESSED_RESULT}->>'reason','')='' THEN 'location'
+        WHEN {ASSESSED_RESULT}->>'reason' LIKE 'The opening is office-based%%' THEN 'location' END)
 END"""
 # The reason a skip or restore saves, so the feedback page can word it later.
 def saved_reason(job):
