@@ -29,7 +29,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'hold_usd', 'service_tier', 'ai_route', 'due', 'scope', 'left_unread', 'ok',
            'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds', 'inbox', 'open',
            'error', 'candidates', 'limit', 'shown', 'applied', 'retired_reads_rows', 'retired_reads_bytes',
-           'saved_facts_heap_bytes', 'saved_facts_total_bytes', 'saved_facts_estimated_live_tuple_bytes'}
+           'saved_facts_table_bytes', 'saved_facts_total_bytes', 'saved_facts_estimated_live_tuple_bytes'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 

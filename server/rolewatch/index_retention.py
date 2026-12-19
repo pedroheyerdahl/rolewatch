@@ -341,21 +341,19 @@ STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _
 
 
 def _saved_facts_storage(conn):
-    # Read about 4 MiB of heap pages, even if the cache has grown to several GB.
-    # Extrapolate bytes from live tuples in those pages, including the effect of empty pages.
+    # Read about 4 MiB of heap pages, even if the cache has grown to several GB, and extrapolate from their live rows.
+    # A row's size counts its out-of-line values, so it compares with the heap plus TOAST, not the heap alone.
     return conn.execute("""
-        WITH size AS (
-            SELECT pg_relation_size('rolewatch_index.saved_facts') AS heap_bytes,
-                   pg_total_relation_size('rolewatch_index.saved_facts') AS total_bytes
-        ), sample AS (
-            SELECT *, least(100.0, 100.0 * 4194304 / greatest(heap_bytes, 1)) AS percent FROM size
+        WITH sample AS (
+            SELECT least(100.0, 100.0 * 4194304 / greatest(pg_relation_size('rolewatch_index.saved_facts'), 1)) AS percent
         ), tuples AS (
             SELECT sum(pg_column_size(f)) AS bytes
             FROM rolewatch_index.saved_facts f TABLESAMPLE SYSTEM ((SELECT percent FROM sample))
         )
-        SELECT heap_bytes, total_bytes,
+        SELECT pg_table_size('rolewatch_index.saved_facts') AS table_bytes,
+               pg_total_relation_size('rolewatch_index.saved_facts') AS total_bytes,
                CASE WHEN percent = 100 THEN coalesce(bytes, 0)
-                    WHEN bytes IS NOT NULL THEN least(heap_bytes, round(bytes * 100.0 / percent)::bigint)
+                    ELSE round(bytes * 100.0 / percent)::bigint
                END AS estimated_live_tuple_bytes
         FROM sample CROSS JOIN tuples
         """).fetchone()

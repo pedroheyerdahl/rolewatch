@@ -968,11 +968,13 @@ ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scor
 ```
 
 The scorecard's `saved_facts_storage` and the `index_retention_saved` log record the
-allocated heap bytes, total relation bytes including indexes and TOAST, and sampled
-live tuple bytes. Compare heap bytes with live tuple bytes over several runs after
-a large `retired_reads` deletion. The sample estimates tuple bytes before page and
-index overhead. If it finds no live tuples in a partial sample, the estimate is
-unavailable. Dry runs report current storage and show the proposed deletions separately.
+table bytes (heap and TOAST), total relation bytes including indexes, and sampled
+live tuple bytes. Compare table bytes with live tuple bytes over several runs after
+a large `retired_reads` deletion. The sample estimates tuple bytes before page
+overhead, so a table with no reclaimable space still reads a few percent above its
+live tuples, and sampling can move the estimate a few percent either way. If a partial
+sample finds no live tuples, the estimate is unavailable. Dry runs report current
+storage and show the proposed deletions separately.
 
 If the gap persists as the cache refills and the volume needs the space, schedule
 `VACUUM (FULL, ANALYZE) rolewatch_index.saved_facts` during a quiet window. Use a short
