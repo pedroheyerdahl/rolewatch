@@ -16,7 +16,7 @@ def recheck_merges(apply):
     merges only an earlier reversal would bring up again; the model is asked either way."""
     reversed_pairs, examples, kept, verdicts = set(), [], set(), {}
     with bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn:
-        conn.autocommit = True
+        conn.set_autocommit(True)
         # A reversal moves a posting off its survivor, so the survivor's other merges are compared again against the
         # postings it still holds; look again until no merge is left unchecked.
         while merges := [merge for merge in index_store.dedup_merges(conn)
