@@ -521,7 +521,7 @@ def extract(posting, step) -> tuple[PostingFacts, dict]:
 
 
 def facts_to_save(posting, reading, step):
-    """Ground and compact the same way for a batch reply and a synchronous screening."""
+    """Ground a reading against the posting and compact it for saving."""
     facts, dropped = ground(reading, posting["description"], labels(posting))
     if dropped:
         event("description_quotes_dropped", level="warn", step=step, quote_not_found_count=sum(dropped.values()))

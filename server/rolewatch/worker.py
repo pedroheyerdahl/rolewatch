@@ -533,8 +533,8 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
                     crawls[scope] = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, scope)
             hour = period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR
             facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
-            # Reads start on their own schedule, not after crawls, which take many hours. A collected batch chains
-            # the next one at once, so the hourly selection mostly picks up a new UTC day's budget and new postings.
+            # The facts pass runs on its own schedule, not after crawls, which take many hours. The hourly selection
+            # checks new postings' locations with code and picks up a new UTC day's detail budget.
             if facts_poll != last_facts_poll and (facts is None or facts.done()):
                 retry_reads = facts is not None and facts.result()
                 facts = runs.submit(copy_context().run, index_facts.poll_index_facts,

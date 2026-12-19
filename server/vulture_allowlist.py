@@ -14,8 +14,9 @@ input
 screening_issues
 model_calls
 
-# The AI step digest resolves application_facts.ENGINE by name.
+# The AI step digest resolves application_facts.ENGINE and description_facts.LOCATION_ENDPOINT by name.
 ENGINE
+LOCATION_ENDPOINT
 
 # urllib dispatches to these handlers and supplies the redirect arguments.
 _.redirect_request

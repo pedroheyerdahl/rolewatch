@@ -77,7 +77,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     # The index carries it to the current digest without a model read, so the requirement excludes the opening.
     with store.db(control=True) as conn:
         uncarried = read_reuse.uncarried(conn, step)
-    assert index_facts.carry_reads(step, [uncarried]) == 1
+    assert index_facts.carry_reads(step, uncarried) == 1
     with store.db(control=True) as conn:
         assert read_reuse.uncarried(conn, step) == {}
         row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
@@ -118,20 +118,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [tagged_id, unknown_id]
-    # The openings the match checked without a location read go to the front of the reads, until each is read.
+    # The openings the match kept without a location read wait for a screening, so it asks the index for no read.
     location = digests([step])[step]
+    assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     with store.db(control=True) as conn:
-        demanded, *rest = index_facts.unread_backlogs(conn, location, 10)
-        assert sorted(opening for opening, _ in demanded.values()) == [tagged_id, unknown_id]
-        assert all(set(demanded).isdisjoint(backlog) for backlog in rest)
         store.save_posting_facts(location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged)), PostingFacts(), conn=conn)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
-    with monkeypatch.context() as one_demand:
-        one_demand.setattr(index_facts, "DEMAND_PER_POLL", 1)
-        one_demand.setattr(index_facts, "model_configured", lambda: False)
-        assert not index_facts.poll_index_facts(select=False)
-    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == [{"opening_id": unknown_id}]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
@@ -336,9 +329,9 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     address = "Rua das Flores, 10, São Paulo"
     boards.rows[BOARD].append(listing(6, location={"name": address}))
     crawl(hours=24)
-    with store.db(control=True) as conn:
-        backlogs = index_facts.unread_backlogs(conn, index_match.fact_steps()[0], 10)
-    assert index_facts.settle_silent(backlogs) == 2
+    index_facts.settle_locations()
+    assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s",
+                          index_match.fact_steps()[0])) == 2
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
@@ -451,19 +444,13 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     brief = store.criteria_from(profile)
     settings = Settings(residence="BR")
     expected = [(postings[i]["id"], postings[i]["version"]) for i in (0, 2)]
-    demand = Mock(wraps=index_store.demand_reads)
-    monkeypatch.setattr(index_store, "demand_reads", demand)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         for workspace, refs in ((LOCAL_WORKSPACE_ID, expected[1:]), (None, expected)):
             hydrate.reset_mock()
-            demand.reset_mock()
             rows = index_match.match(workspace, brief, settings, limit=2)
             assert [(row["id"], row["version"]) for row in rows] == refs
             hydrate.assert_called_once_with(ANY, refs)
-            demand.assert_called_once_with(ANY, refs, detail=[])
-    assert index_rows("SELECT opening_id,version FROM rolewatch_index.read_demand ORDER BY opening_id") == [
-        {"opening_id": opening, "version": version} for opening, version in expected
-    ]
+    assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == []
 
     monkeypatch.setattr(index_match, "query_vectors", unexpected)
     panel = {"version": match_target.DECISIONS_VERSION, "workspace": str(LOCAL_WORKSPACE_ID),

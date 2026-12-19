@@ -46,7 +46,7 @@ Rolewatch checks a dropped posting directly with Workday when a workspace needs 
 
 The daily file can omit the requisition country and parts of the description.
 When an indexed Workday listing has no reliable hiring area, the index defers
-location filtering and skips batch reads for that version. A request for the
+location filtering and the code location check for that version. A request for the
 complete posting queues its version once in `rolewatch_index.workday_details`.
 The Workday crawler checks the exact requisition and shares its public fields
 for 15 days. Assessments wait outside the inbox and previews skip pending
@@ -56,9 +56,10 @@ when the saved version disappears or is replaced. A verified page applies only
 to the source version that was checked. Later searches can use it until it expires.
 The feed vendor’s inferred country never becomes employer evidence.
 
-Each new version gets facts from the board’s fields and an embedding. An
-hourly batch reads location details from descriptions within a daily budget.
-All workspaces reuse those facts.
+Each new version gets facts from the board’s fields and an embedding. Every
+hour, code checks each version that has no location read and saves the clear
+ones for free. A location only the model can read is read when a screening
+first reaches the posting. All workspaces reuse those facts.
 
 ### Index matching
 

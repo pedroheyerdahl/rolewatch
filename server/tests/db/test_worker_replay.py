@@ -674,8 +674,9 @@ def remote_option(quote, hiring_area):
 
 @pytest.mark.parametrize(("path", "steps", "outcome", "state"), [
     ("board_pay", ["description_location", "description_facts"], "excluded", "complete"),
-    ("board_location", ["description_location", "description_facts"], "excluded", "complete"),
-    ("description_location", ["description_location", "description_facts"], "excluded", "complete"),
+    # A location that excludes the opening ends the description stage before the detail read.
+    ("board_location", ["description_location"], "excluded", "complete"),
+    ("description_location", ["description_location"], "excluded", "complete"),
     ("retain", ["description_location", "description_facts", "screening_fit", "preference_rank"], "plausible", "complete"),
     ("retain_cached_location", ["description_facts", "screening_fit", "preference_rank"], "plausible", "complete"),
     ("other_work", ["description_location", "description_facts", "screening_fit"], "excluded", "complete"),

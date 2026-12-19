@@ -525,7 +525,7 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
             if (row["batchable"] and detail_candidates is not None and result.outcome == "continue" and detail not in saved
                     and description_facts.open_remote_hiring_area(board, saved.get(location))):
                 detail_candidates.add(ref)
-            yield ref, result, row["batchable"] and location not in saved
+            yield ref, result
             if limit is not None and result.outcome == "continue":
                 limit -= 1
                 if limit == 0:
@@ -548,7 +548,6 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
     if focused:
         vectors = vectors[:title_count]
     steps = fact_steps()
-    unread = []
     detail_candidates = set() if queue_fact_reads else None
     with db(control=True, read_snapshot=True) as conn:
         cut = []
@@ -562,15 +561,9 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
                 cut.append(True)
 
         def collect(vectors, count, excluded_ids):
-            found = []
-            for ref, result, needs_location in checked_openings(
-                    conn, until_cut(ordered_candidates(conn, vectors, settings, count, excluded_ids)), settings, steps,
-                    limit=count, detail_candidates=detail_candidates):
-                if queue_fact_reads and needs_location:
-                    unread.append(ref)
-                if result.outcome == "continue":
-                    found.append(ref)
-            return found
+            return [ref for ref, result in checked_openings(
+                conn, until_cut(ordered_candidates(conn, vectors, settings, count, excluded_ids)), settings, steps,
+                limit=count, detail_candidates=detail_candidates) if result.outcome == "continue"]
 
         deadline = monotonic() + rank_seconds
         focus_seconds = min(6, rank_seconds / 3) if focused else 0
@@ -595,10 +588,10 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
                   candidates=len(candidates), limit=limit)
         postings = index_store.match_postings(conn, candidates)
     if detail_candidates is not None:
-        # Prioritize unread postings surfaced by searches that request follow-up reads.
+        # A ranked remote posting with no stated hiring area may name applicant requirements that place it.
         detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
                       and description_facts.needs_detail_read(row["posting"]["description"])]
-        if unread or detail_due:
+        if detail_due:
             with db(control=True) as conn:
-                index_store.demand_reads(conn, unread, detail=detail_due)
+                index_store.demand_detail_reads(conn, detail_due)
     return postings

@@ -26,7 +26,7 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit
+from .eligibility import INDEX_LOCATION_CRITERIA, LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -253,11 +253,15 @@ def goes_without(error, attempt, *, retry=True):
     return failure_reason(error) != OPENAI_QUOTA_ERROR and (attempt.final or not retry)
 
 
-def read_stage(state, runtime, name, read, *, parts=None):
-    """Read the stage's fact groups independently so a final failure preserves the groups already read."""
+def read_stage(state, runtime, name, read, *, parts=None, settled=None):
+    """Read the stage's fact groups independently so a final failure preserves the groups already read. Once `settled`
+    holds for the groups read so far, the rest are not read."""
     attempt = attempt_of(runtime)
     records, calls, issues = [], 0, []
     for step, fields in parts or ((name, STAGES[name].fields),):
+        if records and settled is not None and settled(merge(*records, unread_facts(fields, "not_run"))):
+            records.append(unread_facts(fields, "not_run"))
+            continue
         try:
             facts, count, problems = read(step)
         except PaidUsageLimit as error:
@@ -346,7 +350,19 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
         return *saved_read(runtime, step, description_facts.read_key(posting, step),
                            lambda: description_facts.extract(posting, step), posting), []
 
-    return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()))
+    def location_excludes(facts):
+        # Matching drops an opening when its board facts and saved location read exclude it, without the detail
+        # read. So a location that excludes it here on those sources, with or without the form, does not buy the
+        # detail read either.
+        read = {**state.get("stages", {}), "description_facts": facts}
+        for stages in (read, {name: read[name] for name in read if name != "application_facts"}):
+            result = check(facts_of({"stages": stages}), settings(state["input"]), unconfirmed_rules({"stages": stages}))
+            if result.outcome != "excluded" or result.criterion not in INDEX_LOCATION_CRITERIA:
+                return False
+        return True
+
+    return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()),
+                      settled=location_excludes)
 
 
 def research_stage(state: State, runtime: Runtime[ScreeningAttempt]):
