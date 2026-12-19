@@ -1,14 +1,18 @@
 """Dispatch index-refresh searches, collection, and assessment across workspaces."""
+import ctypes
 import gc
 import logging
 import os
 import signal
+import sys
+import threading
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from functools import partial
 from itertools import batched
+from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
 from uuid import uuid4
@@ -587,6 +591,7 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
 
 
 GC_PAUSE_LOG_SECONDS = 1
+MEMORY_REPORT_SECONDS = 600
 
 
 @contextmanager
@@ -615,6 +620,47 @@ def worker_garbage_collection():
         gc.set_threshold(*previous_thresholds)
 
 
+class _Mallinfo(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_size_t) for name in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                                                     "fsmblks", "uordblks", "fordblks", "keepcost")]
+
+
+def memory_report():
+    """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
+
+    Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
+    a large free figure means fragmentation and a large used one means live objects."""
+    mallinfo = ctypes.CDLL(None).mallinfo2
+    mallinfo.restype = _Mallinfo
+    heap = mallinfo()
+    event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
+          malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
+          python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
+
+
+@contextmanager
+def worker_memory_report():
+    """Log memory_report() every few minutes for the lifetime of this worker, where it runs on Linux: the hosted
+    image's glibc and /proc supply the figures, and a local macOS worker has neither."""
+    if sys.platform != "linux":
+        yield
+        return
+    stopped = Event()
+
+    def report():
+        while not stopped.wait(MEMORY_REPORT_SECONDS):
+            memory_report()
+
+    thread = Thread(target=report, name="memory-report", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()
+
+
+@worker_memory_report()
 @worker_garbage_collection()
 def main():
     if not model_configured():
