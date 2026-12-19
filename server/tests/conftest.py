@@ -1,6 +1,6 @@
 import json
 import os
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -104,25 +104,56 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.skip(reason="set ROLEWATCH_TEST_DB_URL to a disposable PostgreSQL database"))
 
 
+def pytest_configure(config):
+    # Parallel workers inherit the name, so one run migrates once and every test database is a copy.
+    if not hasattr(config, "workerinput"):
+        os.environ["ROLEWATCH_TEST_TEMPLATE"] = f"rolewatch_template_{uuid4().hex}"
+
+
+def pytest_sessionfinish(session):
+    if os.getenv("ROLEWATCH_TEST_DB_URL") and not hasattr(session.config, "workerinput"):
+        # A run that never reached PostgreSQL has no templates to drop.
+        with suppress(psycopg.OperationalError), psycopg.connect(os.environ["ROLEWATCH_TEST_DB_URL"],
+                                                                 autocommit=True) as admin:
+            for local in (False, True):
+                admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(template_name(local))))
+
+
+def template_name(local):
+    return os.environ["ROLEWATCH_TEST_TEMPLATE"] + ("_local" if local else "")
+
+
+def migrated_template(*, local):
+    """The run's migrated database that tests copy, built by whichever worker asks first. `local` adds the local
+    workspace."""
+    admin_url = os.environ["ROLEWATCH_TEST_DB_URL"]
+    name = template_name(local)
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        # One lock for both templates, because a first migration also creates the cluster-wide workspace role.
+        admin.execute("SELECT pg_advisory_lock(hashtext('rolewatch_test_template'))")
+        if admin.execute("SELECT 1 FROM pg_database WHERE datname=%s", (name,)).fetchone() is None:
+            admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+            try:
+                with pytest.MonkeyPatch.context() as env:
+                    env.setenv("DATABASE_URL", make_conninfo(admin_url, dbname=name))
+                    store.migrate(provision_local=local)
+            except BaseException:
+                admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+                raise
+    return name
+
+
 @contextmanager
-def temporary_database():
+def temporary_database(template="template1"):
     admin_url = os.environ["ROLEWATCH_TEST_DB_URL"]
     database_name = f"rolewatch_test_{uuid4().hex}"
     name = sql.Identifier(database_name)
     with psycopg.connect(admin_url, autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
+        admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(name, sql.Identifier(template)))
         try:
             yield make_conninfo(admin_url, dbname=database_name)
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
-
-
-def pytest_sessionstart(session):
-    # Create the cluster-wide workspace role once, before parallel workers race to migrate.
-    if os.getenv("ROLEWATCH_TEST_DB_URL") and not hasattr(session.config, "workerinput"):
-        with temporary_database() as url, pytest.MonkeyPatch.context() as env:
-            env.setenv("DATABASE_URL", url)
-            store.migrate()
 
 
 @pytest.fixture
@@ -140,9 +171,11 @@ def unmigrated_database(database_environment, monkeypatch):
 
 
 @pytest.fixture
-def disposable_database(unmigrated_database):
+def disposable_database(database_environment, monkeypatch):
     """Isolate tests that exercise real commits or multiple connections."""
-    store.migrate()
+    with temporary_database(migrated_template(local=False)) as url:
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield
 
 
 @pytest.fixture
@@ -152,16 +185,15 @@ def local_workspace():
 
 
 @pytest.fixture
-def workspace_database(unmigrated_database, local_workspace):
-    store.migrate(provision_local=True)
+def workspace_database(database_environment, monkeypatch, local_workspace):
+    with temporary_database(migrated_template(local=True)) as url:
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield
 
 
 @pytest.fixture(scope="session")
 def rollback_database():
-    with temporary_database() as url:
-        with pytest.MonkeyPatch.context() as env:
-            env.setenv("DATABASE_URL", url)
-            store.migrate(provision_local=True)
+    with temporary_database(migrated_template(local=True)) as url:
         yield url
 
 

@@ -108,12 +108,17 @@ jobs:
             rm -f "$RUNNER_TEMP/rolewatch-eval.md"
             uv run --locked --python 3.12 python -m rolewatch.evals "$target" \
               --dataset "$dataset" --replay "$recording" --baseline "$report" --repeat "$repeat" \
+              --known-misses tests/fixtures/recordings/known_misses.json \
               --out "$RUNNER_TEMP/rolewatch-eval.json" --markdown "$RUNNER_TEMP/rolewatch-eval.md" \
               || { cat "$RUNNER_TEMP/rolewatch-eval.md" 2>/dev/null || true; exit 1; }
             cat "$RUNNER_TEMP/rolewatch-eval.md" >> "$GITHUB_STEP_SUMMARY"
           done
           if [[ "$found" == false ]]; then
             echo "::warning::No evaluation recordings are committed. Run Model regression with check=record on main to bootstrap replay."
+          fi
+          affected=$(uv run --locked --python 3.12 python -m rolewatch.evals --affected)
+          if [[ "$affected" != "All recording step digests match." ]]; then
+            echo "::warning::Recordings older than their step's current version: ${affected//$'\n'/%0A}"
           fi
       - name: Run PostgreSQL tests and report server coverage
         env:

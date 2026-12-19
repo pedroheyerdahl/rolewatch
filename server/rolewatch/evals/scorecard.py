@@ -273,6 +273,18 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, targ
     return {"verdict": component, "component_verdict": component}
 
 
+def miss_changes(report, accepted):
+    """How a replay's failing cases differ from the accepted misses. Comparing a replay with its own recording never
+    shows a case that failed when it was recorded, so the list names each one, and stays true in both directions."""
+    failing = report["quality"].get("failures", {}).keys()
+    problems = []
+    if new := sorted(failing - accepted.keys()):
+        problems.append(f"Failing cases not accepted: {', '.join(new)}. Fix them, or list each with a reason and an owner.")
+    if fixed := sorted(accepted.keys() - failing):
+        problems.append(f"Accepted misses that now pass: {', '.join(fixed)}. Remove them from the list.")
+    return problems
+
+
 def build_report(header, panel, rows, recorder, target, saved, baseline, evidence, *, review_workspace=None):
     costs, latency, observed_models = measurements(rows, recorder)
     header["models"].update(observed_models)

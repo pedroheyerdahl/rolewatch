@@ -18,7 +18,7 @@ from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
-from tests.db.test_workspace_isolation import new_workspace
+from tests.search_fixtures import new_workspace
 from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings, ranked_scores
 
 
