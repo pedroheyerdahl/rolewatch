@@ -1,4 +1,5 @@
 import json
+import sys
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -167,3 +168,18 @@ def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
 
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
         {"message": "gc_pause", "level": "warn", "generation": 2, "seconds": 3.0}]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")
+def test_the_memory_report_tells_memory_in_use_from_memory_the_allocator_keeps(capsys):
+    from rolewatch import worker
+
+    held = [bytes(50_000) for _ in range(400)]  # 19 MB, below the size the allocator maps on its own
+    worker.memory_report()
+    del held[::2]
+    worker.memory_report()
+
+    before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
+    assert before["message"] == "worker_memory" and before["rss_mb"] > 19 and before["threads"] >= 1
+    assert after["malloc_used_mb"] <= before["malloc_used_mb"] - 8
+    assert after["malloc_free_mb"] >= before["malloc_free_mb"] + 8
