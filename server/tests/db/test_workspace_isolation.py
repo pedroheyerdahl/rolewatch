@@ -1,4 +1,5 @@
 import gc
+from contextlib import ExitStack
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
 from time import sleep
@@ -7,18 +8,17 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
-from psycopg.errors import (CheckViolation, ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation,
+from psycopg.errors import (ForeignKeyViolation, InsufficientPrivilege, InvalidTextRepresentation,
                             LockNotAvailable)
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (expire_claims, ingest_fixture, new_workspace, process_next, record_absences, record_presence,
-                                   refresh_index, run_issues)
+from tests.search_fixtures import (ingest_fixture, new_workspace, record_absences, record_presence,
+                                   refresh_index)
 
 from rolewatch import screening_runs
 from rolewatch import api, index_crawl, index_text, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.employer_names import employer_key
-from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
                                   daily_budget, record_usage, reserve_call)
 from datetime import UTC
@@ -89,6 +89,21 @@ def test_a_starting_service_waits_for_the_deploys_migration(unmigrated_database,
     # The pre-deploy migration finishes while the service polls.
     monkeypatch.setattr(store, "sleep", lambda _: store.migrate())
     store.require_database_schema(local=False, wait_seconds=60)
+
+
+def test_a_deploys_migration_waits_for_the_old_worker_to_drain(unmigrated_database, monkeypatch):
+    old_worker = ExitStack()
+    assert old_worker.enter_context(store.worker_slot())
+    with monkeypatch.context() as stuck:
+        stuck.setattr(store, "MIGRATION_DRAIN_SECONDS", 0)
+        with pytest.raises(RuntimeError, match="still holds the worker slot"):
+            store.migrate()
+    monkeypatch.setattr(store, "sleep", lambda _: old_worker.close())
+    assert store.migrate() == 1
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_control.schema_migrations SET version=77")
+    with pytest.raises(RuntimeError, match="older than the baseline"):
+        store.migrate()
 
 
 def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, monkeypatch, profile):
@@ -751,361 +766,6 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
     with store.db(control=True) as conn:
         second = screening_runs.claim_assessments(conn, uuid4())
     assert second[0]["workspace_id"] == workspaces[-1]
-
-
-def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrated_database, local_workspace, monkeypatch):
-    from tests.search_fixtures import POSTING
-
-    profile = {"facts": [], "languages": []}
-
-    def save_posting(conn, posting, run_id):
-        # As the first releases stored a posting: whole on its job, and with the profile in its assessment's input.
-        job_id = store.posting_id(posting)
-        version = store.assessment_version(posting, profile, store.POLICY)
-        conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,%s,%s,%s,%s,%s)",
-                     (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
-        conn.execute("INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)",
-                     (version, job_id, run_id, Jsonb({"posting": posting, "profile": profile, "policy": store.POLICY})))
-        return job_id
-
-    with monkeypatch.context() as version_nine:
-        version_nine.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 9))
-        assert store.migrate(provision_local=True) == 2
-    with store.db() as conn:
-        collecting = store.enqueue_run(conn, "live")
-        queued = store.enqueue_run(conn, "search")
-        scheduled_for = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 hour'
-            WHERE id=%s RETURNING start_deadline-interval '1 minute' AS slot""", (queued,)).fetchone()["slot"]
-        first, duplicate = (store.enqueue_run(conn, "search") for _ in range(2))
-        history_slot = conn.execute("""
-            UPDATE runs SET state='partial', collection_started_at=now()-interval '1 day',
-                start_deadline=now()-interval '1 day',
-                created_at=now()-CASE WHEN id=%s THEN interval '2 days' ELSE interval '1 day' END
-            WHERE id IN (%s,%s) RETURNING start_deadline-interval '1 minute' AS slot
-        """, (first, first, duplicate)).fetchone()["slot"]
-        screening = store.enqueue_run(conn, "search")
-        conn.execute("UPDATE runs SET state='running',collection_started_at=now() WHERE id=%s", (collecting,))
-        conn.execute("""INSERT INTO run_steps(run_id,step_id,position,name,state,payload)
-            VALUES (%s,'done',1,'Finished board','ok','{"saved":true}')""", (collecting,))
-        screening_runs.save_run_step(conn, collecting, "interrupted", "Provider call", state="running")
-        for status in ("running", "exhausted", "complete", "review"):
-            posting = {**POSTING, "key": f"fixture:{status}", "url": f"https://example.test/{status}"}
-            job_id = save_posting(conn, posting, screening)
-            if status == "complete":
-                store.record_status(conn, job_id, "Submitted")
-            attempts = screening_runs.MAX_ATTEMPTS if status == "exhausted" else 1
-            conn.execute("""UPDATE assessments SET state=%s,attempts=%s,
-                result=CASE WHEN %s THEN '{"outcome":"strong"}'::jsonb END WHERE job_id=%s""",
-                         ("queued" if status == "exhausted" else status, attempts, status == "complete", job_id))
-        # A search whose only assessment is exhausted finishes during the upgrade.
-        exhausted_search = store.enqueue_run(conn, "search")
-        posting = {**POSTING, "key": "fixture:exhausted-only", "url": "https://example.test/exhausted-only"}
-        save_posting(conn, posting, exhausted_search)
-        conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s",
-                     (screening_runs.MAX_ATTEMPTS, exhausted_search))
-        conn.execute("UPDATE runs SET state='screening' WHERE id IN (%s,%s)", (screening, exhausted_search))
-        previous = conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall()
-        # A job the index holds, saved with a copy of its board payload.
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                        VALUES ('indexed','Engineer','Example','https://example.test/indexed','v',%s)""",
-                     (Jsonb({"index_board_version": "1", "description": "From the index.",
-                             "raw": {"id": "1", "publisher": {"name": "Board"}}}),))
-        applications = conn.execute("SELECT id,job_id,status FROM application_events").fetchall()
-
-    with store.db(control=True) as old_worker:
-        old_worker.execute("SELECT pg_advisory_lock(111918)")
-        with pytest.raises(RuntimeError, match="Stop the old Rolewatch worker"):
-            store.migrate(provision_local=True)
-        assert store._schema_version(old_worker) == 9
-        assert not old_worker.execute("""SELECT 1 FROM information_schema.columns
-            WHERE table_name='runs' AND column_name='lease_expires_at'""").fetchone()
-
-    assert store.migrate(provision_local=True) == len(store.MIGRATIONS) - 2
-    assert store.migrate(provision_local=True) == 0
-    with store.db() as conn:
-        # Each description is stored once, as a shared text the job and its assessment name.
-        assert not conn.execute("""SELECT 1 FROM assessments a JOIN jobs j ON j.id=a.job_id
-            WHERE a.input->'posting' ? 'description' OR j.posting ? 'description'
-               OR a.description_digest IS DISTINCT FROM j.description_digest""").fetchone()
-        assert conn.execute("SELECT count(*) FROM rolewatch_index.texts").fetchone() == {"count": 2}
-        # The index job leaves its payload to its version and keeps the publisher it was first seen with.
-        assert conn.execute("SELECT posting,description_digest FROM jobs WHERE id='indexed'").fetchone() == {
-            "posting": {"index_board_version": "1", "raw": {"publisher": {"name": "Board"}}},
-            "description_digest": index_text.digest("From the index.")}
-        # A release from before the upgrade cannot save a copy again.
-        with pytest.raises(CheckViolation), conn.transaction():
-            conn.execute("""UPDATE jobs SET posting=posting || '{"description":"copy"}' WHERE id='indexed'""")
-        with pytest.raises(CheckViolation), conn.transaction():
-            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,description}','"copy"')""")
-        assert store.screening_inputs(conn, conn.execute(
-            f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body,result
-                FROM assessments a ORDER BY version""").fetchall()) == previous
-        assert not conn.execute("SELECT 1 FROM assessments WHERE input ? 'profile'").fetchone()
-        assert conn.execute("SELECT id,job_id,status FROM application_events").fetchall() == applications
-        assert conn.execute("SELECT step_id,state FROM run_steps ORDER BY position").fetchall() == [
-            {"step_id": "done", "state": "ok"}, {"step_id": "interrupted", "state": "error"},
-        ]
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (collecting,)).fetchone() == {"state": "queued"}
-        assert conn.execute("SELECT state,scheduled_for FROM runs WHERE id=%s", (queued,)).fetchone() == {
-            "state": "queued", "scheduled_for": scheduled_for,
-        }
-        assert conn.execute("""SELECT id,state,scheduled_for FROM runs WHERE id IN (%s,%s)
-            ORDER BY created_at""", (first, duplicate)).fetchall() == [
-            {"id": first, "state": "partial", "scheduled_for": history_slot},
-            {"id": duplicate, "state": "partial", "scheduled_for": None},
-        ]
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (screening,)).fetchone() == {"state": "screening"}
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (exhausted_search,)).fetchone() == {"state": "partial"}
-        assert conn.execute("SELECT state,attempts FROM assessments ORDER BY state").fetchall() == [
-            {"state": "complete", "attempts": 1}, *[{"state": "error", "attempts": screening_runs.MAX_ATTEMPTS}] * 2,
-            {"state": "queued", "attempts": 1}, {"state": "review", "attempts": 1},
-        ]
-
-
-def test_first_matches_backfill_skips_workspaces_that_only_cancelled_a_search(unmigrated_database, monkeypatch):
-    with monkeypatch.context() as version_eleven:
-        version_eleven.setattr(store, "MIGRATIONS", tuple(m for m in store.MIGRATIONS if m[0] <= 11))
-        store.migrate()
-        workspaces = {state: new_workspace(f"user_{state}") for state in ("cancelled", "partial")}
-        for state, workspace in workspaces.items():
-            with store.bind_workspace(workspace), store.db() as conn:
-                run_id = store.enqueue_run(conn, "search")
-                conn.execute("UPDATE runs SET state=%s,finished_at=now() WHERE id=%s", (state, run_id))
-    assert store.migrate() == len(store.MIGRATIONS) - 4
-    with store.db(control=True) as conn:
-        emailed = {row["id"]: row["emailed"] for row in conn.execute(
-            "SELECT id,first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces WHERE id<>%s",
-            (INDEX_WORKSPACE_ID,))}
-    assert emailed == {workspaces["cancelled"]: False, workspaces["partial"]: True}
-
-
-def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, monkeypatch, token):
-
-    run_id = uuid4()
-    unnamed_steps = ('targeted-recalibration', 'location-recheck', 'profile')
-    pending = {"agent:step:00": "https://fixture.test/selected", "Open web recheck": "https://fixture.test/recheck"}
-    with monkeypatch.context() as v8:
-        v8.setattr(store, 'MIGRATIONS', store.MIGRATIONS[:1])
-        store.migrate()
-        alice, bob = (new_workspace(f'user_{name}') for name in ('alice', 'bob'))
-        steps = [
-            {'id': 'board', 'name': 'Board', 'state': 'partial', 'seen': 3,
-             'error': 'Read failed', 'category': 'temporarily_unavailable'},
-            {'id': 'hn:jobs', 'name': 'Hacker News Jobs', 'state': 'ok', 'items': [42]},
-            {'id': 'jobgether:jobs', 'name': 'Jobgether', 'state': 'ok', 'offers': [{'title': 'Engineer'}]},
-            {'id': 'agent:step:00', 'name': 'Discovery agent', 'state': 'ok', 'inspected': 2,
-             'searches': [{'query': 'Engineer', 'domains': [], 'seen': 0}],
-             'decision_examples': [{'id': 'application:1', 'reason': None}], 'feedback_exhausted': True},
-            {'id': 'agent:pages', 'name': 'Employer verification', 'state': 'ok', 'inspected': 1,
-             'ats_redirects': {'https://jobs.lever.co/example/123': ['https://example.test/careers/123']}},
-            {'id': 'agent:done', 'name': 'Discovery agent', 'state': 'ok'},
-        ]
-        steps.extend({"id": step_id, "state": "ok"} for step_id in unnamed_steps)
-        for workspace in (alice, bob):
-            with store.bind_workspace(workspace), store.db() as conn:
-                conn.execute("""INSERT INTO runs(id,kind,state,sources,seen,greenhouse_pay_reads)
-                    VALUES (%s,'search','running',%s,5,5)""", (run_id, Jsonb(steps if workspace == alice else [])))
-                if workspace == alice:
-                    conn.execute("""INSERT INTO sources(id,name,kind,url,watched)
-                        VALUES ('board','Board','lever','https://api.lever.co/v0/postings/example',true)""")
-                    for query, url in pending.items():
-                        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-                            VALUES (%s,%s,'Engineer','',%s,'pending')""", (run_id, url, query))
-
-    assert store.migrate() == len(store.MIGRATIONS) - 1
-    assert store.migrate() == 0
-
-    monkeypatch.setattr(worker.index_crawl, 'collect', lambda *_args, **_kw: [])
-    with store.bind_workspace(alice):
-        with store.db() as conn:
-            screening_runs.save_run_step(conn, run_id, 'board', 'Updated board', state='partial', seen=3,
-                                         error='Read failed', category='temporarily_unavailable')
-            saved = conn.execute("""SELECT step_id,position,name FROM run_steps
-                WHERE run_id=%s ORDER BY position""", (run_id,)).fetchall()
-            assert [row['step_id'] for row in saved] == [step['id'] for step in steps] + ['agent:rechecks']
-            assert [row['position'] for row in saved] == list(range(1, len(saved) + 1))
-            assert [row['name'] for row in saved[6:-1]] == list(unnamed_steps)
-            assert saved[0]['name'] == 'Updated board'
-            expire_claims(conn)
-        assert process_next(None)
-        with store.db() as conn:
-            with pytest.raises(InsufficientPrivilege), conn.transaction():
-                conn.execute("""INSERT INTO run_steps(workspace_id,run_id,step_id,position,name,state)
-                    VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
-    with store.bind_workspace(alice), store.db() as conn:
-        assert conn.execute("SELECT state,seen FROM runs WHERE id=%s", (run_id,)).fetchone() == {'state': 'partial', 'seen': 5}
-        assert {issue['category'] for issue in run_issues(conn, run_id)} == {'temporarily_unavailable'}
-    with store.bind_workspace(bob), store.db() as conn:
-        assert run_issues(conn, run_id) == []
-
-
-@pytest.fixture
-def old_workspaces(unmigrated_database, monkeypatch):
-    """Build final-version source tables with the same columns in a different order."""
-    from psycopg import sql
-
-    with monkeypatch.context() as v8:
-        v8.setattr(store, 'MIGRATIONS', store.MIGRATIONS[:1])
-        store.migrate()
-        workspaces = {subject: new_workspace(subject) for subject in ('user_alice', 'user_bob', 'user_carol')}
-    with store.db(control=True) as conn:
-        tables = conn.execute("""
-            SELECT table_name FROM information_schema.columns
-            WHERE table_schema='public' AND column_name='workspace_id'
-        """).fetchall()
-        assert len(tables) == 14
-        for workspace in workspaces.values():
-            schema = f'rw_{workspace.hex}'
-            conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-            for row in tables:
-                table = row['table_name']
-                source = sql.Identifier('public', table)
-                old = sql.Identifier(schema, table)
-                conn.execute(sql.SQL("CREATE TABLE {} (LIKE {} INCLUDING DEFAULTS INCLUDING GENERATED)").format(
-                    old, source))
-                conn.execute(sql.SQL("ALTER TABLE {} DROP COLUMN workspace_id").format(old))
-                if table in ('jobs', 'discovery_leads'):
-                    conn.execute(sql.SQL("ALTER TABLE {} DROP COLUMN url_key").format(old))
-            conn.execute(sql.SQL("CREATE TABLE {} AS SELECT 26 AS version").format(
-                sql.Identifier(schema, 'schema_migrations')))
-        conn.execute(sql.SQL("DROP TABLE {}").format(sql.SQL(', ').join(
-            sql.Identifier('public', row['table_name']) for row in tables
-        )))
-        conn.execute("""
-            DROP FUNCTION url_digest(text);
-            DROP POLICY workspace_registry_read ON rolewatch_control.workspaces;
-            DROP POLICY workspace_reservation_lock ON rolewatch_control.workspaces;
-            DROP POLICY shared_provider_usage ON rolewatch_control.provider_usage;
-            DROP POLICY workspace_reserve ON rolewatch_control.provider_usage;
-            DROP POLICY workspace_settle ON rolewatch_control.provider_usage;
-            ALTER TABLE rolewatch_control.workspaces DISABLE ROW LEVEL SECURITY;
-            ALTER TABLE rolewatch_control.provider_usage DISABLE ROW LEVEL SECURITY;
-            ALTER TABLE rolewatch_control.provider_usage ADD COLUMN openai_estimated_dollars numeric;
-            CREATE TABLE rolewatch_control.migration_targets AS SELECT 26 AS version;
-            UPDATE rolewatch_control.schema_migrations SET version=7;
-        """)
-    return workspaces
-
-
-def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspaces, token):
-    from random import Random
-
-    from psycopg import sql
-
-    version = 'a' * 64
-    review_version = 'b' * 64
-    run_id = uuid4()
-    url = 'https://example.test/job?tracking=' + Random(22).randbytes(2100).hex()
-    messages = (
-        'Daily screening limit reached. Screening resumes at 00:00 UTC.',
-        'This workspace reached its daily openai call limit. Try again after midnight UTC.',
-        'Rolewatch reached its daily openai call limit. Try again after midnight UTC.',
-    )
-    for index, (workspace, message) in enumerate(zip(old_workspaces.values(), messages, strict=True), start=1):
-        with store.db(control=True) as conn:
-            conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(f'rw_{workspace.hex}')))
-            if index == 1:
-                conn.execute("""
-                    CREATE TABLE baseline_samples (id int PRIMARY KEY);
-                    CREATE TABLE baseline_items (sample_id int REFERENCES baseline_samples(id));
-                    INSERT INTO baseline_samples VALUES (1);
-                    INSERT INTO baseline_items VALUES (1);
-                """)
-            conn.execute("ALTER TABLE assessments DROP COLUMN error, ADD COLUMN error text")
-            conn.execute("INSERT INTO profile(data) VALUES ('{\"facts\":[],\"languages\":[]}')")
-            conn.execute("INSERT INTO inbox_revision(revision) VALUES (%s)", (index,))
-            conn.execute("INSERT INTO runs(id,kind,state) VALUES (%s,'search','screening')", (run_id,))
-            conn.execute("""
-                INSERT INTO jobs(id,title,company,url,current_version,posting,status) VALUES
-                    ('applied','Engineer','Example',%s,%s,'{"raw":{"first_published":"2025-01-07"}}',
-                        'Decided not to apply'),
-                    ('waiting','Engineer','Example','https://example.test/review',%s,'{}','Not applied yet')
-            """, (url, version, review_version))
-            conn.execute("""
-                INSERT INTO application_events(id,job_id,status) VALUES
-                    (4,'applied','Submitted'), (9,'applied','Decided not to apply')
-            """)
-            conn.execute("""
-                INSERT INTO decision_feedback(id,job_id,version,action,source,reason,evidence,event_id)
-                VALUES (7,'applied',%s,'skip','review',%s,'{"previous_status":"Submitted"}',9)
-            """, (version, f'Reason {index}'))
-            conn.execute("""
-                INSERT INTO assessments(version,job_id,run_id,state,input,result,error,budget_deferred,retry_at)
-                VALUES (%s,'waiting',%s,'review','{}','{"review_question":"Can you do this?"}',NULL,false,NULL),
-                    ('v2','applied',%s,'queued','{}',NULL,%s,true,now()+interval '1h')
-            """, (review_version, run_id, run_id, message))
-            conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('waiting','web')")
-            conn.execute("""INSERT INTO rolewatch_control.provider_usage
-                (workspace_id,day,provider,estimated_dollars,openai_estimated_dollars,reserved_dollars)
-                VALUES (%s,current_date,'openai',0.5,0.25,0.1)""", (workspace,))
-
-    assert store.migrate() == len(store.MIGRATIONS)
-    assert store.migrate() == 0
-    with store.db(control=True) as conn:
-        assert conn.execute("SELECT version FROM rolewatch_control.schema_migrations ORDER BY version").fetchall() == [
-            {'version': number} for number, _ in store.MIGRATIONS
-        ]
-        assert not conn.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'rw_%'").fetchall()
-        assert conn.execute("SELECT count(*) AS n FROM decision_feedback WHERE id=7").fetchone()['n'] == 3
-        assert conn.execute("SELECT count(*) AS n FROM application_events WHERE id=9").fetchone()['n'] == 3
-        assert conn.execute("SELECT count(*) AS n FROM runs WHERE id=%s", (run_id,)).fetchone()['n'] == 3
-        assert {row['error'] for row in conn.execute("SELECT error FROM assessments WHERE budget_deferred")} == {
-            'account_screening', 'account_openai', 'shared_openai',
-        }
-        assert conn.execute("""SELECT DISTINCT estimated_dollars,reserved_dollars
-            FROM rolewatch_control.provider_usage""").fetchall() == [
-                {'estimated_dollars': Decimal('0.75'), 'reserved_dollars': Decimal('0.1')},
-            ]
-        assert conn.execute("SELECT posting_published FROM jobs WHERE url=%s LIMIT 1", (url,)).fetchone() == {
-            'posting_published': '2025-01-07',
-        }
-    alice = token()
-    bob = token('user_bob', 'bob@example.test')
-    with TestClient(api.app) as client:
-        for headers, revision in ((alice, '1'), (bob, '2')):
-            assert client.get('/api/jobs/browse', headers=headers).json()['inbox_revision'] == revision
-            assert client.get('/api/matching', headers=headers).json()['inbox_revision'] == revision
-        skipped, = client.get('/api/jobs/browse?queue=skipped', headers=alice).json()['jobs']
-        assert skipped['skip_reason'] == 'Reason 1'
-        assert client.get('/api/jobs/applied', headers=alice).json()['application_event_id'] == 9
-        response = client.post('/api/jobs/applied/undo', headers=alice, json={'version': version, 'decision_id': 7})
-        assert response.json() == {'undone': True}
-        assert client.get('/api/jobs/applied', headers=alice).json()['application_event_id'] > 9
-        assert client.get('/api/jobs/applied', headers=bob).json()['application_event_id'] == 9
-        response = client.post('/api/jobs/waiting/review', headers=alice, json={'version': review_version, 'decision': 'accept'})
-        assert response.json() == {'accepted': True}
-        assert client.get('/api/matching', headers=alice).json()['inbox_revision'] == '2'
-        assert client.get('/api/matching', headers=bob).json()['inbox_revision'] == '2'
-    with store.bind_workspace(old_workspaces['user_alice']), store.db() as conn:
-        assert conn.execute("SELECT max(id) AS id FROM decision_feedback").fetchone()['id'] > 7
-    with store.bind_workspace(old_workspaces['user_bob']), store.db() as conn:
-        assert conn.execute("SELECT state FROM assessments WHERE version=%s", (review_version,)).fetchone()['state'] == 'review'
-
-
-def test_consolidation_requires_final_version_and_rolls_back_on_copy_failure(old_workspaces):
-    from psycopg import sql
-
-    workspace = max(old_workspaces.values())
-    schema = f'rw_{workspace.hex}'
-    ledger = sql.Identifier(schema, 'schema_migrations')
-    events = sql.Identifier(schema, 'application_events')
-    with store.db(control=True) as conn:
-        conn.execute(sql.SQL("UPDATE {} SET version=25").format(ledger))
-    with pytest.raises(RuntimeError, match='rolewatch-workspace-schema-v26'):
-        store.migrate()
-    with store.db(control=True) as conn:
-        conn.execute(sql.SQL("UPDATE {} SET version=26").format(ledger))
-        conn.execute(sql.SQL("INSERT INTO {} (id,job_id,status) VALUES (1,'missing','Submitted')").format(events))
-    with pytest.raises(ForeignKeyViolation):
-        store.migrate()
-    with store.db(control=True) as conn:
-        assert conn.execute("SELECT to_regclass('public.jobs') AS name").fetchone()['name'] is None
-        assert conn.execute("SELECT version FROM rolewatch_control.schema_migrations").fetchone()['version'] == 7
-        for original in old_workspaces.values():
-            assert conn.execute("SELECT to_regnamespace(%s) AS name", (f'rw_{original.hex}',)).fetchone()['name']
-        conn.execute(sql.SQL("DELETE FROM {}").format(events))
-    assert store.migrate() == len(store.MIGRATIONS)
-    assert store.migrate() == 0
 
 
 def test_a_new_worker_waits_for_the_one_it_replaces(disposable_database, monkeypatch):

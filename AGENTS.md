@@ -27,7 +27,9 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
   composite keys and PostgreSQL row-level security. Use `store.db()` inside
   the bound workspace and `store.db(control=True)` for authorized database-wide
   work. Prepare databases with `python -m rolewatch.pilot migrate`.
-  `MIGRATIONS` in `store.py` lists the upgrades in order.
+  A fresh database gets `server/rolewatch/baseline.sql` (schema 78); later
+  upgrades append to `MIGRATIONS` in `store.py`, numbered main's last + 1.
+  Never edit the baseline, and keep one-time data repairs out of `MIGRATIONS`.
 
 Delegate read-only searching and file reading to the Haiku helpers in
 `.claude/agents/` (`Explore`, `reader`). Keep writing, review, and judgment

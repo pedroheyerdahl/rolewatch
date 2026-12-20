@@ -578,29 +578,3 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     assert screening_runs.queue_match(conn) is None
 
 
-def test_resume_migration_drops_the_retired_evidence_and_count(conn):
-    from psycopg.types.json import Jsonb
-    from rolewatch.migrations import resume_import
-
-    old = {"facts": [], "languages": [], "resume_evidence": [], "resume": {"filename": "cv.pdf", "count": 0}}
-    conn.execute("UPDATE profile SET data=%s", (Jsonb(old),))
-    resume_import.drop_evidence(conn, 43)
-    assert conn.execute("SELECT data FROM profile").fetchone()["data"] == {
-        "facts": [], "languages": [], "resume": {"filename": "cv.pdf"}}
-
-
-def test_migration_moves_preferred_employers_to_companies_to_cover(conn):
-    from rolewatch import store
-    from rolewatch.migrations import companies_to_cover
-
-    store.add_source(conn, "Watched Co", "lever", "https://api.lever.co/v0/postings/watched")
-    conn.execute("""UPDATE profile SET data=jsonb_set(data, '{criteria}', COALESCE(data->'criteria', '{}')
-                    || '{"preferred_employers": ["  Initech  Inc. ", "initech", "Watched  co"], "residence": "BR"}')""")
-    conn.execute("RESET ROLE")
-    conn.execute("DROP TABLE covered_companies")
-    companies_to_cover.migrate(conn, 54)
-    conn.execute("SET LOCAL ROLE rolewatch_workspace")
-    # A company whose board is watched is already covered, so only Initech moves, once, under its registry key.
-    assert conn.execute("SELECT key,name FROM covered_companies").fetchall() == [{"key": "initech", "name": "Initech Inc."}]
-    criteria = conn.execute("SELECT data->'criteria' AS criteria FROM profile").fetchone()["criteria"]
-    assert "preferred_employers" not in criteria and criteria["residence"] == "BR"

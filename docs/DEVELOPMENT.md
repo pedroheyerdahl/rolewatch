@@ -270,7 +270,7 @@ The structure checks fail on new problems only:
 
 - `vulture` reports unused code. Names that stay on purpose are listed in `server/vulture_allowlist.py`. Delete a line there when its code goes.
 - `deptry` reports imports that are not declared in `server/pyproject.toml`.
-- `lint-imports` keeps eval code out of the API and worker, and runtime writers out of migrations. Each contract is in `server/pyproject.toml`.
+- `lint-imports` keeps eval code out of the API and worker. Its contract is in `server/pyproject.toml`.
 - `knip` reports unused web files, exports and packages.
 - Ruff's complexity limit is 15. The functions already above it carry `# noqa: C901` until they are split.
 

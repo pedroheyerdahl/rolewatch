@@ -1537,14 +1537,9 @@ def decided_openings(conn):
     return [row["opening_id"] for row in conn.execute(DECIDED_OPENINGS)]
 
 
-def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
+def repair_split_links(conn, openings, job_ids):
     """Keep a workspace job with the exact posting that was returned to it by an index split."""
-    # Migration 38 repairs those same links before migration 60 adds their ranking provenance.
-    ranked = ",ranked" if ranked_column else ""
-    moved_rank = ",x.ranked" if ranked_column else ""
-    rank = ",bool_or(m.ranked)" if ranked_column else ""
-    conflict = "DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked" if ranked_column else "DO NOTHING"
-    rows = conn.execute(f"""
+    rows = conn.execute("""
         WITH linked AS (
             SELECT DISTINCT x.workspace_id,x.job_id FROM index_job_openings x
             WHERE x.opening_id=ANY(%s) OR x.job_id=ANY(%s)
@@ -1558,12 +1553,12 @@ def repair_split_links(conn, openings, job_ids, *, ranked_column=True):
             DELETE FROM index_job_openings x USING native n,rolewatch_index.openings o
             WHERE (x.workspace_id,x.job_id)=(n.workspace_id,n.job_id)
               AND x.opening_id<>n.opening_id AND o.id=x.opening_id AND o.state='open'
-            RETURNING x.workspace_id,x.job_id{moved_rank}
+            RETURNING x.workspace_id,x.job_id,x.ranked
         ), relink AS (
-            INSERT INTO index_job_openings AS x(workspace_id,job_id,opening_id{ranked})
-            SELECT n.workspace_id,n.job_id,n.opening_id{rank} FROM native n JOIN moved m USING (workspace_id,job_id)
+            INSERT INTO index_job_openings AS x(workspace_id,job_id,opening_id,ranked)
+            SELECT n.workspace_id,n.job_id,n.opening_id,bool_or(m.ranked) FROM native n JOIN moved m USING (workspace_id,job_id)
             GROUP BY n.workspace_id,n.job_id,n.opening_id
-            ON CONFLICT (workspace_id,job_id,opening_id) {conflict}
+            ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked
         )
         SELECT DISTINCT job_id FROM moved
     """, (openings, job_ids))
