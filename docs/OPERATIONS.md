@@ -589,9 +589,11 @@ It compares only the merges into survivors that hold a merge made before this
 dedup (one without a `same` decision), and prints how many of those stay and
 how many would be reversed, with examples. It changes nothing in the index, but a pair that only its titles or
 text tell apart is reversed only when the dedup model also calls it different, so each run makes one model call
-per such pair (a few hundred, cents), and fails without writing if the model is unreachable. With the owner's
-approval, run it again with `--apply`
-outside crawl windows. Each reversal is saved as a `different` dedup decision.
+per such pair (a few hundred, cents). Each reversal is its own short transaction, rolled back at once without
+`--apply`, so the run never holds an opening locked through a model call and can run while the crawl does. The
+report leaves out merges only an earlier reversal would bring up again. With the owner's approval, run it again
+with `--apply`: reversals commit one by one, so a run the model interrupts keeps the ones it made and a rerun
+continues. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
@@ -865,7 +867,10 @@ detail pages all fail, at least five, fails as a whole, and its pages are retrie
 page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
-that whole read completes; a change feed's windows move its cursor on the way. A board read that would close more
+that whole read completes; a change feed's windows move its cursor on the way. A board whose provider still answers
+404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
+again, and the daily digest counts it (`index_source_retired`). A feed never retires. To bring a board back, set its `state` to `active`,
+`consecutive_failures` to zero and `read_started_at` to NULL. A board read that would close more
 than half of what it listed closes nothing until a later complete read leaves out the same postings. A change feed
 batch that would do so pauses the feed for review, which clears the failure count, so that source stays paused. To pause registered sources by adapter, stop new
 searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear

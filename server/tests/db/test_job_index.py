@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Barrier, BoundedSemaphore, BrokenBarrierError, Event
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
 import pytest
@@ -341,6 +342,26 @@ def test_five_failed_reads_pause_a_source(boards):
     crawl(96)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
+
+
+def test_a_board_gone_for_over_a_week_retires_and_closes_its_postings(boards):
+    boards.rows[BOARD] = [listing(1)]
+    crawl()
+    boards.rows[BOARD] = HTTPError(BOARD, 404, "Not Found", None, None)
+    with stops.recording():
+        for crawl_number in range(1, index_store.SOURCE_FAILURE_LIMIT + 1):
+            crawl(12 * crawl_number)
+        # The retry a day after the pause leaves it paused and its posting open; the weekly retry after it retires it.
+        age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+        crawl(84)
+        assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "paused"}]
+        assert openings() == {"Engineer 1": "open"}
+        age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
+        crawl(96)
+    assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "retired"}]
+    assert openings() == {"Engineer 1": "closed"}
+    assert index_rows("SELECT reason FROM rolewatch_control.stops WHERE kind='index_source_retired'") == [
+        {"reason": "board_gone: greenhouse"}]
 
 
 def age_source(age, url=BOARD):
