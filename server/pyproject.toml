@@ -70,6 +70,8 @@ DEP004 = ["geonamescache"]
 
 [tool.vulture]
 paths = ["rolewatch", "vulture_allowlist.py"]
+# Response models: Pydantic reads their fields, nothing in Python does.
+exclude = ["rolewatch/api_responses.py"]
 min_confidence = 60
 ignore_names = ["cls", "model_config"]
 ignore_decorators = ["@app.get", "@app.post", "@app.put", "@app.patch", "@app.delete", "@app.exception_handler",

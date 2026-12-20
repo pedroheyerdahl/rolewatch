@@ -10,15 +10,17 @@ from .store import allow_workspace_email, bind_workspace, db, migrate
 def recheck_merges(apply):
     """Reverse the past dedup merges today's rules would not make: a board that lists both now, places that disagree
     or stated work modes that conflict, and, when the model also calls the pair different, openings of two roles or descriptions that share
-    too little text. Each reversal is saved as a dedup decision, so the next crawl leaves the pair apart. Without
-    --apply, the change is rolled back after the report; the model is asked either way."""
-    reversed_count, examples, kept, verdicts = 0, [], set(), {}
-    with (bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn,
-          conn.transaction(force_rollback=not apply)):
+    too little text. Each reversal is saved as a dedup decision, so the next crawl leaves the pair apart, and commits
+    on its own: one transaction for the whole run held every reversed opening locked through the model calls, which
+    stalled the crawl's saves. Without --apply each reversal is rolled back at once, so the report leaves out the
+    merges only an earlier reversal would bring up again; the model is asked either way."""
+    reversed_pairs, examples, kept, verdicts = set(), [], set(), {}
+    with bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn:
+        conn.set_autocommit(True)
         # A reversal moves a posting off its survivor, so the survivor's other merges are compared again against the
         # postings it still holds; look again until no merge is left unchecked.
         while merges := [merge for merge in index_store.dedup_merges(conn)
-                         if (merge["opening_id"], merge["into_id"]) not in kept]:
+                         if (merge["opening_id"], merge["into_id"]) not in kept | reversed_pairs]:
             changed = set()
             for merge in merges:
                 pair = (merge["opening_id"], merge["into_id"])
@@ -49,15 +51,18 @@ def recheck_merges(apply):
                         kept.add(pair)
                         continue
                     evidence["model"] = "different"
-                index_store.unmerge_opening(conn, merge["opening_id"])
-                index_store.record_dedup_decisions(conn, merge["opening_id"], [(merge["into_id"], "different", evidence)])
-                reversed_count += 1
-                changed.add(merge["into_id"])
-                kept = {other for other in kept if other[1] != merge["into_id"]}
+                with conn.transaction(force_rollback=not apply):
+                    index_store.unmerge_opening(conn, merge["opening_id"])
+                    index_store.record_dedup_decisions(conn, merge["opening_id"],
+                                                       [(merge["into_id"], "different", evidence)])
+                reversed_pairs.add(pair)
+                if apply:
+                    changed.add(merge["into_id"])
+                    kept = {other for other in kept if other[1] != merge["into_id"]}
                 if len(examples) < 20:
                     examples.append((merge["method"], merged["title"], merged["location"], survivor["title"],
                                      survivor["location"]))
-        totals = {"kept": len(kept), "reversed": reversed_count}
+        totals = {"kept": len(kept), "reversed": len(reversed_pairs)}
     print(totals)
     for example in examples:
         print(" | ".join(example))

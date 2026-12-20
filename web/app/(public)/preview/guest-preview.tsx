@@ -26,6 +26,7 @@ import { WorkspaceSelect } from '../../../components/workspace-select';
 import type { GuestMatch } from '../../../lib/guest-preview';
 import { previewMessages } from '../../../lib/preview-messages';
 import { withPreviewRevision } from '../../../lib/public-site';
+import { workLocationLabel } from '../../../lib/work-location';
 import { publicMessages } from '../public-messages';
 import '../../../components/settings.css';
 import './preview.css';
@@ -384,10 +385,7 @@ export function GuestPreview({
   function location(match: GuestMatch) {
     const found = match.work_location;
     if (!found) return match.location;
-    const mode = t(arrangements.find(([value]) => value === found.arrangement)?.[1] ?? 'Remote');
-    if (found.arrangement === 'remote' && found.places.join() === 'Anywhere')
-      return t('Remote anywhere');
-    return `${mode} · ${found.places.join(' / ') || t('Location unclear')}`;
+    return workLocationLabel({ ...found, posted: false }, t);
   }
 
   const resultSignupHref = withPreviewRevision(signupHref, revision);

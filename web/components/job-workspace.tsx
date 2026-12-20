@@ -16,6 +16,7 @@ import { jobStatusLabel } from '../lib/job-status';
 import { matchingBusy, MatchingStatusContext } from '../lib/matching';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
+import { placeFilterLabel } from '../lib/work-location';
 import { SelectedJob } from './selected-job';
 import Link, { type LinkProps } from 'next/link';
 import { ErrorAlert, FeedbackCheck, RetryAlert } from './workflow-feedback';
@@ -376,6 +377,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 />
                 <JobFacet
                   label={t('Location')}
+                  optionLabel={(value) => placeFilterLabel(value, t)}
                   options={metadata?.facets.place}
                   optionsFailed={metadataQuery.isError}
                   selected={filters.place}

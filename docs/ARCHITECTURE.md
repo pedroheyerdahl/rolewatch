@@ -242,7 +242,9 @@ run, assessment, and decision IDs scoped to their workspace. For each workspace
 transaction, `store.db()` sets the workspace ID and assumes the
 `rolewatch_workspace` role. Row-level security scopes reads and writes, and
 inserts default to that workspace ID. Both settings expire at the transaction
-boundary so pooled connections can serve another workspace.
+boundary so pooled connections can serve another workspace. Control transactions
+run as the login that owns the schema, `rolewatch_app`, which is neither a
+superuser nor `BYPASSRLS` ([application login](OPERATIONS.md#application-login)).
 
 The local workspace has a fixed ID. Hosted requests resolve the verified WorkOS
 subject to a workspace in `rolewatch_control.workspaces`. Admission, the admin

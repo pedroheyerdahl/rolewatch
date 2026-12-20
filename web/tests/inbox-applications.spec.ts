@@ -53,7 +53,7 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
     application_prompt_dismissed: false,
   };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
-  let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
+  let application: typeof submitted | undefined;
   let submissionEvent: number | null = 42;
   const releaseSubmission = Promise.withResolvers<void>();
   await mockMatching(page, () => ({
@@ -202,11 +202,7 @@ test('a pending application update refreshes the job list and open details after
 });
 
 test('records an interview in Applications and keeps the stage when declined', async ({ page }) => {
-  let job: typeof pollingJob & {
-    posting_status?: 'Posting closed';
-    closed_at_stage: string | null;
-    application_event_id: number | null;
-  } = { ...pollingJob, closed_at_stage: null, application_event_id: null };
+  let job = pollingJob;
   await mockMatching(page);
   await page.route('**/api/jobs/browse?*', (route) => {
     const inInbox = new URL(route.request().url()).searchParams.get('queue') === 'review';
@@ -224,7 +220,7 @@ test('records an interview in Applications and keeps the stage when declined', a
     job = {
       ...job,
       status: update.status,
-      posting_status: update.status === 'Technical interview' ? 'Posting closed' : undefined,
+      posting_status: update.status === 'Technical interview' ? 'Posting closed' : null,
       closed_at_stage: update.closed_at_stage ?? null,
       application_event_id: (job.application_event_id ?? 40) + 1,
     };
