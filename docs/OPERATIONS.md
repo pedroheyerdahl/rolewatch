@@ -7,7 +7,7 @@ Run hosted application commands inside the Railway environment.
 | Services | Settings |
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
-| API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
+| API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database. The API and worker log in as `rolewatch_app`, which owns the schema but is neither superuser nor `BYPASSRLS` ([Application login](#application-login)); the backup logs in as the superuser. |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses, embedding calls and new Batch submissions run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop is emailed). A batch is collected at the provider that accepted it, so one in flight at OpenAI stays there. Gateway Batch reads cost the same and reserve their input at a byte bound, since the gateway cannot count tokens. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for careers discovery and screening research |
@@ -715,12 +715,14 @@ archive, use the verifier from `rolewatch-workspace-schema-v26` before rehearsin
 the upgrade to shared storage.
 
 For a production restore onto a new PostgreSQL cluster, create the
-`rolewatch_workspace` role and grant membership to the application login as
-the database administrator. Substitute the actual login for `rolewatch_app`.
+`rolewatch_workspace` role and the [application login](#application-login) as
+the database administrator, and make the login the owner of the target database.
 
 ```sql
 CREATE ROLE rolewatch_workspace NOLOGIN;
+CREATE ROLE rolewatch_app LOGIN PASSWORD '...';
 GRANT rolewatch_workspace TO rolewatch_app WITH INHERIT FALSE, SET TRUE;
+ALTER DATABASE rolewatch OWNER TO rolewatch_app;
 ```
 
 Have the database administrator install pgvector in the target database. Load
@@ -774,6 +776,32 @@ REVOKE ADMIN OPTION FOR rolewatch_workspace FROM rolewatch_app CASCADE;
 Verify an application transaction can switch to `rolewatch_workspace` and read
 and write in a workspace. Compare posting links and application history with
 the backup, and check that another workspace's rows stay inaccessible.
+
+## Application login
+
+The API and worker connect as `rolewatch_app`. It owns the database, its schemas and tables, so it runs migrations
+and control transactions, and workspace transactions still switch to `rolewatch_workspace`, whose policies keep each
+workspace to its own rows. It is not a superuser and has no `BYPASSRLS`, so a query that escapes the code's checks
+cannot run programs on the database host, read files, alter other roles or reach other databases. The superuser that
+created the cluster stays for the backup and for operators. pgvector is not a trusted extension: a migration that
+needs a new extension has the superuser install it first.
+
+[`ops/app-role.sql`](../ops/app-role.sql) creates the login and hands it every object the app made. Run it as the
+superuser, outside the crawl slots. Each change waits at most 2 seconds for its lock, so rerun it until its last
+query returns no rows. Run it again after
+creating a table by hand as the superuser, so the app can use it:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_PASSWORD" -d "$ADMIN_DATABASE_URL" -f ops/app-role.sql
+```
+
+Keep the password as `ROLEWATCH_APP_PASSWORD` on the `db` service (set it with `--skip-deploys`, so the database
+does not restart) and point the API's and worker's `DATABASE_URL` at
+`postgresql://rolewatch_app:${{db.ROLEWATCH_APP_PASSWORD}}@${{db.RAILWAY_PRIVATE_DOMAIN}}:5432/<database>`. Check
+`pg_stat_activity` shows their sessions as `rolewatch_app`. To go back, point both at the superuser again; the
+ownership can stay. A non-superuser is refused once only `superuser_reserved_connections` (3) slots are left, and
+`store.connect` waits for a slot as it does for "too many clients". The DB tests connect the same way, as a
+non-superuser owner, so code that needs more than owner rights fails there first.
 
 ## Production read-only SQL
 
