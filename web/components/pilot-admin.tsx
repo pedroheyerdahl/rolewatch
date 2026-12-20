@@ -43,7 +43,7 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
   }
 }
 
-type PendingInvitation = { email: string; approved_at: string | null };
+type PendingInvitation = Pick<AdminOverview['invitations'][number], 'email' | 'approved_at'>;
 
 const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;

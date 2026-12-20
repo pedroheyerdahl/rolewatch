@@ -165,16 +165,16 @@ export function rolewatchApi(admin) {
         response.destroy();
         return true;
       }
-      /** @type {Api['GuestPreviewResult']} */
-      const result = { preview_id, matches: guestMatches, revision };
       if (stream) {
         response.writeHead(200, { 'content-type': 'application/x-ndjson' });
         response.write('{"type":"checking","checked":2}\n');
         await delay(750);
-        response.end(JSON.stringify({ type: 'result', status: 200, ...result }) + '\n');
+        response.end(
+          JSON.stringify({ type: 'result', status: 200, matches: guestMatches, revision }) + '\n',
+        );
         return true;
       }
-      return reply(response, 'GuestPreviewResult', result);
+      return reply(response, 'GuestPreviewResult', { preview_id, matches: guestMatches, revision });
     }
     if (!account) return false;
     const existingOnly = route === 'GET /api/session/existing';
