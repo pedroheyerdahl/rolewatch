@@ -775,9 +775,11 @@ def test_index_board_migration_rekeys_history_and_reads_unfilled_board_facts(unm
         assert check(board, Settings(residence="BR", work_arrangements=["remote"])).outcome == "excluded"
         assert ranked_scores(conn, [[1, 0]], Settings()) == [(opening, 1.0)]
         assert index_store.match_postings(conn, [(opening, version)])[0]["posting"]["raw"] == posting["raw"]
-        items = conn.execute("SELECT items FROM rolewatch_index.description_batches").fetchone()["items"]
-        archive_ref, duplicate_ref = tuple(items["input"][:2]), tuple(items["duplicate"][:2])
-        assert duplicate_ref == (opening, "batch-display")
+        # The versions a location batch of that release still named kept their postings.
+        duplicate_ref = (opening, "batch-display")
+        archive_ref = (opening, conn.execute(
+            "SELECT version FROM rolewatch_index.posting_versions WHERE version NOT IN (%s,'batch-display')",
+            (version,)).fetchone()["version"])
         assert index_store.postings_for_facts(conn, [archive_ref, duplicate_ref]) == {
             archive_ref: archived, duplicate_ref: batch_display,
         }

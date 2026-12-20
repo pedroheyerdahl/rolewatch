@@ -55,8 +55,8 @@ INFERENCE_CEILING = "shared_inference"
 BACKGROUND_CEILING = "shared_background"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
-# Batch and Flex bill half the standard rates.
-OPENAI_BATCH_RATE = Decimal("0.5")
+# Flex bills half the standard rates.
+OPENAI_FLEX_RATE = Decimal("0.5")
 # Flex queues a request until capacity frees, so it waits longer than a standard call.
 FLEX_TIMEOUT = 300
 
@@ -114,7 +114,7 @@ def _gateway_billed(tokens):
 
 
 def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> Decimal | None:
-    """Price usage at the model's rates, halved for Batch and Flex. LangChain names Flex usage details with a flex_
+    """Price usage at the model's rates, halved for Flex. LangChain names Flex usage details with a flex_
     prefix and a flex count, so Flex usage it reports is discounted without being told."""
     alias = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model_name.removeprefix("openai/"))
     rates = OPENAI_TOKEN_RATES.get(alias)
@@ -131,7 +131,7 @@ def _openai_cost(model_name: str, usage: UsageMetadata, *, discounted=False) -> 
         input_cost *= 2
         output_cost *= Decimal("1.5")
     cost = (input_cost + output_cost) / 1_000_000
-    return cost * OPENAI_BATCH_RATE if discounted or "flex" in details else cost
+    return cost * OPENAI_FLEX_RATE if discounted or "flex" in details else cost
 
 
 class PaidCallNeeded(Exception):
@@ -358,13 +358,6 @@ def remaining_background(conn):
     total_ceiling, background_ceiling = daily_ceilings(day)
     total, background = spend_today(conn, day)
     return max(Decimal(0), min(background_ceiling - background, total_ceiling - total))
-
-
-def openai_batch_cost(model, input_tokens, output_tokens, *, cached=0, written=0):
-    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens,
-             "input_token_details": {"cache_read": cached, "cache_creation": written}}
-    cost = _openai_cost(model, usage)
-    return cost * OPENAI_BATCH_RATE if cost is not None else None
 
 
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None, conn=None):
@@ -687,7 +680,7 @@ def _sync_input_tokens(client, body):
 
 
 def invoke_openai_responses(body, *, step):
-    """Run and observe the same Responses request the index sends through Batch."""
+    """Run and observe a raw Responses request, the form the location read is built in."""
     def attempt():
         started = monotonic()
         tokens, dollars = None, None

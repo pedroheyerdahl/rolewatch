@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import closure_audit, index_facts_batch, index_retention, index_store, source_discovery
-from .config import (INDEX_WORKSPACE_ID, backlog_allowance, daily_ceilings, source_discovery_daily_usd,
+from . import closure_audit, index_retention, index_store, source_discovery
+from .config import (INDEX_WORKSPACE_ID, backlog_allowance, source_discovery_daily_usd,
                      workday_feed_enabled)
 from .invitation_email import send_stop_alert_email
 from .store import PENDING_INVITE_REQUEST, database_url, db, refresh_due_workspaces
@@ -166,18 +166,12 @@ def watch():
             AND NOT EXISTS (SELECT FROM rolewatch_index.coverage_scorecards
                 WHERE sample=%(sample)s AND created_at>now()-interval '2 days')""", {"sample": index_retention.SAMPLE}),
     }
-    if daily_ceilings(now.date())[1] > 0:
-        # Each full crawl's coverage report counts the unread openings. Reads stalled when the latest crawl, hours
-        # old, has no report or left openings unread, and nothing was spent on reads for a day and no batch is out.
-        checks["index_reads_idle"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
-                    WHERE {index_store.FULL_BOARDS_CRAWL}
-                    ORDER BY finished_at DESC LIMIT 1) latest
-                WHERE latest.finished_at<now()-interval '2 hours'
-                  AND coalesce((latest.summary->'description_facts'->>'unread')::int,1)>0)
-            AND NOT EXISTS (SELECT FROM rolewatch_index.description_batches)
-            AND NOT EXISTS (SELECT FROM rolewatch_control.daily_budgets
-                WHERE workspace_id=%s AND budget=%s AND day>=(now() AT TIME ZONE 'UTC')::date-1
-                  AND spent_dollars+reserved_dollars>0)""", (INDEX_WORKSPACE_ID, index_facts_batch.BUDGET))
+    # Each hourly facts pass checks the unread locations with code and gives the latest full crawl its coverage report,
+    # so a crawl hours old with no report means the pass keeps failing or being cut short.
+    checks["index_facts_stalled"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
+                WHERE {index_store.FULL_BOARDS_CRAWL}
+                ORDER BY finished_at DESC LIMIT 1) latest
+            WHERE latest.finished_at<now()-interval '3 hours' AND NOT coalesce(latest.summary ? 'description_facts',false))""", ())
     if workday_feed_enabled():
         # The dataset publishes a file a day, and its closure candidates that a workspace needs must be checked within
         # two days, so neither the file nor the checks stall silently.

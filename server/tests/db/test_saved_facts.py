@@ -76,12 +76,13 @@ def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(d
     store.save_posting_facts("9" * 64, "n" * 64, facts())
     posting = {"title": "A", "description": "Remote role, candidates in Brazil."}
     postings = {"k" * 64: posting, "n" * 64: posting}
-    # A digest that KEPT doesn't name never carries, and a count saves nothing.
+    # A digest that KEPT doesn't name never carries.
     with store.db(control=True) as conn:
-        assert read_reuse.carry(conn, step, postings, save=False) == {"k" * 64: facts()}
-    assert store.saved_posting_facts(current, "k" * 64) is None
-    # A read saved after the carry was decided is kept.
-    store.save_posting_facts(current, "k" * 64, facts("Globex"))
+        assert read_reuse.carry(conn, step, postings) == {"k" * 64: facts()}
+    assert store.saved_posting_facts(current, "k" * 64) == facts()
+    # A newer save is kept over a later carry.
+    with store.db(control=True) as conn:
+        store.save_posting_facts(current, "k" * 64, facts("Globex"), conn=conn)
     assert read_reuse.carry_posting(step, "k" * 64, posting) == facts()
     assert store.saved_posting_facts(current, "k" * 64) == facts("Globex")
 

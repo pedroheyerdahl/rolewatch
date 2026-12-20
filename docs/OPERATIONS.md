@@ -9,7 +9,7 @@ Run hosted application commands inside the Railway environment.
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database. The API and worker log in as `rolewatch_app`, which owns the schema but is neither superuser nor `BYPASSRLS` ([Application login](#application-login)); the backup logs in as the superuser. |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
-| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses, embedding calls and new Batch submissions run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop goes in the daily digest, not an urgent billing alert). A batch is collected at the provider that accepted it, so one in flight at OpenAI stays there. Gateway Batch reads cost the same and reserve their input at a byte bound, since the gateway cannot count tokens. `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
+| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses and embedding calls run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop goes in the daily digest, not an urgent billing alert). `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for careers discovery and screening research |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, SuccessFactors, and Rippling go through them, because those hosts throttle or refuse Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
@@ -107,8 +107,8 @@ reserved cost, and in-flight holds from `rolewatch_control.provider_usage`. Call
 model requested, whatever name the route reports. An attempt that ends without usage, such as a timeout, counts at
 its reservation and logs `provider_usage_unpriced`, which is emailed; a refused request counts nothing.
 Admin shows background spend against its reservation ceiling, 75% of the
-base limit plus any backlog allowance. Batch settlements can push spend above
-that ceiling. Shared reads and guest previews count as foreground.
+base limit plus any backlog allowance. Shared reads and guest previews count
+as foreground.
 `rolewatch_control.daily_budgets` breaks down named charges by activity.
 Discovery, extractor generation and guest previews also have their own caps.
 
@@ -120,44 +120,30 @@ immediately and retry after midnight UTC. Provider credit refusals are separate.
 `spend_spike <step>` flags a step when yesterday's spend plus open holds is at
 least $1 and over twice its median settled spend for the prior seven UTC days.
 
-Index location reads need a worker key with Files and Batches read/write access.
-The worker checks for unread postings every hour, independent of crawls, and
-submits location batches for search-selected postings first. The index charges
-these to `index_facts`, capped at $1 per UTC day inside the existing background
-share. Leave the optional backlog allowance unset for this rollout. Detail
-reads count separately as `index_details` within the same background share.
-A location Batch request can carry two postings from the same priority group
-and reasoning effort. It keeps a full 8,192-token output hold per posting and
-reserves input from the entire request's byte bound. A single posting uses
-its counted input when the provider can count it. All holds use the highest
-input rate at the Batch price. When rolling back to a worker that cannot
-decode paired replies, drain paired batches first, including reservations
-without a provider batch ID. The $1 slice fits at
-most 488 simultaneous reads before input costs. The worker polls every minute, settles
-to reported usage and reuses released capacity after a successful completion,
-with up to 12 batches in flight. A failed or expired batch waits for the next
-hourly check. Exhausting the slice logs `index_facts_idle` with `reason=budget_spent` and `scope=index_facts`. Idle outcomes log a reason (`budget_spent`, `nothing_fit`, `cancelled`), and each submission logs `index_location_batch_submitted`. Batch logs give
-both posting reads and provider requests. Selection reads the read key stored on each posting version, not the posting text, so it takes seconds and a worker restart costs little. A submit saves the provider's input count for each read as it goes, so a submit cut short by a deploy reuses those counts on the next try.
+The index buys no location read ahead of a screening. Every hour, independent
+of crawls, the worker checks each open version that has no location read with
+code alone: it carries an earlier read the reader still holds or saves a clear
+location, and marks the rest in `version_board_facts.location_checked`, so the
+next pass skips them until their read key or the location step changes. The
+pass needs no budget or model key and resumes where a restart cut it. It logs
+`index_locations_checked` with the versions carried, settled and left waiting.
+A waiting version is read by the first screening that reaches it, charged to
+`shared_reads`, and saved for every workspace. Location reads share a key
+across postings with the same title, board labels, clipped description and
+placement status. A placed option has a clear hiring area or worksite
+countries. Uncertain offers, unread modes and inferred sites still require the
+reader.
 
-#### Index location backlog
+Matching queues a detail read for a ranked remote posting whose hiring area is
+still open. The worker reads up to 200 of them an hour, charged to
+`index_details` inside the background share. Detail reads use just the title
+and description.
 
-Run from the server environment against the target database to count location
-reads due, estimate their cost, and check how many earlier reads can be reused.
-With a zero ceiling, the command reports prospective reuse without saving facts,
-refreshing keys or calling the provider. Worker polls process up to 500 demanded
-versions for free, even when new paid reads are disabled or every batch slot is
-full. Demanded versions still waiting for a read can be checked again after an
-hour. Location reads share a key across postings with the same title, board
-labels, clipped description and placement status. A placed option has a clear
-hiring area or worksite countries. Uncertain offers, unread modes and inferred
-sites still require the reader. Detail reads use just the
-title and description.
-The coverage report separates Workday listings that need the employer page
-(`on_demand`) and computes `unread_share` over the remaining openings.
-
-```sh
-INFERENCE_DAILY_USD=0 INFERENCE_BACKLOG_USD= INFERENCE_BACKLOG_UNTIL= python -m rolewatch.index_crawl facts-backlog
-```
+After the pass, the latest full crawl gets its coverage report. It separates
+Workday listings that need the employer page (`on_demand`) and computes
+`unread_share`, the openings waiting for a screening to read their location,
+over the remaining openings. The urgent stop `index_facts_stalled` fires when
+a full crawl is three hours old and still has no report.
 
 ### Pilot access and usage
 
@@ -269,7 +255,7 @@ Standard requests keep the gateway's normal provider routing. Flex requests refu
 for capacity or unsupported by the model fall back to standard and log
 `flex_unavailable` with the step. Each call is priced at the tier its reply names.
 Evaluations use Standard and saved-answer replays use cached replies. Every model call logs
-`openai_input_usage` (or `index_location_batch_finished` for Batch) and every Exa search logs `exa_usage`, each with
+`openai_input_usage` and every Exa search logs `exa_usage`, each with
 its step and cost.
 
 Admin shows workspace activity and matching pass outcomes. Last active updates
@@ -377,18 +363,13 @@ redeploy the API.
 
 On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
-replica from the outgoing release. Stop any standalone backlog commands.
+replica from the outgoing release.
 
 Migration 68 adds the Workday requisition queue and a nullable location digest to the board facts table. The existing
 board refresh fills it, starting with open postings. Screening can read the frozen
 payload immediately. Background selection waits for the matching board revision.
 
-The new worker collects outstanding description-only batches at the original provider,
-including reservations interrupted before submission. It stores those answers
-under the original description keys and settles the original holds. Those answers
-lack board labels and cannot satisfy the new reader. If a worker encounters an
-unknown reply format, the reservation stays pending. Use a compatible build on
-the current schema to resume collection. A schema 67 worker cannot start on 68.
+A schema 67 worker cannot start on 68.
 
 Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
@@ -412,22 +393,17 @@ replay sent back for a reason other than a paid call.
 
 ### Recover provider reservations after a forced stop
 
-Stop all API replicas, workers, and provider-calling commands. Inspect holds and
-pending batches, including those without a provider ID.
+Stop all API replicas, workers, and provider-calling commands. Inspect holds.
 
 ```sql
 SELECT workspace_id, day, provider, reserved_dollars
 FROM rolewatch_control.provider_usage WHERE reserved_dollars > 0;
 SELECT workspace_id, day, budget, reserved_dollars
 FROM rolewatch_control.daily_budgets WHERE reserved_dollars > 0;
-SELECT hold_day, hold_dollars, input_file_id, batch_id
-FROM rolewatch_index.description_batches;
 ```
 
-Leave pending batches for automatic recovery by the worker. Their holds use workspace
-`00000000-0000-0000-0000-000000000002` (the shared index), `hold_day`, provider
-`openai`, and budget `index_facts`. Leave a balance intact if you cannot
-separate its abandoned holds from pending ones.
+Leave a balance intact if you cannot separate its abandoned holds from pending
+ones.
 
 With writers still stopped, move only confirmed abandoned holds to unreported
 provider cost and any matching budget spend in one transaction. Both ledgers
@@ -692,6 +668,7 @@ apply to the documented target schema and release.
 | 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
 | 74 → 75 | Workday verification holds. Replaces the partial assessment index so maintenance also finds results saved after the older Workday reader exhausted its retries. Builds an index without rewriting assessment rows. |
 | 75 → 76 | Legacy billing recovery. Moves old billing-paused runs to screening so the worker can pick them up after each assessment's existing retry time. The upgrade updates run rows only. Use a rollback build that includes migration 76 and per-assessment billing deferrals. |
+| 77 → 78 | Location reads on first need. Drops the location batch tables (`description_batches`, `description_facts_lease`, `read_input_tokens`), adds the nullable `version_board_facts.location_checked` under a brief table lock with no rewrite, deletes the location rows of `read_demand` and drops its `detail_due` column. Before upgrading, check that `SELECT count(*) FROM rolewatch_index.description_batches` returns 0: a batch still out would keep its hold on that UTC day's `index_facts` budget and its answers would be lost. The first code check after the upgrade walks the whole open index and takes longer than later ones; a restart resumes it. Until the older API and worker are replaced, their facts poll and stop watch fail with a warning, and a search that ranks an unread posting fails when it queues the read, so upgrade while no search is running. Crawls are unaffected. |
 
 ## Backups and recovery
 

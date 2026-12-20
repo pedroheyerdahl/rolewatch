@@ -60,7 +60,7 @@ def parallel_batches(conn, _version):
 
 def batch_provider(conn, _version):
     # A batch lives at the provider that accepted it, so each is collected there. The fallback may start one at the gateway.
-    conn.execute("ALTER TABLE rolewatch_index.description_batches ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'openai'")
+    conn.execute("ALTER TABLE IF EXISTS rolewatch_index.description_batches ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'openai'")
 
 
 def location_digest(conn, _version):
@@ -95,4 +95,26 @@ def index_workday_holds(conn, _version):
         CREATE INDEX IF NOT EXISTS assessments_workday_hold ON assessments(workspace_id)
             WHERE state='complete' AND {WORKDAY_HOLD_RESULT.format(row="")};
         DROP INDEX IF EXISTS assessments_detail_pending;
+    """)
+
+
+def read_on_first_need(conn, _version):
+    # A paid location read now happens only when a screening first reaches the posting, so the index submits no
+    # batches and matching no longer queues location reads. Code checks every version instead and marks the ones it
+    # cannot settle. A hold a batch still had only counted against its own UTC day.
+    conn.execute("""
+        DROP TABLE IF EXISTS rolewatch_index.description_batches, rolewatch_index.description_facts_lease,
+            rolewatch_index.read_input_tokens;
+        ALTER TABLE rolewatch_index.version_board_facts ADD COLUMN IF NOT EXISTS location_checked text;
+        COMMENT ON COLUMN rolewatch_index.version_board_facts.location_checked IS
+            'The location step digest at which code checked this version and could not settle its location.';
+        DO $$ BEGIN
+            IF EXISTS (SELECT FROM information_schema.columns WHERE (table_schema,table_name,column_name)=
+                       ('rolewatch_index','read_demand','detail_due')) THEN
+                DELETE FROM rolewatch_index.read_demand WHERE NOT detail_due;
+                ALTER TABLE rolewatch_index.read_demand DROP COLUMN detail_due;
+            END IF;
+        END $$;
+        CREATE INDEX IF NOT EXISTS read_demand_detail ON rolewatch_index.read_demand
+            (detail_selected_at NULLS FIRST, opening_id, version);
     """)

@@ -140,7 +140,8 @@ def test_a_board_location_conflict_stands_only_when_the_description_offers_no_ot
         reads["facts"] = PostingFacts.model_validate({"work_options": claim(
             {"mode": "remote", "hiring_area": ["BR"]}, "Fully remote work from Brazil is also open.")})
     result = screen(opening({"workplaceType": "onsite", "categories": {"location": "Toronto, Canada"}}))["result"]
-    assert (result["outcome"], reads["description"]) == (outcome, 2)
+    # A location the description leaves excluded ends the stage before the detail read.
+    assert (result["outcome"], reads["description"]) == (outcome, 2 if offered else 1)
     if outcome == "excluded":
         assert (result["screening_criterion"], result["screening_stage"]) == ("work_arrangements", "board_facts")
         assert result["remote_evidence"]["quote"] == "onsite\nToronto, Canada"
