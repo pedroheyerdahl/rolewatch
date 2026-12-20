@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import exa_client, index_store
 from .employer_names import employer_key
-from .boards import ats_identity_key, ats_lead, board_identity, posting_key, url_identity_key
+from .boards import ats_lead, board_identity, url_identity_key
 from .boards.common import host_of, public_url
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_configured, source_discovery_daily_usd
 from .content_hash import digest
@@ -251,9 +251,7 @@ def _register_paid_searches(label, pending, report):
                 for url in urls:
                     lead = ats_lead(url)
                     if lead and lead[0]["kind"] == "ashby":
-                        board, requisition = lead
-                        key = posting_key("ashby", board["url"], requisition)
-                        exact.append((key, search_id, board["url"], ats_identity_key(key)))
+                        exact.append((search_id, lead[0]["url"], lead[1]))
             listed.update(tenant_sites)
             counts[search_id] = len(candidates)
             report["searches"]["count"] += 1

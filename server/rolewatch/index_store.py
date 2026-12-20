@@ -2132,16 +2132,23 @@ def save_discovery_agent(conn, search_id, run_id):
 
 
 def queue_discovery_exact(conn, leads):
-    if leads:
+    """Queue (search, board URL, requisition) leads under the registered board's spelling, which the crawl keys by."""
+    if not leads:
+        return
+    registered = {row["url"].lower(): row for row in conn.execute(
+        """SELECT id,url FROM rolewatch_index.sources
+           WHERE kind='ashby' AND state='active' AND NOT aggregator AND lower(url)=ANY(%s)""",
+        ([board.lower() for _, board, _ in leads],))}
+    rows = [(source["id"], key := posting_key("ashby", source["url"], requisition), search_id, ats_identity_key(key))
+            for search_id, board, requisition in leads if (source := registered.get(board.lower()))]
+    if rows:
         conn.execute("""INSERT INTO rolewatch_index.discovery_exact_postings(source_id,posting_key,search_id)
-            SELECT s.id,e.posting_key,e.search_id
-            FROM unnest(%s::text[],%s::bigint[],%s::text[],%s::text[])
-                WITH ORDINALITY AS e(posting_key,search_id,board,identity,position)
-            JOIN rolewatch_index.sources s ON s.kind='ashby' AND lower(s.url)=lower(e.board)
-            WHERE s.state='active' AND NOT s.aggregator
-            AND NOT EXISTS (SELECT FROM rolewatch_index.openings o
-                            WHERE o.state='open' AND o.identity_keys @> ARRAY[e.identity])
-            ORDER BY e.position ON CONFLICT DO NOTHING""", tuple(map(list, zip(*leads, strict=True))))
+            SELECT e.source_id,e.posting_key,e.search_id
+            FROM unnest(%s::bigint[],%s::text[],%s::bigint[],%s::text[])
+                WITH ORDINALITY AS e(source_id,posting_key,search_id,identity,position)
+            WHERE NOT EXISTS (SELECT FROM rolewatch_index.openings o
+                              WHERE o.state='open' AND o.identity_keys @> ARRAY[e.identity])
+            ORDER BY e.position ON CONFLICT DO NOTHING""", tuple(map(list, zip(*rows, strict=True))))
 
 
 def discovery_exact_targets(conn, source_id, listed, limit):

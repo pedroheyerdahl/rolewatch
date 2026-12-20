@@ -333,7 +333,7 @@ def test_discovery_keeps_an_exact_ashby_posting_missing_from_a_known_board(board
     from rolewatch import source_discovery, source_http
 
     board = "https://api.ashbyhq.com/posting-api/job-board/acme"
-    job = "https://you.ashbyhq.com/acme/extra/application"
+    job = "https://you.ashbyhq.com/Acme/extra/application"  # the board is registered as acme
     canonical = "https://jobs.ashbyhq.com/acme/extra/application"
     with store.db(control=True) as conn:
         index_store.register_source(conn, "ashby", board, "Acme", "harvest")
@@ -350,6 +350,7 @@ def test_discovery_keeps_an_exact_ashby_posting_missing_from_a_known_board(board
     monkeypatch.setattr(source_http, "fetch", fetch)
     index_crawl.crawl_subset(kinds=["ashby"])
     assert openings() == {"Data Engineer": "open", "Listed Engineer": "open"}
+    assert index_rows("SELECT checked_at IS NOT NULL AS checked FROM rolewatch_index.discovery_exact_postings") == [{"checked": True}]
     index_dedup.sign_openings(lambda: None, Counter())
     with store.db(control=True) as conn:
         cycle, = index_store.pending_discovery_cycles(conn, timedelta(days=7))
