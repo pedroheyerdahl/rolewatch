@@ -6,7 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
-import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
+import {
+  ROLE_LEVEL_LABELS,
+  type LocationCatalog,
+  type RoleLevel,
+  type SearchPreferencesData,
+} from '../lib/types';
 import { apiQuery, invalidateJobs, send } from '../lib/api-client';
 import { matchingQuery } from '../lib/matching';
 import { CompanySettings } from './company-settings';
@@ -90,7 +95,6 @@ const languageCodes = [
   'zh-cn',
   'zh-tw',
 ];
-type LocationCatalog = Record<'countries' | 'regions' | 'subregions', Record<string, string>>;
 const countryAliases = new Map([
   ['uk', 'united kingdom'],
   ['us', 'united states'],
