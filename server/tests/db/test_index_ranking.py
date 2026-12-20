@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openai import OpenAIError
@@ -248,7 +249,7 @@ def test_crawls_share_the_daily_background_ceiling_and_pick_up_older_open_postin
     ]
 
 
-def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
+def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, monkeypatch):
     boards.rows[BOARD] = [listing(number) for number in range(1, 121)]
     crawl()
     model = index_match.embedding_model()
@@ -314,7 +315,7 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, monkeypatch):
                           for opening, score in exact), key=lambda row: (-row[1], row[0]))
         assert ranked_scores(conn, vectors, Settings(), limit=10) == boosted[:10]
         assert ranked_scores(conn, vectors, Settings()) == boosted
-    with store.db(control=True) as conn:
+    with psycopg.connect(operator_url()) as conn:
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
                      (f"rolewatch_index.{index_match.ann_index_name(model)}",))
     assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]

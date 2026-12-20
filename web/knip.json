@@ -1,4 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["start.cjs", "tests/fixtures/workos.mjs", "tests/capture-inbox.mjs"]
+  "entry": ["start.cjs", "tests/fixtures/workos.mjs", "tests/capture-inbox.mjs"],
+  "ignore": ["lib/api-types.ts"],
+  "ignoreBinaries": ["uv"]
 }

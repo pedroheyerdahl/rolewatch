@@ -162,7 +162,9 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
         assert len(set(backend)) == 1
         with store.bind_connection_pool(pool), store.db(control=True) as conn:
             assert conn.info.backend_pid == backend[0]
-            assert conn.execute("SELECT current_user = session_user AS login").fetchone()['login']
+            # Control work runs as the login, which like production's owns the schema without superuser rights.
+            assert conn.execute("""SELECT current_user = session_user AND NOT rolsuper AND NOT rolbypassrls AS owner
+                                   FROM pg_roles WHERE rolname = session_user""").fetchone()['owner']
             assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
             assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
                 'idle_in_transaction_session_timeout': '10min'}

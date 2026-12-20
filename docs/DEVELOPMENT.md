@@ -276,6 +276,8 @@ The structure checks fail on new problems only:
 
 Each pull request's CI summary shows its net lines for code, tests, docs and lockfiles.
 
+The web's types for the job and workspace routes are generated from the response models in `server/rolewatch/api_responses.py`. After changing one, run `npm run api-schema` in `web/` and commit `lib/api-schema.json` and `lib/api-types.ts`; a server test and the web lint job fail when they are stale. Text a person reads goes over the API as codes and data, and the web words it from its catalogs.
+
 Every pull request needs a completed review cycle, which the `review-cycle` check verifies. Claude Code and Codex sessions hand out its steps through hooks. On a new machine, run `python3 .claude/hooks/review_cycle.py install` once for Claude Code, and again after that script changes. The cloud environment's setup script runs it for each session.
 
 ### Browser checks

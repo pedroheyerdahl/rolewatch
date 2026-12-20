@@ -1277,8 +1277,10 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
         assert {job["id"] for job in inbox} == ({job_id} if late else {job_id, other_id})
         assert all(job["outcome"] == "needs_review" for job in inbox)
         detail = client.get(f"/api/jobs/{job_id}").json()
-        assert detail["profile_question"] == question
-        assert client.get(f"/api/jobs/{other_id}").json()["profile_question"] == (None if late else other_question)
+        def asked(saved):  # The card asks the question without the fact its answer is saved under.
+            return {key: saved[key] for key in ("experience", "quote")}
+        assert detail["profile_question"] == asked(question)
+        assert client.get(f"/api/jobs/{other_id}").json()["profile_question"] == (None if late else asked(other_question))
         answer_url = f"/api/jobs/{job_id}/review"
         answer = {"decision": "yes", "version": detail["version"]}
         assert client.post(answer_url, json=answer).status_code == 200
@@ -1424,7 +1426,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
             assert conn.execute("""SELECT p.disposition FROM run_postings p JOIN runs r ON r.id=p.run_id
                                    WHERE r.kind='rescreen'""").fetchall() == [{"disposition": "updated"}]
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
-        assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
+        assert rechecked["version"] != old_version and rechecked["work_location"]["places"] == [legacy["location"]]
         assert detail("ambiguous")["version"] == accepted["version"]
         tracked = detail("agent")
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)
