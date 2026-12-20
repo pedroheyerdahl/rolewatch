@@ -29,7 +29,7 @@ _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id'
            'hold_usd', 'service_tier', 'ai_route', 'due', 'scope', 'left_unread', 'ok',
            'throttled', 'interval_s', 'rest_s', 'stopping', 'at', 'generation', 'seconds', 'inbox', 'open',
            'error', 'candidates', 'limit', 'shown', 'rss_mb', 'malloc_used_mb', 'malloc_free_mb',
-           'malloc_mapped_mb', 'python_blocks', 'threads'}
+           'malloc_mapped_mb', 'python_blocks', 'threads', 'collected'}
 _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
 
 

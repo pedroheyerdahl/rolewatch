@@ -596,10 +596,12 @@ MEMORY_REPORT_SECONDS = 600
 
 @contextmanager
 def worker_garbage_collection():
-    """Limit full collections during crawls and log long pauses for the lifetime of this worker.
+    """Keep the collector from starting full collections on its own and log long pauses for the lifetime of this
+    worker.
 
-    Full collections of large boards have paused every thread long enough for run leases to expire.
-    Reference counting frees the acyclic posting trees, so the oldest generation can be collected rarely.
+    Full collections of large boards have paused every thread long enough for run leases to expire, and they came as
+    often as the oldest generation grew. Reference counting frees the acyclic posting trees, and collect_garbage()
+    runs the full collection on a schedule for the cycles it cannot free.
     """
     previous_thresholds = gc.get_threshold()
     started = None
@@ -625,7 +627,7 @@ class _Mallinfo(ctypes.Structure):
                                                      "fsmblks", "uordblks", "fordblks", "keepcost")]
 
 
-def memory_report():
+def memory_report(collected=None):
     """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
 
     Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
@@ -635,12 +637,20 @@ def memory_report():
     heap = mallinfo()
     event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
           malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
-          python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
+          python_blocks=sys.getallocatedblocks(), threads=threading.active_count(), collected=collected)
+
+
+def collect_garbage():
+    """Run a full collection and log memory on both sides of it, so the second line shows what it freed.
+
+    Objects in reference cycles that outlive the young generations are freed by nothing else in this worker."""
+    memory_report()
+    memory_report(collected=gc.collect())
 
 
 @contextmanager
 def worker_memory_report():
-    """Log memory_report() every few minutes for the lifetime of this worker, where it runs on Linux: the hosted
+    """Run collect_garbage() every few minutes for the lifetime of this worker, where it runs on Linux: the hosted
     image's glibc and /proc supply the figures, and a local macOS worker has neither."""
     if sys.platform != "linux":
         yield
@@ -649,7 +659,7 @@ def worker_memory_report():
 
     def report():
         while not stopped.wait(MEMORY_REPORT_SECONDS):
-            memory_report()
+            collect_garbage()
 
     thread = Thread(target=report, name="memory-report", daemon=True)
     thread.start()
