@@ -591,6 +591,8 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
 
 
 GC_PAUSE_LOG_SECONDS = 1
+# A third of a run lease (screening_runs.LEASE_DURATION), which a paused heartbeat cannot renew.
+GC_PAUSE_LIMIT_SECONDS = 10
 MEMORY_REPORT_SECONDS = 600
 
 
@@ -641,25 +643,37 @@ def memory_report(collected=None):
 
 
 def collect_garbage():
-    """Run a full collection and log memory on both sides of it, so the second line shows what it freed.
+    """Run a full collection and log memory on both sides of it, so the second line shows what it freed. Returns
+    the seconds it stopped every thread for.
 
     Objects in reference cycles that outlive the young generations are freed by nothing else in this worker."""
     memory_report()
-    memory_report(collected=gc.collect())
+    started = monotonic()
+    collected = gc.collect()
+    paused = monotonic() - started
+    memory_report(collected=collected)
+    return paused
 
 
 @contextmanager
 def worker_memory_report():
     """Run collect_garbage() every few minutes for the lifetime of this worker, where it runs on Linux: the hosted
-    image's glibc and /proc supply the figures, and a local macOS worker has neither."""
+    image's glibc and /proc supply the figures, and a local macOS worker has neither. Once a collection pauses the
+    worker too long, only the report goes on."""
     if sys.platform != "linux":
         yield
         return
     stopped = Event()
 
     def report():
+        collecting = True
         while not stopped.wait(MEMORY_REPORT_SECONDS):
-            collect_garbage()
+            if not collecting:
+                memory_report()
+            elif (paused := collect_garbage()) > GC_PAUSE_LIMIT_SECONDS:
+                # A heap the collection does not shrink only makes each pause longer, up to the run leases' length.
+                collecting = False
+                event("gc_collections_stopped", level="warn", seconds=round(paused, 1))
 
     thread = Thread(target=report, name="memory-report", daemon=True)
     thread.start()

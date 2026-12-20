@@ -1,5 +1,6 @@
 import json
 import sys
+from time import monotonic
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -208,3 +209,21 @@ def test_the_scheduled_collection_frees_a_cycle_the_worker_thresholds_leave(caps
     assert gone() is None
     before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
     assert "collected" not in before and after["collected"] >= 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")
+def test_a_collection_that_pauses_the_worker_too_long_is_the_last(monkeypatch, capsys):
+    from rolewatch import stops, worker
+
+    pauses = iter((1, 11))  # A third collection would raise and end the reports.
+    monkeypatch.setattr(worker, "collect_garbage", lambda: next(pauses))
+    monkeypatch.setattr(worker, "MEMORY_REPORT_SECONDS", 0.01)
+    lines, deadline = [], monotonic() + 5
+    with worker.worker_memory_report():
+        while len(lines) < 2 and monotonic() < deadline:
+            lines += capsys.readouterr().out.splitlines()
+
+    stopped, report = (json.loads(line) for line in lines[:2])
+    assert stopped == {"message": "gc_collections_stopped", "level": "warn", "seconds": 11}
+    assert report["message"] == "worker_memory" and "collected" not in report
+    assert "gc_collections_stopped" in stops.STOPS
