@@ -445,8 +445,8 @@ class GuestMatch(BaseModel):
     salary: str | None
     needs_review: bool
     # Set together, when the ranking tied the role to the visitor's answers with a quote from the posting.
-    relationship: Literal["target", "adjacent"] | None
-    fit_reason: str | None
+    relationship: Literal["target", "adjacent"] | None = None
+    fit_reason: str | None = None
 
 
 class GuestPreviewResult(BaseModel):

@@ -1633,7 +1633,6 @@ def guest_preview_status(preview_id: UUID, http: Request):
         return {"revision": guest_preview.revision(preview_id)}
 
 
-# The route answers with its own response or a stream, so the model documents the 200 body and `_card` builds it.
 @app.post("/internal/guest-preview", response_model=GuestPreviewResult)
 async def guest_matches(request: GuestPreviewRequest, http: Request):
     progress = guest_preview.PreviewProgress(request.preview_id, time.monotonic() + guest_preview.RESPONSE_SECONDS)
@@ -1675,7 +1674,8 @@ async def guest_match_result(reservation, http, progress):
     if progress.timed_out and not matches:
         http.state.reason = "timeout"
         return 504, identity
-    return 200, {**identity, "matches": matches}
+    # Both the plain and the streamed answer send this body, so it is shaped here and not by the route.
+    return 200, GuestPreviewResult(**identity, matches=matches).model_dump(mode="json")
 
 
 async def guest_match_updates(task, progress):

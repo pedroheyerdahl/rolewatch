@@ -557,6 +557,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Fit Reason"
           },
           "location": {
@@ -584,6 +585,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Relationship"
           },
           "salary": {

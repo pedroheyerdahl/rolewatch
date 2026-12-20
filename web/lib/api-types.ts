@@ -221,13 +221,19 @@ export interface components {
     GuestMatch: {
       /** Company */
       company: string;
-      /** Fit Reason */
+      /**
+       * Fit Reason
+       * @default null
+       */
       fit_reason: string | null;
       /** Location */
       location: string | null;
       /** Needs Review */
       needs_review: boolean;
-      /** Relationship */
+      /**
+       * Relationship
+       * @default null
+       */
       relationship: ('target' | 'adjacent') | null;
       /** Salary */
       salary: string | null;
