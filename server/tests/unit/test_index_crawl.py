@@ -219,7 +219,7 @@ def test_a_collection_that_pauses_the_worker_too_long_is_the_last(monkeypatch, c
     monkeypatch.setattr(worker, "collect_garbage", lambda: next(pauses))
     monkeypatch.setattr(worker, "MEMORY_REPORT_SECONDS", 0.01)
     lines, deadline = [], monotonic() + 5
-    with worker.worker_memory_report():
+    with worker.worker_garbage_collection():
         while len(lines) < 2 and monotonic() < deadline:
             lines += capsys.readouterr().out.splitlines()
 
