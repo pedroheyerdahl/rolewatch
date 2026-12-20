@@ -2135,12 +2135,12 @@ def queue_discovery_exact(conn, leads):
     """Queue (search, board URL, requisition) leads under the registered board's spelling, which the crawl keys by."""
     if not leads:
         return
-    registered = {row["url"].lower(): row for row in conn.execute(
+    registered = {board_identity("ashby", row["url"]): row for row in conn.execute(
         """SELECT id,url FROM rolewatch_index.sources
            WHERE kind='ashby' AND state='active' AND NOT aggregator AND lower(url)=ANY(%s)""",
-        ([board.lower() for _, board, _ in leads],))}
+        ([board_identity("ashby", board) for _, board, _ in leads],))}
     rows = [(source["id"], key := posting_key("ashby", source["url"], requisition), search_id, ats_identity_key(key))
-            for search_id, board, requisition in leads if (source := registered.get(board.lower()))]
+            for search_id, board, requisition in leads if (source := registered.get(board_identity("ashby", board)))]
     if rows:
         conn.execute("""INSERT INTO rolewatch_index.discovery_exact_postings(source_id,posting_key,search_id)
             SELECT e.source_id,e.posting_key,e.search_id
