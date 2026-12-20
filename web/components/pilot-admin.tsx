@@ -6,31 +6,13 @@ import { useLocale, useT } from './locale-provider';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from '../lib/api-client';
+import type { AdminOverview, Invitation } from '../lib/types';
 import { AdminHeader } from './admin-header';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 import { WorkspaceSelect } from './workspace-select';
 
-type AdminAction = { blocked: boolean; admin_subject: string; reason: string; recorded_at: string };
-type Workspace = {
-  id: string;
-  auth_subject: string;
-  email: string | null;
-  invite_source: string | null;
-  joined_at: string | null;
-  last_activity_at: string | null;
-  blocked_at: string | null;
-  is_self: boolean;
-  last_admin_action: AdminAction | null;
-  matches: number;
-  applications: number;
-  opened_posts: number;
-  skipped: number;
-  openai_calls: number;
-  openai_estimated_dollars: number | null;
-  exa_calls: number;
-  exa_estimated_dollars: number | null;
-};
+type Workspace = AdminOverview['workspaces'][number];
 
 type SortKey =
   'account' | 'joined' | 'active' | 'matches' | 'opened' | 'applied' | 'skipped' | 'openai' | 'exa';
@@ -62,26 +44,11 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
 }
 
 type PendingInvitation = { email: string; approved_at: string | null };
-type AdminOverview = {
-  workspaces: Workspace[];
-  occupied_seats?: number;
-  workspace_limit: number | null;
-  invitations: (PendingInvitation & { email_sent_at: string | null; source: string | null })[];
-  invite_requests: { email: string; requested_at: string; source: string | null }[];
-  spend: { today: number; ceiling: number; background: number; background_ceiling: number };
-};
 
 const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;
 const sendInviteKey = ['admin/send-invitation-email'] as const;
 const cancelInviteKey = ['admin/cancel-invitation'] as const;
-
-type Invitation = { email: string } & (
-  | { status: 'blocked'; workspace_id: string }
-  | { status: 'ready'; email_sent?: boolean }
-  | { status: 'waiting_for_capacity' }
-  | { status: 'already_joined' | 'already_used' }
-);
 
 function emailFailed(result: Invitation) {
   return result.status === 'ready' && result.email_sent === false;
@@ -125,8 +92,12 @@ function InviteUser({
     },
   });
   const result = invite.data;
-  const feedback =
-    result?.status === 'ready' || result?.status === 'waiting_for_capacity' ? undefined : result;
+  const refused =
+    result?.status === 'ready' || result?.status === 'waiting_for_capacity'
+      ? undefined
+      : result?.status;
+  const feedback = refused && result;
+  const blockedWorkspace = feedback?.workspace_id;
 
   useEffect(() => {
     if (feedback) message.current?.focus();
@@ -144,18 +115,18 @@ function InviteUser({
       {feedback ? (
         <>
           <p ref={message} tabIndex={-1}>
-            {t(inviteMessages[feedback.status], { name: feedback.email })}
+            {t(inviteMessages[refused], { name: feedback.email })}
           </p>
           <div className="dialog-actions">
             <button type="button" className="quiet" onClick={() => dialog.current?.close()}>
               {t('Done')}
             </button>
-            {feedback.status === 'blocked' && (
+            {blockedWorkspace && (
               <button
                 type="button"
                 onClick={() => {
                   dialog.current?.close();
-                  onViewWorkspace(feedback.workspace_id, feedback.email);
+                  onViewWorkspace(blockedWorkspace, feedback.email);
                 }}
               >
                 {t('View workspace')}

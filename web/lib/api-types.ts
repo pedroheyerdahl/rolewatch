@@ -7,6 +7,90 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AdminAction */
+    AdminAction: {
+      /** Admin Subject */
+      admin_subject: string;
+      /** Blocked */
+      blocked: boolean;
+      /** Reason */
+      reason: string;
+      /**
+       * Recorded At
+       * Format: date-time
+       */
+      recorded_at: string;
+    };
+    /** AdminOverview */
+    AdminOverview: {
+      /** Invitations */
+      invitations: components['schemas']['PendingInvitation'][];
+      /** Invite Only */
+      invite_only: boolean;
+      /** Invite Requests */
+      invite_requests: components['schemas']['InviteRequest'][];
+      /** Occupied Seats */
+      occupied_seats: number;
+      spend: components['schemas']['AdminSpend'];
+      /** Workspace Limit */
+      workspace_limit: number | null;
+      /** Workspaces */
+      workspaces: components['schemas']['AdminWorkspace'][];
+    };
+    /** AdminSpend */
+    AdminSpend: {
+      /** Background */
+      background: number;
+      /** Background Ceiling */
+      background_ceiling: number;
+      /** Ceiling */
+      ceiling: number;
+      /** Today */
+      today: number;
+    };
+    /** AdminWorkspace */
+    AdminWorkspace: {
+      /** Applications */
+      applications: number;
+      /** Auth Subject */
+      auth_subject: string;
+      /** Blocked At */
+      blocked_at: string | null;
+      /** Email */
+      email: string | null;
+      /** Exa Calls */
+      exa_calls: number;
+      /** Exa Estimated Dollars */
+      exa_estimated_dollars: number | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Input Tokens */
+      input_tokens: number;
+      /** Invite Source */
+      invite_source: string | null;
+      /** Is Self */
+      is_self: boolean;
+      /** Joined At */
+      joined_at: string | null;
+      /** Last Activity At */
+      last_activity_at: string | null;
+      last_admin_action: components['schemas']['AdminAction'] | null;
+      /** Matches */
+      matches: number;
+      /** Openai Calls */
+      openai_calls: number;
+      /** Openai Estimated Dollars */
+      openai_estimated_dollars: number | null;
+      /** Opened Posts */
+      opened_posts: number;
+      /** Output Tokens */
+      output_tokens: number;
+      /** Skipped */
+      skipped: number;
+    };
     /** AlternatePosting */
     AlternatePosting: {
       /** Id */
@@ -133,6 +217,92 @@ export interface components {
        */
       screening_criterion: string | null;
     };
+    /** GuestMatch */
+    GuestMatch: {
+      /** Company */
+      company: string;
+      /** Fit Reason */
+      fit_reason: string | null;
+      /** Location */
+      location: string | null;
+      /** Needs Review */
+      needs_review: boolean;
+      /** Relationship */
+      relationship: ('target' | 'adjacent') | null;
+      /** Salary */
+      salary: string | null;
+      /** Title */
+      title: string;
+      work_location: components['schemas']['GuestWorkLocation'] | null;
+    };
+    /** GuestPreviewClaim */
+    GuestPreviewClaim: {
+      /** Claimed */
+      claimed: boolean;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'claimed' | 'stale' | 'existing_profile';
+    };
+    /** GuestPreviewOptions */
+    GuestPreviewOptions: {
+      /** Countries */
+      countries: {
+        [key: string]: string;
+      };
+      /** Focus Limit */
+      focus_limit: number;
+      /** Title Limit */
+      title_limit: number;
+    };
+    /** GuestPreviewResult */
+    GuestPreviewResult: {
+      /** Matches */
+      matches: components['schemas']['GuestMatch'][];
+      /**
+       * Preview Id
+       * Format: uuid
+       */
+      preview_id: string;
+      /**
+       * Revision
+       * Format: uuid
+       */
+      revision: string;
+    };
+    /** GuestPreviewStatus */
+    GuestPreviewStatus: {
+      /** Revision */
+      revision: string | null;
+    };
+    /** GuestResume */
+    GuestResume: {
+      /**
+       * Preview Id
+       * Format: uuid
+       */
+      preview_id: string;
+      /**
+       * Resume Revision
+       * Format: uuid
+       */
+      resume_revision: string;
+      /** Skills */
+      skills: string[];
+      /** Titles */
+      titles: string[];
+    };
+    /** GuestWorkLocation */
+    GuestWorkLocation: {
+      /**
+       * Arrangement
+       * @enum {string}
+       */
+      arrangement: 'remote' | 'hybrid' | 'onsite';
+      /** Places */
+      places: string[];
+    };
     /** IndexRefresh */
     IndexRefresh: {
       /**
@@ -149,6 +319,48 @@ export interface components {
       refreshed_at: string;
       /** Sources */
       sources: number | null;
+    };
+    /** Invitation */
+    Invitation: {
+      /** Email */
+      email: string;
+      /**
+       * Email Sent
+       * @default null
+       */
+      email_sent: boolean | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'ready' | 'waiting_for_capacity' | 'blocked' | 'already_joined' | 'already_used';
+      /**
+       * Workspace Id
+       * @default null
+       */
+      workspace_id: string | null;
+    };
+    /** InvitationCanceled */
+    InvitationCanceled: {
+      /** Canceled */
+      canceled: boolean;
+    };
+    /** InviteRequest */
+    InviteRequest: {
+      /** Email */
+      email: string;
+      /**
+       * Requested At
+       * Format: date-time
+       */
+      requested_at: string;
+      /** Source */
+      source: string | null;
+    };
+    /** InviteRequestDeclined */
+    InviteRequestDeclined: {
+      /** Declined */
+      declined: boolean;
     };
     /** JobBrowse */
     JobBrowse: {
@@ -499,6 +711,43 @@ export interface components {
         [key: string]: string[];
       };
     };
+    /** PendingInvitation */
+    PendingInvitation: {
+      /** Approved At */
+      approved_at: string | null;
+      /** Email */
+      email: string;
+      /** Email Sent At */
+      email_sent_at: string | null;
+      /** Source */
+      source: string | null;
+    };
+    /** ProductFeedbackCount */
+    ProductFeedbackCount: {
+      /** New Count */
+      new_count: number;
+    };
+    /** ProductFeedbackEntry */
+    ProductFeedbackEntry: {
+      /** Id */
+      id: number;
+      /** Message */
+      message: string;
+      /**
+       * Received At
+       * Format: date-time
+       */
+      received_at: string;
+    };
+    /** ProductFeedbackPage */
+    ProductFeedbackPage: {
+      /** Entries */
+      entries: components['schemas']['ProductFeedbackEntry'][];
+      /** New Count */
+      new_count: number;
+      /** Next Before */
+      next_before: number | null;
+    };
     /** ProfileQuestion */
     ProfileQuestion: {
       /** Experience */
@@ -731,6 +980,18 @@ export interface components {
       titles: string[];
       /** Work */
       work: string[];
+    };
+    /** SessionAccess */
+    SessionAccess: {
+      /** Is Admin */
+      is_admin: boolean;
+    };
+    /** SessionAdmission */
+    SessionAdmission: {
+      /** Ok */
+      ok: boolean;
+      /** Open Signup Completed */
+      open_signup_completed: boolean;
     };
     /** Skipped */
     Skipped: {

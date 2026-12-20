@@ -1671,8 +1671,6 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
     assert response.status_code == 200
     preview_id = response.json()["preview_id"]
     matches = response.json()["matches"]
-    assert all(set(match) == {"title", "company", "location", "work_location", "salary", "needs_review"}
-               for match in matches)
     # Confirmed Brazil ranks first, the unread opening stays flagged, and the US-only opening is excluded.
     assert [(match["title"], match["work_location"], match["needs_review"]) for match in matches] == [
         ("Engineer 3", {"arrangement": "remote", "places": ["Brazil"]}, False), ("Engineer 2", None, True)]

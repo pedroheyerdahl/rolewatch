@@ -1,7 +1,8 @@
-"""What the workspace routes return. The web's types are generated from these (web/lib/api-types.ts), so a shape
+"""What the workspace, sign-in, admin and preview routes return. The web's types are generated from these (web/lib/api-types.ts), so a shape
 changes here first. Text a person reads is sent as codes and data, and the web words it in their language."""
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema
@@ -310,6 +311,153 @@ class ParsedResume(BaseModel):
     education: list[SavedCredential]
     certifications: list[SavedCredential]
     work_source_quotes: dict[str, list[str]]
+
+
+class SessionAdmission(BaseModel):
+    ok: bool
+    # A sign-in that just created the account where anyone can sign up.
+    open_signup_completed: bool
+
+
+class SessionAccess(BaseModel):
+    is_admin: bool
+
+
+class ProductFeedbackEntry(BaseModel):
+    id: int
+    message: str
+    received_at: datetime
+
+
+class ProductFeedbackPage(BaseModel):
+    entries: list[ProductFeedbackEntry]
+    next_before: int | None
+    new_count: int
+
+
+class ProductFeedbackCount(BaseModel):
+    new_count: int
+
+
+class AdminAction(BaseModel):
+    blocked: bool
+    admin_subject: str
+    reason: str
+    recorded_at: datetime
+
+
+class AdminWorkspace(BaseModel):
+    id: UUID
+    auth_subject: str
+    email: str | None
+    invite_source: str | None
+    joined_at: datetime | None
+    last_activity_at: datetime | None
+    blocked_at: datetime | None
+    is_self: bool
+    last_admin_action: AdminAction | None
+    matches: int
+    opened_posts: int
+    applications: int
+    skipped: int
+    openai_calls: int
+    input_tokens: int
+    output_tokens: int
+    openai_estimated_dollars: float | None
+    exa_calls: int
+    exa_estimated_dollars: float | None
+
+
+class PendingInvitation(BaseModel):
+    email: str
+    approved_at: datetime | None
+    email_sent_at: datetime | None
+    source: str | None
+
+
+class InviteRequest(BaseModel):
+    email: str
+    requested_at: datetime
+    source: str | None
+
+
+class AdminSpend(BaseModel):
+    today: float
+    ceiling: float
+    background: float
+    background_ceiling: float
+
+
+class AdminOverview(BaseModel):
+    workspaces: list[AdminWorkspace]
+    invite_requests: list[InviteRequest]
+    invite_only: bool
+    occupied_seats: int
+    workspace_limit: int | None
+    invitations: list[PendingInvitation]
+    spend: AdminSpend
+
+
+class Invitation(BaseModel):
+    email: str
+    status: Literal["ready", "waiting_for_capacity", "blocked", "already_joined", "already_used"]
+    # Only when the approval asked for an email: whether it was sent.
+    email_sent: bool | None = None
+    # Only for `blocked`: the account to unblock.
+    workspace_id: UUID | None = None
+
+
+class InvitationCanceled(BaseModel):
+    canceled: bool
+
+
+class InviteRequestDeclined(BaseModel):
+    declined: bool
+
+
+class GuestPreviewOptions(BaseModel):
+    countries: dict[str, str]
+    title_limit: int
+    focus_limit: int
+
+
+class GuestPreviewStatus(BaseModel):
+    revision: UUID | None
+
+
+class GuestResume(BaseModel):
+    preview_id: UUID
+    titles: list[str]
+    skills: list[str]
+    resume_revision: UUID
+
+
+class GuestWorkLocation(BaseModel):
+    arrangement: Arrangement
+    places: list[str]
+
+
+class GuestMatch(BaseModel):
+    title: str
+    company: str
+    location: str | None
+    work_location: GuestWorkLocation | None
+    salary: str | None
+    needs_review: bool
+    # Set together, when the ranking tied the role to the visitor's answers with a quote from the posting.
+    relationship: Literal["target", "adjacent"] | None
+    fit_reason: str | None
+
+
+class GuestPreviewResult(BaseModel):
+    preview_id: UUID
+    revision: UUID
+    matches: list[GuestMatch]
+
+
+class GuestPreviewClaim(BaseModel):
+    claimed: bool
+    status: Literal["claimed", "stale", "existing_profile"]
 
 
 class ResponseSchema(GenerateJsonSchema):

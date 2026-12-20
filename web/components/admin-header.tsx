@@ -6,14 +6,9 @@ import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { adminMessages } from '../lib/admin-messages';
 import { apiQuery, countRefreshOptions } from '../lib/api-client';
+import type { ProductFeedbackPage } from '../lib/types';
 import { workspaceMessages } from '../lib/workspace-messages';
 import { useT } from './locale-provider';
-
-export type ProductFeedbackPage = {
-  entries: { id: number; message: string; received_at: string }[];
-  next_before: number | null;
-  new_count: number;
-};
 
 export function productFeedbackQuery(before?: number) {
   return {

@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import graph, index_match, index_store, read_reuse, resume, screening_runs
+from .api_responses import GuestMatch
 from .config import INDEX_WORKSPACE_ID, guest_preview_daily_usd
 from .countries import Country
 from .criteria import MinimumPay, PayCurrency, PayPeriod, SearchCriteria, Term, WorkStatement, criteria_from
@@ -152,16 +153,16 @@ def _card(posting, result):
     salary = posting.get("salary")
     if not salary or salary.strip().casefold() in ("not disclosed", "undisclosed"):
         salary = result.get("published_pay_quote")
-    card = {"title": posting["title"], "company": posting["company"], "location": posting.get("location") or None,
-            # The page names the mode in the visitor's language. Places stay as screening found them.
-            "work_location": found and {"arrangement": found["arrangement"], "places": found["places"]},
-            "salary": salary or None,
-            "needs_review": result["outcome"] == "needs_review" or result.get("location_scope") == "unknown"}
-    if relationship := result.get("preview_relationship"):
-        card["relationship"] = relationship
-        if reason := result.get("preview_fit_reason"):
-            card["fit_reason"] = " ".join(reason.split())
-    return card
+    relationship = result.get("preview_relationship")
+    reason = relationship and result.get("preview_fit_reason")
+    return GuestMatch(
+        title=posting["title"], company=posting["company"], location=posting.get("location") or None,
+        # The page names the mode in the visitor's language. Places stay as screening found them.
+        work_location=found and {"arrangement": found["arrangement"], "places": found["places"]},
+        salary=salary or None,
+        needs_review=result["outcome"] == "needs_review" or result.get("location_scope") == "unknown",
+        relationship=relationship, fit_reason=" ".join(reason.split()) if reason else None,
+    ).model_dump()
 
 
 @contextmanager
