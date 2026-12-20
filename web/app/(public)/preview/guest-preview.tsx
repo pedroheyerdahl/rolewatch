@@ -23,7 +23,7 @@ import {
   type ResumeFileError,
 } from '../../../components/resume-dropzone';
 import { WorkspaceSelect } from '../../../components/workspace-select';
-import type { GuestMatch } from '../../../lib/guest-preview';
+import type { GuestMatch } from '../../../lib/types';
 import { previewMessages } from '../../../lib/preview-messages';
 import { withPreviewRevision } from '../../../lib/public-site';
 import { workLocationLabel } from '../../../lib/work-location';

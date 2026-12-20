@@ -1,6 +1,273 @@
 {
   "components": {
     "schemas": {
+      "AdminAction": {
+        "properties": {
+          "admin_subject": {
+            "title": "Admin Subject",
+            "type": "string"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": ["blocked", "admin_subject", "reason", "recorded_at"],
+        "title": "AdminAction",
+        "type": "object"
+      },
+      "AdminOverview": {
+        "properties": {
+          "invitations": {
+            "items": {
+              "$ref": "#/components/schemas/PendingInvitation"
+            },
+            "title": "Invitations",
+            "type": "array"
+          },
+          "invite_only": {
+            "title": "Invite Only",
+            "type": "boolean"
+          },
+          "invite_requests": {
+            "items": {
+              "$ref": "#/components/schemas/InviteRequest"
+            },
+            "title": "Invite Requests",
+            "type": "array"
+          },
+          "occupied_seats": {
+            "title": "Occupied Seats",
+            "type": "integer"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/AdminSpend"
+          },
+          "workspace_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Limit"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/components/schemas/AdminWorkspace"
+            },
+            "title": "Workspaces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspaces",
+          "invite_requests",
+          "invite_only",
+          "occupied_seats",
+          "workspace_limit",
+          "invitations",
+          "spend"
+        ],
+        "title": "AdminOverview",
+        "type": "object"
+      },
+      "AdminSpend": {
+        "properties": {
+          "background": {
+            "title": "Background",
+            "type": "number"
+          },
+          "background_ceiling": {
+            "title": "Background Ceiling",
+            "type": "number"
+          },
+          "ceiling": {
+            "title": "Ceiling",
+            "type": "number"
+          },
+          "today": {
+            "title": "Today",
+            "type": "number"
+          }
+        },
+        "required": ["today", "ceiling", "background", "background_ceiling"],
+        "title": "AdminSpend",
+        "type": "object"
+      },
+      "AdminWorkspace": {
+        "properties": {
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "auth_subject": {
+            "title": "Auth Subject",
+            "type": "string"
+          },
+          "blocked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked At"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "exa_calls": {
+            "title": "Exa Calls",
+            "type": "integer"
+          },
+          "exa_estimated_dollars": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exa Estimated Dollars"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "invite_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Source"
+          },
+          "is_self": {
+            "title": "Is Self",
+            "type": "boolean"
+          },
+          "joined_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joined At"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "last_admin_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matches": {
+            "title": "Matches",
+            "type": "integer"
+          },
+          "openai_calls": {
+            "title": "Openai Calls",
+            "type": "integer"
+          },
+          "openai_estimated_dollars": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openai Estimated Dollars"
+          },
+          "opened_posts": {
+            "title": "Opened Posts",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "auth_subject",
+          "email",
+          "invite_source",
+          "joined_at",
+          "last_activity_at",
+          "blocked_at",
+          "is_self",
+          "last_admin_action",
+          "matches",
+          "opened_posts",
+          "applications",
+          "skipped",
+          "openai_calls",
+          "input_tokens",
+          "output_tokens",
+          "openai_estimated_dollars",
+          "exa_calls",
+          "exa_estimated_dollars"
+        ],
+        "title": "AdminWorkspace",
+        "type": "object"
+      },
       "AlternatePosting": {
         "properties": {
           "id": {
@@ -275,6 +542,222 @@
         "title": "FeedbackEvidence",
         "type": "object"
       },
+      "GuestMatch": {
+        "properties": {
+          "company": {
+            "title": "Company",
+            "type": "string"
+          },
+          "fit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fit Reason"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "needs_review": {
+            "title": "Needs Review",
+            "type": "boolean"
+          },
+          "relationship": {
+            "anyOf": [
+              {
+                "enum": ["target", "adjacent"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Relationship"
+          },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "work_location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuestWorkLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "company",
+          "location",
+          "work_location",
+          "salary",
+          "needs_review",
+          "relationship",
+          "fit_reason"
+        ],
+        "title": "GuestMatch",
+        "type": "object"
+      },
+      "GuestPreviewClaim": {
+        "properties": {
+          "claimed": {
+            "title": "Claimed",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": ["claimed", "stale", "existing_profile"],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": ["claimed", "status"],
+        "title": "GuestPreviewClaim",
+        "type": "object"
+      },
+      "GuestPreviewOptions": {
+        "properties": {
+          "countries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Countries",
+            "type": "object"
+          },
+          "focus_limit": {
+            "title": "Focus Limit",
+            "type": "integer"
+          },
+          "title_limit": {
+            "title": "Title Limit",
+            "type": "integer"
+          }
+        },
+        "required": ["countries", "title_limit", "focus_limit"],
+        "title": "GuestPreviewOptions",
+        "type": "object"
+      },
+      "GuestPreviewResult": {
+        "properties": {
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/GuestMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "preview_id": {
+            "format": "uuid",
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uuid",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": ["preview_id", "revision", "matches"],
+        "title": "GuestPreviewResult",
+        "type": "object"
+      },
+      "GuestPreviewStatus": {
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": ["revision"],
+        "title": "GuestPreviewStatus",
+        "type": "object"
+      },
+      "GuestResume": {
+        "properties": {
+          "preview_id": {
+            "format": "uuid",
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "resume_revision": {
+            "format": "uuid",
+            "title": "Resume Revision",
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "titles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Titles",
+            "type": "array"
+          }
+        },
+        "required": ["preview_id", "titles", "skills", "resume_revision"],
+        "title": "GuestResume",
+        "type": "object"
+      },
+      "GuestWorkLocation": {
+        "properties": {
+          "arrangement": {
+            "enum": ["remote", "hybrid", "onsite"],
+            "title": "Arrangement",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          }
+        },
+        "required": ["arrangement", "places"],
+        "title": "GuestWorkLocation",
+        "type": "object"
+      },
       "IndexRefresh": {
         "properties": {
           "next_refresh_after": {
@@ -312,6 +795,96 @@
         },
         "required": ["refreshed_at", "next_refresh_after", "open_jobs", "sources"],
         "title": "IndexRefresh",
+        "type": "object"
+      },
+      "Invitation": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "email_sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Email Sent"
+          },
+          "status": {
+            "enum": ["ready", "waiting_for_capacity", "blocked", "already_joined", "already_used"],
+            "title": "Status",
+            "type": "string"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Id"
+          }
+        },
+        "required": ["email", "status", "email_sent", "workspace_id"],
+        "title": "Invitation",
+        "type": "object"
+      },
+      "InvitationCanceled": {
+        "properties": {
+          "canceled": {
+            "title": "Canceled",
+            "type": "boolean"
+          }
+        },
+        "required": ["canceled"],
+        "title": "InvitationCanceled",
+        "type": "object"
+      },
+      "InviteRequest": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": ["email", "requested_at", "source"],
+        "title": "InviteRequest",
+        "type": "object"
+      },
+      "InviteRequestDeclined": {
+        "properties": {
+          "declined": {
+            "title": "Declined",
+            "type": "boolean"
+          }
+        },
+        "required": ["declined"],
+        "title": "InviteRequestDeclined",
         "type": "object"
       },
       "JobBrowse": {
@@ -1366,6 +1939,112 @@
         "title": "ParsedResume",
         "type": "object"
       },
+      "PendingInvitation": {
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "email_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Sent At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": ["email", "approved_at", "email_sent_at", "source"],
+        "title": "PendingInvitation",
+        "type": "object"
+      },
+      "ProductFeedbackCount": {
+        "properties": {
+          "new_count": {
+            "title": "New Count",
+            "type": "integer"
+          }
+        },
+        "required": ["new_count"],
+        "title": "ProductFeedbackCount",
+        "type": "object"
+      },
+      "ProductFeedbackEntry": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          }
+        },
+        "required": ["id", "message", "received_at"],
+        "title": "ProductFeedbackEntry",
+        "type": "object"
+      },
+      "ProductFeedbackPage": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ProductFeedbackEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "new_count": {
+            "title": "New Count",
+            "type": "integer"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "required": ["entries", "next_before", "new_count"],
+        "title": "ProductFeedbackPage",
+        "type": "object"
+      },
       "ProfileQuestion": {
         "properties": {
           "experience": {
@@ -1943,6 +2622,32 @@
         },
         "required": ["titles", "work"],
         "title": "SearchTargetSuggestions",
+        "type": "object"
+      },
+      "SessionAccess": {
+        "properties": {
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          }
+        },
+        "required": ["is_admin"],
+        "title": "SessionAccess",
+        "type": "object"
+      },
+      "SessionAdmission": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "open_signup_completed": {
+            "title": "Open Signup Completed",
+            "type": "boolean"
+          }
+        },
+        "required": ["ok", "open_signup_completed"],
+        "title": "SessionAdmission",
         "type": "object"
       },
       "Skipped": {

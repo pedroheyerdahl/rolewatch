@@ -22,7 +22,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, index_text, resume, screening_runs, stops, web_bot_auth
-from .api_responses import (ApplicationSaved, CompanySettings, JobBrowse, JobDetail, JobMetadata, JobQueueCounts, LocationCatalog, MatchingStatus, ParsedResume, ResponseSchema, Restored, SavedProfile, ScreenOuts, ScreeningFeedback, Skipped)
+from .api_responses import (AdminOverview, ApplicationSaved, CompanySettings, GuestPreviewClaim, GuestPreviewOptions,
+                            GuestPreviewResult, GuestPreviewStatus, GuestResume, Invitation, InvitationCanceled,
+                            InviteRequestDeclined, JobBrowse, JobDetail, JobMetadata, JobQueueCounts,
+                            LocationCatalog, MatchingStatus, ParsedResume, ProductFeedbackCount, ProductFeedbackPage,
+                            ResponseSchema, Restored, SavedProfile, ScreenOuts, ScreeningFeedback, SessionAccess,
+                            SessionAdmission, Skipped)
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
@@ -214,15 +219,15 @@ def web_bot_auth_directory():
     return Response(body, headers=headers)
 
 
-@app.get(EXISTING_SESSION_PATH)
-@app.get("/api/session")
+@app.get(EXISTING_SESSION_PATH, response_model=SessionAdmission)
+@app.get("/api/session", response_model=SessionAdmission)
 def session(request: Request):
     if not pilot_enabled():
         raise HTTPException(404)
     return {"ok": True, "open_signup_completed": request.state.workspace_created and not invite_only_enabled()}
 
 
-@app.get("/api/session/access")
+@app.get("/api/session/access", response_model=SessionAccess)
 def session_access(request: Request):
     if not pilot_enabled():
         raise HTTPException(404)
@@ -840,7 +845,7 @@ def submit_product_feedback(feedback: ProductFeedback):
     return {"ok": True}
 
 
-@app.get("/api/admin/product-feedback", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/product-feedback", dependencies=[Depends(require_admin)], response_model=ProductFeedbackPage)
 def admin_product_feedback(request: Request, before: int = Query(default=2**63 - 1, gt=0, le=2**63 - 1)):
     with db(control=True, read_snapshot=True) as conn:
         entries = conn.execute("""
@@ -863,7 +868,8 @@ class ProductFeedbackSeen(BaseModel):
     through_id: Annotated[int, Field(gt=0, le=2**63 - 1)]
 
 
-@app.put("/api/admin/product-feedback/seen", dependencies=[Depends(require_admin)])
+@app.put("/api/admin/product-feedback/seen", dependencies=[Depends(require_admin)],
+         response_model=ProductFeedbackCount)
 def mark_product_feedback_seen(request: Request, seen: ProductFeedbackSeen):
     subject = request.state.auth_subject
     with db(control=True) as conn:
@@ -936,7 +942,7 @@ def _email_workspace_invitation(email, approved_at, resend_if_sent_at=None):
     return {"email": email, "status": "ready", "email_sent": sent}
 
 
-@app.post("/api/admin/invitations/approve", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/invitations/approve", dependencies=[Depends(require_admin)], response_model=Invitation)
 def invite_workspace_user(invitation: WorkspaceInvitationApproval):
     try:
         result = allow_workspace_email(invitation.email)
@@ -948,7 +954,7 @@ def invite_workspace_user(invitation: WorkspaceInvitationApproval):
     return result
 
 
-@app.post("/api/admin/invitations/email", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/invitations/email", dependencies=[Depends(require_admin)], response_model=Invitation)
 def email_pending_invitation(invitation: WorkspaceInvitationEmail):
     try:
         email = _normalize_invite_email(invitation.email)
@@ -957,7 +963,7 @@ def email_pending_invitation(invitation: WorkspaceInvitationEmail):
     return _email_workspace_invitation(email, invitation.approved_at, invitation.resend_if_sent_at)
 
 
-@app.post("/api/admin/invitations/cancel", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/invitations/cancel", dependencies=[Depends(require_admin)], response_model=InvitationCanceled)
 def cancel_invitation(invitation: PendingWorkspaceInvitation):
     try:
         canceled = cancel_workspace_invitation(invitation.email, invitation.approved_at)
@@ -968,7 +974,8 @@ def cancel_invitation(invitation: PendingWorkspaceInvitation):
     return {"canceled": True}
 
 
-@app.post("/api/admin/invite-requests/decline", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/invite-requests/decline", dependencies=[Depends(require_admin)],
+          response_model=InviteRequestDeclined)
 def decline_workspace_invitation_request(invitation: WorkspaceInvitationRequest):
     try:
         declined = decline_invite_request(invitation.email)
@@ -979,7 +986,7 @@ def decline_workspace_invitation_request(invitation: WorkspaceInvitationRequest)
     return {"declined": True}
 
 
-@app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)], response_model=AdminOverview)
 def admin_workspaces(request: Request):
     with db(control=True, read_snapshot=True) as conn:
         workspaces = conn.execute(f"""
@@ -1598,7 +1605,7 @@ async def create_resume_preview(request: Request):
     return await _read_resume(request, preview_resume)
 
 
-@app.post("/internal/guest-preview/resume")
+@app.post("/internal/guest-preview/resume", response_model=GuestResume)
 async def guest_resume(request: Request, x_preview_id: Annotated[UUID | None, Header()] = None):
     with bind_connection_pool(request.app.state.guest_pool):
         reservation = await run_in_threadpool(guest_preview.reserve_resume, x_preview_id) if x_preview_id else None
@@ -1614,19 +1621,19 @@ class GuestPreviewRequest(BaseModel):
     resume_revision: UUID | None = None
 
 
-@app.get("/internal/guest-preview")
+@app.get("/internal/guest-preview", response_model=GuestPreviewOptions)
 def guest_preview_options():
     return {"countries": COUNTRIES["names"], "title_limit": guest_preview.MAX_JOB_TITLES,
             "focus_limit": guest_preview.MAX_FOCUS_AREAS}
 
 
-@app.get("/internal/guest-preview/status")
+@app.get("/internal/guest-preview/status", response_model=GuestPreviewStatus)
 def guest_preview_status(preview_id: UUID, http: Request):
     with bind_connection_pool(http.app.state.guest_pool):
         return {"revision": guest_preview.revision(preview_id)}
 
 
-@app.post("/internal/guest-preview")
+@app.post("/internal/guest-preview", response_model=GuestPreviewResult)
 async def guest_matches(request: GuestPreviewRequest, http: Request):
     progress = guest_preview.PreviewProgress(request.preview_id, time.monotonic() + guest_preview.RESPONSE_SECONDS)
     progress.revision, progress.resume_revision = request.revision, request.resume_revision
@@ -1667,7 +1674,8 @@ async def guest_match_result(reservation, http, progress):
     if progress.timed_out and not matches:
         http.state.reason = "timeout"
         return 504, identity
-    return 200, {**identity, "matches": matches}
+    # Both the plain and the streamed answer send this body, so it is shaped here and not by the route.
+    return 200, GuestPreviewResult(**identity, matches=matches).model_dump(mode="json")
 
 
 async def guest_match_updates(task, progress):
@@ -1685,13 +1693,13 @@ async def guest_match_updates(task, progress):
                       "revision": result.get("revision")}) + "\n"
 
 
-class GuestPreviewClaim(BaseModel):
+class GuestPreviewClaimRequest(BaseModel):
     preview_id: UUID
     revision: UUID
 
 
-@app.post("/api/guest-preview/claim-selected")
-def claim_guest_preview(request: GuestPreviewClaim):
+@app.post("/api/guest-preview/claim-selected", response_model=GuestPreviewClaim)
+def claim_guest_preview(request: GuestPreviewClaimRequest):
     status = guest_preview.claim(request.preview_id, request.revision)
     return {"claimed": status == "claimed", "status": status}
 

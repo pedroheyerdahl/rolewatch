@@ -5,17 +5,6 @@ import { hostCookie, openSignupEnabled, pilotCallback, pilotEnabled } from './au
 import { publicFormAttempt } from './public-form';
 
 type GuestPreview = { previewId?: string; verifiedUntil?: number };
-export type GuestMatch = {
-  title: string;
-  company: string;
-  location: string | null;
-  work_location: { arrangement: 'remote' | 'hybrid' | 'onsite'; places: string[] } | null;
-  salary: string | null;
-  needs_review: boolean;
-  relationship?: 'target' | 'adjacent';
-  fit_reason?: string;
-};
-
 const verifiedFor = 30 * 60_000;
 
 /** A signed-out visitor can preview matches where anyone can sign up. Railway also needs Turnstile keys. */

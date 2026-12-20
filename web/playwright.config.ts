@@ -14,7 +14,7 @@ export default defineConfig({
     {
       name: 'chromium',
       use: devices['Desktop Chrome'],
-      testIgnore: '**/pilot-auth.spec.ts',
+      testIgnore: '**/pilot-*.spec.ts',
       grepInvert: /@mobile/,
     },
     {
@@ -37,7 +37,7 @@ export default defineConfig({
     },
     {
       name: 'pilot',
-      testMatch: '**/pilot-auth.spec.ts',
+      testMatch: '**/pilot-*.spec.ts',
       use: { ...devices['Pixel 7'], baseURL: process.env.ROLEWATCH_TEST_PILOT_URL ?? '' },
     },
   ],

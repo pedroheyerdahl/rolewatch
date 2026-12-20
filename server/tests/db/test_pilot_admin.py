@@ -121,7 +121,8 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     for _ in range(2):
         response = pilot_client.post(path, headers=alice, json=invite)
         assert response.status_code == 200
-        assert response.json() == {"email": "new.user@example.test", "status": "ready", "email_sent": False}
+        assert response.json() == {"email": "new.user@example.test", "status": "ready", "email_sent": False,
+                                   "workspace_id": None}
 
     overview = pilot_client.get(workspaces, headers=alice).json()
     assert overview["invite_requests"] == []
@@ -212,7 +213,8 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     invitation = pilot_client.post("/api/admin/invitations/approve", headers=token(), json={
         "email": "evan@example.test", "send_email": True,
     })
-    assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity"}
+    assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity", "email_sent": None,
+                                 "workspace_id": None}
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
     assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
     assert admin["invite_only"] is False
@@ -517,7 +519,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
     monkeypatch.setattr(source_http.OPENER, "open", send)
     assert pilot_client.post("/internal/invite-requests", json={"email": email}).status_code == 201
     failed = pilot_client.post(approve_path, headers=admin, json=approval).json()
-    assert failed == {"email": email, "status": "ready", "email_sent": False}
+    assert failed == {"email": email, "status": "ready", "email_sent": False, "workspace_id": None}
     saved = pilot_client.get(overview, headers=admin).json()
     assert saved["invite_requests"] == []
     (pending,) = saved["invitations"]
@@ -525,7 +527,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
     pending_send = {"email": email, "approved_at": pending["approved_at"]}
     with ThreadPoolExecutor(max_workers=2) as pool:
         sent = list(pool.map(lambda _: pilot_client.post(email_path, headers=admin, json=pending_send).json(), range(2)))
-    assert sent == [{"email": email, "status": "ready", "email_sent": True}] * 2
+    assert sent == [{"email": email, "status": "ready", "email_sent": True, "workspace_id": None}] * 2
     assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
     saved = pilot_client.get(overview, headers=admin).json()
     first_sent_at = saved["invitations"][0]["email_sent_at"]
@@ -1008,7 +1010,8 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert pilot_client.get("/api/profile", headers=bob).status_code == 423
     assert pilot_client.get("/api/session", headers=bob).status_code == 423
     invitation = pilot_client.post("/api/admin/invitations/approve", headers=alice, json={"email": "bob@example.test"})
-    assert invitation.json() == {"email": "bob@example.test", "status": "blocked", "workspace_id": str(bob_id)}
+    assert invitation.json() == {"email": "bob@example.test", "status": "blocked", "workspace_id": str(bob_id),
+                                 "email_sent": None}
 
     with store.bind_workspace(bob_id), pytest.raises(store.WorkspaceBlocked):
         reserve_call("openai", Decimal("0.01"))
