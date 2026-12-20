@@ -193,7 +193,7 @@ and the account's screening waits until the 1st of the next month. Saved jobs an
 account data remain available.
 
 Posting reads that screening saves for every account (the description, the
-application form and employer research pages) are billed to the index workspace
+application form, and the employer search and the read of its pages) are billed to the index workspace
 and metered under `shared_reads`, not billed to the account that happened to
 screen the posting first. They are foreground work, so they share the whole
 [daily inference ceiling](#daily-inference-ceiling) with screening, not the
@@ -964,8 +964,8 @@ the embedding pass builds; retention waits for it.
 
 A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
-those rows (`retired_reads` in the scorecard) once they are three days old, counted from when they were saved, not from the change that retired them. Only reads
-saved less than three days ago are protected; older ones can go at the first sweep after a change. Deleted rows free space inside the table, not on the volume; a table reload returns it.
+those rows (`retired_reads` in the scorecard) three days after the change that retired them, which it dates by the newest read saved under the old digest. A rollback
+inside those three days finds every earlier read, however old. Deleted rows free space inside the table, not on the volume; a table reload returns it.
 When changing a prompt, follow the [saved-read reuse rules](AI_WORKFLOWS.md#4-conventions-every-step-follows)
 so postings unaffected by the change can keep their reads.
 
