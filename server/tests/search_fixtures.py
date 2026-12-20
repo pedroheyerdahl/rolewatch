@@ -22,6 +22,13 @@ def search_connections(monkeypatch, conn):
     monkeypatch.setattr(index_crawl, "refresh_watched", lambda *_: None)
 
 
+def new_workspace(subject):
+    email = f"{subject.removeprefix('user_')}@example.test"
+    store.allow_workspace_email(email)
+    workspace, _ = store.provision_workspace(subject, email)
+    return workspace
+
+
 def start_search():
     """Queue a search the way an index refresh does, and return its id."""
     with store.db() as conn:

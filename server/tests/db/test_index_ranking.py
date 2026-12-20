@@ -19,7 +19,7 @@ from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts
-from tests.db.test_workspace_isolation import new_workspace
+from tests.search_fixtures import new_workspace
 from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings, ranked_scores
 
 
@@ -315,7 +315,7 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
                           for opening, score in exact), key=lambda row: (-row[1], row[0]))
         assert ranked_scores(conn, vectors, Settings(), limit=10) == boosted[:10]
         assert ranked_scores(conn, vectors, Settings()) == boosted
-    with psycopg.connect(operator_url) as conn:
+    with psycopg.connect(operator_url()) as conn:
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
                      (f"rolewatch_index.{index_match.ann_index_name(model)}",))
     assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]

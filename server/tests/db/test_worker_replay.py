@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
 from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, job_posting, match_runs,
+                                   new_workspace,
                                    process_next, record_presence, start_search)
 
 from rolewatch import paid_usage, screening_runs
@@ -158,7 +159,6 @@ def wait_for_database(predicate, *logs):
 
 def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_database, hosted_worker_email, monkeypatch,
                                                                      tmp_path):
-    from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
@@ -338,7 +338,6 @@ worker.main()
 
 def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, hosted_worker_email,
                                                              profile):
-    from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     slow, next_workspace = (new_workspace(f"user_{name}") for name in ("slow", "next"))
@@ -382,7 +381,6 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
 
 
 def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeypatch, token, hosted_worker_email, profile):
-    from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     workspace = new_workspace("user_drained")
@@ -485,7 +483,6 @@ def test_interrupted_final_assessment_is_claimable_without_losing_its_retry(work
 
 
 def test_worker_shares_employer_pages_across_workspaces(workspace_database, monkeypatch, exa_transport):
-    from tests.db.test_workspace_isolation import new_workspace
     from rolewatch import employer
 
     def search(posting, workspace):
