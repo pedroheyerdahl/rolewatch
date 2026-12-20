@@ -394,7 +394,7 @@ def _dedup_batch(pending, check_claim, totals):
             # This opening waits for the next pass, and the batch's later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
             continue
-        check_claim()  # A stop or a lost lease during the model call writes nothing.
+        check_claim()  # A stop or a lost claim during the model call writes nothing.
         try:
             with db(control=True) as conn:
                 index_store.record_dedup_decisions(conn, new, decisions)

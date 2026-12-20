@@ -82,7 +82,7 @@ def process_rescreen(run):
         replay_rechecks(run, tried)
         with db() as conn:
             if count < RESCREEN_BATCH_SIZE:
-                # The replay ran outside the batch's transaction: a cancel, block or lost lease since then wins.
+                # The replay ran outside the batch's transaction: a cancel, block or recovered claim since then wins.
                 check_run_cancelled(conn, run_id, lock=True)
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
