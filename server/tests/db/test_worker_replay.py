@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 
 from tests.index_fixtures import index_rows
 from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, job_posting, match_runs,
+                                   new_workspace,
                                    process_next, record_presence, start_search)
 
 from rolewatch import paid_usage, screening_runs
@@ -158,7 +159,6 @@ def wait_for_database(predicate, *logs):
 
 def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_database, hosted_worker_email, monkeypatch,
                                                                      tmp_path):
-    from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
@@ -338,7 +338,6 @@ worker.main()
 
 def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, hosted_worker_email,
                                                              profile):
-    from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     slow, next_workspace = (new_workspace(f"user_{name}") for name in ("slow", "next"))
@@ -382,7 +381,6 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
 
 
 def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeypatch, token, hosted_worker_email, profile):
-    from tests.db.test_workspace_isolation import new_workspace
     from tests.search_fixtures import POSTING
 
     workspace = new_workspace("user_drained")
@@ -485,7 +483,6 @@ def test_interrupted_final_assessment_is_claimable_without_losing_its_retry(work
 
 
 def test_worker_shares_employer_pages_across_workspaces(workspace_database, monkeypatch, exa_transport):
-    from tests.db.test_workspace_isolation import new_workspace
     from rolewatch import employer
 
     def search(posting, workspace):
@@ -674,8 +671,9 @@ def remote_option(quote, hiring_area):
 
 @pytest.mark.parametrize(("path", "steps", "outcome", "state"), [
     ("board_pay", ["description_location", "description_facts"], "excluded", "complete"),
-    ("board_location", ["description_location", "description_facts"], "excluded", "complete"),
-    ("description_location", ["description_location", "description_facts"], "excluded", "complete"),
+    # A location that excludes the opening ends the description stage before the detail read.
+    ("board_location", ["description_location"], "excluded", "complete"),
+    ("description_location", ["description_location"], "excluded", "complete"),
     ("retain", ["description_location", "description_facts", "screening_fit", "preference_rank"], "plausible", "complete"),
     ("retain_cached_location", ["description_facts", "screening_fit", "preference_rank"], "plausible", "complete"),
     ("other_work", ["description_location", "description_facts", "screening_fit"], "excluded", "complete"),
@@ -1098,25 +1096,16 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
         assert saved["result"]["employer_hq_country"] == "BR"
 
 
-@pytest.mark.parametrize(("kind", "category"), [
-    ("search", "exa_billing"), ("search", "account_monthly"), ("rescreen", "exa_billing"),
-])
-def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queue_no_search, 
-    workspace_database, monkeypatch, exa_transport, kind, category,
+@pytest.mark.parametrize("kind", ["search", "rescreen"])
+def test_exa_billing_stop_in_eligibility_keeps_the_match(saves_queue_no_search,
+    workspace_database, monkeypatch, exa_transport, kind,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
     with screening_replay(monkeypatch, [posting], profile=HQ_PROFILE) as (client, pool):
-        resumes = datetime(2050, 2, 1, tzinfo=UTC)
-        reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", datetime.now(UTC).date(),
-                                                  reason=category, resumes=resumes))
-
         def exa_fails():
             monkeypatch.setenv("EXA_API_KEY", "fixture")
-            if category == "account_monthly":
-                monkeypatch.setattr(exa_client, "reserve_call", reserve)
-            else:
-                exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
+            exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
 
         with store.db() as conn:
             store.enqueue_run(conn, "search")
@@ -1134,20 +1123,10 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
         else:
             exa_fails()
         assert process_next(pool)
-        if category == "account_monthly":
-            # A spent monthly budget waits for next month instead of publishing without research.
-            reserve.assert_called_once()
-            assert not exa_transport.requests
-            with store.db() as conn:
-                waiting = conn.execute("""SELECT state,budget_deferred,retry_at FROM assessments
-                                          ORDER BY version DESC LIMIT 1""").fetchone()
-            assert waiting == {"state": "queued", "budget_deferred": True, "retry_at": resumes}
-            return
-
         run, = [run for run in match_runs() if run["kind"] == kind]
         assert (run["state"], run["matches"]) == ("partial", 1)
         assert run["error"] == "Some sources or assessments failed."
-        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": category, "error": None}]
+        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": "exa_billing", "error": None}]
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):
@@ -1280,8 +1259,10 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
         assert {job["id"] for job in inbox} == ({job_id} if late else {job_id, other_id})
         assert all(job["outcome"] == "needs_review" for job in inbox)
         detail = client.get(f"/api/jobs/{job_id}").json()
-        assert detail["profile_question"] == question
-        assert client.get(f"/api/jobs/{other_id}").json()["profile_question"] == (None if late else other_question)
+        def asked(saved):  # The card asks the question without the fact its answer is saved under.
+            return {key: saved[key] for key in ("experience", "quote")}
+        assert detail["profile_question"] == asked(question)
+        assert client.get(f"/api/jobs/{other_id}").json()["profile_question"] == (None if late else asked(other_question))
         answer_url = f"/api/jobs/{job_id}/review"
         answer = {"decision": "yes", "version": detail["version"]}
         assert client.post(answer_url, json=answer).status_code == 200
@@ -1427,7 +1408,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
             assert conn.execute("""SELECT p.disposition FROM run_postings p JOIN runs r ON r.id=p.run_id
                                    WHERE r.kind='rescreen'""").fetchall() == [{"disposition": "updated"}]
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
-        assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
+        assert rechecked["version"] != old_version and rechecked["work_location"]["places"] == [legacy["location"]]
         assert detail("ambiguous")["version"] == accepted["version"]
         tracked = detail("agent")
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)

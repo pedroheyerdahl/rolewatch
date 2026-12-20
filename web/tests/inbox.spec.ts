@@ -17,8 +17,6 @@ async function mockJobWithVerdicts(page: Page) {
   const job = {
     ...pollingJob,
     outcome: 'strong',
-    salary: null,
-    location: 'Remote · Brazil',
     reason: 'Own the analytics warehouse.',
     fit: {
       role: 'target',
@@ -144,14 +142,15 @@ for (const [view, path, eligibility] of [
   test(`${view} summarizes long location lists and keeps the full evidence`, async ({ page }) => {
     const application = path === '/applications';
     const summary = 'Remote · 18 locations';
-    const location =
-      'Remote · State of São Paulo / San José / Santo Domingo / Buenos Aires / Santiago / Bogota / Quito / Guatemala City / Tegucigalpa / Lima / Montevideo Department / Belize City / San Salvador / Toronto / Mexico City / Managua / Panama City / Milton';
+    const places =
+      'State of São Paulo / San José / Santo Domingo / Buenos Aires / Santiago / Bogota / Quito / Guatemala City / Tegucigalpa / Lima / Montevideo Department / Belize City / San Salvador / Toronto / Mexico City / Managua / Panama City / Milton';
+    const location = `Remote · ${places}`;
     const postingUrl = 'https://example.test/posting';
     const job = {
       ...pollingJob,
       outcome: 'strong',
       status: application ? 'Submitted' : pollingJob.status,
-      location,
+      work_location: { arrangement: 'remote', places: places.split(' / '), posted: false },
       fit: { role: 'target', requirements: 'met', location: eligibility, pay: 'unknown' },
     };
     await mockMatching(page);
@@ -531,6 +530,41 @@ test('things to confirm explain each unknown setting once per cause', async ({ p
     'O Rolewatch não consegue ler onde a vaga contrata e a autorização de trabalho exigida neste site.',
     'A vaga não informa a remuneração.',
   ]);
+});
+
+test('a screened-out job words its reason, location and place filter in Portuguese', async ({
+  page,
+  baseURL,
+}) => {
+  const job = {
+    ...pollingJob,
+    outcome: 'excluded',
+    screened_out: true,
+    screening_criterion: 'avoid_required_duties',
+    avoided_duty: 'on-call rotations',
+    reason: 'The opening requires a duty you chose to rule out: on-call rotations.',
+    work_location: { arrangement: 'hybrid', places: ['Lisbon', 'Porto'], posted: true },
+  };
+  await page.context().addCookies([{ name: 'rolewatch-locale', value: 'pt-BR', url: baseURL! }]);
+  await mockMatching(page);
+  await mockMetadata(page, (params) =>
+    params.get('scope') === 'queues'
+      ? queueMetadata({ screened_out: 1 })
+      : filteredMetadata(1, { place: [{ value: 'remote|', count: 1 }] }),
+  );
+  await mockBrowse(page, () => [job]);
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+
+  await page.goto('/screened-out');
+  const reason = 'A vaga exige uma atividade que você descartou: on-call rotations.';
+  const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
+  await expect(card.getByText(reason, { exact: true })).toBeVisible();
+  await expect(card.getByText('Híbrido · Publicada em Lisbon / Porto')).toBeVisible();
+  const detail = page.getByRole('complementary', { name: 'Detalhes da vaga' });
+  await expect(detail.getByText(reason, { exact: true })).toBeVisible();
+  await page.locator('.more-filters > summary').click();
+  await page.locator('.job-facet > summary[aria-label="Localização"]').click();
+  await expect(page.getByLabel('Remoto · Local não confirmado')).toBeVisible();
 });
 
 test('switching jobs locks the previous details and leaves a failed load for Retry', async ({

@@ -23,7 +23,9 @@ def gateway(monkeypatch):
     monkeypatch.setattr(ai_route, "_paused_until", 0.0)
 
 
-def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch):
+def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch, caplog):
+    from rolewatch import stops
+
     routes = []
 
     def call():
@@ -34,6 +36,10 @@ def test_billing_refusal_reruns_through_gateway_until_probe(monkeypatch):
 
     assert ai_route.run(call) == "ok"
     assert routes == [None, ai_route.GATEWAY_URL]
+    # Calls go on, so the fallback is a digest stop, not an urgent billing alert.
+    fallback, = (stops._stop(record) for record in caplog.records if record.getMessage() == "ai_route_gateway_fallback")
+    assert fallback == ("ai_route_gateway_fallback", "openai", None)
+    assert not stops._urgent(*fallback)
     assert ai_route.client_options()["api_key"] == "gateway-key"
     clock = ai_route.monotonic() + ai_route.PROBE_SECONDS + 1
     monkeypatch.setattr(ai_route, "monotonic", lambda: clock)
@@ -160,6 +166,8 @@ def test_gateway_chat_input_is_priced_at_the_cache_write_rate_it_is_billed_at():
     assert paid_usage._openai_cost("gpt-6-luna", paid_usage._gateway_billed(flex)) == standard / 2
     cached = {**usage, "input_token_details": {"cache_read": 1000, "cache_creation": 100}}
     assert paid_usage._gateway_billed(cached) is cached
+    # Past 272,000 input tokens the whole request costs double for input and half again for output.
+    assert paid_usage._openai_cost("gpt-6-luna", {"input_tokens": 300_000, "output_tokens": 1_000}) == paid_usage.Decimal("0.06075")
 
 
 def test_a_call_is_settled_on_the_route_that_served_it(monkeypatch):

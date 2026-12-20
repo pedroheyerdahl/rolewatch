@@ -395,7 +395,7 @@ def _drop(result):
 
 def _check_labels(conn, labels, settings, steps):
     drops, kept = {}, set()
-    for (opening, _), result, _ in index_match.checked_openings(conn, sorted(labels), settings, steps):
+    for (opening, _), result in index_match.checked_openings(conn, sorted(labels), settings, steps):
         if result.outcome == "excluded":
             drops[str(opening)] = _drop(result)
         else:
@@ -421,7 +421,7 @@ def _audit_ranking(conn, vectors, settings, steps, labels):
                 ranked_labels.add(opening)
             yield opening
 
-    for position, ((opening, _), result, _) in enumerate(
+    for position, ((opening, _), result) in enumerate(
         index_match.checked_openings(conn, observed_openings(), settings, steps, limit=limit), 1
     ):
         pending.discard(opening)

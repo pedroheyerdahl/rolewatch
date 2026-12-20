@@ -23,8 +23,9 @@ STEPS = {
                      "title_triage.TITLE_TRIAGE_BATCH"),
     "screening_fit": (
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL", "graph.FIT_EFFORT",
-        "graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE",
     ),
+    # The order the stages run in. It reaches no model, so it is gated on its own and keys no saved reply.
+    "screening_route": ("graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE"),
     "preference_rank": (
         "graph.RANK_PROMPT", "graph.PreferenceRank", "graph.RANK_MODEL", "graph.RANK_EFFORT",
         "graph.RANK_DESCRIPTION_CHARS",
@@ -44,7 +45,6 @@ STEPS = {
         "description_facts.LOCATION_PROMPT", "description_facts.LocationReading", "description_facts.LOCATION_MODEL",
         "description_facts.LOCATION_EFFORT", "description_facts.SHORT_LOCATION_EFFORT",
         "description_facts.LOCATION_OUTPUT_LIMIT",
-        "description_facts.LOCATION_ENDPOINT", "description_facts.LOCATION_CACHE_OPTIONS",
         "description_facts.LOCATION_HEAD_CHARS", "description_facts.LOCATION_CONTEXT", "description_facts.SHORT_LOCATION_CONTEXT",
         "description_facts.LOCATION_PASSAGE_WORDS", "description_facts.AREA_WORDS",
         "posting_facts.MODE_WORDS", "posting_facts.RESIDENCY_WORDS", "description_facts.ANYWHERE_PHRASES", "description_facts.ZONE_OFFSETS",
@@ -130,6 +130,17 @@ DIGESTED_AS = {
     "index_version.POSTING_TEXT": "index_match.POSTING_TEXT",
     "index_version.EMBEDDING_INPUT_BYTES": "index_match.EMBEDDING_INPUT_BYTES",
 }
+# A step keeps the digest its saved reads and replies carry when refs its reply never depended on leave it (the stage
+# order left the fit step, and the request's endpoint and cache options the location step), so their leaving re-buys
+# nothing. An entry stops matching, and goes, when its step next changes: the digest test fails on one left behind.
+SAVED_AS = {
+    "314dc9afdb796a6c6cd9adcb5a25258e9d127a582021af8aec4c8aab9e158c0c":  # screening_fit
+        "78f908b781d8d3d1ba8403f378d8e2811162dc15af8123e05f3281e7d558e7b1",
+    "f3e6a83d096de8e70a891b36b999c8f597dac9b5b1fed2e6765f9b678a63c60a":  # description_location
+        "a82dbf032997857ec5dc82f02bf58e79c5398d30baf535db865abb942448d238",
+    "514dd404912d7f0516ca6bb668f7a971e9673d05639b06ed52fc2fa930a1c6a1":  # description_location, its reading
+        "8163d417faf8ddc7f06157692b10e9bf446ec937f130226b44fb1ed25fbee1f2",
+}
 # The refs that shape only how code grounds a step's reply, not the reply. A step that saves the model's reading digests
 # it without them, so a change to them grounds the saved readings again instead of buying new ones. MODE_WORDS is not
 # one: the location step sends only the passages around those words, and asks no model when the text has none.
@@ -162,7 +173,8 @@ def _value(ref):
 
 
 def _digest(refs):
-    return sha256(json.dumps({DIGESTED_AS.get(ref, ref): _value(ref) for ref in refs}, ensure_ascii=False).encode()).hexdigest()
+    found = sha256(json.dumps({DIGESTED_AS.get(ref, ref): _value(ref) for ref in refs}, ensure_ascii=False).encode()).hexdigest()
+    return SAVED_AS.get(found, found)
 
 
 def digests(steps=None):

@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { json, text } from 'node:stream/consumers';
-import { setTimeout as delay } from 'node:timers/promises';
+import { rolewatchApi } from './rolewatch-api.mjs';
 
 const user = {
   id: 'user_fixture',
@@ -10,68 +10,13 @@ const user = {
   first_name: 'Pilot',
   last_name: 'Tester',
 };
-const workspace = {
-  id: 'pilot-workspace',
-  auth_subject: user.id,
-  email: user.email,
-  joined_at: null,
-  last_activity_at: null,
-  blocked_at: null,
-  is_self: true,
-  last_admin_action: {
-    reason: 'https://support.example.test/case/' + 'aB3d5'.repeat(42),
-    blocked: false,
-    admin_subject: user.id,
-    recorded_at: '2026-12-08T12:00:00Z',
-  },
-  matches: 0,
-  opened_posts: 17,
-  applications: 7,
-  skipped: 4,
-  openai_calls: 127,
-  input_tokens: 945038,
-  output_tokens: 99630,
-  openai_estimated_dollars: 0.704,
-  exa_calls: 73,
-  exa_estimated_dollars: 1234.56,
-};
+const api = rolewatchApi(user);
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const sessions = new Map();
-const productFeedback = new Map();
-let productFeedbackSeenId = 0;
-const newFeedbackCount = () => productFeedback.size - productFeedbackSeenId;
-const workspaceOwners = new Set([user.id]);
-const invitations = new Map();
-const requests = new Map();
 const accounts = new Map([[user.email, { user, resendRequests: 0 }]]);
 const authorizationCodes = new Map();
-const guestPreviews = new Map();
-const previewResumes = new Map();
-const guestClaims = new Map();
-const guestMatches = [
-  {
-    title: 'Data Engineer',
-    company: 'Acme',
-    location: 'Remote',
-    salary: 'R$ 18,000 a month',
-    work_location: { arrangement: 'remote', places: ['Brazil'] },
-    needs_review: false,
-    relationship: 'target',
-    fit_reason: 'The role builds data pipelines using Python.',
-  },
-  {
-    title: 'Analytics Engineer',
-    company: 'Lumen Freight',
-    location: 'Remote',
-    salary: null,
-    work_location: null,
-    needs_review: true,
-    relationship: 'adjacent',
-    fit_reason: 'The role uses SQL but focuses on analytics and reporting.',
-  },
-];
 const pendingVerifications = new Map();
 const fixturePassword = 'Fixture password 74!';
 const providerNames = new Map([
@@ -292,197 +237,7 @@ createServer(async (request, response) => {
     }
     return;
   }
-  if (request.method === 'POST' && request.url === '/internal/invite-requests') {
-    const { email, source } = await json(request);
-    if (!requests.has(email))
-      requests.set(email, { email, source, requested_at: new Date().toISOString() });
-    return response.writeHead(201).end(JSON.stringify({ ok: true }));
-  }
-  if (request.method === 'POST' && request.url === '/internal/product-feedback') {
-    const { submission_id, message } = await json(request);
-    if (!submission_id) return response.writeHead(422).end('{}');
-    if (!productFeedback.has(submission_id)) {
-      productFeedback.set(submission_id, {
-        id: productFeedback.size + 1,
-        message,
-        received_at: new Date().toISOString(),
-      });
-    }
-    return response.writeHead(201).end(JSON.stringify({ ok: true }));
-  }
-  if (request.method === 'GET' && url.pathname === '/api/countries') {
-    return sendJson(response, { countries: { BR: 'Brazil', US: 'United States' } });
-  }
-  if (request.method === 'GET' && url.pathname === '/internal/guest-preview') {
-    return sendJson(response, {
-      countries: { BR: 'Brazil', US: 'United States' },
-      title_limit: 5,
-      focus_limit: 8,
-    });
-  }
-  if (request.method === 'GET' && url.pathname === '/internal/guest-preview/status') {
-    const previewId = url.searchParams.get('preview_id');
-    return sendJson(response, { revision: guestPreviews.get(previewId)?.revision ?? null });
-  }
-  if (request.method === 'POST' && url.pathname === '/internal/guest-preview/resume') {
-    await text(request);
-    const preview_id = request.headers['x-preview-id'] || randomUUID();
-    const resume_revision = randomUUID();
-    guestPreviews.delete(preview_id);
-    previewResumes.set(preview_id, resume_revision);
-    return sendJson(response, {
-      preview_id,
-      resume_revision,
-      titles: ['Data Engineer', 'Analytics Engineer', 'Data Analyst', 'Data Lead'],
-      skills: ['Python', 'SQL'],
-    });
-  }
-  if (request.method === 'POST' && url.pathname === '/internal/guest-preview') {
-    const {
-      preview_id = randomUUID(),
-      answers,
-      revision = randomUUID(),
-      resume_revision,
-    } = await json(request);
-    const stream = request.headers.accept === 'application/x-ndjson';
-    if (answers.titles.includes('Expired preview fixture')) return response.writeHead(410).end();
-    if (resume_revision && previewResumes.get(preview_id) !== resume_revision)
-      return response.writeHead(412).end();
-    guestPreviews.set(preview_id, { answers, revision });
-    if (answers.titles.includes('Preview response lost')) return response.destroy();
-    if (stream) {
-      response.writeHead(200, { 'content-type': 'application/x-ndjson' });
-      response.write('{"type":"checking","checked":2}\n');
-      await delay(750);
-      return response.end(
-        JSON.stringify({ type: 'result', status: 200, matches: guestMatches, revision }) + '\n',
-      );
-    }
-    return sendJson(response, { preview_id, matches: guestMatches, revision });
-  }
-  const authenticated = sessions.get(request.headers.authorization);
-  const existingOnly = url.pathname === '/api/session/existing';
-  if (
-    authenticated &&
-    request.method === 'GET' &&
-    (url.pathname === '/api/session' || existingOnly)
-  ) {
-    if (existingOnly && !workspaceOwners.has(authenticated.id)) {
-      return response.writeHead(412).end('{}');
-    }
-    const inviteOnly = process.env.ROLEWATCH_INVITE_ONLY === 'true';
-    if (
-      !authenticated.email_verified ||
-      (inviteOnly && authenticated.email === 'uninvited@example.test')
-    ) {
-      return response.writeHead(403).end('{}');
-    }
-    const open_signup_completed = !inviteOnly && !workspaceOwners.has(authenticated.id);
-    workspaceOwners.add(authenticated.id);
-    return response.end(JSON.stringify({ ok: true, open_signup_completed }));
-  }
-  if (
-    authenticated &&
-    request.method === 'POST' &&
-    url.pathname === '/api/guest-preview/claim-selected'
-  ) {
-    const { preview_id, revision } = await json(request);
-    const saved = guestPreviews.get(preview_id);
-    const answers = revision && saved?.revision === revision ? saved.answers : null;
-    guestClaims.set(authenticated.id, answers ?? null);
-    return sendJson(response, { claimed: Boolean(answers) });
-  }
-  // Fixture only: what signup carried into the account.
-  if (authenticated && request.method === 'GET' && url.pathname === '/api/guest-preview/claim') {
-    return sendJson(response, guestClaims.get(authenticated.id) ?? null);
-  }
-  if (authenticated?.id === user.id) {
-    if (request.method === 'GET' && url.pathname === '/api/admin/product-feedback') {
-      const before = Number(url.searchParams.get('before') ?? Infinity);
-      const entries = [...productFeedback.values()]
-        .filter(({ id }) => id < before)
-        .slice(-26)
-        .reverse();
-      return response.end(
-        JSON.stringify({
-          entries: entries.slice(0, 25),
-          next_before: entries.length > 25 ? entries[24].id : null,
-          new_count: newFeedbackCount(),
-        }),
-      );
-    }
-    if (request.method === 'PUT' && request.url === '/api/admin/product-feedback/seen') {
-      const { through_id } = await json(request);
-      if (!Number.isInteger(through_id) || through_id < 1 || through_id > productFeedback.size) {
-        return response.writeHead(404).end('{}');
-      }
-      productFeedbackSeenId = Math.max(productFeedbackSeenId, through_id);
-      return response.end(JSON.stringify({ new_count: newFeedbackCount() }));
-    }
-    if (request.method === 'GET' && request.url === '/api/session/access') {
-      return response.end(JSON.stringify({ is_admin: true }));
-    }
-    if (request.method === 'POST' && url.pathname === '/api/profile/resume/preview') {
-      const preview = await text(request);
-      await delay(500);
-      return response.end(JSON.stringify({ preview }));
-    }
-    if (request.method === 'GET' && request.url === '/api/admin/workspaces') {
-      return response.end(
-        JSON.stringify({
-          workspaces: [workspace],
-          invite_only: process.env.ROLEWATCH_INVITE_ONLY === 'true',
-          occupied_seats: 1,
-          workspace_limit: null,
-          invitations: [...invitations].map(([email, state]) => ({
-            email,
-            ...state,
-            source: requests.get(email)?.source,
-          })),
-          invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
-          spend: { today: 0, ceiling: 20, background: 0, background_ceiling: 15 },
-        }),
-      );
-    }
-    if (request.method === 'POST' && request.url === '/api/admin/invitations/approve') {
-      const { email, send_email } = await json(request);
-      const saved = invitations.get(email) ?? {
-        approved_at: new Date().toISOString(),
-        email_sent_at: null,
-      };
-      if (send_email && !email.startsWith('retry-'))
-        saved.email_sent_at ??= new Date().toISOString();
-      invitations.set(email, saved);
-      return response.end(
-        JSON.stringify({
-          email,
-          status: 'ready',
-          email_sent: send_email ? Boolean(saved.email_sent_at) : undefined,
-        }),
-      );
-    }
-    if (request.method === 'POST' && request.url === '/api/admin/invitations/email') {
-      const { email, approved_at, resend_if_sent_at } = await json(request);
-      const saved = invitations.get(email);
-      if (saved?.approved_at !== approved_at) return response.writeHead(404).end('{}');
-      if (saved.email_sent_at === (resend_if_sent_at ?? null)) {
-        saved.email_sent_at = new Date().toISOString();
-      }
-      return response.end(JSON.stringify({ email, status: 'ready', email_sent: true }));
-    }
-    if (request.method === 'POST' && request.url === '/api/admin/invitations/cancel') {
-      const { email, approved_at } = await json(request);
-      if (invitations.get(email)?.approved_at !== approved_at)
-        return response.writeHead(404).end('{}');
-      invitations.delete(email);
-      return response.end(JSON.stringify({ canceled: true }));
-    }
-    if (request.method === 'POST' && request.url === '/api/admin/invite-requests/decline') {
-      const { email } = await json(request);
-      requests.delete(email);
-      return response.end(JSON.stringify({ declined: true }));
-    }
-  }
+  if (await api(request, response, url, sessions.get(request.headers.authorization))) return;
   response.writeHead(404).end('{}');
 }).listen(
   Number(process.env.WORKOS_API_PORT),

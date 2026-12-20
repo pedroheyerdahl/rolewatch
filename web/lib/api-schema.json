@@ -1,0 +1,2745 @@
+{
+  "components": {
+    "schemas": {
+      "AdminAction": {
+        "properties": {
+          "admin_subject": {
+            "title": "Admin Subject",
+            "type": "string"
+          },
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": ["blocked", "admin_subject", "reason", "recorded_at"],
+        "title": "AdminAction",
+        "type": "object"
+      },
+      "AdminOverview": {
+        "properties": {
+          "invitations": {
+            "items": {
+              "$ref": "#/components/schemas/PendingInvitation"
+            },
+            "title": "Invitations",
+            "type": "array"
+          },
+          "invite_only": {
+            "title": "Invite Only",
+            "type": "boolean"
+          },
+          "invite_requests": {
+            "items": {
+              "$ref": "#/components/schemas/InviteRequest"
+            },
+            "title": "Invite Requests",
+            "type": "array"
+          },
+          "occupied_seats": {
+            "title": "Occupied Seats",
+            "type": "integer"
+          },
+          "spend": {
+            "$ref": "#/components/schemas/AdminSpend"
+          },
+          "workspace_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Limit"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/components/schemas/AdminWorkspace"
+            },
+            "title": "Workspaces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspaces",
+          "invite_requests",
+          "invite_only",
+          "occupied_seats",
+          "workspace_limit",
+          "invitations",
+          "spend"
+        ],
+        "title": "AdminOverview",
+        "type": "object"
+      },
+      "AdminSpend": {
+        "properties": {
+          "background": {
+            "title": "Background",
+            "type": "number"
+          },
+          "background_ceiling": {
+            "title": "Background Ceiling",
+            "type": "number"
+          },
+          "ceiling": {
+            "title": "Ceiling",
+            "type": "number"
+          },
+          "today": {
+            "title": "Today",
+            "type": "number"
+          }
+        },
+        "required": ["today", "ceiling", "background", "background_ceiling"],
+        "title": "AdminSpend",
+        "type": "object"
+      },
+      "AdminWorkspace": {
+        "properties": {
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "auth_subject": {
+            "title": "Auth Subject",
+            "type": "string"
+          },
+          "blocked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked At"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "exa_calls": {
+            "title": "Exa Calls",
+            "type": "integer"
+          },
+          "exa_estimated_dollars": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exa Estimated Dollars"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "invite_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Source"
+          },
+          "is_self": {
+            "title": "Is Self",
+            "type": "boolean"
+          },
+          "joined_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joined At"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "last_admin_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matches": {
+            "title": "Matches",
+            "type": "integer"
+          },
+          "openai_calls": {
+            "title": "Openai Calls",
+            "type": "integer"
+          },
+          "openai_estimated_dollars": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openai Estimated Dollars"
+          },
+          "opened_posts": {
+            "title": "Opened Posts",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "auth_subject",
+          "email",
+          "invite_source",
+          "joined_at",
+          "last_activity_at",
+          "blocked_at",
+          "is_self",
+          "last_admin_action",
+          "matches",
+          "opened_posts",
+          "applications",
+          "skipped",
+          "openai_calls",
+          "input_tokens",
+          "output_tokens",
+          "openai_estimated_dollars",
+          "exa_calls",
+          "exa_estimated_dollars"
+        ],
+        "title": "AdminWorkspace",
+        "type": "object"
+      },
+      "AlternatePosting": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": ["id", "title", "location"],
+        "title": "AlternatePosting",
+        "type": "object"
+      },
+      "ApplicationSaved": {
+        "properties": {
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "status": {
+            "enum": [
+              "Not applied yet",
+              "Decided not to apply",
+              "Submitted",
+              "Recruiter screen",
+              "Interviewing",
+              "Technical interview",
+              "Final interview",
+              "Offer",
+              "Rejected",
+              "Declined",
+              "Stage unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": ["status", "event_id"],
+        "title": "ApplicationSaved",
+        "type": "object"
+      },
+      "Checking": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "delay": {
+            "anyOf": [
+              {
+                "enum": ["billing", "limit", "monthly"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay"
+          },
+          "resumes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumes At"
+          }
+        },
+        "required": ["count", "delay", "resumes_at"],
+        "title": "Checking",
+        "type": "object"
+      },
+      "CompanySettings": {
+        "properties": {
+          "blocked": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked",
+            "type": "array"
+          },
+          "cover": {
+            "items": {
+              "$ref": "#/components/schemas/CoveredCompany"
+            },
+            "title": "Cover",
+            "type": "array"
+          }
+        },
+        "required": ["cover", "blocked"],
+        "title": "CompanySettings",
+        "type": "object"
+      },
+      "CoveredCompany": {
+        "properties": {
+          "inbox_jobs": {
+            "title": "Inbox Jobs",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_jobs": {
+            "title": "Open Jobs",
+            "type": "integer"
+          },
+          "state": {
+            "enum": ["covered", "looking", "not_found"],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": ["key", "name", "state", "open_jobs", "inbox_jobs"],
+        "title": "CoveredCompany",
+        "type": "object"
+      },
+      "Evidence": {
+        "properties": {
+          "fact_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fact Ids",
+            "type": "array"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Url"
+          }
+        },
+        "required": ["quote", "fact_ids", "source_url"],
+        "title": "Evidence",
+        "type": "object"
+      },
+      "FeedbackEntry": {
+        "properties": {
+          "action": {
+            "enum": ["skip", "restore"],
+            "title": "Action",
+            "type": "string"
+          },
+          "company": {
+            "title": "Company",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/FeedbackEvidence"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "title",
+          "company",
+          "action",
+          "source",
+          "reason",
+          "evidence",
+          "created_at"
+        ],
+        "title": "FeedbackEntry",
+        "type": "object"
+      },
+      "FeedbackEvidence": {
+        "properties": {
+          "avoided_duty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Avoided Duty"
+          },
+          "evidence": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "screening_criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Screening Criterion"
+          }
+        },
+        "required": ["reason", "screening_criterion", "avoided_duty", "evidence"],
+        "title": "FeedbackEvidence",
+        "type": "object"
+      },
+      "GuestMatch": {
+        "properties": {
+          "company": {
+            "title": "Company",
+            "type": "string"
+          },
+          "fit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fit Reason"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "needs_review": {
+            "title": "Needs Review",
+            "type": "boolean"
+          },
+          "relationship": {
+            "anyOf": [
+              {
+                "enum": ["target", "adjacent"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Relationship"
+          },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "work_location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuestWorkLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "company",
+          "location",
+          "work_location",
+          "salary",
+          "needs_review",
+          "relationship",
+          "fit_reason"
+        ],
+        "title": "GuestMatch",
+        "type": "object"
+      },
+      "GuestPreviewClaim": {
+        "properties": {
+          "claimed": {
+            "title": "Claimed",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": ["claimed", "stale", "existing_profile"],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": ["claimed", "status"],
+        "title": "GuestPreviewClaim",
+        "type": "object"
+      },
+      "GuestPreviewOptions": {
+        "properties": {
+          "countries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Countries",
+            "type": "object"
+          },
+          "focus_limit": {
+            "title": "Focus Limit",
+            "type": "integer"
+          },
+          "title_limit": {
+            "title": "Title Limit",
+            "type": "integer"
+          }
+        },
+        "required": ["countries", "title_limit", "focus_limit"],
+        "title": "GuestPreviewOptions",
+        "type": "object"
+      },
+      "GuestPreviewResult": {
+        "properties": {
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/GuestMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "preview_id": {
+            "format": "uuid",
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uuid",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": ["preview_id", "revision", "matches"],
+        "title": "GuestPreviewResult",
+        "type": "object"
+      },
+      "GuestPreviewStatus": {
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": ["revision"],
+        "title": "GuestPreviewStatus",
+        "type": "object"
+      },
+      "GuestResume": {
+        "properties": {
+          "preview_id": {
+            "format": "uuid",
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "resume_revision": {
+            "format": "uuid",
+            "title": "Resume Revision",
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "titles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Titles",
+            "type": "array"
+          }
+        },
+        "required": ["preview_id", "titles", "skills", "resume_revision"],
+        "title": "GuestResume",
+        "type": "object"
+      },
+      "GuestWorkLocation": {
+        "properties": {
+          "arrangement": {
+            "enum": ["remote", "hybrid", "onsite"],
+            "title": "Arrangement",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          }
+        },
+        "required": ["arrangement", "places"],
+        "title": "GuestWorkLocation",
+        "type": "object"
+      },
+      "IndexRefresh": {
+        "properties": {
+          "next_refresh_after": {
+            "format": "date-time",
+            "title": "Next Refresh After",
+            "type": "string"
+          },
+          "open_jobs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Jobs"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "title": "Refreshed At",
+            "type": "string"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources"
+          }
+        },
+        "required": ["refreshed_at", "next_refresh_after", "open_jobs", "sources"],
+        "title": "IndexRefresh",
+        "type": "object"
+      },
+      "Invitation": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "email_sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Email Sent"
+          },
+          "status": {
+            "enum": ["ready", "waiting_for_capacity", "blocked", "already_joined", "already_used"],
+            "title": "Status",
+            "type": "string"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Id"
+          }
+        },
+        "required": ["email", "status", "email_sent", "workspace_id"],
+        "title": "Invitation",
+        "type": "object"
+      },
+      "InvitationCanceled": {
+        "properties": {
+          "canceled": {
+            "title": "Canceled",
+            "type": "boolean"
+          }
+        },
+        "required": ["canceled"],
+        "title": "InvitationCanceled",
+        "type": "object"
+      },
+      "InviteRequest": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": ["email", "requested_at", "source"],
+        "title": "InviteRequest",
+        "type": "object"
+      },
+      "InviteRequestDeclined": {
+        "properties": {
+          "declined": {
+            "title": "Declined",
+            "type": "boolean"
+          }
+        },
+        "required": ["declined"],
+        "title": "InviteRequestDeclined",
+        "type": "object"
+      },
+      "JobBrowse": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "inbox_revision": {
+            "title": "Inbox Revision",
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobRow"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": ["jobs", "has_more", "inbox_revision"],
+        "title": "JobBrowse",
+        "type": "object"
+      },
+      "JobCounts": {
+        "properties": {
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "review": {
+            "title": "Review",
+            "type": "integer"
+          },
+          "screened_out": {
+            "title": "Screened Out",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": ["review", "applications", "screened_out", "skipped"],
+        "title": "JobCounts",
+        "type": "object"
+      },
+      "JobDetail": {
+        "properties": {
+          "alternate_postings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AlternatePosting"
+            },
+            "title": "Alternate Postings",
+            "type": "array"
+          },
+          "application_event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Event Id"
+          },
+          "application_prompt_dismissed": {
+            "title": "Application Prompt Dismissed",
+            "type": "boolean"
+          },
+          "avoided_duty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avoided Duty"
+          },
+          "closed_at_stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Submitted",
+                  "Recruiter screen",
+                  "Interviewing",
+                  "Technical interview",
+                  "Final interview",
+                  "Offer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At Stage"
+          },
+          "company": {
+            "title": "Company",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "found_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found At"
+          },
+          "has_current_assessment": {
+            "title": "Has Current Assessment",
+            "type": "boolean"
+          },
+          "has_live_source": {
+            "title": "Has Live Source",
+            "type": "boolean"
+          },
+          "hq_evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hq Evidence"
+          },
+          "hq_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hq Source"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "location_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Source"
+          },
+          "may_be_closed": {
+            "title": "May Be Closed",
+            "type": "boolean"
+          },
+          "next_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Action"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "posted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted At"
+          },
+          "posting_clicked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Clicked At"
+          },
+          "posting_closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Closed At"
+          },
+          "posting_status": {
+            "anyOf": [
+              {
+                "enum": ["Closed", "Posting closed"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Status"
+          },
+          "posting_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Url"
+          },
+          "previous_assessment": {
+            "title": "Previous Assessment",
+            "type": "boolean"
+          },
+          "profile_facts": {
+            "items": {
+              "$ref": "#/components/schemas/SavedFact"
+            },
+            "title": "Profile Facts",
+            "type": "array"
+          },
+          "profile_question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "restored": {
+            "title": "Restored",
+            "type": "boolean"
+          },
+          "restored_screening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoredScreening"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review_pending": {
+            "title": "Review Pending",
+            "type": "boolean"
+          },
+          "review_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Question"
+          },
+          "role_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobRoleLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
+          },
+          "screened_out": {
+            "title": "Screened Out",
+            "type": "boolean"
+          },
+          "screening_criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Criterion"
+          },
+          "screening_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Stage"
+          },
+          "skip_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Skip Reason"
+          },
+          "status": {
+            "enum": [
+              "Not applied yet",
+              "Decided not to apply",
+              "Submitted",
+              "Recruiter screen",
+              "Interviewing",
+              "Technical interview",
+              "Final interview",
+              "Offer",
+              "Rejected",
+              "Declined",
+              "Stage unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed At"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "uncertainties": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncertainties",
+            "type": "array"
+          },
+          "unknowns": {
+            "items": {
+              "$ref": "#/components/schemas/Unknown"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "work_location": {
+            "$ref": "#/components/schemas/WorkLocation"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "company",
+          "work_location",
+          "salary",
+          "status",
+          "next_action",
+          "closed_at_stage",
+          "posting_status",
+          "outcome",
+          "fit",
+          "screening_criterion",
+          "avoided_duty",
+          "reason",
+          "review_pending",
+          "screened_out",
+          "restored",
+          "version",
+          "previous_assessment",
+          "screening_stage",
+          "status_changed_at",
+          "posted_at",
+          "found_at",
+          "skip_reason",
+          "application_event_id",
+          "posting_clicked_at",
+          "application_prompt_dismissed",
+          "posting_url",
+          "alternate_postings",
+          "description",
+          "hq_evidence",
+          "hq_source",
+          "location_source",
+          "has_live_source",
+          "may_be_closed",
+          "posting_closed_at",
+          "has_current_assessment",
+          "evidence",
+          "profile_facts",
+          "uncertainties",
+          "unknowns",
+          "review_question",
+          "profile_question",
+          "role_level",
+          "restored_screening"
+        ],
+        "title": "JobDetail",
+        "type": "object"
+      },
+      "JobFacetOption": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": ["value", "count"],
+        "title": "JobFacetOption",
+        "type": "object"
+      },
+      "JobFacets": {
+        "properties": {
+          "place": {
+            "items": {
+              "$ref": "#/components/schemas/JobFacetOption"
+            },
+            "title": "Place",
+            "type": "array"
+          },
+          "status": {
+            "items": {
+              "$ref": "#/components/schemas/JobFacetOption"
+            },
+            "title": "Status",
+            "type": "array"
+          },
+          "title": {
+            "items": {
+              "$ref": "#/components/schemas/JobFacetOption"
+            },
+            "title": "Title",
+            "type": "array"
+          }
+        },
+        "required": ["title", "place", "status"],
+        "title": "JobFacets",
+        "type": "object"
+      },
+      "JobFit": {
+        "properties": {
+          "location": {
+            "enum": ["eligible", "excluded", "unknown"],
+            "title": "Location",
+            "type": "string"
+          },
+          "pay": {
+            "enum": ["at_or_above_minimum", "preferred_currency", "below_minimum", "unknown"],
+            "title": "Pay",
+            "type": "string"
+          },
+          "requirements": {
+            "enum": ["met", "gaps", "unknown", "conflict"],
+            "title": "Requirements",
+            "type": "string"
+          },
+          "role": {
+            "enum": ["target", "other", "unclear"],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": ["role", "requirements", "location", "pay"],
+        "title": "JobFit",
+        "type": "object"
+      },
+      "JobMetadata": {
+        "properties": {
+          "facets": {
+            "$ref": "#/components/schemas/JobFacets"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": ["total", "facets"],
+        "title": "JobMetadata",
+        "type": "object"
+      },
+      "JobQueueCounts": {
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/JobCounts"
+          }
+        },
+        "required": ["totals"],
+        "title": "JobQueueCounts",
+        "type": "object"
+      },
+      "JobRoleLevel": {
+        "properties": {
+          "level": {
+            "enum": ["entry", "mid", "senior", "staff_principal"],
+            "title": "Level",
+            "type": "string"
+          },
+          "matches_target": {
+            "title": "Matches Target",
+            "type": "boolean"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          }
+        },
+        "required": ["level", "quote", "matches_target"],
+        "title": "JobRoleLevel",
+        "type": "object"
+      },
+      "JobRow": {
+        "properties": {
+          "avoided_duty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avoided Duty"
+          },
+          "closed_at_stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Submitted",
+                  "Recruiter screen",
+                  "Interviewing",
+                  "Technical interview",
+                  "Final interview",
+                  "Offer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At Stage"
+          },
+          "company": {
+            "title": "Company",
+            "type": "string"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "found_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "next_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Action"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "posted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted At"
+          },
+          "posting_status": {
+            "anyOf": [
+              {
+                "enum": ["Closed", "Posting closed"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Status"
+          },
+          "previous_assessment": {
+            "title": "Previous Assessment",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "restored": {
+            "title": "Restored",
+            "type": "boolean"
+          },
+          "review_pending": {
+            "title": "Review Pending",
+            "type": "boolean"
+          },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
+          },
+          "screened_out": {
+            "title": "Screened Out",
+            "type": "boolean"
+          },
+          "screening_criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Criterion"
+          },
+          "screening_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screening Stage"
+          },
+          "skip_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Skip Reason"
+          },
+          "status": {
+            "enum": [
+              "Not applied yet",
+              "Decided not to apply",
+              "Submitted",
+              "Recruiter screen",
+              "Interviewing",
+              "Technical interview",
+              "Final interview",
+              "Offer",
+              "Rejected",
+              "Declined",
+              "Stage unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Changed At"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "work_location": {
+            "$ref": "#/components/schemas/WorkLocation"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "company",
+          "work_location",
+          "salary",
+          "status",
+          "next_action",
+          "closed_at_stage",
+          "posting_status",
+          "outcome",
+          "fit",
+          "screening_criterion",
+          "avoided_duty",
+          "reason",
+          "review_pending",
+          "screened_out",
+          "restored",
+          "version",
+          "previous_assessment",
+          "screening_stage",
+          "status_changed_at",
+          "posted_at",
+          "found_at",
+          "skip_reason"
+        ],
+        "title": "JobRow",
+        "type": "object"
+      },
+      "LocationCatalog": {
+        "properties": {
+          "countries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Countries",
+            "type": "object"
+          },
+          "regions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Regions",
+            "type": "object"
+          },
+          "subregions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Subregions",
+            "type": "object"
+          }
+        },
+        "required": ["countries", "regions", "subregions"],
+        "title": "LocationCatalog",
+        "type": "object"
+      },
+      "MatchPass": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "matches": {
+            "title": "Matches",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": ["started_at", "finished_at", "total", "checked", "matches"],
+        "title": "MatchPass",
+        "type": "object"
+      },
+      "MatchingStatus": {
+        "properties": {
+          "checking": {
+            "$ref": "#/components/schemas/Checking"
+          },
+          "inbox_revision": {
+            "title": "Inbox Revision",
+            "type": "string"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndexRefresh"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_pass": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchPass"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matching": {
+            "title": "Matching",
+            "type": "boolean"
+          },
+          "new_since_visit": {
+            "title": "New Since Visit",
+            "type": "integer"
+          },
+          "onboarding": {
+            "$ref": "#/components/schemas/OnboardingStatus"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "matching",
+          "onboarding",
+          "index",
+          "checking",
+          "latest_pass",
+          "updated_at",
+          "new_since_visit",
+          "inbox_revision"
+        ],
+        "title": "MatchingStatus",
+        "type": "object"
+      },
+      "OnboardingStatus": {
+        "properties": {
+          "brief_saved": {
+            "title": "Brief Saved",
+            "type": "boolean"
+          },
+          "has_evidence": {
+            "title": "Has Evidence",
+            "type": "boolean"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "search_completed": {
+            "title": "Search Completed",
+            "type": "boolean"
+          }
+        },
+        "required": ["brief_saved", "has_evidence", "search_completed", "hidden"],
+        "title": "OnboardingStatus",
+        "type": "object"
+      },
+      "ParsedResume": {
+        "properties": {
+          "certifications": {
+            "items": {
+              "$ref": "#/components/schemas/SavedCredential"
+            },
+            "title": "Certifications",
+            "type": "array"
+          },
+          "education": {
+            "items": {
+              "$ref": "#/components/schemas/SavedCredential"
+            },
+            "title": "Education",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "work_history": {
+            "items": {
+              "$ref": "#/components/schemas/SavedWorkRole"
+            },
+            "title": "Work History",
+            "type": "array"
+          },
+          "work_source_quotes": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Work Source Quotes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "filename",
+          "skills",
+          "languages",
+          "work_history",
+          "education",
+          "certifications",
+          "work_source_quotes"
+        ],
+        "title": "ParsedResume",
+        "type": "object"
+      },
+      "PendingInvitation": {
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "email_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Sent At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": ["email", "approved_at", "email_sent_at", "source"],
+        "title": "PendingInvitation",
+        "type": "object"
+      },
+      "ProductFeedbackCount": {
+        "properties": {
+          "new_count": {
+            "title": "New Count",
+            "type": "integer"
+          }
+        },
+        "required": ["new_count"],
+        "title": "ProductFeedbackCount",
+        "type": "object"
+      },
+      "ProductFeedbackEntry": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          }
+        },
+        "required": ["id", "message", "received_at"],
+        "title": "ProductFeedbackEntry",
+        "type": "object"
+      },
+      "ProductFeedbackPage": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ProductFeedbackEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "new_count": {
+            "title": "New Count",
+            "type": "integer"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "required": ["entries", "next_before", "new_count"],
+        "title": "ProductFeedbackPage",
+        "type": "object"
+      },
+      "ProfileQuestion": {
+        "properties": {
+          "experience": {
+            "title": "Experience",
+            "type": "string"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          }
+        },
+        "required": ["experience", "quote"],
+        "title": "ProfileQuestion",
+        "type": "object"
+      },
+      "Restored": {
+        "properties": {
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Decision Id"
+          },
+          "restored": {
+            "title": "Restored",
+            "type": "boolean"
+          }
+        },
+        "required": ["restored", "decision_id"],
+        "title": "Restored",
+        "type": "object"
+      },
+      "RestoredScreening": {
+        "description": "The screening a restore set aside. A skipped job that was never screened out carries only `restored_from`.",
+        "properties": {
+          "avoided_duty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Avoided Duty"
+          },
+          "evidence": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outcome"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "const": "skipped",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Restored From"
+          },
+          "screening_criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Screening Criterion"
+          },
+          "screening_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Screening Stage"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "restored_from",
+          "version",
+          "outcome",
+          "reason",
+          "screening_criterion",
+          "avoided_duty",
+          "evidence",
+          "screening_stage"
+        ],
+        "title": "RestoredScreening",
+        "type": "object"
+      },
+      "SavedCredential": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "organization": {
+            "default": "",
+            "title": "Organization",
+            "type": "string"
+          },
+          "period": {
+            "default": "",
+            "title": "Period",
+            "type": "string"
+          }
+        },
+        "required": ["id", "name", "organization", "period"],
+        "title": "SavedCredential",
+        "type": "object"
+      },
+      "SavedFact": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": ["id", "text"],
+        "title": "SavedFact",
+        "type": "object"
+      },
+      "SavedProfile": {
+        "properties": {
+          "certifications": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SavedCredential"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Certifications"
+          },
+          "education": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SavedCredential"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Education"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/SavedFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "missing_skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Missing Skills"
+          },
+          "resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedResume"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "work_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SavedWorkRole"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Work History"
+          }
+        },
+        "required": [
+          "facts",
+          "revision",
+          "languages",
+          "missing_skills",
+          "work_history",
+          "education",
+          "certifications",
+          "resume"
+        ],
+        "title": "SavedProfile",
+        "type": "object"
+      },
+      "SavedResume": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          }
+        },
+        "required": ["filename"],
+        "title": "SavedResume",
+        "type": "object"
+      },
+      "SavedWorkRole": {
+        "properties": {
+          "company": {
+            "default": "",
+            "title": "Company",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "location": {
+            "default": "",
+            "title": "Location",
+            "type": "string"
+          },
+          "period": {
+            "default": "",
+            "title": "Period",
+            "type": "string"
+          },
+          "responsibilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Responsibilities",
+            "type": "array"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": ["id", "title", "company", "location", "period", "responsibilities"],
+        "title": "SavedWorkRole",
+        "type": "object"
+      },
+      "ScreenOuts": {
+        "description": "Whether any job ever reached the inbox, and the setting behind most screen-outs among the open jobs checked.",
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "criterion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criterion"
+          },
+          "ever_matched": {
+            "title": "Ever Matched",
+            "type": "boolean"
+          },
+          "screened_out": {
+            "title": "Screened Out",
+            "type": "integer"
+          }
+        },
+        "required": ["ever_matched", "checked", "criterion", "screened_out"],
+        "title": "ScreenOuts",
+        "type": "object"
+      },
+      "ScreeningFeedback": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/FeedbackEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": ["entries"],
+        "title": "ScreeningFeedback",
+        "type": "object"
+      },
+      "SearchCriteria": {
+        "properties": {
+          "authorized": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Authorized",
+            "type": "array"
+          },
+          "avoid": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Avoid",
+            "type": "array"
+          },
+          "avoid_required_duties": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Avoid Required Duties",
+            "type": "array"
+          },
+          "employer_locations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Employer Locations",
+            "type": "array"
+          },
+          "employment_types": {
+            "items": {
+              "enum": [
+                "full-time",
+                "part-time",
+                "contract",
+                "temporary",
+                "internship",
+                "volunteer",
+                "other"
+              ],
+              "type": "string"
+            },
+            "title": "Employment Types",
+            "type": "array"
+          },
+          "exclude_local_payroll": {
+            "default": false,
+            "title": "Exclude Local Payroll",
+            "type": "boolean"
+          },
+          "excluded_posting_languages": {
+            "items": {
+              "pattern": "^[a-z]{2}(?:-[a-z]{2})?$",
+              "type": "string"
+            },
+            "title": "Excluded Posting Languages",
+            "type": "array"
+          },
+          "pay_currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pay Currency"
+          },
+          "pay_period": {
+            "default": "annual",
+            "enum": ["annual", "monthly"],
+            "title": "Pay Period",
+            "type": "string"
+          },
+          "residence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Residence"
+          },
+          "salary_minimum": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Salary Minimum"
+          },
+          "skills": {
+            "items": {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Skills",
+            "type": "array"
+          },
+          "target_levels": {
+            "items": {
+              "enum": ["entry", "mid", "senior", "staff_principal"],
+              "type": "string"
+            },
+            "title": "Target Levels",
+            "type": "array"
+          },
+          "titles": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Titles",
+            "type": "array"
+          },
+          "work_arrangements": {
+            "items": {
+              "enum": ["remote", "hybrid", "onsite"],
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Work Arrangements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "titles",
+          "skills",
+          "avoid",
+          "avoid_required_duties",
+          "target_levels",
+          "residence",
+          "authorized",
+          "employer_locations",
+          "employment_types",
+          "work_arrangements",
+          "excluded_posting_languages",
+          "exclude_local_payroll",
+          "salary_minimum",
+          "pay_currency",
+          "pay_period"
+        ],
+        "title": "SearchCriteria",
+        "type": "object"
+      },
+      "SearchTargetSuggestions": {
+        "properties": {
+          "titles": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Titles",
+            "type": "array"
+          },
+          "work": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Work",
+            "type": "array"
+          }
+        },
+        "required": ["titles", "work"],
+        "title": "SearchTargetSuggestions",
+        "type": "object"
+      },
+      "SessionAccess": {
+        "properties": {
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          }
+        },
+        "required": ["is_admin"],
+        "title": "SessionAccess",
+        "type": "object"
+      },
+      "SessionAdmission": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "open_signup_completed": {
+            "title": "Open Signup Completed",
+            "type": "boolean"
+          }
+        },
+        "required": ["ok", "open_signup_completed"],
+        "title": "SessionAdmission",
+        "type": "object"
+      },
+      "Skipped": {
+        "properties": {
+          "decision_id": {
+            "title": "Decision Id",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": ["skipped", "decision_id"],
+        "title": "Skipped",
+        "type": "object"
+      },
+      "Unknown": {
+        "description": "A setting screening could not decide, with the state of the fact it needs.",
+        "properties": {
+          "criterion": {
+            "title": "Criterion",
+            "type": "string"
+          },
+          "disagreement": {
+            "default": false,
+            "title": "Disagreement",
+            "type": "boolean"
+          },
+          "fact": {
+            "title": "Fact",
+            "type": "string"
+          },
+          "state": {
+            "enum": ["stated", "unstated", "unread"],
+            "title": "State",
+            "type": "string"
+          },
+          "unread_cause": {
+            "anyOf": [
+              {
+                "enum": ["not_run", "deferred", "read_failed", "no_reader", "unplaced"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unread Cause"
+          }
+        },
+        "required": ["criterion", "fact", "state", "unread_cause", "disagreement"],
+        "title": "Unknown",
+        "type": "object"
+      },
+      "WorkLocation": {
+        "properties": {
+          "arrangement": {
+            "anyOf": [
+              {
+                "enum": ["remote", "hybrid", "onsite"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrangement"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "posted": {
+            "title": "Posted",
+            "type": "boolean"
+          }
+        },
+        "required": ["arrangement", "places", "posted"],
+        "title": "WorkLocation",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Rolewatch API responses",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {}
+}

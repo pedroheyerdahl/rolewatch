@@ -12,9 +12,9 @@ from .boards.common import employer_brand, public_url, registrable_domain
 from .config import OPENAI_MODEL, exa_configured
 from .content_hash import digest
 from .description_facts import HeadquartersReading, headquarters
-from .paid_usage import PaidUsageLimit, invoke_openai, provider_observer, structured_model
+from .paid_usage import invoke_openai, provider_observer, shared_read, structured_model
 from .posting_facts import Claim, Fact, PostingFacts, matching_posting_quote
-from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, event, failure_reason
+from .telemetry import EXA_QUOTA_ERROR, event, failure_reason
 
 RESEARCH_RESULT_LIMIT = 8
 RESEARCH_TEXT_CHARS = 4500
@@ -75,7 +75,8 @@ def _research(query, official_domain, board_url, company):
 
 
 def _saved_pages(page_key, fetch):
-    """Share a public source read across accounts. Only a successful fetch is cached."""
+    """Share a public source read across accounts, billed to the index like every read saved for all of them. Only a
+    successful fetch is cached."""
     if provider_observer.get() is not None:
         return fetch()
     since = datetime.now(UTC) - timedelta(days=EMPLOYER_PAGES_DAYS)
@@ -84,7 +85,8 @@ def _saved_pages(page_key, fetch):
     try:
         with store.claim_posting_facts("employer_pages", page_key) as conn:
             if (found := store.saved_employer_pages(page_key, since, conn=conn)) is None:
-                found = fetch()
+                with shared_read():
+                    found = fetch()
                 store.save_employer_pages(page_key, found, conn=conn)
     except DatabaseError as error:
         if found is None:
@@ -112,13 +114,10 @@ def research(posting):
         pages = _saved_pages(digest([query, official, board_url]), partial(_research, query, official, board_url, company))
         return pages, None
     except (exa_client.ExaError, DatabaseError) as error:
-        limit = error.__cause__
-        if isinstance(limit, PaidUsageLimit) and limit.reason == MONTHLY_BUDGET_ERROR and limit.work_deferred:
-            raise limit from None
         reason = failure_reason(error)
         provider = "exa" if isinstance(error, exa_client.ExaError) else None
         event("employer_research_unavailable", level="warn", provider=provider, reason=reason)
-        return (), reason if reason in (EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR) else "employer_research_unavailable"
+        return (), reason if reason == EXA_QUOTA_ERROR else "employer_research_unavailable"
 
 
 class Headquarters(HeadquartersReading):

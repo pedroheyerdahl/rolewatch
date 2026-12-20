@@ -1,6 +1,5 @@
 """Read every active index source at the crawl slots with the existing board adapters, or a chosen subset on demand."""
 import argparse
-import json
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
@@ -17,7 +16,7 @@ from uuid import uuid4
 import psycopg
 
 from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, ats_lead, feeds, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, FEEDS, ats_lead, feeds, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
@@ -259,7 +258,10 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               generation_deferred=isinstance(
                                                   failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
                                               extractor_terminal=isinstance(failure, extracted.Unsupported),
-                                              stopped=stopped)
+                                              stopped=stopped,
+                                              # A feed answering gone means our URL is stale, not that its ads are.
+                                              board_gone=(source["kind"] not in FEEDS and isinstance(failure, HTTPError)
+                                                          and failure.code in (404, 410)))
     except CancelledError:
         raise
     except Exception as exc:
@@ -592,23 +594,12 @@ def refresh_watched(run):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Crawl a chosen subset of the index's active sources now and "
                                                  "report where the time went.")
-    parser.add_argument("command", nargs="?", choices=("facts-backlog",))
     parser.add_argument("--kind", action="append", default=[], help="A source kind, such as greenhouse. Repeatable.")
     parser.add_argument("--host", action="append", default=[], help="A source host, such as api.ashbyhq.com. "
                                                                      "Repeatable.")
     parser.add_argument("--source", action="append", type=int, default=[], help="A source ID. Repeatable.")
     parser.add_argument("--limit", type=int, help="Crawl at most this many of the matching sources, chosen at random.")
     args = parser.parse_args(argv)
-    if args.command == "facts-backlog":
-        from .index_facts import run_index_facts
-
-        if args.kind or args.host or args.source or args.limit is not None:
-            parser.error("facts-backlog does not take source filters")
-        with connection_pool() as pool, bind_connection_pool(pool):
-            report = run_index_facts(announce=lambda line: print(line, flush=True))
-            if report is not None:
-                print(json.dumps(report, indent=2))
-        return
     if not (args.kind or args.host or args.source or args.limit):
         parser.error("choose sources with --kind, --host, --source or --limit")
     with connection_pool(max_size=INDEX_WRITERS + 8) as pool, bind_connection_pool(pool):

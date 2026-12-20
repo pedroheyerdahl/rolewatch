@@ -42,6 +42,11 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
         "candidates": 5, "known": 2, "rejected_earlier": 2, "failed": 1, "new": 0}
     # It is read once more at the end of the harvest.
     assert boards.reads == [board("flaky")] * 2
+    # A worker restart resumes an unfinished harvest without reading again what it decided, a failure included.
+    boards.reads.clear()
+    assert index_harvest.harvest("CC-MAIN-2026-47")["greenhouse"] == {
+        "candidates": 5, "known": 2, "rejected_earlier": 2, "decided_earlier": 1}
+    assert boards.reads == []
     # A later crawl reads a rejected board again only once its rejection is older than the backoff.
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-03")
@@ -656,6 +661,9 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable
         {"url": "https://geblokkeerd.nl", "reason": "blocked"}]
     # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
     assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
+                                                              "rejected_earlier": 1}
+    # Until the harvest completes, a restart skips the sites it validated, whose sources are sitemap URLs.
+    assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "decided_earlier": 2,
                                                               "rejected_earlier": 1}
 
 

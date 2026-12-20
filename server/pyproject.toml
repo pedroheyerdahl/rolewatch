@@ -35,7 +35,7 @@ dev = [
     "deptry==0.23.0",
     "import-linter==2.17",
     "ruff==0.17.6",
-    "vulture==2.14",
+    "vulture==2.16",
 ]
 # Regenerates rolewatch/city_countries.json: uv run --group gazetteer python -m rolewatch.city_names
 gazetteer = ["geonamescache==3.0.2"]
@@ -70,6 +70,8 @@ DEP004 = ["geonamescache"]
 
 [tool.vulture]
 paths = ["rolewatch", "vulture_allowlist.py"]
+# Response models: Pydantic reads their fields, nothing in Python does.
+exclude = ["rolewatch/api_responses.py"]
 min_confidence = 60
 ignore_names = ["cls", "model_config"]
 ignore_decorators = ["@app.get", "@app.post", "@app.put", "@app.patch", "@app.delete", "@app.exception_handler",

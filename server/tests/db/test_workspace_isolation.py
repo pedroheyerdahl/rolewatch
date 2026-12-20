@@ -11,7 +11,8 @@ from psycopg.errors import (CheckViolation, ForeignKeyViolation, InsufficientPri
                             LockNotAvailable)
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, ingest_fixture, process_next, record_absences, record_presence, refresh_index, run_issues
+from tests.search_fixtures import (expire_claims, ingest_fixture, new_workspace, process_next, record_absences, record_presence,
+                                   refresh_index, run_issues)
 
 from rolewatch import screening_runs
 from rolewatch import api, index_crawl, index_text, pilot, store, worker
@@ -21,13 +22,6 @@ from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
                                   daily_budget, record_usage, reserve_call)
 from datetime import UTC
-
-def new_workspace(subject):
-    email = f"{subject.removeprefix('user_')}@example.test"
-    store.allow_workspace_email(email)
-    workspace, _ = store.provision_workspace(subject, email)
-    return workspace
-
 
 def workspace_scope(subject):
     workspace_id = store.workspace_id_for_subject(subject)
@@ -168,7 +162,9 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
         assert len(set(backend)) == 1
         with store.bind_connection_pool(pool), store.db(control=True) as conn:
             assert conn.info.backend_pid == backend[0]
-            assert conn.execute("SELECT current_user = session_user AS login").fetchone()['login']
+            # Control work runs as the login, which like production's owns the schema without superuser rights.
+            assert conn.execute("""SELECT current_user = session_user AND NOT rolsuper AND NOT rolbypassrls AS owner
+                                   FROM pg_roles WHERE rolname = session_user""").fetchone()['owner']
             assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
             assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == {
                 'idle_in_transaction_session_timeout': '10min'}

@@ -21,7 +21,7 @@ from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import screening_runs, api, exa_client, paid_usage, resume, source_http, stops, store, worker
+from rolewatch import screening_runs, api, employer, exa_client, paid_usage, resume, source_http, stops, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID, OPENAI_MODEL
 from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, background_work, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
@@ -121,7 +121,8 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     for _ in range(2):
         response = pilot_client.post(path, headers=alice, json=invite)
         assert response.status_code == 200
-        assert response.json() == {"email": "new.user@example.test", "status": "ready", "email_sent": False}
+        assert response.json() == {"email": "new.user@example.test", "status": "ready", "email_sent": False,
+                                   "workspace_id": None}
 
     overview = pilot_client.get(workspaces, headers=alice).json()
     assert overview["invite_requests"] == []
@@ -212,7 +213,8 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     invitation = pilot_client.post("/api/admin/invitations/approve", headers=token(), json={
         "email": "evan@example.test", "send_email": True,
     })
-    assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity"}
+    assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity", "email_sent": None,
+                                 "workspace_id": None}
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
     assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
     assert admin["invite_only"] is False
@@ -403,9 +405,9 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
                             (id,auth_subject,email,first_matches_email_due_at,first_matches_email_retry_at)
                         VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours',
                                 now()+interval '5 minutes')""")
-        # A crawl finished hours ago and nothing was read since. Today's discovery ran.
+        # A crawl finished hours ago with its coverage report. Today's discovery ran.
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
-                        VALUES (now(),'complete',now()-interval '3 hours','{"description_facts":{"unread":0}}')""")
+                        VALUES (now(),'complete',now()-interval '4 hours','{"description_facts":{"unread":3}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
                      (f"discovery-{datetime.now(UTC).date().isoformat()}",))
         # A Workday site the daily dataset leaves out has gone two days without a complete read.
@@ -427,11 +429,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     # A backlog allowance left set after its last day.
     monkeypatch.setenv("INFERENCE_BACKLOG_USD", "10")
     monkeypatch.setenv("INFERENCE_BACKLOG_UNTIL", (datetime.now(UTC).date() - timedelta(days=1)).isoformat())
-    # With every opening read, quiet reads are healthy.
+    # Openings waiting for a screening to read them are healthy. A crawl the facts pass never reported is not.
     stops.watch()
     with store.db(control=True) as conn:
-        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_reads_idle'").fetchone() is None
-        conn.execute("""UPDATE rolewatch_index.crawl_runs SET summary='{"description_facts":{"unread":3}}'""")
+        assert conn.execute("SELECT FROM rolewatch_control.stops WHERE reason='index_facts_stalled'").fetchone() is None
+        conn.execute("UPDATE rolewatch_index.crawl_runs SET summary=NULL")
 
     before_digest = datetime.combine(datetime.now(stops.ZONE).date(), time(7, 59), stops.ZONE)
     stops.deliver_alerts("user_alice", now=before_digest)
@@ -446,7 +448,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["to"] == ["alice@example.test"]
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
-    assert "(index_reads_idle)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
+    assert "(index_facts_stalled)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_blocked)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
@@ -517,7 +519,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
     monkeypatch.setattr(source_http.OPENER, "open", send)
     assert pilot_client.post("/internal/invite-requests", json={"email": email}).status_code == 201
     failed = pilot_client.post(approve_path, headers=admin, json=approval).json()
-    assert failed == {"email": email, "status": "ready", "email_sent": False}
+    assert failed == {"email": email, "status": "ready", "email_sent": False, "workspace_id": None}
     saved = pilot_client.get(overview, headers=admin).json()
     assert saved["invite_requests"] == []
     (pending,) = saved["invitations"]
@@ -525,7 +527,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
     pending_send = {"email": email, "approved_at": pending["approved_at"]}
     with ThreadPoolExecutor(max_workers=2) as pool:
         sent = list(pool.map(lambda _: pilot_client.post(email_path, headers=admin, json=pending_send).json(), range(2)))
-    assert sent == [{"email": email, "status": "ready", "email_sent": True}] * 2
+    assert sent == [{"email": email, "status": "ready", "email_sent": True, "workspace_id": None}] * 2
     assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
     saved = pilot_client.get(overview, headers=admin).json()
     first_sent_at = saved["invitations"][0]["email_sent_at"]
@@ -956,6 +958,26 @@ def test_a_shared_read_is_billed_to_the_index_and_keeps_the_share_background_wor
     assert budget == {"spent_dollars": Decimal("0.01")}
 
 
+def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_client, token, monkeypatch,
+                                                                         exa_transport):
+    """The saved pages serve every account, so an account with no budget left still gets the search."""
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    workspace = store.workspace_id_for_subject("user_alice")
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,estimated_dollars)
+                        VALUES (%s,%s,'openai',1,%s)""", (workspace, datetime.now(UTC).date(), MONTHLY_PROVIDER_BUDGET))
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = b'{"results":[],"costDollars":{"total":0.004}}'
+    posting = {"key": "ashby:fixture", "url": "https://jobs.ashbyhq.com/northstar/fixture", "company": "Northstar"}
+    with store.bind_workspace(workspace):
+        assert employer.research(posting) == ((), None)
+    with store.db(control=True) as conn:
+        usage = conn.execute("""SELECT workspace_id, calls, estimated_dollars FROM rolewatch_control.provider_usage
+                                WHERE provider='exa'""").fetchall()
+    assert usage == [{"workspace_id": INDEX_WORKSPACE_ID, "calls": 1, "estimated_dollars": Decimal("0.004")}]
+
+
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
     store.migrate()
     store.allow_workspace_email("alice@example.test")
@@ -988,7 +1010,8 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert pilot_client.get("/api/profile", headers=bob).status_code == 423
     assert pilot_client.get("/api/session", headers=bob).status_code == 423
     invitation = pilot_client.post("/api/admin/invitations/approve", headers=alice, json={"email": "bob@example.test"})
-    assert invitation.json() == {"email": "bob@example.test", "status": "blocked", "workspace_id": str(bob_id)}
+    assert invitation.json() == {"email": "bob@example.test", "status": "blocked", "workspace_id": str(bob_id),
+                                 "email_sent": None}
 
     with store.bind_workspace(bob_id), pytest.raises(store.WorkspaceBlocked):
         reserve_call("openai", Decimal("0.01"))

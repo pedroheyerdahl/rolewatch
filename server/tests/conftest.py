@@ -1,6 +1,7 @@
 import json
 import os
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from rolewatch import api, index_harvest, index_match, index_store, paid_usage, screening_runs, source_http, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
@@ -104,25 +105,88 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.skip(reason="set ROLEWATCH_TEST_DB_URL to a disposable PostgreSQL database"))
 
 
-@contextmanager
-def temporary_database():
-    admin_url = os.environ["ROLEWATCH_TEST_DB_URL"]
-    database_name = f"rolewatch_test_{uuid4().hex}"
-    name = sql.Identifier(database_name)
-    with psycopg.connect(admin_url, autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
-        try:
-            yield make_conninfo(admin_url, dbname=database_name)
-        finally:
-            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
+# Tests connect as production does: a login that owns the schema but is neither superuser nor BYPASSRLS.
+APP_LOGIN = "rolewatch_test_app"
+# One lock for everything a run creates once in the cluster: the roles and the migrated templates.
+CLUSTER_LOCK = "SELECT pg_advisory_lock(hashtext('rolewatch_test_cluster'))"
 
 
-def pytest_sessionstart(session):
-    # Create the cluster-wide workspace role once, before parallel workers race to migrate.
+def pytest_configure(config):
+    # Parallel workers inherit the name, so one run migrates once and every test database is a copy.
+    if not hasattr(config, "workerinput"):
+        os.environ["ROLEWATCH_TEST_TEMPLATE"] = f"rolewatch_template_{uuid4().hex}"
+
+
+def pytest_sessionfinish(session):
     if os.getenv("ROLEWATCH_TEST_DB_URL") and not hasattr(session.config, "workerinput"):
-        with temporary_database() as url, pytest.MonkeyPatch.context() as env:
-            env.setenv("DATABASE_URL", url)
-            store.migrate()
+        # A run that never reached PostgreSQL has no templates to drop.
+        with suppress(psycopg.OperationalError), psycopg.connect(os.environ["ROLEWATCH_TEST_DB_URL"],
+                                                                 autocommit=True) as admin:
+            for local in (False, True):
+                admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(template_name(local))))
+
+
+@cache
+def cluster_roles():
+    """Create the cluster-wide roles once, before any database. The baseline grants the workspace role to the login
+    running it, which needs the admin option, as a restore does (OPERATIONS.md)."""
+    with psycopg.connect(os.environ["ROLEWATCH_TEST_DB_URL"], autocommit=True) as admin:
+        admin.execute(CLUSTER_LOCK)
+        admin.execute(sql.SQL("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname={login}) THEN
+                    CREATE ROLE {role} LOGIN PASSWORD {login};
+                END IF;
+                IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='rolewatch_workspace') THEN
+                    CREATE ROLE rolewatch_workspace NOLOGIN;
+                END IF;
+            END $$;
+            GRANT rolewatch_workspace TO {role} WITH ADMIN TRUE, INHERIT FALSE, SET TRUE;
+        """).format(login=sql.Literal(APP_LOGIN), role=sql.Identifier(APP_LOGIN)))
+
+
+def create_database(admin, database_name, template="template1"):
+    """A database the app login owns, and the login's connection to it."""
+    admin_url = os.environ["ROLEWATCH_TEST_DB_URL"]
+    admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(
+        sql.Identifier(database_name), sql.Identifier(template), sql.Identifier(APP_LOGIN)))
+    # pgvector is not a trusted extension, so the administrator installs it, as on production.
+    with psycopg.connect(make_conninfo(admin_url, dbname=database_name), autocommit=True) as database:
+        database.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    return make_conninfo(admin_url, dbname=database_name, user=APP_LOGIN, password=APP_LOGIN)
+
+
+def template_name(local):
+    return os.environ["ROLEWATCH_TEST_TEMPLATE"] + ("_local" if local else "")
+
+
+def migrated_template(*, local):
+    """The run's migrated database that tests copy, built by whichever worker asks first. `local` adds the local
+    workspace."""
+    cluster_roles()
+    name = template_name(local)
+    with psycopg.connect(os.environ["ROLEWATCH_TEST_DB_URL"], autocommit=True) as admin:
+        admin.execute(CLUSTER_LOCK)
+        if admin.execute("SELECT 1 FROM pg_database WHERE datname=%s", (name,)).fetchone() is None:
+            try:
+                with pytest.MonkeyPatch.context() as env:
+                    env.setenv("DATABASE_URL", create_database(admin, name))
+                    store.migrate(provision_local=local)
+            except BaseException:
+                admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+                raise
+    return name
+
+
+@contextmanager
+def temporary_database(template="template1"):
+    cluster_roles()
+    database_name = f"rolewatch_test_{uuid4().hex}"
+    with psycopg.connect(os.environ["ROLEWATCH_TEST_DB_URL"], autocommit=True) as admin:
+        try:
+            yield create_database(admin, database_name, template)
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(database_name)))
 
 
 @pytest.fixture
@@ -140,9 +204,18 @@ def unmigrated_database(database_environment, monkeypatch):
 
 
 @pytest.fixture
-def disposable_database(unmigrated_database):
+def operator_url():
+    """The superuser's connection to the test's database, for steps the app login may not take."""
+    return lambda: make_conninfo(os.environ["ROLEWATCH_TEST_DB_URL"],
+                                 dbname=conninfo_to_dict(os.environ["DATABASE_URL"])["dbname"])
+
+
+@pytest.fixture
+def disposable_database(database_environment, monkeypatch):
     """Isolate tests that exercise real commits or multiple connections."""
-    store.migrate()
+    with temporary_database(migrated_template(local=False)) as url:
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield
 
 
 @pytest.fixture
@@ -152,16 +225,15 @@ def local_workspace():
 
 
 @pytest.fixture
-def workspace_database(unmigrated_database, local_workspace):
-    store.migrate(provision_local=True)
+def workspace_database(database_environment, monkeypatch, local_workspace):
+    with temporary_database(migrated_template(local=True)) as url:
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield
 
 
 @pytest.fixture(scope="session")
 def rollback_database():
-    with temporary_database() as url:
-        with pytest.MonkeyPatch.context() as env:
-            env.setenv("DATABASE_URL", url)
-            store.migrate(provision_local=True)
+    with temporary_database(migrated_template(local=True)) as url:
         yield url
 
 

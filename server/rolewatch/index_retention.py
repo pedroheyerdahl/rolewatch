@@ -8,7 +8,7 @@ ROLEWATCH_INDEX_RETENTION=on; until then each daily run is a dry run.
 
 Steps, by how long an opening has been closed:
 - any time: search embeddings no open opening's current posting uses (matching reads only open openings), and saved
-  reads of a step no current digest or `read_reuse.KEPT` names, three days after they were saved;
+  reads of a step no current digest or `read_reuse.KEPT` names, three days after the step changed;
 - 14 days: versions no source shows, saved description reads no kept posting shares, and each remaining posting's raw
   board data, board facts and description beyond the excerpt dedup compares;
 - 30 days (the end of dedup's window for closed openings): the excerpt, leaving a small record;
@@ -139,25 +139,30 @@ def _drop_embeddings(conn, apply, totals, _bench):
 def _drop_retired_reads(conn, apply, totals, _bench):
     """A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved
     reads again unless `read_reuse.KEPT` carries them or their model reading still matches. Without this they stay,
-    a full copy of every read per change. Rows are deleted once RETIRED_READ_DAYS old, counted from saved_at, so the grace
-    for a rollback is the row's age, not time since the change."""
+    a full copy of every read per change. They go RETIRED_READ_DAYS after the change, so a rollback inside that grace
+    finds every read, however old. Reads are saved under a digest until its step changes, so the newest read under a
+    retired digest dates the change."""
     live = sorted(set(ai_steps.digests().values())
                   | {kept.step_digest for steps in read_reuse.KEPT.values() for kept in steps})
     readings = sorted(set(ai_steps.reading_digests(ai_steps.STEPS).values()))
+    # shortcut: a digest nothing was saved under in the days before it retired (a quiet step, or one `read_reuse.KEPT`
+    # listed) gets less grace, upgrade to a recorded change time if such reads become costly to buy again.
+    retired = [row["step_digest"] for row in conn.execute(f"""
+        SELECT step_digest FROM rolewatch_index.saved_facts WHERE step_digest<>ALL(%s)
+        GROUP BY step_digest HAVING max(saved_at)<now()-make_interval(days=>{RETIRED_READ_DAYS})""", (live,))]
     after = ("", "")
     while True:
         row = conn.execute(f"""
             WITH batch AS (SELECT step_digest,read_digest,pg_column_size(s.*) AS bytes
                            FROM rolewatch_index.saved_facts s
-                           WHERE (step_digest,read_digest)>(%(step)s,%(read)s) AND step_digest<>ALL(%(live)s)
+                           WHERE (step_digest,read_digest)>(%(step)s,%(read)s) AND step_digest=ANY(%(retired)s)
                              AND (reading_digest IS NULL OR reading_digest<>ALL(%(readings)s))
-                             AND saved_at<now()-make_interval(days=>{RETIRED_READ_DAYS})
                            ORDER BY step_digest,read_digest LIMIT {RETIRED_BATCH})
             SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes,
                    (array_agg(step_digest ORDER BY step_digest DESC,read_digest DESC))[1] AS step,
                    (array_agg(read_digest ORDER BY step_digest DESC,read_digest DESC))[1] AS read,
                    array_agg(step_digest) AS steps,array_agg(read_digest) AS reads
-            FROM batch""", {"step": after[0], "read": after[1], "live": live, "readings": readings}).fetchone()
+            FROM batch""", {"step": after[0], "read": after[1], "retired": retired, "readings": readings}).fetchone()
         if not row["rows"]:
             return
         if apply:
@@ -288,6 +293,7 @@ def _delete_openings(conn, apply, totals, bench):
             _delete_facts(conn, facts)
             # The facts pass already drops location keys and read demand of openings no longer open.
             for table, column in (("opening_merges", "opening_id"), ("opening_merges", "into_id"),
+                                  ("dedup_decisions", "opening_id"), ("dedup_decisions", "other_id"),
                                   ("posting_presence", "opening_id"), ("posting_versions", "opening_id")):
                 conn.execute(f"DELETE FROM rolewatch_index.{table} WHERE {column}=ANY(%s)", (ids,))
             # Merged openings go first: each names the opening it went into.
@@ -340,9 +346,28 @@ def _drop_texts(conn, apply, totals, _bench):
 STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _delete_openings, _drop_texts)
 
 
+def _saved_facts_storage(conn):
+    # Read about 4 MiB of heap pages, even if the cache has grown to several GB, and extrapolate from their live rows.
+    # A row's size counts its out-of-line values, so it compares with the heap plus TOAST, not the heap alone.
+    return conn.execute("""
+        WITH sample AS (
+            SELECT least(100.0, 100.0 * 4194304 / greatest(pg_relation_size('rolewatch_index.saved_facts'), 1)) AS percent
+        ), tuples AS (
+            SELECT sum(pg_column_size(f)) AS bytes
+            FROM rolewatch_index.saved_facts f TABLESAMPLE SYSTEM ((SELECT percent FROM sample))
+        )
+        SELECT pg_table_size('rolewatch_index.saved_facts') AS table_bytes,
+               pg_total_relation_size('rolewatch_index.saved_facts') AS total_bytes,
+               CASE WHEN percent = 100 THEN coalesce(bytes, 0)
+                    ELSE round(bytes * 100.0 / percent)::bigint
+               END AS estimated_live_tuple_bytes
+        FROM sample CROSS JOIN tuples
+        """).fetchone()
+
+
 def trim(check_stopping, *, apply):
     """Run every step, committing each batch, so locks stay short and a stopping worker loses one batch. Returns each
-    step's rows and bytes, removed or, in a dry run, due."""
+    step's rows and bytes, removed or, in a dry run, due, and the observed saved-facts cache size."""
     bench = bench_digests()
     totals = {}
     # Without it, keeping a shared saved read scans every version. While another process builds it, the worker retries
@@ -363,11 +388,13 @@ def trim(check_stopping, *, apply):
                 for _ in step(conn, apply, totals, bench):
                     conn.commit()
                     check_stopping()
+            saved_facts_storage = _saved_facts_storage(conn)
         finally:
             conn.rollback()
             conn.execute("DROP TABLE IF EXISTS pg_temp.retention_pinned")
             conn.execute("RESET statement_timeout")
-    return {"applied": apply, "seconds": round(monotonic() - started), "steps": totals}
+    return {"applied": apply, "seconds": round(monotonic() - started), "steps": totals,
+            "saved_facts_storage": saved_facts_storage}
 
 
 def retention_tick():

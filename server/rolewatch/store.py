@@ -75,7 +75,8 @@ MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases
               (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening),
               (73, workday_queue.add_exact_check_time), (74, source_discovery.record_discovered_sources),
               (75, index_facts.index_workday_holds), (76, continuous_matching.resume_legacy_billing_runs),
-              (77, source_discovery.discovery_cycles))
+              (77, registry_harvest.resume_reads),
+              (78, index_facts.read_on_first_need), (79, source_discovery.discovery_cycles))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

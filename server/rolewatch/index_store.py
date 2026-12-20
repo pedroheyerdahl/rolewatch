@@ -41,6 +41,8 @@ SOURCE_FAILURE_LIMIT = 5
 # every week, so a board that recovered resumes. One still broken pauses again at once.
 PAUSED_FIRST_RETRY = timedelta(days=1)
 PAUSED_RETRY = timedelta(days=7)
+# The pause, the retry a day later and one weekly retry: a board still gone then has been gone for over a week.
+SOURCE_RETIRE_FAILURES = SOURCE_FAILURE_LIMIT + 2
 DEADLOCK_ATTEMPTS = 3
 SLOW_CRAWL_WRITE_MS = 5_000
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
@@ -124,13 +126,16 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered boards by board_identity, and the URLs this crawl or a recent one rejected."""
+    """Registered boards by board_identity, the URLs a recent crawl rejected, and the outcome of each URL this crawl's
+    unfinished run already decided."""
     known = {board_identity(row["kind"], row["url"]) for row in conn.execute("SELECT kind,url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
-           WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
-        (crawl, SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
-    return known, rejected
+           WHERE rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
+        (SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
+    decided = {row["url"]: row["outcome"] for row in conn.execute(
+        "SELECT url,outcome FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))}
+    return known, rejected, decided
 
 
 def renew_harvest(conn, crawl):
@@ -140,6 +145,8 @@ def renew_harvest(conn, crawl):
 def record_harvested_board(conn, crawl, board, outcome, origin):
     """Return newly registered source IDs, or record a permanent rejection."""
     renew_harvest(conn, crawl)
+    conn.execute("""INSERT INTO rolewatch_index.harvest_reads (crawl,url,outcome) VALUES (%s,%s,%s)
+                    ON CONFLICT (crawl,url) DO UPDATE SET outcome=EXCLUDED.outcome""", (crawl, board["url"], outcome))
     if outcome == "validated":
         # A site's validation finds its sources. A board is its own source.
         ids = [register_source(conn, source["kind"], source["url"], source["name"], origin,
@@ -160,6 +167,8 @@ def record_harvested_board(conn, crawl, board, outcome, origin):
 
 
 def finish_harvest(conn, crawl, report):
+    if report is not None:  # A failed run is claimed again and resumes from its decided reads.
+        conn.execute("DELETE FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))
     conn.execute("""UPDATE rolewatch_index.harvests SET state=%s,finished_at=now(),report=%s WHERE crawl=%s""",
                  ("failed" if report is None else "complete", None if report is None else Jsonb(report), crawl))
 
@@ -257,29 +266,6 @@ def record_crawl_facts(conn, run_id, report):
     conn.execute("""UPDATE rolewatch_index.crawl_runs
                     SET summary=summary || jsonb_build_object('description_facts',%s::jsonb)
                     WHERE id=%s""", (Jsonb(report), run_id))
-
-
-def claim_description_facts(conn, claim_id):
-    return conn.execute("""
-        INSERT INTO rolewatch_index.description_facts_lease (claim_id,expires_at)
-        VALUES (%s,clock_timestamp()+interval '5 minutes')
-        ON CONFLICT (singleton) DO UPDATE SET claim_id=excluded.claim_id,expires_at=excluded.expires_at
-        WHERE description_facts_lease.expires_at<=clock_timestamp()
-        RETURNING true
-    """, (claim_id,)).fetchone() is not None
-
-
-def renew_description_facts(conn, claim_id):
-    # A lapsed lease is still ours until another claim replaces it, and that replacement is what stops a stale poll.
-    renewed = conn.execute("""UPDATE rolewatch_index.description_facts_lease
-        SET expires_at=clock_timestamp()+interval '5 minutes'
-        WHERE claim_id=%s""", (claim_id,)).rowcount
-    if not renewed:
-        raise CancelledError
-
-
-def release_description_facts(conn, claim_id):
-    conn.execute("DELETE FROM rolewatch_index.description_facts_lease WHERE claim_id=%s", (claim_id,))
 
 
 def queue_extractors(conn, misses):
@@ -807,13 +793,15 @@ def save_leads(conn, source_id, postings, gone, fetched):
 
 def posting_hosts(conn):
     """One open posting URL for each host the index's openings are published on."""
+    # Only the host and URL leave the versions scan (OFFSET 0 keeps it apart), so neither the join nor the sort carries
+    # whole postings, which outgrew temp_file_limit and failed every Common Crawl harvest.
     return conn.execute("""
         SELECT DISTINCT ON (host) host, url FROM (
-            SELECT lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host, v.posting->>'url' AS url
-            FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE o.state='open') postings
-        WHERE host IS NOT NULL ORDER BY host
+            SELECT v.opening_id, v.version, v.posting->>'url' AS url,
+                   lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host
+            FROM rolewatch_index.posting_versions v OFFSET 0) v
+        JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
+        WHERE o.state='open' AND host IS NOT NULL ORDER BY host
     """).fetchall()
 
 
@@ -912,7 +900,7 @@ def _write_board_facts(conn, facts_by_version, *, first_read=False):
         # Fence an older reader at publication time, after parsing, so activation only waits for writes.
         query = """
             UPDATE rolewatch_index.version_board_facts b SET facts=read.facts,revision=%(revision)s,
-                location_digest=read.digest
+                location_digest=read.digest,location_checked=NULL
             FROM unnest(%(ids)s::bigint[],%(versions)s::text[],%(facts)s::jsonb[],%(digests)s::text[])
                 AS read(opening_id,version,facts,digest)
             WHERE (b.version,b.opening_id)=(read.version,read.opening_id) AND b.revision<>%(revision)s
@@ -1251,19 +1239,21 @@ def record_closure_checks(source, candidates, checks):
     return _write(save)[0]
 
 
-def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True):
+def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True, board_gone=False):
     if count_failure and step["state"] != "complete":
         # A source paused for review keeps its cleared count, so a read that started before the pause and fails after
         # it cannot make it look failure-paused.
-        paused = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
+        failures = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
                                 WHEN state='paused' AND consecutive_failures<%s THEN consecutive_failures
                                 ELSE consecutive_failures+1 END,
                             state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                            updated_at=now() WHERE id=%s RETURNING consecutive_failures=%s AS paused""",
-                              (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)
-                              ).fetchone()["paused"]
-        if paused:
+                            updated_at=now() WHERE id=%s RETURNING consecutive_failures""",
+                                (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"])
+                                ).fetchone()["consecutive_failures"]
+        if failures == SOURCE_FAILURE_LIMIT:
             event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
+        elif board_gone and failures >= SOURCE_RETIRE_FAILURES:
+            step = {**step, "closed": step["closed"] + _retire(conn, source)}
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
@@ -1271,6 +1261,19 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                  (run["id"], source["id"], step["state"], step["seen"], step["new_openings"], step["new_versions"],
                   step["closed"], error, duration_ms, write_ms))
+
+
+def _retire(conn, source):
+    """Stop reading a board its provider still answers as gone on the retries after its pause, and close what it
+    listed, which no read would close otherwise. A retired source is never read again. Returns the count closed."""
+    keys = [row["posting_key"] for row in conn.execute(
+        "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source["id"],))]
+    closed, _ = close_absent(conn, source["id"], [], set(), [], gone_keys=keys)
+    # No read is newer than infinity, so a read another run began before this one saves nothing either.
+    conn.execute("""UPDATE rolewatch_index.sources SET state='retired',read_started_at='infinity',updated_at=now()
+                    WHERE id=%s""", (source["id"],))
+    event("index_source_retired", level="warn", reason=f"board_gone: {source['kind']}")
+    return closed
 
 
 def _completed(conn, source_id, through, seen):
@@ -1331,7 +1334,8 @@ def _board_presence(conn, source, started, complete):
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
                        without_posting=(), retry=(), fetched=None, extractor_spec=None, extractor_drift=False,
-                       extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False):
+                       extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False,
+                       board_gone=False):
     """Save one source read of a crawl and its step in one transaction.
 
     started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
@@ -1339,7 +1343,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
     found no posting on, retry the new pages whose read failed in passing, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
-    run stopped, so it records no step and counts as no failure of its source."""
+    run stopped, so it records no step and counts as no failure of its source. board_gone says the provider answered
+    that the board itself no longer exists."""
     write_started = monotonic()
 
     def save(conn):
@@ -1438,7 +1443,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                          (source["id"],))
         with _crawl_write_phase(source, "record_step"):
             _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                         count_failure=not (extractor_drift or extractor_terminal))
+                         count_failure=not (extractor_drift or extractor_terminal), board_gone=board_gone)
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
 
     with _crawl_write_phase(source, "transaction"):
@@ -1753,69 +1758,56 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def unread_versions(conn, step_digest, limit=None):
-    """Stream the first `limit` (all when None) of the open index's current versions with no saved read at the step:
-    the ones a search ranked, most recently demanded first, then every one newest first, with whether each was
-    demanded and the board facts that order the reads. A demanded version comes again in the second part; callers
-    keep its first appearance. The board refresh publishes the read key with the labels.
-    Until then screening can still read a version directly from its frozen payload.
-
-    Read demand separately so a misestimate of the open versions cannot rescan read_demand for each opening.
-    Sort the combined keys once. The ordered lookup adds board facts after the cut without sorting those facts."""
-    unread = """o.state='open' AND b.revision=%(board_revision)s AND b.location_digest IS NOT NULL
-                AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
-                                WHERE f.step_digest=%(step)s AND f.read_digest=b.location_digest)"""
-    with conn.cursor("unread_versions") as cursor:
-        cursor.execute(f"""
-            WITH picked AS (
-                SELECT v.opening_id,v.version,b.location_digest,true AS demanded,d.demanded_at,NULL::timestamptz AS seen_at
-                FROM rolewatch_index.read_demand d
-                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(d.opening_id,d.version)
-                JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
-                JOIN rolewatch_index.version_board_facts b ON (b.opening_id,b.version)=(v.opening_id,v.version)
-                WHERE {unread}
-                UNION ALL
-                SELECT v.opening_id,v.version,b.location_digest,false,NULL,v.seen_at
-                FROM rolewatch_index.openings o
-                JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-                JOIN rolewatch_index.version_board_facts b ON (b.opening_id,b.version)=(v.opening_id,v.version)
-                WHERE {unread}
-                ORDER BY demanded DESC,demanded_at DESC,seen_at DESC,opening_id DESC
-                LIMIT %(limit)s
-            )
-            SELECT p.opening_id,p.version,p.location_digest,p.demanded,b.facts AS board_facts
-            FROM picked p JOIN LATERAL (
-                SELECT facts FROM rolewatch_index.version_board_facts b
-                WHERE (b.opening_id,b.version)=(p.opening_id,p.version) LIMIT 1
-            ) b ON true
-            ORDER BY p.demanded DESC,p.demanded_at DESC,p.seen_at DESC,p.opening_id DESC
-        """, {"step": step_digest, "limit": limit, "board_revision": index_version.BOARD_FACTS_REVISION})
-        for row in cursor:
-            yield row, PostingFacts.model_validate(row["board_facts"]) if row["board_facts"] is not None else None
+def unchecked_versions(conn, step_digest, after, limit):
+    """The next open openings after `after`, by ID, whose current version has no saved location read at the step and
+    that code has not checked at it. A version waiting for its Workday page has no read key yet and is left out."""
+    return conn.execute("""
+        SELECT o.id AS opening_id,b.version,b.location_digest
+        FROM rolewatch_index.openings o
+        CROSS JOIN LATERAL (
+            SELECT b.version,b.location_digest FROM rolewatch_index.version_board_facts b
+            WHERE (b.version,b.opening_id)=(o.current_version,o.id) AND b.revision=%(board_revision)s
+              AND b.location_digest IS NOT NULL AND b.location_checked IS DISTINCT FROM %(step)s
+              AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
+                              WHERE f.step_digest=%(step)s AND f.read_digest=b.location_digest)
+            LIMIT 1  -- Keeps a lookup per opening: unlimited, the planner hashes the whole facts table.
+        ) b
+        WHERE o.state='open' AND o.id>%(after)s
+        ORDER BY o.id LIMIT %(limit)s
+    """, {"step": step_digest, "after": after, "limit": limit,
+          "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
 
 
-def demand_reads(conn, versions, *, detail=()):
-    """Prioritize versions a search ranked, including remote details still due after a location read.
+def mark_location_checked(conn, step_digest, rows):
+    """Record that code checked these versions at the step and could not settle them, so the next check skips them
+    until their read key or the step changes."""
+    conn.execute("""
+        UPDATE rolewatch_index.version_board_facts b SET location_checked=%(step)s
+        FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) checked(opening_id,version)
+        WHERE (b.version,b.opening_id)=(checked.version,checked.opening_id)
+    """, {"step": step_digest, "ids": [row["opening_id"] for row in rows],
+          "versions": [row["version"] for row in rows]})
+
+
+def demand_detail_reads(conn, versions):
+    """Queue the detail reads of versions a search ranked whose remote hiring area is still open.
     Acquire row locks in the same key order as the worker completing demand."""
-    detail = set(detail)
     with conn.cursor() as cursor:
-        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version,detail_due) VALUES (%s,%s,%s)
-                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now(),
-                                  detail_due=read_demand.detail_due OR EXCLUDED.detail_due""",
-                           [(opening, version, (opening, version) in detail)
-                            for opening, version in sorted(set(versions) | detail)])
+        cursor.executemany("""INSERT INTO rolewatch_index.read_demand (opening_id,version) VALUES (%s,%s)
+                              ON CONFLICT (opening_id,version) DO UPDATE SET demanded_at=now()""",
+                           sorted(set(versions)))
 
 
-def free_read_demand(conn, step_digest, detail_digest, limit):
-    """Pick a bounded page before joining the current openings. Repeated ranking does not reset the free pass."""
+def detail_demand_page(conn, step_digest, detail_digest, limit):
+    """Pick a bounded page before joining the current openings. Repeated ranking does not reset the pass."""
     return conn.execute("""
         WITH page AS MATERIALIZED (
-            SELECT opening_id,version,free_checked_at,detail_due FROM rolewatch_index.read_demand
+            SELECT opening_id,version,free_checked_at FROM rolewatch_index.read_demand
             ORDER BY free_checked_at NULLS FIRST,opening_id,version
             LIMIT %(limit)s
         )
-        SELECT p.opening_id,p.version,b.location_digest,v.version IS NOT NULL AS active,f.read_digest IS NOT NULL AS saved,
-               p.detail_due AND NOT EXISTS (
+        SELECT p.opening_id,p.version,v.version IS NOT NULL AS active,f.read_digest IS NOT NULL AS saved,
+               NOT EXISTS (
                    SELECT FROM rolewatch_index.saved_facts
                    WHERE step_digest=%(detail)s AND read_digest=v.read_digest) AS detail_pending
         FROM page p
@@ -1837,7 +1829,7 @@ def detail_read_demand(conn, detail, limit):
             JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(d.opening_id,d.version) AND o.state='open'
             JOIN rolewatch_index.posting_versions v USING (opening_id,version)
             JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
-            WHERE d.detail_due AND b.revision=%(board_revision)s AND b.location_digest IS NOT NULL AND NOT EXISTS (
+            WHERE b.revision=%(board_revision)s AND b.location_digest IS NOT NULL AND NOT EXISTS (
                 SELECT FROM rolewatch_index.saved_facts WHERE read_digest=v.read_digest AND step_digest=%(detail)s)
             ORDER BY d.detail_selected_at NULLS FIRST,d.opening_id,d.version
             LIMIT %(limit)s
@@ -1863,11 +1855,11 @@ LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_d
     {MATCH_READS.format(location="b.location_digest", detail="v.read_digest")}"""
 
 
-def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
+def finish_detail_demand(conn, page, ready, step_digest, detail_digest, keys_revision):
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
     conn.execute(f"""
         WITH checked AS MATERIALIZED (
-            SELECT d.opening_id,d.version,d.detail_due
+            SELECT d.opening_id,d.version
             FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) p(opening_id,version)
             JOIN rolewatch_index.read_demand d USING (opening_id,version)
             ORDER BY d.opening_id,d.version
@@ -1880,8 +1872,8 @@ def finish_free_read_demand(conn, page, ready, step_digest, detail_digest, keys_
             WHERE o.id IS NULL OR b.location_digest IS NULL OR (
                 d.opening_id=ANY(%(ready)s) AND EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(step)s AND read_digest=b.location_digest)
-                AND (NOT d.detail_due OR EXISTS (
-                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest))
+                AND EXISTS (
+                    SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest)
                 AND EXISTS (
                     SELECT FROM rolewatch_index.location_keys k
                     WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
@@ -1993,26 +1985,6 @@ def prune_location_keys(conn):
         DELETE FROM rolewatch_index.location_keys k WHERE NOT EXISTS (
             SELECT FROM rolewatch_index.openings o WHERE (o.id,o.current_version)=(k.opening_id,k.version) AND o.state='open'
         )""").rowcount
-
-
-def saved_reads(conn, step_digest, read_digests):
-    """The given read digests that have a saved read at the step."""
-    return {row["read_digest"] for row in conn.execute(
-        "SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=ANY(%s)",
-        (step_digest, read_digests))}
-
-
-def counted_input_tokens(conn, step_digest, read_digests):
-    """The provider's saved input count for each given read's request, None where it rejected the request."""
-    return {row["read_digest"]: row["input_tokens"] for row in conn.execute(
-        """SELECT read_digest,input_tokens FROM rolewatch_index.read_input_tokens
-           WHERE step_digest=%s AND read_digest=ANY(%s)""", (step_digest, read_digests))}
-
-
-def save_input_tokens(conn, step_digest, counts):
-    conn.cursor().executemany("""INSERT INTO rolewatch_index.read_input_tokens (step_digest,read_digest,input_tokens)
-                                 VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
-                              [(step_digest, key, tokens) for key, tokens in counts.items()])
 
 
 def postings_for_facts(conn, refs, *, active=False, board=False):

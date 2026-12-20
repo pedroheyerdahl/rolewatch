@@ -7,7 +7,8 @@ import {
   NOT_APPLIED,
   SUBMITTED,
 } from '../lib/job-status';
-import { screeningReasonLabel } from '../lib/screening-reasons';
+import { screenOutReason, screeningReasonLabel } from '../lib/screening-reasons';
+import { workLocationLabel } from '../lib/work-location';
 import type { JobRow } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 
@@ -77,25 +78,13 @@ export function StatusBadge({ job }: { job: JobRow }) {
   );
 }
 
-export function jobLocationLabel(
-  job: JobRow,
-  t: (value: string, values?: Record<string, string | number>) => string = (value) => value,
-) {
-  const location = job.location || 'Location unknown';
-  const count = location.split(' / ').length;
-  if (count <= 2) return job.location ? location : t(location);
-
-  const prefix = location.match(/^(?:Remote|Hybrid|On-site) · (?:Posted in )?/)?.[0] ?? '';
-  return `${prefix}${t('{count} locations', { count })}`;
-}
-
 export function JobFacts({ job, showDate = true }: { job: JobRow; showDate?: boolean }) {
   const t = useT(jobMessages);
-  const text = useTranslateText(jobMessages);
   return (
     <div className="job-facts">
       <span>
-        {jobLocationLabel(job, text)}&nbsp;· {job.salary ?? t('Pay not disclosed')}
+        {workLocationLabel(job.work_location, t, true)}&nbsp;·{' '}
+        {job.salary ?? t('Pay not disclosed')}
       </span>
       {showDate && <JobDate job={job} />}
     </div>
@@ -117,8 +106,8 @@ export function JobCard({
   const text = useTranslateText(jobMessages);
   const nextAction = jobNextAction(job);
   const reason = job.screened_out
-    ? job.reason
-    : job.skip_reason !== undefined
+    ? screenOutReason(job, t)
+    : job.skip_reason !== null
       ? job.skip_reason
         ? text(screeningReasonLabel(job.skip_reason))
         : t('No reason given')
@@ -155,7 +144,7 @@ export function JobCard({
         </>
       ) : (
         <>
-          <span className="job-row-location">{jobLocationLabel(job, text)}</span>
+          <span className="job-row-location">{workLocationLabel(job.work_location, t, true)}</span>
           <span className="job-row-pay">{job.salary ?? t('Pay not disclosed')}</span>
           <span className="job-row-date">
             <JobDate job={job} compact hideLabel posting />

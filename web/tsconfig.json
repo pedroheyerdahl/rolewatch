@@ -23,6 +23,7 @@
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
+    "tests/fixtures/rolewatch-api.mjs",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],

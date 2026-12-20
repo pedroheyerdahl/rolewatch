@@ -351,7 +351,8 @@ def test_rewriting_an_experience_note_releases_the_original_question(api_client,
     assert api_client.put("/api/profile", json={**draft, "facts": []}).status_code == 409
     assert api_client.put("/api/profile", json={**before_answer, "languages": ["English"]}).status_code == 409
     assert api_client.get("/api/profile").json()["facts"] == [note]
-    assert api_client.get(detail_path).json()["profile_question"] == question
+    assert api_client.get(detail_path).json()["profile_question"] == {
+        key: question[key] for key in ("experience", "quote")}
     assert api_client.post(f"{detail_path}/review", json={"decision": "no", "version": version}).status_code == 200
 
 
@@ -413,8 +414,10 @@ def preset_jobs(conn, profile):
     from psycopg.types.json import Jsonb
 
     run_id = enqueue_run(conn, "live")
-    locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
-                 "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
+    locations = {"open": ["Anywhere"], "review": [], "submitted": ["São Paulo", "Rio de Janeiro"],
+                 "skipped": ["Latin America"]}
+    locations = {name: {"arrangement": "remote", "places": places, "posted": False}
+                 for name, places in locations.items()}
     jobs = {}
     for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                          ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
@@ -473,7 +476,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         return metadata.json()["total"]
 
     assert total("review") == 2
-    assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
+    assert total("review", status="Needs review", title="AI Engineer", place="remote|") == 1
     assert total("applications") == 1
     assert total("all") == 4
     undisclosed = api_client.get("/api/jobs/browse", params={
@@ -500,7 +503,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
     ]
     assert filtered["facets"]["place"] == [
-        {"value": "Remote · Location unclear", "count": 1}, {"value": "Remote anywhere", "count": 0},
+        {"value": "remote|", "count": 1}, {"value": "remote|Anywhere", "count": 0},
     ]
     submitted = preset_jobs["submitted"][0]
     path = f"/api/jobs/{submitted}/application"
@@ -589,14 +592,14 @@ def test_stale_stage_edit_cannot_overwrite_an_import_without_events(api_client, 
 def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs):
     for name, (job_id, location) in preset_jobs.items():
         detail = api_client.get(f"/api/jobs/{job_id}").json()
-        assert detail["location"] == location
+        assert detail["work_location"] == location
         if name == "review":
             assert detail["location_source"] is None
         if name == "submitted":
             assert detail["location_source"] == "https://example.test/remote-cities"
-        place = "Remote · Rio de Janeiro" if name == "submitted" else location
+        place = "remote|" + (location["places"] or [""])[-1]
         browse = api_client.get("/api/jobs/browse", params={"place": place}).json()
-        assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
+        assert {job["id"]: job["work_location"] for job in browse["jobs"]} == {job_id: location}
 
 
 def test_browse_and_detail_do_not_restore_a_discarded_board_location(api_client, conn, preset_jobs):
@@ -607,10 +610,10 @@ def test_browse_and_detail_do_not_restore_a_discarded_board_location(api_client,
                  (Jsonb({"location_scope": "unknown", "work_location": None}), job_id))
 
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (detail["location"], detail["location_source"], detail["location_evidence"]) == (
-        "Location unclear", None, None)
-    browse = api_client.get("/api/jobs/browse", params={"place": "Location unclear"}).json()
-    assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: "Location unclear"}
+    unclear = {"arrangement": None, "places": [], "posted": False}
+    assert (detail["work_location"], detail["location_source"]) == (unclear, None)
+    browse = api_client.get("/api/jobs/browse", params={"place": "|"}).json()
+    assert {job["id"]: job["work_location"] for job in browse["jobs"]} == {job_id: unclear}
 
 
 def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individually(api_client, conn, preset_jobs):
@@ -622,13 +625,13 @@ def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individua
                            (Jsonb({"location": "; ".join(cities)}), job_id)).fetchone()
     conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
                  (Jsonb({"work_location": {"arrangement": "remote", "places": []}}), job_id))
-    location = "Remote · Posted in " + " / ".join(cities)
+    location = {"arrangement": "remote", "places": cities, "posted": True}
 
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (detail["location"], detail["location_source"]) == (location, posting["url"])
+    assert (detail["work_location"], detail["location_source"]) == (location, posting["url"])
     for city in cities:
-        jobs = api_client.get("/api/jobs/browse", params={"queue": "review", "place": city}).json()["jobs"]
-        assert [(job["id"], job["location"]) for job in jobs] == [(job_id, location)]
+        jobs = api_client.get("/api/jobs/browse", params={"queue": "review", "place": f"|{city}"}).json()["jobs"]
+        assert [(job["id"], job["work_location"]) for job in jobs] == [(job_id, location)]
 
 
 def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch(api_client, conn, profile):

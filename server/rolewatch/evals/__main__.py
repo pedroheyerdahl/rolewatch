@@ -316,8 +316,8 @@ def run(args, target, baseline, evidence):  # noqa: C901
             if "jev" in providers and not jev.api_key():
                 raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
         step_digests = ai_steps.digests(steps)
-        models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
-                  for step in steps}
+        models = {step: found for step in steps
+                  if (found := sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")}))}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
                             shared_replies=shared, private=private and args.mode in ("record", "cache"))
         with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
@@ -363,6 +363,8 @@ def main(argv=None):  # noqa: C901
     parser.add_argument("--sample", type=positive, metavar="N", help="Run about N cases, each label keeping its share (at least one).")
     parser.add_argument("--workers", type=positive, help=f"Cases run at once (default {WORKERS}).")
     parser.add_argument("--rewrite-report", action="store_true", help="Refresh the replay directory's report.json.")
+    parser.add_argument("--known-misses", type=Path, metavar="JSON",
+                        help="Accepted failing cases by recording name. A replay fails when its failing cases differ.")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--markdown", type=Path)
     parser.add_argument("--promotion-evidence", type=Path, help="JSON with adjudicated traffic quality, fresh traffic cost and live p95.")
@@ -379,6 +381,8 @@ def main(argv=None):  # noqa: C901
         parser.error("--rewrite-report requires --replay.")
     if args.rewrite_report and args.set:
         parser.error("--rewrite-report uses the recording's saved overrides.")
+    if args.known_misses and (not args.replay or args.rewrite_report):
+        parser.error("--known-misses checks a --replay.")
     if args.promotion_evidence and args.baseline is None:
         parser.error("--promotion-evidence requires --baseline.")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", args.target or ""):
@@ -429,6 +433,10 @@ def main(argv=None):  # noqa: C901
             return 2
         if args.rewrite_report:
             return 0
+        if args.known_misses and (problems := scorecard.miss_changes(
+                report, read_json(args.known_misses).get(args.directory.name, {}))):
+            print(f"{args.known_misses}: " + " ".join(problems), file=sys.stderr)
+            return 2
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if scorecard.insufficient_coverage(report) or (

@@ -212,6 +212,12 @@ replays the panel against that report without provider keys. A changed case or
 missing reply fails replay. Keep `recording.json` with the replies so
 `--replay` can restore provider settings when run without a baseline.
 
+A recording can hold cases that already fail, and comparing a replay with its
+own recording never shows them. `server/tests/fixtures/recordings/known_misses.json`
+lists each accepted failing case by recording, with the reason and the owner.
+CI fails when a case outside the list fails, and when a listed case passes, so
+remove a case from the list in the change that fixes it.
+
 A change to a step's prompt, schema, model or other digested constant fails the
 build until the committed digests match. From `server/`, run
 `python -m rolewatch.ai_steps --write` to regenerate
@@ -219,6 +225,7 @@ build until the committed digests match. From `server/`, run
 
 From `server/`, run `python -m rolewatch.evals --affected` to compare the
 committed step digests with each recording and see its re-recording command.
+CI prints the same list as a warning.
 If replay completes every case with the same recorded calls, run
 `python -m rolewatch.evals <target> --replay <recording-dir> --rewrite-report`
 to refresh the results and step digests while keeping the recording's timings.
@@ -268,6 +275,8 @@ The structure checks fail on new problems only:
 - Ruff's complexity limit is 15. The functions already above it carry `# noqa: C901` until they are split.
 
 Each pull request's CI summary shows its net lines for code, tests, docs and lockfiles.
+
+The web's types for the job and workspace routes are generated from the response models in `server/rolewatch/api_responses.py`. After changing one, run `npm run api-schema` in `web/` and commit `lib/api-schema.json` and `lib/api-types.ts`; a server test and the web lint job fail when they are stale. Text a person reads goes over the API as codes and data, and the web words it from its catalogs.
 
 Every pull request needs a completed review cycle, which the `review-cycle` check verifies. Claude Code and Codex sessions hand out its steps through hooks. On a new machine, run `python3 .claude/hooks/review_cycle.py install` once for Claude Code, and again after that script changes. The cloud environment's setup script runs it for each session.
 

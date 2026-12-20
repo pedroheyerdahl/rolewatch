@@ -85,7 +85,7 @@ export function WorkspaceSidebar({
     ...Object.entries(JOB_VIEWS).map(([id, view]) => ({
       ...view,
       current: pathname === view.href,
-      count: totals?.[id],
+      count: totals?.[id as keyof typeof JOB_VIEWS],
     })),
     {
       href: '/stats',
