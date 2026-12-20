@@ -46,6 +46,7 @@ STOPS = {
     "workday_manifest_unavailable": "The hourly Workday dataset check could not read the manifest",
     "worker_pass_failed": "The worker stopped on an error",
     "worker_recovered": "Work was requeued after its worker lost it",
+    "gc_collections_stopped": "The worker stopped its scheduled memory clean-up after one paused it too long",
     "run_failed": "A search run failed",
     "assessment_failed": "A job gave up screening after its last attempt",
     "invitation_email_failed": "An invitation email failed",

@@ -591,18 +591,57 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
 
 
 GC_PAUSE_LOG_SECONDS = 1
+# A third of a run lease (screening_runs.LEASE_DURATION), which a paused heartbeat cannot renew.
+GC_PAUSE_LIMIT_SECONDS = 10
 MEMORY_REPORT_SECONDS = 600
+
+
+class _Mallinfo(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_size_t) for name in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                                                     "fsmblks", "uordblks", "fordblks", "keepcost")]
+
+
+def memory_report(collected=None):
+    """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
+
+    Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
+    a large free figure means fragmentation and a large used one means live objects. Only Linux with glibc, the
+    hosted image, supplies the figures, so a local macOS worker logs nothing."""
+    if sys.platform != "linux":
+        return
+    mallinfo = ctypes.CDLL(None).mallinfo2
+    mallinfo.restype = _Mallinfo
+    heap = mallinfo()
+    event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
+          malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
+          python_blocks=sys.getallocatedblocks(), threads=threading.active_count(), collected=collected)
+
+
+def collect_garbage():
+    """Run a full collection and log memory on both sides of it, so the second line shows what it freed. Returns
+    the seconds it stopped every thread for.
+
+    Objects in reference cycles that outlive the young generations are freed by nothing else in this worker."""
+    memory_report()
+    started = monotonic()
+    collected = gc.collect()
+    paused = monotonic() - started
+    memory_report(collected=collected)
+    return paused
 
 
 @contextmanager
 def worker_garbage_collection():
-    """Limit full collections during crawls and log long pauses for the lifetime of this worker.
+    """Own this worker's garbage collection for its lifetime: keep the collector from starting full collections,
+    run them on a schedule instead, and log long pauses.
 
-    Full collections of large boards have paused every thread long enough for run leases to expire.
-    Reference counting frees the acyclic posting trees, so the oldest generation can be collected rarely.
-    """
+    Full collections of large boards have paused every thread long enough for run leases to expire, and they came as
+    often as the oldest generation grew. Reference counting frees the acyclic posting trees, and collect_garbage()
+    every few minutes frees the cycles it cannot. Once a scheduled collection pauses the worker too long, only the
+    memory report goes on."""
     previous_thresholds = gc.get_threshold()
     started = None
+    stopped = Event()
 
     def log_pause(phase, info):
         nonlocal started
@@ -611,56 +650,29 @@ def worker_garbage_collection():
         elif started is not None and (paused := monotonic() - started) >= GC_PAUSE_LOG_SECONDS:
             event("gc_pause", level="warn", generation=info["generation"], seconds=round(paused, 1))
 
+    def collect():
+        collecting = True
+        while not stopped.wait(MEMORY_REPORT_SECONDS):
+            if not collecting:
+                memory_report()
+            elif (paused := collect_garbage()) > GC_PAUSE_LIMIT_SECONDS:
+                # A heap the collection does not shrink only makes each pause longer, up to the run leases' length.
+                collecting = False
+                event("gc_collections_stopped", level="warn", seconds=round(paused, 1))
+
+    thread = Thread(target=collect, name="garbage-collection", daemon=True)
     gc.callbacks.append(log_pause)
     try:
         gc.set_threshold(700, 10, 1_000_000)
-        yield
-    finally:
-        gc.callbacks.remove(log_pause)
-        gc.set_threshold(*previous_thresholds)
-
-
-class _Mallinfo(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_size_t) for name in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
-                                                     "fsmblks", "uordblks", "fordblks", "keepcost")]
-
-
-def memory_report():
-    """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
-
-    Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
-    a large free figure means fragmentation and a large used one means live objects."""
-    mallinfo = ctypes.CDLL(None).mallinfo2
-    mallinfo.restype = _Mallinfo
-    heap = mallinfo()
-    event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
-          malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
-          python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
-
-
-@contextmanager
-def worker_memory_report():
-    """Log memory_report() every few minutes for the lifetime of this worker, where it runs on Linux: the hosted
-    image's glibc and /proc supply the figures, and a local macOS worker has neither."""
-    if sys.platform != "linux":
-        yield
-        return
-    stopped = Event()
-
-    def report():
-        while not stopped.wait(MEMORY_REPORT_SECONDS):
-            memory_report()
-
-    thread = Thread(target=report, name="memory-report", daemon=True)
-    thread.start()
-    try:
+        thread.start()
         yield
     finally:
         stopped.set()
         thread.join()
+        gc.callbacks.remove(log_pause)
+        gc.set_threshold(*previous_thresholds)
 
 
-@worker_memory_report()
 @worker_garbage_collection()
 def main():
     if not model_configured():
