@@ -281,8 +281,11 @@ def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boa
     current = ai_steps.digests()["description_facts"]
     kept = next(iter(read_reuse.KEPT.values()))[0].step_digest
     reading = ai_steps.reading_digests(["description_facts"])["description_facts"]
+    # The grace counts from the change, which the newest read under a retired digest dates, so a rollback finds the
+    # old read "g" of a step that changed yesterday.
     rows = [("retired-old", "a", None, 4), ("retired-old", "b", "stale-reading", 4), ("retired-recent", "c", None, 1),
-            ("retired-carryable", "d", reading, 4), (current, "e", None, 4), (kept, "f", None, 4)]
+            ("retired-carryable", "d", reading, 4), (current, "e", None, 4), (kept, "f", None, 4),
+            ("retired-recent", "g", None, 30)]
     with store.db(control=True) as conn:
         for step, read, reading_digest, days in rows:
             conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,saved_at)
@@ -293,9 +296,9 @@ def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boa
         return sorted(row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts"))
 
     dry = index_retention.trim(lambda: None, apply=False)
-    assert dry["steps"]["retired_reads"]["rows"] == 2 and left() == list("abcdef")
+    assert dry["steps"]["retired_reads"]["rows"] == 2 and left() == list("abcdefg")
     applied = index_retention.trim(lambda: None, apply=True)
-    assert applied["steps"]["retired_reads"]["rows"] == 2 and left() == list("cdef")
+    assert applied["steps"]["retired_reads"]["rows"] == 2 and left() == list("cdefg")
     assert (dry["saved_facts_storage"]["estimated_live_tuple_bytes"] -
             applied["saved_facts_storage"]["estimated_live_tuple_bytes"]) == applied["steps"]["retired_reads"]["bytes"]
 

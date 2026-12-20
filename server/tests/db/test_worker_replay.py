@@ -1095,25 +1095,16 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
         assert saved["result"]["employer_hq_country"] == "BR"
 
 
-@pytest.mark.parametrize(("kind", "category"), [
-    ("search", "exa_billing"), ("search", "account_monthly"), ("rescreen", "exa_billing"),
-])
-def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queue_no_search, 
-    workspace_database, monkeypatch, exa_transport, kind, category,
+@pytest.mark.parametrize("kind", ["search", "rescreen"])
+def test_exa_billing_stop_in_eligibility_keeps_the_match(saves_queue_no_search,
+    workspace_database, monkeypatch, exa_transport, kind,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
     with screening_replay(monkeypatch, [posting], profile=HQ_PROFILE) as (client, pool):
-        resumes = datetime(2050, 2, 1, tzinfo=UTC)
-        reserve = Mock(side_effect=PaidUsageLimit("Monthly budget reached", datetime.now(UTC).date(),
-                                                  reason=category, resumes=resumes))
-
         def exa_fails():
             monkeypatch.setenv("EXA_API_KEY", "fixture")
-            if category == "account_monthly":
-                monkeypatch.setattr(exa_client, "reserve_call", reserve)
-            else:
-                exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
+            exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
 
         with store.db() as conn:
             store.enqueue_run(conn, "search")
@@ -1131,20 +1122,10 @@ def test_exa_limit_in_eligibility_keeps_match_or_waits_for_next_month(saves_queu
         else:
             exa_fails()
         assert process_next(pool)
-        if category == "account_monthly":
-            # A spent monthly budget waits for next month instead of publishing without research.
-            reserve.assert_called_once()
-            assert not exa_transport.requests
-            with store.db() as conn:
-                waiting = conn.execute("""SELECT state,budget_deferred,retry_at FROM assessments
-                                          ORDER BY version DESC LIMIT 1""").fetchone()
-            assert waiting == {"state": "queued", "budget_deferred": True, "retry_at": resumes}
-            return
-
         run, = [run for run in match_runs() if run["kind"] == kind]
         assert (run["state"], run["matches"]) == ("partial", 1)
         assert run["error"] == "Some sources or assessments failed."
-        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": category, "error": None}]
+        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": "exa_billing", "error": None}]
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):

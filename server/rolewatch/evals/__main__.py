@@ -316,8 +316,8 @@ def run(args, target, baseline, evidence):  # noqa: C901
             if "jev" in providers and not jev.api_key():
                 raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
         step_digests = ai_steps.digests(steps)
-        models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
-                  for step in steps}
+        models = {step: found for step in steps
+                  if (found := sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")}))}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
                             shared_replies=shared, private=private and args.mode in ("record", "cache"))
         with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
