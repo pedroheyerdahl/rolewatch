@@ -7,15 +7,13 @@ import { useQuery } from '@tanstack/react-query';
 import { apiQuery } from '../lib/api-client';
 import { EvidenceQuote } from './evidence-quote';
 import { RetryAlert } from './workflow-feedback';
-import { screeningReasonLabel } from '../lib/screening-reasons';
-import type { FeedbackEntry } from '../lib/types';
+import { screenOutReason, screeningReasonLabel } from '../lib/screening-reasons';
+import type { ScreeningFeedbackData } from '../lib/types';
 
 export function ScreeningFeedback() {
   const t = useT(jobMessages);
   const text = useTranslateText(jobMessages);
-  const { data, error, refetch } = useQuery(
-    apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'),
-  );
+  const { data, error, refetch } = useQuery(apiQuery<ScreeningFeedbackData>('screening-feedback'));
   const entries = data?.entries;
   if (error) return <RetryAlert error={error.message} onRetry={() => void refetch()} />;
   if (!entries) return <p role="status">{t('Loading feedback…')}</p>;
@@ -48,11 +46,11 @@ export function ScreeningFeedback() {
             <h2>{entry.title}</h2>
             <span>{entry.company}</span>
           </div>
-          {(entry.evidence.reason || !!entry.evidence.evidence?.length) && (
+          {(screenOutReason(entry.evidence, t) || !!entry.evidence.evidence.length) && (
             <details className="feedback-evidence">
               <summary>{t('Decision evidence')}</summary>
-              {entry.evidence.reason && <p>{entry.evidence.reason}</p>}
-              {entry.evidence.evidence?.map((item, index) => (
+              {screenOutReason(entry.evidence, t) && <p>{screenOutReason(entry.evidence, t)}</p>}
+              {entry.evidence.evidence.map((item, index) => (
                 <EvidenceQuote key={index} evidence={item} />
               ))}
             </details>

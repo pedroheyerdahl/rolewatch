@@ -3,10 +3,9 @@ import { settingsMessages } from '../lib/settings-messages';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, invalidateJobs, send } from '../lib/api-client';
-import type { CoveredCompany } from '../lib/types';
+import type { CompanySettingsData, CoveredCompany } from '../lib/types';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 
-type CompanySettingsData = { cover: CoveredCompany[]; blocked: string[] };
 type Section = 'cover' | 'page' | 'block';
 
 export function CompanySettings() {

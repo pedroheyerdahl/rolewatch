@@ -15,13 +15,16 @@ export const domainMessages = {
   'Last 30 days': ['Últimos 30 dias', 'Últimos 30 días'],
   'Loading feedback…': ['Carregando feedback…', 'Cargando comentarios…'],
   Location: ['Localização', 'Ubicación'],
+  'Location unclear': ['Local não confirmado', 'Ubicación no confirmada'],
   'Mid-level': ['Pleno', 'Intermedio'],
   Offer: ['Proposta', 'Oferta'],
   'On-site': ['Presencial', 'Presencial'],
+  'Posted in {places}': ['Publicada em {places}', 'Publicada en {places}'],
   Profile: ['Perfil', 'Perfil'],
   'Recruiter screen': ['Triagem com recrutador', 'Entrevista con reclutador'],
   Refresh: ['Atualizar', 'Actualizar'],
   Remote: ['Remoto', 'Remoto'],
+  'Remote anywhere': ['Remoto em qualquer lugar', 'Remoto desde cualquier lugar'],
   'Review search preferences': [
     'Revisar preferências de busca',
     'Revisar preferencias de búsqueda',
@@ -39,4 +42,5 @@ export const domainMessages = {
   Submitted: ['Enviada', 'Enviada'],
   Unknown: ['Desconhecido', 'Desconocido'],
   'Cover company': ['Acompanhar empresa', 'Seguir empresa'],
+  '{count} locations': ['{count} localidades', '{count} ubicaciones'],
 } as const satisfies Messages;

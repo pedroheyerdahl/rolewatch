@@ -286,7 +286,8 @@ def feed_tick(*, now=None):
     try:
         file = latest_file()
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        event("workday_feed_failed", level="warn", reason=failure_reason(exc))
+        # Checked again next hour, and the workday_feed_stale watchdog alerts if no file lands for days.
+        event("workday_manifest_unavailable", level="warn", reason=failure_reason(exc))
         return None
     with db(control=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS locked", (FEED_LOCK,)).fetchone()["locked"]:

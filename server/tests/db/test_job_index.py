@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Barrier, BoundedSemaphore, BrokenBarrierError, Event
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
 import pytest
@@ -146,6 +147,10 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts)
                         SELECT DISTINCT 'location',location_digest,'{}'::jsonb FROM rolewatch_index.version_board_facts
                         WHERE opening_id=%s""", (ids["Engineer 5"],))
+        # Dedup compared Engineer 5, which retention deletes, with the open Engineer 1, on both sides.
+        conn.cursor().executemany("""INSERT INTO rolewatch_index.dedup_decisions (opening_id,other_id,verdict,method,evidence)
+                                     VALUES (%s,%s,'different','similarity','{}')""",
+                                  [(ids["Engineer 5"], ids["Engineer 1"]), (ids["Engineer 1"], ids["Engineer 5"])])
         shared = conn.execute("""UPDATE rolewatch_index.posting_versions v SET read_digest=(
                                      SELECT read_digest FROM rolewatch_index.posting_versions
                                      WHERE opening_id=%s AND description_digest=%s)
@@ -186,9 +191,12 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert versions() == before
     card, = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards WHERE sample='retention'")
     assert card["scorecard"]["applied"] is False
+    storage = card["scorecard"]["saved_facts_storage"]
+    assert 0 < storage["estimated_live_tuple_bytes"] < storage["table_bytes"] < storage["total_bytes"]
 
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.dedup_decisions") == [{"n": 0}]
     # Engineer 2's last text gave way to its excerpt; the first text stays with the postings that share it.
     assert applied["steps"]["texts"]["rows"] == 1
     assert len(index_rows("SELECT FROM rolewatch_index.texts WHERE digest=ANY(%s)", own)) == 2
@@ -288,6 +296,8 @@ def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boa
     assert dry["steps"]["retired_reads"]["rows"] == 2 and left() == list("abcdef")
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["retired_reads"]["rows"] == 2 and left() == list("cdef")
+    assert (dry["saved_facts_storage"]["estimated_live_tuple_bytes"] -
+            applied["saved_facts_storage"]["estimated_live_tuple_bytes"]) == applied["steps"]["retired_reads"]["bytes"]
 
 
 def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards):
@@ -337,6 +347,26 @@ def test_five_failed_reads_pause_a_source(boards):
     crawl(96)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
+
+
+def test_a_board_gone_for_over_a_week_retires_and_closes_its_postings(boards):
+    boards.rows[BOARD] = [listing(1)]
+    crawl()
+    boards.rows[BOARD] = HTTPError(BOARD, 404, "Not Found", None, None)
+    with stops.recording():
+        for crawl_number in range(1, index_store.SOURCE_FAILURE_LIMIT + 1):
+            crawl(12 * crawl_number)
+        # The retry a day after the pause leaves it paused and its posting open; the weekly retry after it retires it.
+        age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+        crawl(84)
+        assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "paused"}]
+        assert openings() == {"Engineer 1": "open"}
+        age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
+        crawl(96)
+    assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "retired"}]
+    assert openings() == {"Engineer 1": "closed"}
+    assert index_rows("SELECT reason FROM rolewatch_control.stops WHERE kind='index_source_retired'") == [
+        {"reason": "board_gone: greenhouse"}]
 
 
 def age_source(age, url=BOARD):
@@ -1129,7 +1159,9 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'")[0]["n"] == 0
 
 
-def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch):
+@pytest.mark.parametrize("failure", [ValueError("invalid reply"),
+                                     paid_usage.PaidUsageLimit("spent", None, reason="daily_budget")])
+def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch, failure):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
         index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
@@ -1145,15 +1177,18 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_t
 
     def fail_data_engineer(new, olders, postings, totals):
         if postings[new]["title"] == "Data Engineer":
-            raise ValueError("invalid reply")
+            raise failure
         return compare(new, olders, postings, totals)
 
     monkeypatch.setattr(index_dedup, "_decide_new", fail_data_engineer)
     crawl(12)
     index_dedup.dedup_tick()
     rows = index_rows("""SELECT title,state,dedup_checked_at IS NOT NULL AS checked FROM rolewatch_index.openings
-                         WHERE id>2 ORDER BY id""")
-    assert rows == [{"title": "Data Engineer", "state": "open", "checked": False},
+                         ORDER BY id""")
+    # The first openings had nothing older to compare, so they are checked even by a pass the budget cut short.
+    assert rows == [{"title": "Data Engineer", "state": "open", "checked": True},
+                    {"title": "Product Manager", "state": "open", "checked": True},
+                    {"title": "Data Engineer", "state": "open", "checked": False},
                     {"title": "Product Manager", "state": "merged", "checked": True}]
 
 

@@ -7,16 +7,16 @@ Run hosted application commands inside the Railway environment.
 | Services | Settings |
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
-| API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
+| API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database. The API and worker log in as `rolewatch_app`, which owns the schema but is neither superuser nor `BYPASSRLS` ([Application login](#application-login)); the backup logs in as the superuser. |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
-| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses and embedding calls run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop is emailed). `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
+| API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses and embedding calls run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop goes in the daily digest, not an urgent billing alert). `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for careers discovery and screening research |
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, SuccessFactors, and Rippling go through them, because those hosts throttle or refuse Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on employer lookups and planning and running demand-driven web searches. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
-| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more. Every 10 minutes it logs `worker_memory`: resident memory (`rss_mb`) beside what the C allocator has in use (`malloc_used_mb`), holds free (`malloc_free_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large free figure means the allocator is keeping freed memory, and a large used one means live objects. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
 | API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -345,7 +345,9 @@ for the slot logs nothing and ends when its deploy is replaced. Each Railway ser
 service itself (not in this repository): `api` and `worker` use `/server/**` and `web` uses `/web/**`, so a commit
 that touches only workflows, docs or other folders deploys nothing, while a dependency update under `/server` or
 `/web` (such as `server/uv.lock`) still deploys the services that read it. To check or restore them, set and read back
-`watchPatterns` on each service instance through the Railway API.
+`watchPatterns` on each service instance through the Railway API. Each of the three also has "Wait for CI" on
+(`checkSuites` on its deployment trigger): Railway deploys a commit on `main` only after every GitHub workflow that runs
+on that push (CI and Dependency audit) has passed, and skips the deploy if one fails. A later green commit deploys as usual.
 
 Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_user_timeout=60s`. A container that
 is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
@@ -563,9 +565,11 @@ It compares only the merges into survivors that hold a merge made before this
 dedup (one without a `same` decision), and prints how many of those stay and
 how many would be reversed, with examples. It changes nothing in the index, but a pair that only its titles or
 text tell apart is reversed only when the dedup model also calls it different, so each run makes one model call
-per such pair (a few hundred, cents), and fails without writing if the model is unreachable. With the owner's
-approval, run it again with `--apply`
-outside crawl windows. Each reversal is saved as a `different` dedup decision.
+per such pair (a few hundred, cents). Each reversal is its own short transaction, rolled back at once without
+`--apply`, so the run never holds an opening locked through a model call and can run while the crawl does. The
+report leaves out merges only an earlier reversal would bring up again. With the owner's approval, run it again
+with `--apply`: reversals commit one by one, so a run the model interrupts keeps the ones it made and a rerun
+continues. Each reversal is saved as a `different` dedup decision.
 Rolling the release back does not merge the openings again.
 
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
@@ -664,7 +668,7 @@ apply to the documented target schema and release.
 | 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
 | 74 → 75 | Workday verification holds. Replaces the partial assessment index so maintenance also finds results saved after the older Workday reader exhausted its retries. Builds an index without rewriting assessment rows. |
 | 75 → 76 | Legacy billing recovery. Moves old billing-paused runs to screening so the worker can pick them up after each assessment's existing retry time. The upgrade updates run rows only. Use a rollback build that includes migration 76 and per-assessment billing deferrals. |
-| 76 → 77 | Location reads on first need. Drops the location batch tables (`description_batches`, `description_facts_lease`, `read_input_tokens`), adds the nullable `version_board_facts.location_checked` under a brief table lock with no rewrite, and deletes the location rows of `read_demand`. Before upgrading, check that `SELECT count(*) FROM rolewatch_index.description_batches` returns 0: a batch still out would keep its hold on that UTC day's `index_facts` budget and its answers would be lost. The first code check after the upgrade walks the whole open index and takes longer than later ones; a restart resumes it. An older worker fails its facts poll on this schema until it is replaced. |
+| 77 → 78 | Location reads on first need. Drops the location batch tables (`description_batches`, `description_facts_lease`, `read_input_tokens`), adds the nullable `version_board_facts.location_checked` under a brief table lock with no rewrite, deletes the location rows of `read_demand` and drops its `detail_due` column. Before upgrading, check that `SELECT count(*) FROM rolewatch_index.description_batches` returns 0: a batch still out would keep its hold on that UTC day's `index_facts` budget and its answers would be lost. The first code check after the upgrade walks the whole open index and takes longer than later ones; a restart resumes it. Until the older API and worker are replaced, their facts poll and stop watch fail with a warning, and a search that ranks an unread posting fails when it queues the read, so upgrade while no search is running. Crawls are unaffected. |
 
 ## Backups and recovery
 
@@ -690,12 +694,14 @@ archive, use the verifier from `rolewatch-workspace-schema-v26` before rehearsin
 the upgrade to shared storage.
 
 For a production restore onto a new PostgreSQL cluster, create the
-`rolewatch_workspace` role and grant membership to the application login as
-the database administrator. Substitute the actual login for `rolewatch_app`.
+`rolewatch_workspace` role and the [application login](#application-login) as
+the database administrator, and make the login the owner of the target database.
 
 ```sql
 CREATE ROLE rolewatch_workspace NOLOGIN;
+CREATE ROLE rolewatch_app LOGIN PASSWORD '...';
 GRANT rolewatch_workspace TO rolewatch_app WITH INHERIT FALSE, SET TRUE;
+ALTER DATABASE rolewatch OWNER TO rolewatch_app;
 ```
 
 Have the database administrator install pgvector in the target database. Load
@@ -749,6 +755,32 @@ REVOKE ADMIN OPTION FOR rolewatch_workspace FROM rolewatch_app CASCADE;
 Verify an application transaction can switch to `rolewatch_workspace` and read
 and write in a workspace. Compare posting links and application history with
 the backup, and check that another workspace's rows stay inaccessible.
+
+## Application login
+
+The API and worker connect as `rolewatch_app`. It owns the database, its schemas and tables, so it runs migrations
+and control transactions, and workspace transactions still switch to `rolewatch_workspace`, whose policies keep each
+workspace to its own rows. It is not a superuser and has no `BYPASSRLS`, so a query that escapes the code's checks
+cannot run programs on the database host, read files, alter other roles or reach other databases. The superuser that
+created the cluster stays for the backup and for operators. pgvector is not a trusted extension: a migration that
+needs a new extension has the superuser install it first.
+
+[`ops/app-role.sql`](../ops/app-role.sql) creates the login and hands it every object the app made. Run it as the
+superuser, outside the crawl slots. Each change waits at most 2 seconds for its lock, so rerun it until its last
+query returns no rows. Run it again after
+creating a table by hand as the superuser, so the app can use it:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v app_password="$APP_PASSWORD" -d "$ADMIN_DATABASE_URL" -f ops/app-role.sql
+```
+
+Keep the password as `ROLEWATCH_APP_PASSWORD` on the `db` service (set it with `--skip-deploys`, so the database
+does not restart) and point the API's and worker's `DATABASE_URL` at
+`postgresql://rolewatch_app:${{db.ROLEWATCH_APP_PASSWORD}}@${{db.RAILWAY_PRIVATE_DOMAIN}}:5432/<database>`. Check
+`pg_stat_activity` shows their sessions as `rolewatch_app`. To go back, point both at the superuser again; the
+ownership can stay. A non-superuser is refused once only `superuser_reserved_connections` (3) slots are left, and
+`store.connect` waits for a slot as it does for "too many clients". The DB tests connect the same way, as a
+non-superuser owner, so code that needs more than owner rights fails there first.
 
 ## Production read-only SQL
 
@@ -812,7 +844,10 @@ detail pages all fail, at least five, fails as a whole, and its pages are retrie
 page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
-that whole read completes; a change feed's windows move its cursor on the way. A board read that would close more
+that whole read completes; a change feed's windows move its cursor on the way. A board whose provider still answers
+404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
+again, and the daily digest counts it (`index_source_retired`). A feed never retires. To bring a board back, set its `state` to `active`,
+`consecutive_failures` to zero and `read_started_at` to NULL. A board read that would close more
 than half of what it listed closes nothing until a later complete read leaves out the same postings. A change feed
 batch that would do so pauses the feed for review, which clears the failure count, so that source stays paused. To pause registered sources by adapter, stop new
 searches and crawl admission and drain in-flight reads before pausing sources by kind. Clear
@@ -931,6 +966,8 @@ A change to a step's prompt, reply or model gives it a new digest, and nothing r
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
 those rows (`retired_reads` in the scorecard) once they are three days old, counted from when they were saved, not from the change that retired them. Only reads
 saved less than three days ago are protected; older ones can go at the first sweep after a change. Deleted rows free space inside the table, not on the volume; a table reload returns it.
+When changing a prompt, follow the [saved-read reuse rules](AI_WORKFLOWS.md#4-conventions-every-step-follows)
+so postings unaffected by the change can keep their reads.
 
 The daily retention check expires cached employer pages after 15 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
@@ -941,6 +978,21 @@ hour and reports `index_retention_overdue` when an existing scorecard is two day
 ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
   WHERE sample='retention' ORDER BY created_at DESC LIMIT 1"
 ```
+
+The scorecard's `saved_facts_storage` records the
+table bytes (heap and TOAST), total relation bytes including indexes, and sampled
+live tuple bytes. Compare table bytes with live tuple bytes over several runs after
+a large `retired_reads` deletion. The sample estimates tuple bytes before page
+overhead, so a table with no reclaimable space still reads a few percent above its
+live tuples, and sampling can move the estimate a few percent either way. If a partial
+sample finds no live tuples, the estimate is unavailable. Dry runs report current
+storage and show the proposed deletions separately.
+
+If the gap persists as the cache refills and the volume needs the space, schedule
+`VACUUM (FULL, ANALYZE) rolewatch_index.saved_facts` during a quiet window. Use a short
+lock timeout and allow enough free disk for the replacement table, indexes, and WAL.
+The rewrite blocks reads and writes on the cache while it holds the lock. Verify
+the relation size and volume free space after the rewrite.
 
 ### Workday daily file
 
@@ -988,7 +1040,7 @@ card shows "may be closed". A board we fail to read flags nothing: until a read 
 open. An application whose posting closed shows the date the index closed it. The Workday run leaves out the sites the file read within three days (an import can land a day after its snapshot).
 
 Stops: `workday_feed_failed` (urgent) when an import fails, which releases the file so the next hourly check resumes
-it; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
+it; `workday_manifest_unavailable` (digest) when an hourly check cannot read the manifest; `workday_feed_stale` when no file finished in 48 hours; `workday_checks_overdue` when a due check waits over two
 days; `workday_sites_blocked` (checked whether the file is on or off) when a site outside the file goes 36 hours, three slots, without a complete read. Cloudflare challenges about 90% of our Workday requests, so it normally means the sites wait on Cloudflare's verified-bot review (BotBase, submitted 2026-12-12); a paused Workday scope or failing reads show here too. To roll back, set `ROLEWATCH_WORKDAY_FEED=off`: the importer stops, and candidates stay
 open until our reads check them. Postings the file closed stay closed until our reads or a file see them again.
 

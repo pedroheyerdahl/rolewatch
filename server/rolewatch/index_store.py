@@ -41,6 +41,8 @@ SOURCE_FAILURE_LIMIT = 5
 # every week, so a board that recovered resumes. One still broken pauses again at once.
 PAUSED_FIRST_RETRY = timedelta(days=1)
 PAUSED_RETRY = timedelta(days=7)
+# The pause, the retry a day later and one weekly retry: a board still gone then has been gone for over a week.
+SOURCE_RETIRE_FAILURES = SOURCE_FAILURE_LIMIT + 2
 DEADLOCK_ATTEMPTS = 3
 SLOW_CRAWL_WRITE_MS = 5_000
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
@@ -124,13 +126,16 @@ def claim_harvest(conn, crawl):
 
 
 def harvest_skips(conn, crawl):
-    """Registered boards by board_identity, and the URLs this crawl or a recent one rejected."""
+    """Registered boards by board_identity, the URLs a recent crawl rejected, and the outcome of each URL this crawl's
+    unfinished run already decided."""
     known = {board_identity(row["kind"], row["url"]) for row in conn.execute("SELECT kind,url FROM rolewatch_index.sources")}
     rejected = {row["url"] for row in conn.execute(
         """SELECT url FROM rolewatch_index.harvest_rejections
-           WHERE crawl=%s OR rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
-        (crawl, SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
-    return known, rejected
+           WHERE rejected_at>now()-CASE WHEN kind='jsonld' THEN %s ELSE %s END""",
+        (SITE_REJECTION_DAYS, BOARD_REJECTION_DAYS))}
+    decided = {row["url"]: row["outcome"] for row in conn.execute(
+        "SELECT url,outcome FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))}
+    return known, rejected, decided
 
 
 def renew_harvest(conn, crawl):
@@ -140,6 +145,8 @@ def renew_harvest(conn, crawl):
 def record_harvested_board(conn, crawl, board, outcome, origin):
     """Return newly registered source IDs, or record a permanent rejection."""
     renew_harvest(conn, crawl)
+    conn.execute("""INSERT INTO rolewatch_index.harvest_reads (crawl,url,outcome) VALUES (%s,%s,%s)
+                    ON CONFLICT (crawl,url) DO UPDATE SET outcome=EXCLUDED.outcome""", (crawl, board["url"], outcome))
     if outcome == "validated":
         # A site's validation finds its sources. A board is its own source.
         ids = [register_source(conn, source["kind"], source["url"], source["name"], origin,
@@ -160,6 +167,8 @@ def record_harvested_board(conn, crawl, board, outcome, origin):
 
 
 def finish_harvest(conn, crawl, report):
+    if report is not None:  # A failed run is claimed again and resumes from its decided reads.
+        conn.execute("DELETE FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))
     conn.execute("""UPDATE rolewatch_index.harvests SET state=%s,finished_at=now(),report=%s WHERE crawl=%s""",
                  ("failed" if report is None else "complete", None if report is None else Jsonb(report), crawl))
 
@@ -777,13 +786,15 @@ def save_leads(conn, source_id, postings, gone, fetched):
 
 def posting_hosts(conn):
     """One open posting URL for each host the index's openings are published on."""
+    # Only the host and URL leave the versions scan (OFFSET 0 keeps it apart), so neither the join nor the sort carries
+    # whole postings, which outgrew temp_file_limit and failed every Common Crawl harvest.
     return conn.execute("""
         SELECT DISTINCT ON (host) host, url FROM (
-            SELECT lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host, v.posting->>'url' AS url
-            FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            WHERE o.state='open') postings
-        WHERE host IS NOT NULL ORDER BY host
+            SELECT v.opening_id, v.version, v.posting->>'url' AS url,
+                   lower(substring(v.posting->>'url' FROM '^https://([^/?#:]+)')) AS host
+            FROM rolewatch_index.posting_versions v OFFSET 0) v
+        JOIN rolewatch_index.openings o ON o.id=v.opening_id AND o.current_version=v.version
+        WHERE o.state='open' AND host IS NOT NULL ORDER BY host
     """).fetchall()
 
 
@@ -1221,19 +1232,21 @@ def record_closure_checks(source, candidates, checks):
     return _write(save)[0]
 
 
-def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True):
+def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True, board_gone=False):
     if count_failure and step["state"] != "complete":
         # A source paused for review keeps its cleared count, so a read that started before the pause and fails after
         # it cannot make it look failure-paused.
-        paused = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
+        failures = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
                                 WHEN state='paused' AND consecutive_failures<%s THEN consecutive_failures
                                 ELSE consecutive_failures+1 END,
                             state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                            updated_at=now() WHERE id=%s RETURNING consecutive_failures=%s AS paused""",
-                              (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"], SOURCE_FAILURE_LIMIT)
-                              ).fetchone()["paused"]
-        if paused:
+                            updated_at=now() WHERE id=%s RETURNING consecutive_failures""",
+                                (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"])
+                                ).fetchone()["consecutive_failures"]
+        if failures == SOURCE_FAILURE_LIMIT:
             event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
+        elif board_gone and failures >= SOURCE_RETIRE_FAILURES:
+            step = {**step, "closed": step["closed"] + _retire(conn, source)}
     # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
@@ -1241,6 +1254,19 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                  (run["id"], source["id"], step["state"], step["seen"], step["new_openings"], step["new_versions"],
                   step["closed"], error, duration_ms, write_ms))
+
+
+def _retire(conn, source):
+    """Stop reading a board its provider still answers as gone on the retries after its pause, and close what it
+    listed, which no read would close otherwise. A retired source is never read again. Returns the count closed."""
+    keys = [row["posting_key"] for row in conn.execute(
+        "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source["id"],))]
+    closed, _ = close_absent(conn, source["id"], [], set(), [], gone_keys=keys)
+    # No read is newer than infinity, so a read another run began before this one saves nothing either.
+    conn.execute("""UPDATE rolewatch_index.sources SET state='retired',read_started_at='infinity',updated_at=now()
+                    WHERE id=%s""", (source["id"],))
+    event("index_source_retired", level="warn", reason=f"board_gone: {source['kind']}")
+    return closed
 
 
 def _completed(conn, source_id, through, seen):
@@ -1301,7 +1327,8 @@ def _board_presence(conn, source, started, complete):
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
                        without_posting=(), retry=(), fetched=None, extractor_spec=None, extractor_drift=False,
-                       extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False):
+                       extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False,
+                       board_gone=False):
     """Save one source read of a crawl and its step in one transaction.
 
     started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
@@ -1309,7 +1336,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     older ones.
     gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
     found no posting on, retry the new pages whose read failed in passing, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
-    run stopped, so it records no step and counts as no failure of its source."""
+    run stopped, so it records no step and counts as no failure of its source. board_gone says the provider answered
+    that the board itself no longer exists."""
     write_started = monotonic()
 
     def save(conn):
@@ -1404,7 +1432,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                          (source["id"],))
         with _crawl_write_phase(source, "record_step"):
             _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                         count_failure=not (extractor_drift or extractor_terminal))
+                         count_failure=not (extractor_drift or extractor_terminal), board_gone=board_gone)
         return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
 
     with _crawl_write_phase(source, "transaction"):

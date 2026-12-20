@@ -81,7 +81,8 @@ def run(call):
     # Another call's refusal may have opened the gateway while this one waited on OpenAI direct.
     if not via_gateway():
         _gateway_until = monotonic() + PROBE_SECONDS
-        event("ai_route_gateway_fallback", level="warn", provider="openai", reason=OPENAI_QUOTA_ERROR)
+        # No billing reason: calls go on through the gateway, so this is no billing stop.
+        event("ai_route_gateway_fallback", level="warn", provider="openai")
     try:
         return _attempt(call, True)
     except APIStatusError as error:

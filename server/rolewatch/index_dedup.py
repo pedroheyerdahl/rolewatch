@@ -359,7 +359,12 @@ def _dedup_batch(pending, check_claim, totals):
     olders = {}
     for new, old in pairs:
         olders.setdefault(new, []).append(old)
-    merged, checked = {}, [new for new in pending if new not in olders]
+    # Openings with nothing to compare are done at once, so a pass cut short by its time still moves past them.
+    checked = [new for new in pending if new not in olders]
+    with db(control=True) as conn:
+        index_store.mark_dedup_checked(conn, checked)
+    totals["dedup_checked"] += len(checked)
+    merged = {}
 
     def survivor(opening_id):
         while opening_id in merged:
@@ -374,8 +379,15 @@ def _dedup_batch(pending, check_claim, totals):
                                         if old != new and (new, old) not in apart))
         try:
             into, decisions = _decide_new(new, candidates, postings, totals)
-        except (CancelledError, PaidUsageLimit):
+        except CancelledError:
             raise
+        except PaidUsageLimit as error:
+            # The budget is spent. Later openings still get the decisions that need no model call, so pairs a model
+            # must judge cannot hold the queue's head for ever.
+            event("index_dedup_deferred", level="warn", reason=error.reason)
+            totals["dedup_model_calls"] = DEDUP_MODEL_CALLS_PER_PASS
+            totals["dedup_limited"] += 1
+            continue
         except ModelCallsSpent:
             continue  # This opening waits for the next pass's model calls.
         except Exception as error:
@@ -401,15 +413,12 @@ def _dedup_batch(pending, check_claim, totals):
             # compared with it as it is now.
             with db(control=True) as conn:
                 postings |= _postings(conn, [into])
-    with db(control=True) as conn:
-        index_store.mark_dedup_checked(conn, checked)
-    totals["dedup_checked"] += len(checked)
 
 
 def dedup_new_openings(check_claim):
     """Sign new and changed openings, then compare each unchecked opening with the older openings it may repeat and
     merge repeats. Returns the pass's totals."""
-    totals = Counter(dedup_signed=0, dedup_checked=0, dedup_merged=0, dedup_model_calls=0)
+    totals = Counter(dedup_signed=0, dedup_checked=0, dedup_merged=0, dedup_model_calls=0, dedup_limited=0)
     with bind_workspace(INDEX_WORKSPACE_ID):
         try:
             sign_openings(check_claim, totals)
@@ -424,9 +433,7 @@ def dedup_new_openings(check_claim):
         # Openings not signed or compared yet wait for the next pass.
         except PassSpent:
             pass
-        except PaidUsageLimit as error:
-            event("index_dedup_deferred", level="warn", reason=error.reason)
-    if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
+    if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS and not totals["dedup_limited"]:
         event("index_dedup_deferred", level="warn", reason="pass_model_calls")
     return dict(totals)
 

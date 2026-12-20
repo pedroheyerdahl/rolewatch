@@ -12,7 +12,9 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "knip": "knip --no-progress"
+    "knip": "knip --no-progress",
+    "api-schema": "uv run --directory ../server python -m rolewatch.api > lib/api-schema.json && prettier --write lib/api-schema.json && npm run api-types",
+    "api-types": "openapi-typescript lib/api-schema.json -o lib/api-types.ts && prettier --write lib/api-types.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -35,6 +37,7 @@
     "eslint": "10.16.0",
     "eslint-config-next": "16.5.2",
     "knip": "6.56.0",
+    "openapi-typescript": "7.13.0",
     "prettier": "3.10.3",
     "typescript": "5.9.3"
   }

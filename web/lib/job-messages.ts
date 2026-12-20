@@ -77,6 +77,66 @@ export const jobMessages = {
   'Edit search targets': ['Editar objetivos da busca', 'Editar objetivos de búsqueda'],
   'Edit profile': ['Editar perfil', 'Editar perfil'],
   'See screened-out jobs': ['Ver vagas excluídas na triagem', 'Ver ofertas descartadas'],
+  'The employer is on your list of blocked employers.': [
+    'A empresa está na sua lista de empresas bloqueadas.',
+    'La empresa está en tu lista de empresas bloqueadas.',
+  ],
+  'The posting is primarily in a language you chose to exclude.': [
+    'A vaga está escrita principalmente em um idioma que você excluiu.',
+    'La oferta está escrita principalmente en un idioma que excluiste.',
+  ],
+  'The opening rules out your selected employment types.': [
+    'A vaga não oferece os tipos de contratação que você escolheu.',
+    'La oferta no ofrece los tipos de contrato que elegiste.',
+  ],
+  'The published comparable annual maximum is below your minimum.': [
+    'O teto anual equivalente publicado fica abaixo do seu mínimo.',
+    'El máximo anual equivalente publicado está por debajo de tu mínimo.',
+  ],
+  'The posting rules out your selected work arrangements.': [
+    'A vaga não oferece os formatos de trabalho que você escolheu.',
+    'La oferta no ofrece las modalidades de trabajo que elegiste.',
+  ],
+  'The posting rules out work from your country of residence.': [
+    'A vaga não permite trabalhar do seu país de residência.',
+    'La oferta no permite trabajar desde tu país de residencia.',
+  ],
+  'The opening hires only in countries where you are not authorized to work.': [
+    'A vaga contrata só em países onde você não tem autorização para trabalhar.',
+    'La oferta contrata solo en países donde no tienes autorización para trabajar.',
+  ],
+  'The opening requires local payroll in your country of residence.': [
+    'A vaga exige contratação local no seu país de residência.',
+    'La oferta exige nómina local en tu país de residencia.',
+  ],
+  'The employer is based outside your selected headquarters locations.': [
+    'A empresa tem sede fora dos lugares que você escolheu.',
+    'La empresa tiene sede fuera de los lugares que elegiste.',
+  ],
+  'The primary responsibility is outside the work your search targets.': [
+    'A responsabilidade principal está fora do trabalho que você busca.',
+    'La responsabilidad principal está fuera del trabajo que buscas.',
+  ],
+  'The opening requires a duty you chose to rule out: {duty}.': [
+    'A vaga exige uma atividade que você descartou: {duty}.',
+    'La oferta exige una tarea que descartaste: {duty}.',
+  ],
+  'The opening requires a language proficiency your profile rules out.': [
+    'A vaga exige um nível de idioma que o seu perfil não atende.',
+    'La oferta exige un nivel de idioma que tu perfil no cumple.',
+  ],
+  'A mandatory qualification conflicts with your saved experience.': [
+    'Um requisito obrigatório entra em conflito com a experiência salva no seu perfil.',
+    'Un requisito obligatorio entra en conflicto con la experiencia guardada en tu perfil.',
+  ],
+  'Rolewatch could not read where this job is worked, so it is held out of your inbox.': [
+    'O Rolewatch não conseguiu ler onde esta vaga é exercida, por isso ela fica fora da sua caixa de entrada.',
+    'Rolewatch no pudo leer dónde se trabaja en esta oferta, por eso queda fuera de tu bandeja de entrada.',
+  ],
+  'The location did not match your search preferences.': [
+    'A localização não corresponde às suas preferências de busca.',
+    'La ubicación no coincide con tus preferencias de búsqueda.',
+  ],
   ...domainMessages,
   'Strong fit': ['Ótima compatibilidade', 'Buena compatibilidad'],
   'Plausible fit': ['Possível compatibilidade', 'Posible compatibilidad'],
@@ -225,7 +285,6 @@ export const jobMessages = {
   'Location evidence': ['Evidências de localização', 'Evidencia de ubicación'],
   'Location and compensation': ['Localização e remuneração', 'Ubicación y remuneración'],
   'Work location': ['Local de trabalho', 'Lugar de trabajo'],
-  'Location unclear': ['Local não confirmado', 'Ubicación no confirmada'],
   'Published compensation': ['Remuneração informada', 'Remuneración publicada'],
   'Not disclosed': ['Não informada', 'No informada'],
   'Previous screening': ['Triagem anterior', 'Selección anterior'],
@@ -236,7 +295,6 @@ export const jobMessages = {
   Restored: ['Restaurada', 'Restaurado'],
   'Needs review': ['Precisa de revisão', 'Necesita revisión'],
   'Ready to review': ['Pronta para revisão', 'Lista para revisar'],
-  'Location unknown': ['Localização desconhecida', 'Ubicación desconocida'],
   'Pay not disclosed': ['Remuneração não informada', 'Remuneración no informada'],
   'No reason given': ['Nenhum motivo informado', 'Sin motivo indicado'],
   'Not applied yet': ['Ainda não se candidatou', 'Aún no postulado'],
@@ -345,7 +403,6 @@ export const jobMessages = {
   "I'd like to consider this role": ['Quero considerar esta vaga', 'Quiero considerar este empleo'],
   'I changed my mind': ['Mudei de ideia', 'Cambié de opinión'],
   'Employer is in my country': ['A empresa está no meu país', 'La empresa está en mi país'],
-  '{count} locations': ['{count} localidades', '{count} ubicaciones'],
   '{count} selected': ['{count} selecionados', '{count} seleccionados'],
   'Clear {label} filter': ['Limpar filtro de {label}', 'Limpiar filtro de {label}'],
   'Search {label} options': ['Buscar opções de {label}', 'Buscar opciones de {label}'],

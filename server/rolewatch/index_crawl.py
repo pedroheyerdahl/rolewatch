@@ -16,7 +16,7 @@ from uuid import uuid4
 import psycopg
 
 from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, ats_lead, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, FEEDS, ats_lead, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
 from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
@@ -240,7 +240,10 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               generation_deferred=isinstance(
                                                   failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
                                               extractor_terminal=isinstance(failure, extracted.Unsupported),
-                                              stopped=stopped)
+                                              stopped=stopped,
+                                              # A feed answering gone means our URL is stale, not that its ads are.
+                                              board_gone=(source["kind"] not in FEEDS and isinstance(failure, HTTPError)
+                                                          and failure.code in (404, 410)))
     except CancelledError:
         raise
     except Exception as exc:

@@ -36,7 +36,7 @@ def test_decisions_and_undo_preserve_later_actions(conn, api_client):
     assert api_client.post('/api/jobs/decision-test/restore', json={'version': version}).status_code == 200
     assert api_client.post('/api/jobs/decision-test/skip', json={'version': version}).status_code == 200
     skipped, = api_client.get('/api/jobs/browse?queue=skipped').json()['jobs']
-    assert skipped['skip_reason'] is None
+    assert skipped['skip_reason'] == ''
 
 
 def test_restoring_skipped_history_surfaces_it_without_a_live_source_or_assessment(conn, api_client):
@@ -70,13 +70,14 @@ def test_restoring_skipped_history_surfaces_it_without_a_live_source_or_assessme
 def test_skipped_restore_preserves_screening_snapshot_and_offboard_screened_restore(conn, api_client):
     from psycopg.types.json import Jsonb
     version = 'a' * 64
-    snapshot = {'version': version, 'outcome': 'excluded', 'reason': 'Location', 'evidence': [], 'screening_stage': 'geography'}
+    snapshot = {'version': version, 'outcome': 'excluded', 'reason': 'Location', 'screening_criterion': 'location',
+                'avoided_duty': None, 'evidence': [], 'screening_stage': 'geography'}
     conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting,status,restore_override) VALUES ('history-screened','Role','Company','https://example.test',%s,%s,'Decided not to apply',%s)", (version, Jsonb({'raw': {}}), Jsonb(snapshot)))
     restore = api_client.post('/api/jobs/history-screened/restore', json={'version': version, 'reason': ''}).json()
     assert api_client.get('/api/jobs/history-screened').json()['restored_screening'] == {**snapshot, 'restored_from': 'skipped'}
     assert 'history-screened' in {job['id'] for job in api_client.get('/api/jobs/browse?queue=review').json()['jobs']}
     assert api_client.post('/api/jobs/history-screened/undo', json={'version': version, 'decision_id': restore['decision_id']}).status_code == 200
-    assert api_client.get('/api/jobs/history-screened').json()['restored_screening'] == snapshot
+    assert api_client.get('/api/jobs/history-screened').json()['restored_screening'] == {**snapshot, 'restored_from': None}
     conn.execute("UPDATE jobs SET status='Not applied yet' WHERE id='history-screened'")
     assert 'history-screened' not in {job['id'] for job in api_client.get('/api/jobs/browse?queue=review').json()['jobs']}
 

@@ -1,16 +1,53 @@
 // @ts-check
 
+/** A job as the API sends it, so a changed response shape fails the type check here.
+ * @type {import('../lib/types').JobDetail} */
 export const pollingJob = {
   id: 'polling-fixture',
   version: 'a'.repeat(64),
   title: 'Data Engineer',
   company: 'Example',
+  work_location: { arrangement: 'remote', places: ['Brazil'], posted: false },
+  salary: null,
   status: 'Not applied yet',
+  next_action: null,
+  closed_at_stage: null,
+  posting_status: null,
+  outcome: 'unassessed',
   fit: null,
+  screening_criterion: null,
+  avoided_duty: null,
+  reason: '',
+  review_pending: false,
+  screened_out: false,
+  restored: false,
+  previous_assessment: false,
+  screening_stage: null,
+  status_changed_at: null,
+  posted_at: null,
+  found_at: null,
+  skip_reason: null,
+  application_event_id: null,
+  posting_clicked_at: null,
+  application_prompt_dismissed: false,
+  posting_url: null,
+  alternate_postings: [],
+  description: null,
+  hq_evidence: null,
+  hq_source: null,
+  location_source: null,
+  has_live_source: true,
+  may_be_closed: false,
+  posting_closed_at: null,
+  has_current_assessment: true,
   evidence: [],
   profile_facts: [],
   uncertainties: [],
   unknowns: [],
+  review_question: null,
+  profile_question: null,
+  role_level: null,
+  restored_screening: null,
 };
 
 /** @param {unknown[]} jobs */
@@ -25,7 +62,7 @@ export const filteredMetadata = (total = 0, facets = {}) => ({
   facets: { title: [], place: [], status: [], ...facets },
 });
 
-/** @param {import('../lib/types').JobCounts} [totals] */
+/** @param {Partial<import('../lib/types').JobCounts>} [totals] */
 export const queueMetadata = (totals = {}) => ({
   totals: { review: 0, applications: 0, skipped: 0, screened_out: 0, ...totals },
 });
