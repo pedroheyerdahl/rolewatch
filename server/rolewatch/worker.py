@@ -32,7 +32,7 @@ from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
 from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, connection_pool, db, drain_worker, profile_data,
+                    check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
                     require_database_schema, refresh_due_workspaces, stop_worker_work_on_exit, worker_slot,
                     worker_draining, worker_stopping)
 from .telemetry import context, event, failure_reason, stage
@@ -540,6 +540,14 @@ def drain(claimed, crawls, watched_refreshes, stop_work):
     event("worker_drained", outcome="timed_out")
 
 
+def check_owner_alive(worker_id):
+    """End the worker once its slot session is gone, a database restart say: its owner lock went with it, so recovery
+    would requeue every claim it makes, and another worker can take the slot."""
+    with db(control=True) as conn:
+        if conn.execute(f"SELECT {owner_gone("%s::uuid")} AS gone", (worker_id,)).fetchone()["gone"]:
+            raise RuntimeError("The worker lost its database session")
+
+
 def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_work):
     active_runs = set()
     active_assessments = set()
@@ -554,7 +562,7 @@ def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_wor
     final_attempt = last_tick = None
     while True:
         if worker_draining():
-            drain(active_runs | active_assessments, [job for job in jobs if job.stop == "index_crawl_failed"],
+            drain(active_runs | active_assessments, [job for job in jobs if job.name.startswith("crawl_")],
                   watched_refreshes, stop_work)
             return
         # A claimed run or assessment that fails to save its own outcome stays claimed by this live worker, so the
@@ -567,6 +575,7 @@ def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_wor
 
         period = maintenance_tick_period()
         if period != last_tick:
+            check_owner_alive(worker_id)
             start_due(jobs, runs, monotonic(), period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR)
             last_tick = period
 

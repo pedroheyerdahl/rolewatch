@@ -45,6 +45,10 @@ def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_da
         worker.maintenance_tick()
         with store.bind_run_claim(claim["claim_id"]), store.db() as conn:
             store.check_run_cancelled(conn, run_id)
+        worker.check_owner_alive(owner)
+    # A worker whose session ends, as in a database restart, stops rather than claim work nobody owns.
+    with pytest.raises(RuntimeError, match="lost its database session"):
+        worker.check_owner_alive(owner)
     worker.maintenance_tick()
     with store.db(control=True) as conn:
         resumed = screening_runs.claim_run(conn, uuid4())
