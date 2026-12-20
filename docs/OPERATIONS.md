@@ -956,6 +956,8 @@ A change to a step's prompt, reply or model gives it a new digest, and nothing r
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
 those rows (`retired_reads` in the scorecard) once they are three days old, counted from when they were saved, not from the change that retired them. Only reads
 saved less than three days ago are protected; older ones can go at the first sweep after a change. Deleted rows free space inside the table, not on the volume; a table reload returns it.
+When changing a prompt, follow the [saved-read reuse rules](AI_WORKFLOWS.md#4-conventions-every-step-follows)
+so postings unaffected by the change can keep their reads.
 
 The daily retention check expires cached employer pages after 15 days and records an index retention scorecard. In the worker,
 `ROLEWATCH_INDEX_RETENTION=on` enables opening-data deletion. The worker retries `index_retention_failed` the next
@@ -966,6 +968,21 @@ hour and reports `index_retention_overdue` when an existing scorecard is two day
 ops/prod-sql.sh "SELECT created_at, scorecard FROM rolewatch_index.coverage_scorecards
   WHERE sample='retention' ORDER BY created_at DESC LIMIT 1"
 ```
+
+The scorecard's `saved_facts_storage` records the
+table bytes (heap and TOAST), total relation bytes including indexes, and sampled
+live tuple bytes. Compare table bytes with live tuple bytes over several runs after
+a large `retired_reads` deletion. The sample estimates tuple bytes before page
+overhead, so a table with no reclaimable space still reads a few percent above its
+live tuples, and sampling can move the estimate a few percent either way. If a partial
+sample finds no live tuples, the estimate is unavailable. Dry runs report current
+storage and show the proposed deletions separately.
+
+If the gap persists as the cache refills and the volume needs the space, schedule
+`VACUUM (FULL, ANALYZE) rolewatch_index.saved_facts` during a quiet window. Use a short
+lock timeout and allow enough free disk for the replacement table, indexes, and WAL.
+The rewrite blocks reads and writes on the cache while it holds the lock. Verify
+the relation size and volume free space after the rewrite.
 
 ### Workday daily file
 
