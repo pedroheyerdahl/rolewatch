@@ -323,7 +323,7 @@ as the DB tests' `conftest.py` does.
 Pending migrations wait for the worker slot before they run, for up to 10 minutes. A deploy starts the new worker,
 which waits for the new schema before it takes the slot, so the slot's holder is the old worker, draining after its
 SIGTERM, and no migration runs beside a worker built for the schema before it. No one needs to stop the worker by hand.
-The new worker and API poll for the schema for up to 1,200 seconds. A migration's DDL still waits only 5 seconds for
+The new worker polls for the schema for up to 1,200 seconds; the API starts only after the pre-deploy migration. A migration's DDL still waits only 5 seconds for
 a lock (`LockNotAvailable` rolls it back whole), so a migration that rewrites a large table belongs outside the
 02:00 and 14:00 São Paulo crawl slots, and one that needs more than the pre-deploy window runs as a reviewed `pilot`
 command or `ops/` script instead. One-time data repairs are never migrations: run them the same way.
