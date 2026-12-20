@@ -448,15 +448,9 @@ def dedup_tick():
         if monotonic() >= deadline:
             raise PassSpent
 
-    try:
-        with daily_budget(DEDUP_BUDGET):
-            totals = dedup_new_openings(check)
-    except CancelledError:
-        return 0  # The worker is stopping. The openings compared so far are saved.
-    except Exception as error:
-        # A failed pass must not stop the worker. The next hourly pass retries the openings left.
-        event("index_dedup_failed", level="warn", reason=failure_reason(error))
-        return 0
+    # A stopped or failed pass keeps the openings compared so far, and the next hourly pass takes the rest.
+    with daily_budget(DEDUP_BUDGET):
+        totals = dedup_new_openings(check)
     if totals["dedup_signed"] or totals["dedup_checked"]:
         event("index_dedup_pass", **totals)
     return totals["dedup_signed"] + totals["dedup_checked"]

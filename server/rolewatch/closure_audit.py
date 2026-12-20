@@ -16,7 +16,7 @@ from .boards.common import exact_routes
 from .collector import collect, collect_boards
 from .queues import AWAITING_DECISION, CANONICAL_JOB, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
 from .store import bind_connection_pool, connection_pool, db
-from .telemetry import event, failure_reason
+from .telemetry import event
 
 SAMPLE = "closures"
 # Due weekly, checked hourly.
@@ -219,21 +219,14 @@ def audit(check_cancelled):
 
 
 def audit_tick():
-    """Audit closures when the last completed audit is a week old."""
-    try:
-        with db(control=True) as conn:
-            last = index_store.last_coverage_scorecard(conn, SAMPLE)
-        if last is not None and last["created_at"] > datetime.now(UTC) - AUDIT_INTERVAL:
-            return
-        card = audit(store.check_worker_stopping)
-        with db(control=True) as conn:
-            index_store.save_coverage_scorecard(conn, SAMPLE, card)
-    except CancelledError:
+    """Audit closures when the last completed audit is a week old. The worker retries a failed audit the next hour."""
+    with db(control=True) as conn:
+        last = index_store.last_coverage_scorecard(conn, SAMPLE)
+    if last is not None and last["created_at"] > datetime.now(UTC) - AUDIT_INTERVAL:
         return
-    except Exception as exc:
-        # A failed audit must not stop the worker. The next hourly check retries it.
-        event("closure_audit_failed", level="error", reason=failure_reason(exc))
-        return
+    card = audit(store.check_worker_stopping)
+    with db(control=True) as conn:
+        index_store.save_coverage_scorecard(conn, SAMPLE, card)
     event("closure_audit_saved", inbox=card["cells"].get("inbox/all"), open=card["cells"].get("open/all"),
           closed=card["cells"].get("closed/all"))
 

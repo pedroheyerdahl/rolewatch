@@ -83,11 +83,11 @@ def _saved_pages(page_key, fetch):
     if (found := store.saved_employer_pages(page_key, since)) is not None:
         return found
     try:
-        with store.claim_posting_facts("employer_pages", page_key) as conn:
-            if (found := store.saved_employer_pages(page_key, since, conn=conn)) is None:
+        with store.claim_posting_facts("employer_pages", page_key):
+            if (found := store.saved_employer_pages(page_key, since)) is None:
                 with shared_read():
                     found = fetch()
-                store.save_employer_pages(page_key, found, conn=conn)
+                store.save_employer_pages(page_key, found)
     except DatabaseError as error:
         if found is None:
             raise
