@@ -182,7 +182,7 @@ def _opener(*handlers):
 
 OPENER = _opener()
 # Enterprise career hosts (boards.ENTERPRISE_KINDS) throttle shared cloud egress, and Workday throttles any one IP
-# that reads many tenants. Rippling answers 403 to Railway's shared egress and 200 elsewhere (checked 2026-12-14).
+# that reads many tenants. Rippling answers 403 to Railway's shared egress (checked 2026-12-21).
 # Fixed-IP proxies reach them, and each host keeps one proxy.
 PROXIED_DOMAINS = ("myworkdayjobs.com", "icims.com", "taleo.net", "successfactors.com", "successfactors.eu",
                    "oraclecloud.com", "rippling.com")

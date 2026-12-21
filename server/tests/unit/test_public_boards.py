@@ -440,7 +440,7 @@ def test_bamboohr_detail_without_its_own_status_is_not_a_closure(monkeypatch, ch
 @pytest.mark.parametrize("change", ["gone", "foreign_link"])
 def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monkeypatch, change):
     case = next(case for case in ATS_FEEDS if case["kind"] == "rippling")
-    detail = next(url for url in case["responses"] if "/platform/api/" in url)
+    detail = next(url for url in case["responses"] if url != case["board"])
     payload = 404 if change == "gone" else {
         **case["responses"][detail], "url": "https://ats.rippling.com/other/jobs/" + detail.rsplit("/", 1)[1]}
     with pytest.raises((HTTPError, ValueError)):

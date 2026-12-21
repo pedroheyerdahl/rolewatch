@@ -231,8 +231,8 @@ def posting_location(kind, raw):
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
-    if kind == "greenhouse" and not workplace:
-        # Greenhouse states the mode in a custom metadata field.
+    if kind in ("greenhouse", "rippling") and not workplace:
+        # Greenhouse states the mode in a custom metadata field, and Rippling inside its location labels.
         workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
                           if claim.value.mode), None)
     screening = raw.get("screening_locations") or labels
