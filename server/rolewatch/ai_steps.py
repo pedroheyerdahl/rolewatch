@@ -109,7 +109,11 @@ STEPS = {
     ),
     "source_discovery_search": (
         "source_discovery.EMPLOYER_RESULTS", "source_discovery.DEMAND_RESULTS", "source_discovery.EXCLUDED_DOMAINS",
-        "source_discovery.MAX_LINKED_POSTINGS",
+        "source_discovery.MAX_LINKED_POSTINGS", "source_discovery.WIDE_RESULTS",
+    ),
+    "source_discovery_agent": (
+        "source_discovery.AGENT_PROMPT", "source_discovery.AGENT_SCHEMA", "exa_client.AGENT_EFFORT",
+        "source_discovery.FEEDBACK_LIMIT", "source_discovery.MIN_YIELDING_EMPLOYERS",
     ),
 }
 

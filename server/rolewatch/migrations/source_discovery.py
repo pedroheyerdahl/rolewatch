@@ -45,3 +45,23 @@ def record_discovered_sources(conn, _version):
                     ADD COLUMN IF NOT EXISTS pending_links jsonb,
                     DROP CONSTRAINT discovery_searches_scope_check,
                     ADD CHECK (scope IN ('ats','web','employer','demand'))""")
+
+
+def discovery_cycles(conn, _version):
+    conn.execute("""ALTER TABLE rolewatch_index.discovery_searches
+                    ADD COLUMN IF NOT EXISTS demand jsonb,
+                    ADD COLUMN IF NOT EXISTS result_urls text[],
+                    ADD COLUMN IF NOT EXISTS agent_run_id text,
+                    ADD COLUMN IF NOT EXISTS parent_search_id bigint REFERENCES rolewatch_index.discovery_searches(id),
+                    ADD COLUMN IF NOT EXISTS verified_employers integer;
+                    CREATE UNIQUE INDEX IF NOT EXISTS discovery_one_followup ON rolewatch_index.discovery_searches(parent_search_id)
+                    WHERE parent_search_id IS NOT NULL;
+                    CREATE TABLE IF NOT EXISTS rolewatch_index.discovery_exact_postings (
+                        source_id bigint NOT NULL REFERENCES rolewatch_index.sources(id),
+                        posting_key text NOT NULL,
+                        search_id bigint NOT NULL REFERENCES rolewatch_index.discovery_searches(id),
+                        checked_at timestamptz,
+                        attempted_at timestamptz,
+                        PRIMARY KEY (source_id, posting_key)
+                    );
+                    CREATE INDEX IF NOT EXISTS discovery_exact_search ON rolewatch_index.discovery_exact_postings(search_id)""")
