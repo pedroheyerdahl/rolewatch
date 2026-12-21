@@ -205,9 +205,3 @@ def test_an_account_still_unmatched_an_hour_after_a_refresh_is_reported(client):
     assert workspace_id == store.LOCAL_WORKSPACE_ID
 
 
-def test_migration_drops_the_retired_pause_switch(conn):
-    from rolewatch.migrations import continuous_matching
-
-    conn.execute("""UPDATE profile SET data=data || '{"matches_paused": true}'""")
-    continuous_matching.drop_pause(conn, 49)
-    assert "matches_paused" not in conn.execute("SELECT data FROM profile").fetchone()["data"]

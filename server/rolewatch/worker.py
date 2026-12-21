@@ -47,8 +47,9 @@ FACTS_POLL_SECONDS = 60
 SECONDS_PER_HOUR = 3600
 # A background job that failed waits at least this long before it runs again, so a lasting fault logs once a minute.
 FAILED_JOB_WAIT_SECONDS = 60
-# On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
-SCHEMA_WAIT_SECONDS = 180
+# On Railway the worker starts beside the API's pre-deploy migration, which waits for the old worker to drain and has
+# 1,200 seconds (preDeployTimeoutSeconds) to finish.
+SCHEMA_WAIT_SECONDS = 1200
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 RESCREEN_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()

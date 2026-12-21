@@ -86,22 +86,6 @@ type = "forbidden"
 source_modules = ["rolewatch.api", "rolewatch.worker"]
 forbidden_modules = ["rolewatch.evals"]
 
-[[tool.importlinter.contracts]]
-name = "Migrations import only constants and SQL helpers, never runtime writers"
-type = "forbidden"
-source_modules = ["rolewatch.migrations"]
-forbidden_modules = ["rolewatch.api", "rolewatch.worker", "rolewatch.store", "rolewatch.graph", "rolewatch.collector",
-                     "rolewatch.index_crawl", "rolewatch.index_store", "rolewatch.screening_runs",
-                     "rolewatch.telemetry"]
-allow_indirect_imports = true
-# One-time repairs that the migration squash (cleanup phase P12) deletes.
-ignore_imports = [
-  "rolewatch.migrations.work_leases -> rolewatch.screening_runs",
-  "rolewatch.migrations.job_index -> rolewatch.index_store",
-  "rolewatch.migrations.workday_feed -> rolewatch.index_store",
-  "rolewatch.migrations.workday_feed -> rolewatch.telemetry",
-]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

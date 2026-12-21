@@ -197,7 +197,7 @@ def database_environment(monkeypatch):
 
 @pytest.fixture
 def unmigrated_database(database_environment, monkeypatch):
-    """Provide an empty database for tests that construct a migration baseline."""
+    """Provide an empty database for tests that migrate it themselves."""
     with temporary_database() as url:
         monkeypatch.setenv("DATABASE_URL", url)
         yield

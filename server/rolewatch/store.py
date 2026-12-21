@@ -6,6 +6,7 @@ from concurrent.futures import CancelledError
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime
+from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from urllib.parse import parse_qsl, urlsplit
@@ -27,14 +28,6 @@ from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
 from . import index_text
 from .index_text import MAX_DESCRIPTION_CHARS
-from .migrations import (companies_to_cover, consolidate, continuous_matching, coverage_bench, crawl_subsets, employer_pages,
-                         employer_registry, enterprise_sites, extracted_sources, first_matches_email, guest_preview,
-                         index_board_facts, index_cascade, index_dedup, index_facts, index_match, index_texts, inference_ceiling,
-                         job_index, jsonld_sites, posting_click,
-                         product_feedback, registry_harvest, resume_import, retired_columns, run_steps, saved_facts, saved_replies,
-                         screening_funnel,
-                         slow_crawl, source_discovery, stops, work_leases, watched_index, workday_feed, workday_queue,
-                         workspace_texts)
 from .posting_facts import PostingFacts
 from .queues import LINKED_WORKDAY_KEY, PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT, WORKDAY_HOLD_RESULT
 from .employer_names import employer_key
@@ -45,38 +38,41 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # reuse decisions made under the same screening rules.
 POLICY = "2026-12-preference-rank"
 RANK_ONLY_PREDECESSORS = {"2026-12-preference-rank": "2026-12-failed-read-holds"}
-MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
-              (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate),
-              (14, registry_harvest.migrate), (15, coverage_bench.migrate),
-              (16, enterprise_sites.migrate), (17, posting_click.migrate),
-              (18, posting_click.remember_first_open), (19, product_feedback.remember_last_seen),
-              (20, jsonld_sites.migrate), (21, index_dedup.migrate),
-              (22, saved_facts.migrate), (23, index_match.migrate), (24, crawl_subsets.migrate),
-              (25, screening_funnel.migrate), (26, source_discovery.migrate), (27, index_facts.migrate),
-              (28, employer_pages.migrate), (29, index_facts.read_on_schedule), (30, extracted_sources.migrate),
-              (31, index_cascade.migrate), (32, stops.migrate), (33, workday_queue.migrate),
-              (34, index_facts.batch_endpoint), (35, index_board_facts.migrate),
-              (36, job_index.register_found_boards), (37, index_facts.read_digests),
-              (38, workday_feed.migrate), (39, index_match.location_keys), (40, slow_crawl.migrate),
-              (41, index_facts.parallel_batches), (42, workday_feed.resume), (43, resume_import.drop_evidence),
-              (44, jsonld_sites.retry_pages), (45, saved_facts.keep_readings), (46, index_match.ranking_evidence),
-              (47, continuous_matching.migrate), (48, saved_replies.migrate),
-              (49, continuous_matching.drop_pause), (50, index_match.board_facts_at_read),
-              (51, workday_feed.count_misses), (52, job_index.merge_case_twins),
-              (53, employer_registry.migrate), (54, guest_preview.migrate),
-              (55, companies_to_cover.migrate), (56, inference_ceiling.migrate),
-              (57, jsonld_sites.compact_leads), (58, index_match.incremental_location_keys),
-              (59, index_board_facts.split), (60, watched_index.migrate),
-              (61, guest_preview.match_lease), (62, stops.pending_ranking_stops),
-              (63, index_facts.batch_provider), (64, job_index.direct_identity_index),
-              (65, retired_columns.migrate), (66, job_index.resume_fixed_readers),
-              (67, job_index.resume_held_boards), (68, index_facts.location_digest),
-              (69, index_facts.workday_page_rechecks), (70, index_texts.migrate),
-              (71, workspace_texts.migrate), (72, continuous_matching.prioritize_screening),
-              (73, workday_queue.add_exact_check_time), (74, source_discovery.record_discovered_sources),
-              (75, index_facts.index_workday_holds), (76, continuous_matching.resume_legacy_billing_runs),
-              (77, registry_harvest.resume_reads),
-              (78, index_facts.read_on_first_need), (79, source_discovery.discovery_cycles))
+# The squash replaced migrations 8 to 78 with one baseline. A database from before it upgrades with the last release
+# that still had them (commit 5d5975b) first.
+BASELINE = 78
+
+
+def _install_baseline(conn, version: int):
+    if version:
+        raise RuntimeError(f"Rolewatch database schema {version} is older than the baseline ({BASELINE}). Upgrade it with "
+                           "commit 5d5975b's python -m rolewatch.pilot migrate first.")
+    conn.execute("SET LOCAL check_function_bodies = off")
+    conn.execute((Path(__file__).with_name("baseline.sql")).read_text())
+
+
+# Append upgrades as (number, function(conn, version)); each number is the last one + 1 when its PR merges.
+def _discovery_cycles(conn, _version):
+    conn.execute("""ALTER TABLE rolewatch_index.discovery_searches
+                    ADD COLUMN IF NOT EXISTS demand jsonb,
+                    ADD COLUMN IF NOT EXISTS result_urls text[],
+                    ADD COLUMN IF NOT EXISTS agent_run_id text,
+                    ADD COLUMN IF NOT EXISTS parent_search_id bigint REFERENCES rolewatch_index.discovery_searches(id),
+                    ADD COLUMN IF NOT EXISTS verified_employers integer;
+                    CREATE UNIQUE INDEX IF NOT EXISTS discovery_one_followup ON rolewatch_index.discovery_searches(parent_search_id)
+                    WHERE parent_search_id IS NOT NULL;
+                    CREATE TABLE IF NOT EXISTS rolewatch_index.discovery_exact_postings (
+                        source_id bigint NOT NULL REFERENCES rolewatch_index.sources(id),
+                        posting_key text NOT NULL,
+                        search_id bigint NOT NULL REFERENCES rolewatch_index.discovery_searches(id),
+                        checked_at timestamptz,
+                        attempted_at timestamptz,
+                        PRIMARY KEY (source_id, posting_key)
+                    );
+                    CREATE INDEX IF NOT EXISTS discovery_exact_search ON rolewatch_index.discovery_exact_postings(search_id)""")
+
+
+MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -89,6 +85,9 @@ WORKER_SLOT_LOCK = 111944
 # its claims however long a pause, a busy pool or a slow write lasts. Claims need no lease to renew.
 WORK_OWNER_LOCK = 111945
 WORKER_SLOT_POLL_SECONDS = 2
+# Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
+# worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.
+MIGRATION_DRAIN_SECONDS = 600
 API_POOL_SIZE = 8
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
 # processes wait for one this long instead of crashing, which a deploy would count as a failed release.
@@ -905,26 +904,35 @@ def require_database_schema(*, local: bool, wait_seconds: float = 0):
 
 
 def migrate(*, provision_local: bool = False) -> int:
-    with db(control=True) as conn:
-        conn.execute("SET LOCAL lock_timeout = '5s'")
-        conn.execute("SET LOCAL statement_timeout = '60s'")
-        conn.execute(SCHEMA_LOCK)
-        version = _schema_version(conn)
-        if version > MIGRATIONS[-1][0]:
-            raise RuntimeError("Rolewatch database schema requires a newer Rolewatch release.")
-        applied = 0
-        for number, migration in MIGRATIONS:
-            if number > version:
-                migration(conn, version)
-                conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
-                applied += 1
-                version = number
-        has_local = _check_workspace_mode(conn, local=provision_local)
-        if provision_local and not has_local:
-            conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
-                         (LOCAL_WORKSPACE_ID, LOCAL_SUBJECT))
-            _initialize_workspace(conn, LOCAL_WORKSPACE_ID)
-        return applied
+    """Apply the pending migrations. They wait for the worker slot first: a deploy starts the new worker, which waits
+    for this schema before it takes the slot, so the slot's holder is the old worker, draining, and no migration runs
+    beside a worker built for the schema before it."""
+    deadline = monotonic() + MIGRATION_DRAIN_SECONDS
+    while True:
+        with db(control=True) as conn:
+            conn.execute("SET LOCAL lock_timeout = '5s'")
+            conn.execute("SET LOCAL statement_timeout = '60s'")
+            conn.execute(SCHEMA_LOCK)
+            version = _schema_version(conn)
+            if version > MIGRATIONS[-1][0]:
+                raise RuntimeError("Rolewatch database schema requires a newer Rolewatch release.")
+            pending = [(number, migration) for number, migration in MIGRATIONS if number > version]
+            if not pending or conn.execute(
+                    "SELECT pg_try_advisory_xact_lock(%s) AS slot", (WORKER_SLOT_LOCK,)).fetchone()["slot"]:
+                for number, migration in pending:
+                    migration(conn, version)
+                    conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
+                    version = number
+                has_local = _check_workspace_mode(conn, local=provision_local)
+                if provision_local and not has_local:
+                    conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
+                                 (LOCAL_WORKSPACE_ID, LOCAL_SUBJECT))
+                    _initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+                return len(pending)
+        if monotonic() >= deadline:
+            raise RuntimeError("A worker still holds the worker slot, so the migration did not run. Stop the old worker "
+                               "and run python -m rolewatch.pilot migrate again.")
+        sleep(WORKER_SLOT_POLL_SECONDS)
 
 
 def _initialize_workspace(conn, workspace_id: UUID):

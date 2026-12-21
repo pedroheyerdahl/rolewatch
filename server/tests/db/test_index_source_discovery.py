@@ -618,36 +618,6 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
     assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key=%s", key) == [{"retry": False}]
 
 
-def test_aggregator_lead_migration_preserves_links_expiry_and_sightings(unmigrated_database, monkeypatch):
-    from rolewatch.migrations import jsonld_sites
-
-    target = next(number for number, migrate in store.MIGRATIONS if migrate is jsonld_sites.compact_leads)
-    prior = tuple(step for step in store.MIGRATIONS if step[0] < target)
-    with monkeypatch.context() as old:
-        old.setattr(store, "MIGRATIONS", prior)
-        store.migrate()
-    sitemap = f"{AGGREGATOR}/job_listing-sitemap.xml"
-    with store.db(control=True) as conn:
-        index_store.register_source(conn, "jsonld", sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
-        source_id = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (sitemap,)).fetchone()["id"]
-        for key, expiry in (("dated", "2027-01-31"), ("timed", "2027-01-31T12:30:00+01:00"), ("invalid", 20270131)):
-            posting = {"key": key, "url": f"{AGGREGATOR}/{key}", "company": "Employer", "title": "Engineer",
-                       "application_url": "https://employer.example/apply", "description": "Old payload",
-                       "raw": {"jobPosting": {"validThrough": expiry}}}
-            conn.execute("""
-                INSERT INTO rolewatch_index.leads (source_id,key,url,employer,title,posting,
-                                                  first_seen,last_seen,detail_read_at)
-                VALUES (%s,%s,%s,%s,%s,%s,now()-interval '3 days',now()-interval '1 day',now()-interval '2 days')
-            """, (source_id, key, posting["url"], posting["company"], posting["title"], Jsonb(posting)))
-
-    stable = "source_id,key,url,employer,title,first_seen,last_seen,detail_read_at"
-    before = index_rows(f"SELECT {stable} FROM rolewatch_index.leads ORDER BY key")
-    assert store.migrate() == len(store.MIGRATIONS) - len(prior)
-    after = index_rows(f"SELECT {stable},application_url,valid_through FROM rolewatch_index.leads ORDER BY key")
-    assert after == [row | {"application_url": "https://employer.example/apply", "valid_through": expiry}
-                     for row, expiry in zip(before, ("2027-01-31", None, "2027-01-31T12:30:00+01:00"), strict=True)]
-
-
 def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable_database, jsonld_site, monkeypatch):
     from rolewatch import index_harvest
 

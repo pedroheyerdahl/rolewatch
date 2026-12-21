@@ -125,11 +125,7 @@ of crawls, the worker checks each open version that has no location read with
 code alone: it carries an earlier read the reader still holds or saves a clear
 location, and marks the rest in `version_board_facts.location_checked`, so the
 next pass skips them until their read key or the location step changes. The
-pass needs no budget or model key and resumes where a restart cut it. One pass
-checks at most 120,000 versions, about an hour, and the next starts a minute
-later, so a check of the whole index, after an upgrade or a location reader
-change, runs for over a day without holding back the pass's location keys, demanded details and
-coverage report. It logs
+pass needs no budget or model key and resumes where a restart cut it. It logs
 `index_locations_checked` with the versions carried, settled and left waiting.
 A waiting version is read by the first screening that reaches it, charged to
 `shared_reads`, and saved for every workspace. Location reads share a key
@@ -315,27 +311,27 @@ before starting a worker version that predates extractors.
 
 ## Schema upgrades and backfills
 
-For ordinary upgrades, Railway runs `python -m rolewatch.pilot migrate` as the
-API pre-deploy command with a 120-second timeout. Compose runs it through the
-`migrate` service. The API and worker check the shared schema version at startup. The worker starts beside the
-API's pre-deploy migration, so it polls for up to 180 seconds until the schema catches up before it gives up.
-Append migrations to `MIGRATIONS` and keep applied migrations intact. Rehearse
-upgrades on a populated restore and verify workspace isolation, posting links,
-saved decisions, and grants. Historical migrations still run when the database
-ledger is behind them, including on a fresh install. Keep the behavior of any
-helpers those migrations call compatible with the schema at that step.
-[Migration order](../server/rolewatch/store.py)
+Railway runs `python -m rolewatch.pilot migrate` as the API pre-deploy command (`preDeployTimeoutSeconds` 1200);
+Compose runs it through the `migrate` service. A fresh database gets the [baseline](../server/rolewatch/baseline.sql),
+the schema at version 78, which replaced migrations 8 to 78. Later upgrades are appended to `MIGRATIONS` in
+[store.py](../server/rolewatch/store.py); keep applied ones intact. A database older than 78 is refused: upgrade it
+first with `python -m rolewatch.pilot migrate` from commit 5d5975b, the last release with the old migrations, and
+follow that commit's OPERATIONS.md for the versions it crosses. On a new cluster the baseline grants `rolewatch_workspace` to the
+login running it, so the database administrator creates that role and grants it to the login `WITH ADMIN TRUE` first,
+as the DB tests' `conftest.py` does.
 
-Read the source version from `rolewatch_control.schema_migrations` and the target
-from the release's migration registry. Check the
-[release-specific procedures](#release-specific-migration-procedures) for the
-versions the upgrade crosses. For a migration that needs a maintenance
-window, stop database writers and run the target build's migration in the target
-environment before starting the API or worker. After a migration commits, use a
-fix that supports the database's actual schema. If an incident requires restoring
-a pre-upgrade backup, preserve writes made since that backup and confirm the
-release supports the restored schema before reopening traffic.
-[Backups and recovery](#backups-and-recovery)
+Pending migrations wait for the worker slot before they run, for up to 10 minutes. A deploy starts the new worker,
+which waits for the new schema before it takes the slot, so the slot's holder is the old worker, draining after its
+SIGTERM, and no migration runs beside a worker built for the schema before it. No one needs to stop the worker by hand.
+The new worker polls for the schema for up to 1,200 seconds; the API starts only after the pre-deploy migration. A migration's DDL still waits only 5 seconds for
+a lock (`LockNotAvailable` rolls it back whole), so a migration that rewrites a large table belongs outside the
+02:00 and 14:00 São Paulo crawl slots, and one that needs more than the pre-deploy window runs as a reviewed `pilot`
+command or `ops/` script instead. One-time data repairs are never migrations: run them the same way.
+
+Rehearse an upgrade that changes data on a populated restore and verify workspace isolation, posting links, saved
+decisions and grants. After a migration commits, use a fix that supports the database's actual schema. If an
+incident requires restoring a pre-upgrade backup, preserve writes made since that backup and confirm the release
+supports the restored schema before reopening traffic. [Backups and recovery](#backups-and-recovery)
 
 The database accepts 97 app connections (`max_connections` 100, 3 reserved). A deploy replaces the old worker, which drains
 for up to 90 seconds, while the new one starts, so a worker holds the worker slot (an advisory lock on a session of its
@@ -357,8 +353,7 @@ Every app connection sets `idle_in_transaction_session_timeout=10min` and `tcp_u
 is killed mid-transaction can leave its database session open, still holding locks. The first setting ends a session
 left idle in its transaction. The second ends one left streaming rows to the dead container (`state='active'`,
 `wait_event='ClientWrite'`) within about a minute. Until Postgres ends such a session, it blocks the crawl and the
-next deploy's migration (`LockNotAvailable`). The migration waits only 5 seconds for a lock, so to deploy
-sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`, or
+next deploy's migration (`LockNotAvailable`). To deploy sooner, find such sessions in `pg_stat_activity` (`state='idle in transaction'` with an old `state_change`, or
 `state='active'` with `wait_event='ClientWrite'` from a client address no container uses). Check
 that the container that opened them is gone, end them with `pg_terminate_backend(pid)` as the database owner, and
 redeploy the API.
@@ -368,12 +363,6 @@ redeploy the API.
 On Railway, pause autodeploys before merging a policy change. Stop incoming
 web traffic, let active provider calls settle, and stop every API and worker
 replica from the outgoing release.
-
-Migration 68 adds the Workday requisition queue and a nullable location digest to the board facts table. The existing
-board refresh fills it, starting with open postings. Screening can read the frozen
-payload immediately. Background selection waits for the matching board revision.
-
-A schema 67 worker cannot start on 68.
 
 Deploy the API and worker from the same commit. Check API health and
 the worker heartbeat, then reopen traffic and restore autodeploys.
@@ -462,8 +451,7 @@ still use them.
 
 The hosted Postgres image must provide pgvector, and the database administrator
 must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
-before the first embedding migration. Deploy between the 02:00 and 14:00 São
-Paulo crawl slots once the current crawl has cleared.
+before its first migration, since the application login cannot.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
 embedding for their current version. It checks every hour, independent of
@@ -518,48 +506,14 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
-### Cut over watched boards to the shared index
-
-Drain the old worker before applying migration 60. The migration links
-existing canonical jobs only when the active public board and native key
-identify one uncontested index opening. It retires the old sighting for a
-verified open posting or a closure newer than the workspace's last sighting
-and confirmed by a complete shared read. Unresolved sightings retain their
-last known state. Existing job IDs, saved application URLs and history carry
-over. Rehearse from schema 59 and keep a backup before the upgrade.
-To return to the previous release, restore the pre-upgrade database before
-starting either service. The restore recovers the migration ledger and the old
-worker's board title cache.
-
-Before deploying, check active applications separately from present sightings.
-Compare unlinked applications with watched boards using their saved URLs and
-known requisitions, including applications already marked off-board. A later
-shared read relinks a verified repost to the existing application. Keep
-closure evidence for applications the shared index has yet to see.
-The shared index accepts a saved Workday route only on the validated public
-board, without query or fragment fields. A provider detail response that
-still offers the posting is public posting evidence even if its listing omits it.
-
 ### Employer registry and dedup recheck
 
-Migration 53 adds the employer registry, drops `openings.employer`, keys
-`jobs` and blocked companies by employer key, and adds the dedup decision log.
-It backfills `jobs.employer_key` and rekeys blocked companies and source
-discovery's backoff, which takes seconds and fits the pre-deploy timeout. Run
-the deploy outside crawl windows so the `openings` changes don't wait on crawl
-writes. After the deploy, the worker builds the dedup indexes
-(`openings_role`, `openings_role_first_places`, `openings_unsigned`, `opening_merges_into`) concurrently,
-with the search indexes. Openings start unsigned: the worker's dedup passes sign
-every opening (employer key, role, places) in batches, then compare every
-opening never compared before. Measured locally with a pool, signing takes
-about 0.25 ms and comparing up to about 2 ms per opening, so the backlog takes
-a few chained passes of `DEDUP_PASS_SECONDS`; later passes sign and compare only
-new and changed openings. Until a version is signed, workspaces see the
-posting's own company name and coverage lookups don't find it by employer and
-role. A rollback release that knows only migration 52 refuses to start on the
-migrated database.
+The worker builds the dedup indexes (`openings_role`, `openings_role_first_places`, `openings_unsigned`,
+`opening_merges_into`) concurrently, with the search indexes, and its dedup passes sign every opening (employer key,
+role, places) in batches, then compare every opening never compared before. Until a version is signed, workspaces
+see the posting's own company name and coverage lookups don't find it by employer and role.
 
-After the deploy, report which past merges today's rules would not make:
+To report which past merges today's rules would not make:
 
 ```sh
 python -m rolewatch.pilot recheck-merges
@@ -635,46 +589,6 @@ affected postings through `index_version.read_board_facts` and check that the
 resulting facts lead to the expected eligibility decisions. Run the
 `posting_facts_board` and `eligibility_check` benchmarks and plan for the refresh.
 
-## Release-specific migration procedures
-
-Use these procedures only for their named schema transitions. For an archive
-that crosses several steps, use the current upgrade procedure and check the
-applicable steps for preparation, timing, and data effects. Rollback recipes
-apply to the documented target schema and release.
-
-| Source → target | Release procedure |
-| --- | --- |
-| Control 7 / workspace 26 → shared 8 | [Shared workspace storage](https://github.com/pedroheyerdahl/rolewatch/blob/9c497e939ff09145e4005dea2645fd39b36ef5f0/docs/OPERATIONS.md#deploying-shared-workspace-storage). Prepare older layouts with `rolewatch-workspace-schema-v26` first. Rehearse lock capacity and allow a maintenance window for the conversion. |
-| 9 → 10 | [Shared worker queue](https://github.com/pedroheyerdahl/rolewatch/blob/d5c7a023385351f371de91aad328a5696c59053c/docs/OPERATIONS.md#deploying-the-shared-worker-queue-schema-version-10). Stop the old worker before taking its queue over. |
-| 10 → 11 | [Product feedback](https://github.com/pedroheyerdahl/rolewatch/blob/ff66f1cd0c137f0e3176fd61821cdc17c84cb566/docs/OPERATIONS.md#deploying-product-feedback-schema-version-11). Drain old replicas before upgrading. |
-| 24 → 25 | [Screening funnel](https://github.com/pedroheyerdahl/rolewatch/blob/4064dee1959499d2860b5bcc6313a84e2686ec04/docs/OPERATIONS.md#screening-funnel-deploy-schema-version-25). The one-time table rewrite reclaims space after moving assessment profiles. |
-| 32 → 33 | [Scoped crawl slots](https://github.com/pedroheyerdahl/rolewatch/blob/a434ef3c9703e4ee6d0cd9a1926424784dfb31b5/docs/OPERATIONS.md#schema-upgrades-and-backfills). A worker from before migration 33 can exit when it next tries to queue a crawl. |
-| 34 → 35 | [Versioned index board facts](https://github.com/pedroheyerdahl/rolewatch/blob/40012ec59b6696f15e8e44175692e12c57107c1c/docs/OPERATIONS.md#versioned-index-board-facts). Rehearse the history rekey on a restore and run with index writers stopped. |
-| 36 → 37 | [Stored index read digests](https://github.com/pedroheyerdahl/rolewatch/blob/5c2e04ff150333b1812b91b4efa1d38df4bd522c/docs/OPERATIONS.md#hosted-setup). On production the backfill took a few minutes and blocked crawl writes to posting versions until it finished. |
-| 45 → 46 | [Shared index cutover](https://github.com/pedroheyerdahl/rolewatch/blob/1dc138f0bc5f19d2991edc039bbec70760f45292/docs/OPERATIONS.md#index-matching). |
-| 46 → 47 | [Continuous matching](https://github.com/pedroheyerdahl/rolewatch/blob/714494822763d9954f655844cd5efbf78471800e/docs/OPERATIONS.md#continuous-matching-schema-version-47). The upgrade removes saved schedules. |
-| 48 → 49 | [Inbox without runs](https://github.com/pedroheyerdahl/rolewatch/blob/d4be815970b5b19594cbcfb071f216b621b516cc/docs/OPERATIONS.md#inbox-without-runs-schema-version-49). The upgrade clears the saved pause switch. |
-| 54 → 55 | Companies to cover. The upgrade moves saved preferred employers into `covered_companies` under their employer key and removes them from search preferences. A rollback release needs the `companies_to_cover` module and its `(55, ...)` entry; it shows no preferred employers. Deploy only after the [employer registry](#employer-registry-and-dedup-recheck) signing backlog has finished (`SELECT count(*) FROM rolewatch_index.openings WHERE state<>'merged' AND signed_version IS DISTINCT FROM current_version` returns 0): coverage reads `openings.employer_key`, so before then named companies look uncovered and discovery looks them up again. |
-| 56 → 57 | Compact aggregator leads. Rehearse on a populated restore and stop the old worker and any standalone crawls before upgrading. The migration rewrites the leads table under an exclusive lock and reclaims its old payload storage. |
-| 57 → 58 | Incremental location keys. Stop the outgoing worker and let its facts task and any older `facts-backlog` commands finish before enabling matching on the new API. Earlier builds can prune outstanding detail demand after a location read, including a backlog command invoked with a zero ceiling. Start only the upgraded worker and use the upgraded build for post-deploy backlog reports. |
-| 58 → 59 | Board facts table. The migration copies saved board facts out of `posting_versions` into `version_board_facts` and blocks crawl writes to posting versions while it copies (minutes on production). Have about 2 GB of free disk for the new table. `posting_versions` keeps its old `board_facts` columns and `posting_versions_read_board` index, unread, until no running release reads them; their space comes back when the table is rewritten. Facts the old worker writes after the copy are read from payloads until the refresh or the next sighting saves them. |
-| 59 → 60 | [Watched boards](#cut-over-watched-boards-to-the-shared-index). Drain the old worker before linking historical sightings and moving board reads into the index. |
-| 60 → 61 | Guest preview match lease. The API coordinates duplicate matches and worker cleanup respects active leases. |
-| 61 → 62 | Store pending ranking alerts on matching runs. The worker saves provider failures before watched-board fallback, and maintenance publishes them to the existing stops table. No backfill. |
-| 63 → 64 | Direct identity index writes. The migration turns off `fastupdate` on `openings_identity_keys` and flushes its pending list, under a brief ACCESS EXCLUSIVE lock on the index. Deploy outside the 02:00 and 14:00 São Paulo crawl slots. If the API's migration fails with `LockNotAvailable`, wait until the old worker shows REMOVED, end any session it left behind as described in [Schema upgrades and backfills](#schema-upgrades-and-backfills), then redeploy the API. Then check that a worker is running at schema 64: a new worker stops waiting for the schema after `SCHEMA_WAIT_SECONDS` (180 s), so redeploy the worker if it exited. |
-| 64 → 65 | Retired discovery data. Apply only after the posting hand-over of the release before it ran on production (`python -m rolewatch.pilot hand-over-postings --apply`, twice, outside crawl windows). Drops `discovery_leads` and `index_matches`, the old `board_facts` columns and index on `posting_versions`, and columns per-user discovery wrote on `run_steps`, `assessments`, `jobs` and `location_keys`. The API's run-failure query and the onboarding check of the outgoing release read two of them, so admin pipeline and onboarding requests to it can fail until it drains. An earlier release reads them too, so returning to one needs the pre-upgrade backup. The drops are metadata-only, but each takes a brief ACCESS EXCLUSIVE lock, including on `posting_versions`, so deploy outside the 02:00 and 14:00 São Paulo crawl slots and handle `LockNotAvailable` as in the 63 → 64 row. |
-| 65 → 66 | Resume the JobTech and Rippling sources that failures paused before their fixes (the JobTech snapshot download, Rippling through the egress proxy). Their next crawl reads them; JobTech's first read is the full snapshot (about 215 MB). No lock beyond a row update. |
-| 66 → 67 | Resume the boards a large drop paused for review (about 320 on production, December 14). Their next complete reads hold the drop and then confirm it, as watched boards already did. Drain the old worker and any running `python -m rolewatch.index_crawl` before the API applies it, since old code can still pause a board for review and nothing resumes that pause afterwards. A row update. |
-| 67 → 68 | [Shared location reads](#changing-the-screening-policy). The board refresh computes input keys. A new table queues and caches Workday requisitions. Pending description-only replies retain their original keys and charges. |
-| 69 → 70 | Shared description texts. Each description moves out of the version payload into `rolewatch_index.texts`, stored once per distinct text as a zstd frame compressed with a dictionary trained on descriptions ([`index_text`](../server/rolewatch/index_text.py)); versions point at it by `description_digest`. Descriptions are cut at 60,000 characters, as workspace jobs are, and a cut version's read key follows. Converting in place writes every version again beside the old rows, so the migration refuses a table over 500,000 versions. On production, reload with [`ops/texts-reload`](../ops/texts-reload/reload.sh), a temporary service built from the repository root (`RAILWAY_DOCKERFILE_PATH=ops/texts-reload/Dockerfile`, with the backup service's bucket variables, `DATABASE_URL` and `PREFIX`). 1) Scale the worker to 0 replicas, then merge (the API's migration refuses on the full table before taking any lock, and the old API keeps serving). 2) `MODE=export`: refuses while the index is being written, then exports the whole table (the backup), the dictionary samples and the board facts of versions in use, reads each back from the bucket and counts it, and writes a manifest last. 3) `MODE=truncate`: refuses without every export artifact or if the index was written since the export began. 4) Redeploy the API (the migration runs on the empty table). 5) `MODE=load`: empties everything an earlier attempt wrote, loads, and fails unless the counts match the export and every opening and listing has its version; after a failure, run it again. 6) Start the worker. Rolling back to 69 restores a schema-69 backup and loads the export with each description put back in its payload. |
-| 70 → 71 | Workspace jobs and assessments name shared texts. `jobs.posting` and the posting in `assessments.input` lose their copy of the description and name it by `description_digest`, a foreign key to `rolewatch_index.texts`; a job from the index also leaves its board payload to its index version and keeps only the publisher it was first seen with, and a job the index does not hold has its payload cut to the fields a reader uses. `jobs.posting_published` becomes a plain column the writer fills. One transaction: texts not stored yet are saved, then both tables are rewritten once under an exclusive lock, so the API waits for it (a 4% sample of production took 4 seconds; expect one to three minutes) and the old tables' space returns to the volume. Have free disk for one new copy of both tables. Stop the worker before merging and start it after the API has applied the migration: a release from before it cannot write either table (check constraints refuse a `description` key), and a failed upgrade rolls back whole and can run again. Rolling back to 70 restores a schema-70 backup. |
-| 72 → 73 | Workday exact-check observations. Adds a nullable timestamp to shared posting presence so an older board read cannot overwrite a newer exact check. Brief table lock, with no rewrite or backfill. |
-| 73 → 74 | Discovery search recovery. Adds nullable fields for pending paid responses and the sources they found. Updates the discovery scope check and preserves historical counts. |
-| 74 → 75 | Workday verification holds. Replaces the partial assessment index so maintenance also finds results saved after the older Workday reader exhausted its retries. Builds an index without rewriting assessment rows. |
-| 75 → 76 | Legacy billing recovery. Moves old billing-paused runs to screening so the worker can pick them up after each assessment's existing retry time. The upgrade updates run rows only. Use a rollback build that includes migration 76 and per-assessment billing deferrals. |
-| 77 → 78 | Location reads on first need. Drops the location batch tables (`description_batches`, `description_facts_lease`, `read_input_tokens`), adds the nullable `version_board_facts.location_checked` under a brief table lock with no rewrite, deletes the location rows of `read_demand` and drops its `detail_due` column. Before upgrading, check that `SELECT count(*) FROM rolewatch_index.description_batches` returns 0: a batch still out would keep its hold on that UTC day's `index_facts` budget and its answers would be lost. The first code check after the upgrade walks the whole open index and takes longer than later ones; a restart resumes it. Until the older API and worker are replaced, their facts poll and stop watch fail with a warning, and a search that ranks an unread posting fails when it queues the read, so upgrade while no search is running. Crawls are unaffected. |
-| 78 → 79 | Discovery follow-ups. Adds nullable demand, result URL, Agent run, follow-up and verified-yield fields to discovery receipts. A partial unique index allows one follow-up per initial search. A new table queues exact Ashby requisitions for the normal board crawl. Existing receipts remain readable. No backfill. |
-
 ## Backups and recovery
 
 Create a separate Railway service with root directory `/ops/backup` so it builds
@@ -694,9 +608,7 @@ disposable PostgreSQL 16 container with pgvector installed. It checks a read and
 restored workspace role. Use `--require-history` for production
 backups with known application history. For a new workspace, omit it to
 report what the backup contains even if nobody has applied yet. Record the
-archive date and result, then remove the downloaded dump. For a per-workspace
-archive, use the verifier from `rolewatch-workspace-schema-v26` before rehearsing
-the upgrade to shared storage.
+archive date and result, then remove the downloaded dump.
 
 For a production restore onto a new PostgreSQL cluster, create the
 `rolewatch_workspace` role and the [application login](#application-login) as
@@ -714,48 +626,9 @@ the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
 
-Before starting the release that removes salary-target reuse, run this check
-on the restored database. Older-policy assessments can retain their original
-profiles. If the archive predates `screening_profiles`, run the
-[pre-removal release](https://github.com/pedroheyerdahl/rolewatch/tree/90d3e89cd00b4cb3a78baf0bde541635e24e4a51)'s
-schema upgrade first.
-
-```sql
-SELECT count(*)
-FROM assessments a JOIN screening_profiles p
-  ON (p.workspace_id, p.digest) = (a.workspace_id, a.input->>'profile_digest')
-WHERE a.input->>'policy' = '2026-12-regular-attendance-and-place-lists'
-  AND jsonb_typeof(p.profile#>'{criteria,salary_target}') IS DISTINCT FROM 'null';
-```
-
-If the result is zero, continue with the target release. If it is positive, use
-the pre-removal release for both the API and worker. Migrate with that checkout
-and verify the restored inbox and application history before reopening traffic.
-If the database was already migrated past that release's schema, restore the
-original archive into a fresh database first. Keep this recovery on the
-pre-removal release until a one-time conversion can preserve the original
-assessment versions and reviews.
-
-Compare the restored schema with the release you plan to start. For a
-per-workspace archive, check the
-[shared storage procedure](#release-specific-migration-procedures). Before
-running an upgrade that crosses migration 8 on a new cluster, have the same
-database administrator give the application login temporary grant authority.
-Migration 8 grants `rolewatch_workspace` to the login running it.
-
-```sql
-GRANT rolewatch_workspace TO rolewatch_app WITH ADMIN TRUE;
-```
-
-If the archive is older than the target release, run
-[the upgrade](#schema-upgrades-and-backfills) before starting the API and worker.
-After migration 8 commits, remove any temporary authority granted above and the
-grant made by the migration. The original membership still lets the application
-switch roles.
-
-```sql
-REVOKE ADMIN OPTION FOR rolewatch_workspace FROM rolewatch_app CASCADE;
-```
+Compare the restored schema version with the release you plan to start. If the archive is older than the target
+release, run [the upgrade](#schema-upgrades-and-backfills) before starting the API and worker; an archive older than
+schema 78 upgrades with commit 5d5975b first.
 
 Verify an application transaction can switch to `rolewatch_workspace` and read
 and write in a workspace. Compare posting links and application history with
@@ -829,12 +702,9 @@ service and run `DROP ROLE agent_ro`.
 ## Job index crawls
 
 A board is one source however its links spell it: Greenhouse, Ashby, SmartRecruiters and Workday ignore the letter
-case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`, migration 52, which merged the
-1,392 boards registered twice by case and retired the second spelling; deploy it while no Workday file import runs, as
-`feed_files.finished_at` shows, since an import from the previous release could still save to a retired spelling). Lever's IDs are case-sensitive.
+case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`). Lever's IDs are case-sensitive.
 
-The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`,
-migrations 33 and 40): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
+The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
 often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
 Breezy). The boards run reads every other source, ends in a few hours, then deduplicates, embeds and stores the
 coverage scorecard. It reads in lanes: each platform host (a host with at least 20 active

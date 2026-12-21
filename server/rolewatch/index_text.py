@@ -16,7 +16,6 @@ LEVEL = 9
 DICTIONARY_BYTES = 1 << 20
 # zstd needs enough distinct samples to train a dictionary that helps; below this the bodies go without one.
 TRAINING_MIN = 2000
-TRAINING_SAMPLES = 20000
 _dictionaries: dict[int, zstandard.ZstdCompressionDict] = {}
 
 
