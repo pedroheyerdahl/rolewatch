@@ -88,13 +88,13 @@ def invoke_screening(schema, prompt, data, *, step, model, key_data=None, contex
             if found != key:
                 save_reply(*key, saved)
             return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
-    with claim_screening_reply(*key) as conn:
+    with claim_screening_reply(*key):
         # The matching input may have been screened while this attempt waited for the claim.
-        if (saved := saved_reply(*key, conn=conn)) is not None:
+        if (saved := saved_reply(*key)) is not None:
             return {"parsed": saved, "raw": None, "parsing_error": None, "saved": True}
         reply = request()
         if reply.get("parsing_error") is None and (parsed := reply.get("parsed")) is not None:
-            save_reply(*key, schema.model_validate(parsed).model_dump(mode="json"), conn=conn)
+            save_reply(*key, schema.model_validate(parsed).model_dump(mode="json"))
         return reply
 
 

@@ -16,7 +16,7 @@ Run hosted application commands inside the Railway environment.
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on employer lookups and planning and running demand-driven web searches. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
-| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more. Every 10 minutes it runs a full garbage collection and logs `worker_memory` before and after it (the second line carries `collected`, the objects it freed). A collection that pauses the worker over 10 seconds is the last until the next start, and the `gc_collections_stopped` stop reports it. The lines read: resident memory (`rss_mb`) beside what the C allocator has in use (`malloc_used_mb`), holds free (`malloc_free_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large free figure means the allocator is keeping freed memory, and a large used one means live objects. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more, and every 10 minutes logs `worker_memory`: resident memory (`rss_mb`) beside what the C allocator has in use (`malloc_used_mb`), holds free (`malloc_free_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large free figure means the allocator is keeping freed memory, and a large used one means live objects. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
 | API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -335,10 +335,10 @@ supports the restored schema before reopening traffic. [Backups and recovery](#b
 
 The database accepts 97 app connections (`max_connections` 100, 3 reserved). A deploy replaces the old worker, which drains
 for up to 90 seconds, while the new one starts, so a worker holds the worker slot (an advisory lock on a session of its
-own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (67 connections, plus 1 for the lease heartbeat)
+own) for its whole life and a new one waits for it before opening its pool. At most one worker pool (62 connections)
 exists. Each overlapping API can use eight workspace and five guest connections.
-Two API instances, the worker pool and heartbeat, and both workers' slot sessions
-use up to 96 connections before other unpooled sessions, such as skill analysis.
+Two API instances, the worker pool and both workers' slot sessions
+use up to 90 connections before other unpooled sessions, such as skill analysis.
 A process that finds no free connection while starting (the pre-deploy migration, the API's schema check)
 retries for 60 seconds before it fails, so a burst of deploys queues instead of failing the release. A worker's wait
 for the slot logs nothing and ends when its deploy is replaced. Each Railway service has watch paths set on the
@@ -740,7 +740,7 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 
 A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
 starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
-step, and the crawl stays running. The next worker takes the crawl over once its lease expires and reads those sites
+step, and the crawl stays running. The next worker takes the crawl over as soon as the old worker's session ends and reads those sites
 again, reusing the details they saved. Interrupted searches and assessments release their own claims when they stop,
 so the next worker can pick them up immediately. Within 90 seconds the worker logs `worker_drained` with outcome
 `saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
@@ -895,9 +895,8 @@ Pausing the Workday scope also pauses collection of these pages.
 With `ROLEWATCH_WORKDAY_FEED=on` on the worker, it imports Stapply's CC0 Workday file (about 1.1M postings, published
 daily at about 14:30 UTC) once per new file. Each worker checks the manifest at most hourly, pins the file by its hash in
 `rolewatch_index.feed_files`, and downloads and imports it in a process of its own (inside the worker it would share one CPU core with
-the crawl and screening). The claim is a lease the worker renews each minute; a worker killed outright, or unable to
-reach the database to release it, lets it lapse after 10 minutes. A worker renews, releases and finishes the file only while
-its lease is still the current one, and stops its import when another worker has taken the lease over. A deploy stops that process and releases the claim. The next worker resumes after the last
+the crawl and screening). The claim is a session advisory lock held for the whole import, so it ends with the worker's session, whether the
+worker stops, is killed or loses the database. A deploy stops that process and releases the claim. The next worker resumes after the last
 saved row group (`feed_files.saved_groups`), checking again every minute while another worker still holds the file. The import saves each row under its Workday site, registering sites the index lacks with origin
 `workday_feed`. A posting is identified by its requisition, as our own detail read keys it. A newer row also
 replaces the text of a posting our own reads saved, since scheduled Workday reads leave the sites the file covers. A

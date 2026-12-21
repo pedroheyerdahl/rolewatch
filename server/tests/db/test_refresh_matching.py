@@ -33,6 +33,13 @@ def client(workspace_database):
         yield client
 
 
+@pytest.fixture
+def owner():
+    """A live worker's claims, which maintenance leaves alone."""
+    with store.own_work() as owner:
+        yield owner
+
+
 def test_each_refresh_queues_one_search_unless_a_waiting_one_covers_it(client):
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
     # A waiting search, here the one the first save queued, already matches the newest index.
@@ -57,7 +64,7 @@ def test_each_refresh_queues_one_search_unless_a_waiting_one_covers_it(client):
 
 
 @pytest.mark.parametrize(("automatic", "outcome"), [(False, "matched"), (True, "failed"), (False, "cancelled")])
-def test_a_search_covers_a_newer_refresh_while_running_or_after_matching(client, automatic, outcome):
+def test_a_search_covers_a_newer_refresh_while_running_or_after_matching(client, owner, automatic, outcome):
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
     with store.db() as conn:
         conn.execute("UPDATE runs SET created_at=now()-interval '5 minutes' WHERE kind='search'")
@@ -67,7 +74,7 @@ def test_a_search_covers_a_newer_refresh_while_running_or_after_matching(client,
         worker.maintenance_tick()
     latest = refresh_index(datetime.now(UTC) - timedelta(minutes=1))
     with store.db(control=True) as conn:
-        claimed = screening_runs.claim_run(conn, uuid4())
+        claimed = screening_runs.claim_run(conn, owner)
     before = searches()
     assert before[-1] == {"state": "running", "scheduled_for": claimed["scheduled_for"]}
     worker.maintenance_tick()

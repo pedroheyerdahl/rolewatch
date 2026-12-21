@@ -46,7 +46,7 @@ def jsonld_site(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_worker_harvest(monkeypatch):
     """A started worker would query the Common Crawl index server."""
-    monkeypatch.setattr(index_harvest, "harvest_tick", lambda: None)
+    monkeypatch.setattr(index_harvest, "harvest_newest", lambda newest: None)
 
 
 @pytest.fixture(autouse=True)
