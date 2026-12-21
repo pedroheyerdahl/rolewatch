@@ -277,4 +277,5 @@ def poll_index_facts(*, select):
         return True
     except Exception as exc:
         event("index_facts_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
+        return False
     return unchecked
