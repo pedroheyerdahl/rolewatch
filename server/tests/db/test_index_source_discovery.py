@@ -223,7 +223,8 @@ def test_scheduled_discovery_respects_budget_and_attributes_verified_leads(board
     assert openings()["Planner"] == "open"
     boards.rows["https://boards-api.greenhouse.io/v1/boards/another-employer/jobs"] = [listing(50)]
     exa_search.agent_replies = [CancelledError(), [first_job, next_job]]
-    tick()  # The worker exits after submission and before the status read succeeds.
+    with pytest.raises(CancelledError):  # The worker exits after submission and before the status read succeeds.
+        tick()
     tick()
     request, = exa_search.agent_requests  # The same-day resume did not pay for a second run.
     assert first_job in json.loads(request["query"].rsplit("\n", 1)[1])["feedback"]["known_open"]
