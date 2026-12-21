@@ -1,6 +1,5 @@
 """Find careers sources for named employers and openings that active users want."""
 from collections import Counter, defaultdict
-from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -339,9 +338,5 @@ def discovery_tick():
         return
     try:
         run_day(f"{DAY_PREFIX}{datetime.now(UTC).date().isoformat()}", dollars)
-    except CancelledError:
-        return
     except (exa_client.ExaError, PaidUsageLimit) as error:
         event("source_discovery_paused", level="warn", reason=failure_reason(error))
-    except Exception as error:
-        event("source_discovery_failed", level="error", reason=failure_reason(error))

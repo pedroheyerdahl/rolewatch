@@ -394,7 +394,7 @@ def _dedup_batch(pending, check_claim, totals):
             # This opening waits for the next pass, and the batch's later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
             continue
-        check_claim()  # A stop or a lost lease during the model call writes nothing.
+        check_claim()  # A stop or a lost claim during the model call writes nothing.
         try:
             with db(control=True) as conn:
                 index_store.record_dedup_decisions(conn, new, decisions)
@@ -448,15 +448,9 @@ def dedup_tick():
         if monotonic() >= deadline:
             raise PassSpent
 
-    try:
-        with daily_budget(DEDUP_BUDGET):
-            totals = dedup_new_openings(check)
-    except CancelledError:
-        return 0  # The worker is stopping. The openings compared so far are saved.
-    except Exception as error:
-        # A failed pass must not stop the worker. The next hourly pass retries the openings left.
-        event("index_dedup_failed", level="warn", reason=failure_reason(error))
-        return 0
+    # A stopped or failed pass keeps the openings compared so far, and the next hourly pass takes the rest.
+    with daily_budget(DEDUP_BUDGET):
+        totals = dedup_new_openings(check)
     if totals["dedup_signed"] or totals["dedup_checked"]:
         event("index_dedup_pass", **totals)
     return totals["dedup_signed"] + totals["dedup_checked"]

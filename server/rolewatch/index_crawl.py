@@ -2,16 +2,16 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from heapq import nsmallest
 from itertools import takewhile
 from queue import Full, Queue
-from threading import BoundedSemaphore, Event, Thread
+from threading import BoundedSemaphore, Event
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 import psycopg
 
@@ -43,8 +43,6 @@ CLOSURE_CHECKS_PER_RUN = 2000
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
 # Source reads saved at once. A single writer saved about 53 postings a second, which set the pace of a whole crawl.
 INDEX_WRITERS = 4
-# How often a subset crawl renews its run's lease. A worker renews it on every tick.
-LEASE_RENEW_SECONDS = 10
 
 # Crawl reads share the worker's connection pool with workspace runs, so only a few load their known postings at once.
 _known_reads = BoundedSemaphore(4)
@@ -463,14 +461,8 @@ def embed_tick():
     except psycopg.Error as exc:
         # Ranking stays exact without the index, only slower. The next pass retries the build.
         event("index_search_index_failed", level="warn", reason=failure_reason(exc))
-    try:
-        return index_match.embed_openings(store.check_worker_stopping)
-    except CancelledError:
-        return 0  # The worker is stopping.
-    except Exception as exc:
-        # A bad reply must not stop the worker. The next hourly pass retries the postings left.
-        event("index_embedding_failed", level="warn", reason=failure_reason(exc))
-        return 0
+    # A stopped or failed pass leaves the postings it did not embed to the next hourly pass.
+    return index_match.embed_openings(store.check_worker_stopping)
 
 
 def _error_detail(exc):
@@ -525,27 +517,17 @@ def finish(run):
     return totals
 
 
-def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
+def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None, owner=None):
     """Crawl the chosen active sources now, in this process, as a run of their own. Returns the run and its totals.
 
-    The run reads and saves like a scheduled crawl, and another worker resumes it if this process stops."""
-    worker_id = uuid4()
-    with db(control=True) as conn:
-        run = index_store.start_crawl(conn, worker_id, kinds=kinds, hosts=hosts, source_ids=source_ids, limit=limit)
-    if run is None:
-        return None, None
-    renewed = Event()
-
-    def renew():
-        while not renewed.wait(LEASE_RENEW_SECONDS):
-            with db(control=True) as conn:
-                index_store.renew_crawl_lease(conn, worker_id)
-
-    Thread(target=copy_context().run, args=(renew,), daemon=True).start()  # Renew on the caller's database.
-    try:
+    The run reads and saves like a scheduled crawl, under `owner` or else an owner of its own for its duration, and a
+    worker resumes it if this process stops."""
+    with nullcontext(owner) if owner else store.own_work() as owner:
+        with db(control=True) as conn:
+            run = index_store.start_crawl(conn, owner, kinds=kinds, hosts=hosts, source_ids=source_ids, limit=limit)
+        if run is None:
+            return None, None
         return run, finish(run)
-    finally:
-        renewed.set()
 
 
 def refresh_watched(run):
@@ -568,7 +550,7 @@ def refresh_watched(run):
                 due = set(sources).intersection(due)
                 if not due:
                     return failed
-                _, totals = crawl_subset(source_ids=due)
+                _, totals = crawl_subset(source_ids=due, owner=run["worker_id"])
                 return failed or totals is None or bool(totals.get("failed_sources"))
         sleep(1)
 

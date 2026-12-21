@@ -45,8 +45,8 @@ STOPS = {
     "workday_feed_failed": "The daily Workday dataset import failed",
     "workday_manifest_unavailable": "The hourly Workday dataset check could not read the manifest",
     "worker_pass_failed": "The worker stopped on an error",
+    "background_job_failed": "A worker background job failed and runs again shortly",
     "worker_recovered": "Work was requeued after its worker lost it",
-    "gc_collections_stopped": "The worker stopped its scheduled memory clean-up after one paused it too long",
     "run_failed": "A search run failed",
     "assessment_failed": "A job gave up screening after its last attempt",
     "invitation_email_failed": "An invitation email failed",
@@ -59,7 +59,7 @@ STOPS = {
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
           "index_harvest_failed", "index_facts_failed", "index_location_keys_failed", "index_embedding_failed", "index_dedup_failed",
           "index_coverage_failed", "closure_audit_failed", "index_retention_failed",
-          "workday_feed_failed", "worker_pass_failed", "watchdog"}
+          "workday_feed_failed", "worker_pass_failed", "background_job_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
 
 _seen = set()

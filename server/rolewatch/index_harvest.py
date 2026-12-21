@@ -21,7 +21,7 @@ from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .collector import collect
 from .store import check_worker_stopping, db
-from .telemetry import event, failure_reason
+from .telemetry import event
 
 CRAWL_LIST = "https://index.commoncrawl.org/collinfo.json"
 # The URL index server times out under load, so the harvest reads the index files it serves from.
@@ -351,15 +351,10 @@ def newest_wdc_release():
     raise ValueError("No Web Data Commons release lists JobPosting domains")
 
 
-def harvest_tick():
-    """Harvest the newest crawl and Web Data Commons release once each."""
-    for newest in (newest_crawl, newest_wdc_release):
-        try:
-            run_harvest(newest())
-        except CancelledError:
-            return  # A stopped worker's harvest is taken over once its heartbeat is stale.
-        except Exception as exc:
-            event("index_harvest_failed", level="error", reason=failure_reason(exc))
+def harvest_newest(newest):
+    """Harvest the crawl or release `newest()` names once. A stopped worker's harvest stays running until another
+    process takes it over once its heartbeat is stale."""
+    run_harvest(newest())
 
 
 def main():

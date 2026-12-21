@@ -367,7 +367,7 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))
 
 
-def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards, monkeypatch, caplog):
+def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     step = index_match.fact_steps()[0]
@@ -384,10 +384,9 @@ def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards,
 
     monkeypatch.setattr(index_facts, "run_index_facts", refused)
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
-    caplog.clear()
     # A selection publishes every key due, one scan page after another, before the paid step.
-    assert not index_facts.poll_index_facts(select=True)
-    assert {record.error for record in caplog.records if record.message == "index_facts_failed"} == {"RuntimeError"}
+    with pytest.raises(RuntimeError, match="batch upload was refused"):
+        index_facts.poll_index_facts(select=True)
 
 
 def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposable_database, monkeypatch, tmp_path):
