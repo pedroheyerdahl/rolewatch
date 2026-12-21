@@ -627,17 +627,20 @@ def collect_garbage():
     Objects in reference cycles that outlive the young generations are freed by nothing else in this worker."""
     memory_report()
     started = monotonic()
-    # Saved instead of freed, so they can be counted; the second collection frees them.
+    # Saved instead of freed, so they can be counted; clearing the list and a second collection free them.
     gc.set_debug(gc.DEBUG_SAVEALL)
     try:
         gc.collect()
     finally:
         gc.set_debug(0)
+    paused = monotonic() - started
     kinds = Counter(f"frame:{item.f_code.co_qualname}" if isinstance(item, FrameType)
                     else f"{type(item).__module__}.{type(item).__qualname__}" for item in gc.garbage)
-    gc.garbage.clear()
-    gc.collect()
-    paused = monotonic() - started
+    if kinds:
+        started = monotonic()
+        gc.garbage.clear()
+        gc.collect()
+        paused += monotonic() - started
     memory_report(collected=kinds.total(), kinds=" ".join(f"{kind}={count}" for kind, count in kinds.most_common(15)))
     return paused
 
