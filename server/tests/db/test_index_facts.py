@@ -70,7 +70,8 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
     assert current_versions()[0]["location_checked"] is None
 
 
-def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch):
+@pytest.mark.parametrize("cut", ["worker_stopping", "selection_limit"])
+def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
     monkeypatch.setattr(index_facts, "CHECK_PAGE", 1)
     boards.rows[BOARD] = [listing(number, content="Remote position building data pipelines.") for number in (1, 2)]
     crawl()
@@ -82,9 +83,15 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch):
         return page(conn, step, after, limit)
 
     with monkeypatch.context() as stopping:
-        stopping.setattr(index_store, "unchecked_versions", stop_after_first)
+        if cut == "worker_stopping":
+            stopping.setattr(index_store, "unchecked_versions", stop_after_first)
+        else:
+            stopping.setattr(index_facts, "CHECK_PAGES", 1)
         assert index_facts.poll_index_facts(select=True)  # The next poll selects again.
     assert [bool(row["location_checked"]) for row in current_versions()] == [True, False]
+    if cut == "selection_limit":
+        # The rest of the selection still ran: the first crawl has its coverage report.
+        assert index_rows("SELECT 1 FROM rolewatch_index.crawl_runs WHERE summary ? 'description_facts'")
     assert not index_facts.poll_index_facts(select=True)
     assert all(row["location_checked"] for row in current_versions())
 

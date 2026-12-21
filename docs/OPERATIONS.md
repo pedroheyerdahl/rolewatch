@@ -125,7 +125,11 @@ of crawls, the worker checks each open version that has no location read with
 code alone: it carries an earlier read the reader still holds or saves a clear
 location, and marks the rest in `version_board_facts.location_checked`, so the
 next pass skips them until their read key or the location step changes. The
-pass needs no budget or model key and resumes where a restart cut it. It logs
+pass needs no budget or model key and resumes where a restart cut it. One pass
+checks at most 40,000 versions and the next starts a minute later, so a check
+of the whole index, after an upgrade or a location reader change, runs for many
+hours without holding back the pass's location keys, demanded details and
+coverage report. It logs
 `index_locations_checked` with the versions carried, settled and left waiting.
 A waiting version is read by the first screening that reaches it, charged to
 `shared_reads`, and saved for every workspace. Location reads share a key

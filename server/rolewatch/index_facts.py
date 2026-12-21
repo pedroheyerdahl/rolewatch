@@ -21,6 +21,9 @@ DEMAND_PER_POLL = 500
 CARRY_PAGE = 500
 # Versions one page of the code check loads.
 CHECK_PAGE = 1000
+# Pages one selection checks, about 20 minutes. The first check of the whole index takes many hours, and the location
+# keys, demanded details and coverage report of the same selection must not wait behind it.
+CHECK_PAGES = 40
 
 
 def carry_reads(step, backlog):
@@ -67,18 +70,19 @@ def settle_silent(backlog):
 def settle_locations():
     """Check every open version that has no location read with code alone: carry an earlier read the reader still
     holds, or save a clear location. Both are free, so they never wait on a budget. A version neither settles is marked
-    checked and waits for the first screening that reaches it, whose read is saved for everyone."""
+    checked and waits for the first screening that reaches it, whose read is saved for everyone. Returns True when it
+    stopped at CHECK_PAGES with versions left, which the next selection checks."""
     step = description_facts.LOCATION_STEP
     step_digest, _ = index_match.fact_steps()
     counts = Counter()
     after = 0
     try:
-        while True:
+        for _ in range(CHECK_PAGES):
             store.check_worker_stopping()
             with db(control=True) as conn:
                 rows = index_store.unchecked_versions(conn, step_digest, after, CHECK_PAGE)
             if not rows:
-                return
+                return False
             after = rows[-1]["opening_id"]
             backlog = {}
             for row in rows:
@@ -89,6 +93,7 @@ def settle_locations():
             with db(control=True) as conn:
                 index_store.mark_location_checked(conn, step_digest, waiting)
             counts["waiting"] += len(waiting)
+        return True
     finally:
         if counts:
             event("index_locations_checked", **counts)
@@ -254,13 +259,14 @@ def run_index_facts(*, select=False):
 
 
 def poll_index_facts(*, select):
-    """Run one facts poll. Returns True when the worker stopping cut a step short, so the next poll selects again
-    instead of leaving the work until the next scheduled selection. A failure waits for that selection. A selection
+    """Run one facts poll. Returns True when the worker stopping cut a step short or the code check has versions
+    left, so the next poll selects again instead of leaving the work until the next scheduled selection. A failure waits for that selection. A selection
     first checks the unread locations with code and catches up the location keys, since matching filters by location
     only through current keys."""
+    unchecked = False
     try:
         if select:
-            settle_locations()
+            unchecked = settle_locations()
             catch_up_location_keys()
         run_index_facts(select=select)
     except CancelledError:
@@ -271,4 +277,4 @@ def poll_index_facts(*, select):
         return True
     except Exception as exc:
         event("index_facts_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
-    return False
+    return unchecked
