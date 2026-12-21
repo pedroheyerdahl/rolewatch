@@ -2,6 +2,7 @@ import gc
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
 from time import sleep
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -542,13 +543,14 @@ def test_a_refresh_matches_each_workspace_without_waiting_on_a_locked_one(dispos
         assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
 
 
-def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_usage(
+def test_a_run_failure_the_worker_cannot_save_exits_it_after_settling_in_flight_usage(
         disposable_database, token, hosted_worker_email, monkeypatch):
     from threading import Event
 
     workspaces = (new_workspace("user_active"), new_workspace("user_also_active"))
+    failing = new_workspace("user_failing")
     expected = set()
-    for workspace_id in workspaces:
+    for workspace_id in (*workspaces, failing):
         with store.bind_workspace(workspace_id), store.db() as conn:
             expected.add(store.enqueue_run(conn, "live"))
     scheduler = new_workspace("user_scheduler")
@@ -556,17 +558,15 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
             "facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]},
         }),))
-    refreshed = refresh_index()
+    refresh_index()
     started = {workspace_id: Event() for workspace_id in workspaces}
     settled = set()
 
-    def fail_match(refreshed_at):
-        assert refreshed_at == refreshed
-        assert all(ready.wait(5) for ready in started.values())
-        raise RuntimeError("Matching database read failed")
-
     def collect(run, _watch_pool):
         workspace_id = store.current_workspace_id()
+        if workspace_id == failing:
+            assert all(ready.wait(5) for ready in started.values())
+            raise RuntimeError("Collection failed")
         call = reserve_call("openai", Decimal("0.05"))
         started[workspace_id].set()
         while True:
@@ -583,22 +583,22 @@ def test_unexpected_maintenance_failure_exits_worker_after_settling_in_flight_us
 
     with monkeypatch.context() as failure:
         failure.setattr(worker, "process_run", collect)
-        failure.setattr(worker, "queue_refresh_match", fail_match)
+        failure.setattr(worker, "queue_refresh_match", lambda *_: None)
+        failure.setattr(screening_runs, "mark_run_failed", Mock(side_effect=RuntimeError("Run failure was not saved")))
         failure.setattr(index_crawl, "crawl_tick", lambda *_: None)
-        with pytest.raises(RuntimeError, match="Matching database read failed"):
+        with pytest.raises(RuntimeError, match="Run failure was not saved"):
             worker.main()
     assert settled == set(workspaces)
     with store.db(control=True) as conn:
         usage = conn.execute("SELECT calls,reserved_dollars,estimated_dollars FROM rolewatch_control.provider_usage").fetchall()
         assert usage == [{"calls": 1, "reserved_dollars": 0, "estimated_dollars": Decimal("0.03")}] * 2
-        conn.execute("UPDATE runs SET lease_expires_at=now()")
     # Dormant, the scheduler gets no search of its own, so only the interrupted runs are claimed.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '30 days' WHERE id=%s",
                      (scheduler,))
     worker.maintenance_tick()
     with store.db(control=True) as conn:
-        assert {screening_runs.claim_run(conn, uuid4())["id"] for _ in workspaces} == expected
+        assert {screening_runs.claim_run(conn, uuid4())["id"] for _ in expected} == expected
 
 
 def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(disposable_database, token, hosted_worker_email, monkeypatch,

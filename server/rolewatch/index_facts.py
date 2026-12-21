@@ -269,6 +269,4 @@ def poll_index_facts(*, select):
         event("index_facts_idle", level="warn", reason="cancelled",
               stopping=store.worker_stopping(), at=f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}:{frame.lineno}")
         return True
-    except Exception as exc:
-        event("index_facts_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
     return False

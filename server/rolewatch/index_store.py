@@ -23,9 +23,8 @@ from .index_text import MAX_DESCRIPTION_CHARS
 from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
-from .screening_runs import LEASE_DURATION
 from .store import (APPLICATION_STAGES, WORKDAY_PAGE, add_source,
-                    check_worker_stopping, db, identity_keys, request_workday_pages)
+                    check_worker_stopping, db, identity_keys, owner_gone, request_workday_pages)
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -197,45 +196,27 @@ def queue_crawl(conn, slot, scope):
 
 
 def claim_crawl(conn, worker_id, scope):
-    """Claim scheduled coverage or resume a crawl whose worker lost its lease."""
-    # Workers overlap during a deploy. Serialize claims so the running check sees every committed claim.
-    conn.execute("SELECT pg_advisory_xact_lock(111922)")
-    return conn.execute("""
+    """Claim scheduled coverage, or resume a crawl whose owner process is gone."""
+    return conn.execute(f"""
         WITH candidate AS (
             SELECT q.id FROM rolewatch_index.crawl_runs q
-            WHERE q.scope=%(scope)s AND (q.state='queued' OR (q.state='running' AND q.lease_expires_at<=clock_timestamp()))
+            WHERE q.scope=%(scope)s AND (q.state='queued' OR (q.state='running' AND {owner_gone("q.worker_id")}))
               AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs a WHERE a.state='running' AND a.scope=q.scope
-                              AND (a.source_ids IS NULL)=(q.source_ids IS NULL) AND a.lease_expires_at>clock_timestamp())
+                              AND (a.source_ids IS NULL)=(q.source_ids IS NULL) AND NOT {owner_gone("a.worker_id")})
             ORDER BY (q.source_ids IS NOT NULL),q.slot LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE rolewatch_index.crawl_runs r SET state='running',started_at=COALESCE(r.started_at,now()),
-            worker_id=%(worker)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
+            worker_id=%(worker)s,claim_id=gen_random_uuid()
         FROM candidate WHERE r.id=candidate.id
         RETURNING r.*
-    """, {"scope": scope, "worker": worker_id, "lease": LEASE_DURATION}).fetchone()
-
-
-def renew_crawl_lease(conn, worker_id):
-    # A source write locks the run row. Skip it rather than hold the workspace lease renewals waiting.
-    conn.execute("""UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()+%s
-                    WHERE id IN (SELECT id FROM rolewatch_index.crawl_runs
-                                 WHERE state='running' AND worker_id=%s AND lease_expires_at>clock_timestamp()
-                                 FOR UPDATE SKIP LOCKED)""",
-                 (LEASE_DURATION, worker_id))
+    """, {"scope": scope, "worker": worker_id}).fetchone()
 
 
 def check_crawl_claim(conn, run, *, lock=False):
-    """Cancel unless this worker still holds the run. With lock, hold its row until the transaction commits and
-    extend the lease, so a crawl's frequent writes, which hold the row as they commit, keep the lease renewed."""
+    """Cancel unless this process still holds the run. With lock, hold its row until the transaction commits."""
     check_worker_stopping()
-    if lock:
-        held = conn.execute("""UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()+%s
-                               WHERE id=%s AND state='running' AND claim_id=%s AND lease_expires_at>clock_timestamp()
-                               RETURNING 1""", (LEASE_DURATION, run["id"], run["claim_id"])).fetchone()
-    else:
-        held = conn.execute("""SELECT 1 FROM rolewatch_index.crawl_runs WHERE id=%s AND state='running'
-                               AND claim_id=%s AND lease_expires_at>clock_timestamp()""",
-                            (run["id"], run["claim_id"])).fetchone()
+    held = conn.execute("SELECT 1 FROM rolewatch_index.crawl_runs WHERE id=%s AND state='running' AND claim_id=%s"
+                        + (" FOR UPDATE" if lock else ""), (run["id"], run["claim_id"])).fetchone()
     if not held:
         raise CancelledError
 
@@ -243,7 +224,7 @@ def check_crawl_claim(conn, run, *, lock=False):
 def finish_crawl(conn, run, state, summary=None):
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""UPDATE rolewatch_index.crawl_runs
-                    SET state=%s,finished_at=now(),claim_id=NULL,lease_expires_at=NULL,summary=%s
+                    SET state=%s,finished_at=now(),claim_id=NULL,summary=%s
                     WHERE id=%s""", (state, None if summary is None else Jsonb(summary), run["id"]))
 
 
@@ -402,12 +383,11 @@ def start_crawl(conn, worker_id, *, kinds=(), hosts=(), source_ids=(), limit=Non
               AND (cardinality(%(ids)s::bigint[])=0 OR id=ANY(%(ids)s))
             ORDER BY random() LIMIT %(limit)s
         )
-        INSERT INTO rolewatch_index.crawl_runs (slot,state,started_at,worker_id,claim_id,lease_expires_at,source_ids)
-        SELECT now(),'running',now(),%(worker)s,gen_random_uuid(),clock_timestamp()+%(lease)s,array_agg(id ORDER BY id)
+        INSERT INTO rolewatch_index.crawl_runs (slot,state,started_at,worker_id,claim_id,source_ids)
+        SELECT now(),'running',now(),%(worker)s,gen_random_uuid(),array_agg(id ORDER BY id)
         FROM chosen HAVING count(*)>0
         RETURNING *
-    """, {"kinds": list(kinds), "hosts": list(hosts), "ids": list(source_ids), "limit": limit, "worker": worker_id,
-          "lease": LEASE_DURATION}).fetchone()
+    """, {"kinds": list(kinds), "hosts": list(hosts), "ids": list(source_ids), "limit": limit, "worker": worker_id}).fetchone()
 
 
 def crawl_report(conn, run_id):
@@ -1254,7 +1234,7 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
             event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
         elif board_gone and failures >= SOURCE_RETIRE_FAILURES:
             step = {**step, "closed": step["closed"] + _retire(conn, source)}
-    # Lock the run only to commit, so the worker keeps renewing its lease during a long write.
+    # Lock the run only to commit, so a long write never holds it while the source's postings save.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
                         (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms,write_ms)

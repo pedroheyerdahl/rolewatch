@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
@@ -256,20 +255,19 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
         conn.execute("""INSERT INTO rolewatch_index.feed_files (dataset,published,url,sha256,saved_groups)
                         VALUES ('stapply_workday','2026-12-09','x','abc',1)""")
     now = datetime.now(UTC)
-    for minutes in (0, 0.5, 1):
-        assert workday_feed.feed_tick(now=now + timedelta(minutes=minutes)) is None
+    with store.session_lock("%s", (workday_feed.FEED_LOCK,)):
+        for minutes in (0, 0.5, 1):
+            assert workday_feed.feed_tick(now=now + timedelta(minutes=minutes)) is None
     assert len(checks) == 2
-    # It releases the file within its drain. The next worker that stops while its import's process still downloads
-    # releases it too, and that process stops with it.
-    index_rows("UPDATE rolewatch_index.feed_files SET started_at='epoch' RETURNING id")
+    # It releases the file as its session ends. The next worker that stops while its import's process still
+    # downloads releases it too, and that process stops with it.
     stopping = Event()
     stopping.set()
     token = store._worker_stopping.set(stopping)
     with pytest.raises(CancelledError):
         workday_feed.feed_tick(now=now + timedelta(minutes=2))
     store._worker_stopping.reset(token)
-    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
-    # A download that fails as the worker stops is a stop too, so the file is released rather than held for hours.
+    # A download that fails as the worker stops is a stop too, and any other failure goes to the worker's supervisor.
     stopping = Event()
 
     class FailsAsWorkerStops:
@@ -290,51 +288,22 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
     with pytest.raises(CancelledError):
         workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
     store._worker_stopping.reset(token)
-    assert index_rows("SELECT started_at='epoch' AS released FROM rolewatch_index.feed_files") == [{"released": True}]
-    # A child that fails as the database refuses connections, so the release is refused too, still alerts, and its
-    # lease lapses for a later check instead of holding the file for hours.
-    events, opened, refused = [], workday_feed.db, Event()
-
-    def fails_as_connections_run_out(child, timeout=None):
-        refused.set()
-        child.returncode = 1
-
-    def refusing(**kwargs):
-        if refused.is_set():
-            raise psycopg.OperationalError("too many clients")
-        return opened(**kwargs)
-
-    monkeypatch.setattr(FailsAsWorkerStops, "wait", fails_as_connections_run_out)
-    monkeypatch.setattr(workday_feed, "db", refusing)
-    monkeypatch.setattr(workday_feed, "event", lambda name, **_: events.append(name))
-    assert workday_feed.feed_tick(now=now + timedelta(hours=2, minutes=3)) is None
-    assert events == ["workday_feed_failed"]
-    assert index_rows("SELECT started_at>'epoch' AS leased FROM rolewatch_index.feed_files") == [{"leased": True}]
-    monkeypatch.setattr(workday_feed, "db", opened)
-    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
-    # A worker whose lapsed lease another worker takes over stops its import and leaves the new holder's claim alone.
-    def taken_over(child, timeout=None):
-        index_rows("UPDATE rolewatch_index.feed_files SET started_at=clock_timestamp() RETURNING id")
-
-    monkeypatch.setattr(FailsAsWorkerStops, "wait", taken_over)
-    monkeypatch.setattr(FailsAsWorkerStops, "terminate", lambda child: setattr(child, "returncode", -15), raising=False)
-    monkeypatch.setattr(workday_feed, "RENEW_SECONDS", 0)
-    events.clear()
-    assert workday_feed.feed_tick(now=now + timedelta(hours=3, minutes=3)) is None
-    assert events == ["workday_feed_lost"]
-    assert index_rows("SELECT started_at>'epoch' AS held FROM rolewatch_index.feed_files") == [{"held": True}]
-    index_rows("UPDATE rolewatch_index.feed_files SET started_at=now()-%s RETURNING id", workday_feed.LEASE)
+    monkeypatch.setattr(FailsAsWorkerStops, "wait", lambda child, timeout=None: setattr(child, "returncode", 1))
+    with pytest.raises(RuntimeError):
+        workday_feed.feed_tick(now=now + timedelta(hours=2, minutes=3))
+    with store.session_lock("%s", (workday_feed.FEED_LOCK,), wait=False) as free:
+        assert free  # No failure leaves the file held.
     # A local file can't move a dataset file's checkpoint: a file ID imports only the file it names.
     with pytest.raises(SystemExit):
         workday_feed.main([str(path), "--file-id", "1"])
     # The next worker resumes after the saved row group: only the cook is new. Its import runs here in the test's own
     # process, where the download can be faked.
-    def import_here(claim, summary_path):
-        workday_feed.main(["--file-id", str(claim["id"]), "--summary", str(summary_path)])
+    def import_here(file_id, summary_path):
+        workday_feed.main(["--file-id", str(file_id), "--summary", str(summary_path)])
         return json.loads(summary_path.read_text())
 
     monkeypatch.setattr(workday_feed, "_import_apart", import_here)
-    assert workday_feed.feed_tick(now=now + timedelta(hours=4, minutes=3))["new_openings"] == 1
+    assert workday_feed.feed_tick(now=now + timedelta(hours=3, minutes=3))["new_openings"] == 1
     # A reclaim takes the manifest's current link for the file, so a moved file still downloads.
     assert index_rows("SELECT finished_at IS NOT NULL AS done,saved_groups,url FROM rolewatch_index.feed_files") == [
         {"done": True, "saved_groups": 2, "url": file["url"]}]

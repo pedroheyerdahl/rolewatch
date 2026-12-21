@@ -82,8 +82,12 @@ SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
 # One worker at a time holds this for its whole life. A deploy starts the new worker while the old one drains, and two
-# pools of WORKER_POOL_SIZE do not fit the database's connection limit, so the new one waits here until the old exits.
+# worker pools do not fit the database's connection limit, so the new one waits here until the old exits.
 WORKER_SLOT_LOCK = 111944
+# A process that claims work holds this lock, keyed by its owner ID, for its whole life (own_work). A claim's owner is
+# alive exactly while the lock is held: a process that dies loses its session and so its lock, and a live one keeps
+# its claims however long a pause, a busy pool or a slow write lasts. Claims need no lease to renew.
+WORK_OWNER_LOCK = 111945
 WORKER_SLOT_POLL_SECONDS = 2
 API_POOL_SIZE = 8
 # A database that is out of connections frees some within seconds, as a deploy's old containers finish. Starting
@@ -186,15 +190,38 @@ def connect(conninfo=None, **kwargs):
 
 @contextmanager
 def worker_slot():
-    """Hold the worker slot for the process's life, waiting while a worker that a deploy replaces drains. Returns
-    False without it when this process is asked to stop first, as a newer deploy replaces it before it starts."""
+    """Hold the worker slot for the process's life, waiting while a worker that a deploy replaces drains, and own the
+    worker's claims on the same session. Returns the owner ID, or None without the slot when this process is asked to
+    stop first, as a newer deploy replaces it before it starts."""
     with connect(autocommit=True) as conn:
         while not conn.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_SLOT_LOCK,)).fetchone()[0]:
             if worker_draining():
-                yield False
+                yield None
                 return
             sleep(WORKER_SLOT_POLL_SECONDS)
-        yield True
+        yield _own(conn)
+
+
+@contextmanager
+def own_work():
+    """Own claims for the life of the block on a session of its own, and return the owner ID they record."""
+    with connect(current_conninfo(), autocommit=True) as conn:
+        yield _own(conn)
+
+
+def _own(conn):
+    """Take a new owner ID's lock on the session for its life. Recovery requeues the claims of an owner whose lock no
+    session holds."""
+    owner = uuid4()
+    conn.execute("SELECT pg_advisory_lock(%s, hashtext(%s))", (WORK_OWNER_LOCK, str(owner)))
+    return owner
+
+
+def owner_gone(column: str) -> str:
+    """SQL true when no session holds the owner lock of the ID in `column`, so its claims belong to no live process."""
+    return f"""NOT EXISTS (SELECT FROM pg_locks l WHERE l.locktype='advisory' AND l.granted AND l.objsubid=2
+        AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND l.classid={WORK_OWNER_LOCK} AND l.objid=hashtext({column}::text)::oid)"""
 
 
 def connection_pool(*, max_size=API_POOL_SIZE, conninfo=None):
@@ -289,13 +316,39 @@ def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | No
 
 
 @contextmanager
+def session_lock(key: str, params=(), *, wait=True):
+    """Hold the advisory lock the SQL expression `key` names for the block, on a pooled session outside any
+    transaction, so a model call or a long import made meanwhile holds no transaction open. Returns whether the lock
+    was taken, always after waiting for it with `wait`. The session stays out of the pool until the block ends."""
+    pool = _pool.get()
+    with pool.connection() if pool is not None else connect(row_factory=dict_row) as conn:
+        conn.set_autocommit(True)
+        try:
+            locked = conn.execute(f"SELECT pg_{'' if wait else 'try_'}advisory_lock({key}) AS locked",
+                                  params).fetchone()["locked"]
+            try:
+                yield wait or locked
+            finally:
+                if wait or locked:
+                    try:
+                        conn.execute(f"SELECT pg_advisory_unlock({key})", params)
+                    except BaseException:
+                        conn.close()  # The pool replaces a closed session, and closing it releases the lock.
+                        raise
+        finally:
+            if not conn.closed:
+                conn.set_autocommit(False)
+
+
+def _read_claim(key: str):
+    """Each assessment holds its claim's session while a cold read borrows a second, so a pool that screens needs
+    two connections per assessment."""
+    return session_lock("hashtextextended(%s, %s)", (key, FACT_READ_LOCK))
+
+
 def claim_posting_facts(step_digest: str, read_digest: str):
-    """Hold one fact read for its duration, so concurrent assessments of the same posting wait for it. The claim keeps
-    a connection while the read takes others, so a pool that screens needs more than one connection per assessment."""
-    with db(control=True) as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (f"{step_digest}:{read_digest}",
-                                                                                 FACT_READ_LOCK))
-        yield conn
+    """Hold one fact read for its duration, so concurrent assessments of the same posting wait for it."""
+    return _read_claim(f"{step_digest}:{read_digest}")
 
 
 ON_CONFLICT = {
@@ -318,42 +371,38 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
                      (step_digest, read_digest, Jsonb(payload), reading_digest, None if reply is None else Jsonb(reply)))
 
 
-@contextmanager
 def claim_screening_reply(step_digest: str, input_digest: str):
     """Only one assessment buys an exact reply for the bound workspace at a time."""
-    with db() as conn:
-        key = f"screening:{current_workspace_id()}:{step_digest}:{input_digest}"
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, %s))", (key, FACT_READ_LOCK))
-        yield conn
+    return _read_claim(f"screening:{current_workspace_id()}:{step_digest}:{input_digest}")
 
 
-def saved_reply(step_digest: str, input_digest: str, *, conn=None) -> dict | None:
+def saved_reply(step_digest: str, input_digest: str) -> dict | None:
     """The bound workspace's saved model reply to this exact input, marked used."""
-    with (db() if conn is None else nullcontext(conn)) as conn:
+    with db() as conn:
         row = conn.execute("""UPDATE screening_replies SET used_at=now() WHERE step_digest=%s AND input_digest=%s
                               RETURNING reply""", (step_digest, input_digest)).fetchone()
     return None if row is None else row["reply"]
 
 
-def save_reply(step_digest: str, input_digest: str, reply: dict, *, conn=None) -> None:
-    with (db() if conn is None else nullcontext(conn)) as conn:
+def save_reply(step_digest: str, input_digest: str, reply: dict) -> None:
+    with db() as conn:
         conn.execute("""INSERT INTO screening_replies (step_digest, input_digest, reply) VALUES (%s,%s,%s)
                         ON CONFLICT (workspace_id, step_digest, input_digest)
                         DO UPDATE SET reply=EXCLUDED.reply, used_at=now()""", (step_digest, input_digest, Jsonb(reply)))
 
 
-def saved_employer_pages(page_key: str, since: datetime, *, conn=None) -> tuple[dict, ...] | None:
+def saved_employer_pages(page_key: str, since: datetime) -> tuple[dict, ...] | None:
     """The pages an employer search saved since the freshness cutoff."""
-    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
+    with db(control=True) as conn:
         row = conn.execute("""SELECT pages FROM rolewatch_index.employer_pages
                                WHERE page_key=%s AND saved_at >= %s""",
                            (page_key, since)).fetchone()
     return None if row is None else tuple(row["pages"])
 
 
-def save_employer_pages(page_key: str, pages: tuple[dict, ...], *, conn=None) -> None:
+def save_employer_pages(page_key: str, pages: tuple[dict, ...]) -> None:
     """Save the pages for every workspace. A later save replaces the earlier one."""
-    with (db(control=True) if conn is None else nullcontext(conn)) as conn:
+    with db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.employer_pages (page_key, pages, saved_at)
                         VALUES (%s,%s,clock_timestamp())
                         ON CONFLICT (page_key) DO UPDATE SET pages=EXCLUDED.pages, saved_at=EXCLUDED.saved_at""",
@@ -901,13 +950,11 @@ def check_run_cancelled(conn, run_id, *, lock=False):
     claim_id = _run_claim.get()
     if claim_id is not None and workspace_blocked(conn, lock=lock):
         raise WorkspaceBlocked
-    # A key share lock makes cancellation and recovery, which lock the row for update, wait for this transaction,
-    # while the heartbeat can still renew the lease of a run whose batch outlasts it.
-    row = "SELECT state,claim_id,lease_expires_at FROM runs WHERE id=%s" + (" FOR KEY SHARE" if lock else "")
-    run = conn.execute(f"""SELECT state,claim_id,lease_expires_at>clock_timestamp() AS lease_valid
-                          FROM ({row}) r""", (run_id,)).fetchone()
+    # A key share lock makes cancellation and recovery, which lock the row for update, wait for this transaction.
+    run = conn.execute("SELECT state,claim_id FROM runs WHERE id=%s" + (" FOR KEY SHARE" if lock else ""),
+                       (run_id,)).fetchone()
     if claim_id is not None:
-        if not run or run["state"] != "running" or run["claim_id"] != claim_id or not run["lease_valid"]:
+        if not run or run["state"] != "running" or run["claim_id"] != claim_id:
             raise CancelledError
     elif run and run["state"] == "cancelled":
         raise CancelledError
@@ -1015,8 +1062,7 @@ def replace_assessment(conn, job_id, previous, version):
 
 
 def supersede_assessment(conn, version):
-    conn.execute("""UPDATE assessments SET state='superseded',worker_id=NULL,claim_id=NULL,
-                    lease_expires_at=NULL
+    conn.execute("""UPDATE assessments SET state='superseded',worker_id=NULL,claim_id=NULL
                     WHERE version=%s AND state IN ('queued','running')""", (version,))
 
 

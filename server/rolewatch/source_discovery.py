@@ -1,7 +1,6 @@
 """Find careers sources for named employers and openings that active users want."""
 import json
 from collections import Counter, defaultdict
-from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
 from time import monotonic, sleep
 from urllib.parse import urlsplit
@@ -526,9 +525,5 @@ def discovery_tick():
             # The worker holds the process-wide worker slot. A completed daily
             # plan can gain crawl evidence between these ten-minute checks.
             resume_day(label, dollars)
-    except CancelledError:
-        return
     except (exa_client.ExaError, PaidUsageLimit) as error:
         event("source_discovery_paused", level="warn", reason=failure_reason(error))
-    except Exception as error:
-        event("source_discovery_failed", level="error", reason=failure_reason(error))

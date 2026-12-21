@@ -158,7 +158,7 @@ def test_discovery_registers_a_searched_board_only_after_a_read_and_records_what
 
 
 def test_scheduled_discovery_respects_budget_and_attributes_verified_leads(boards, exa_search, jsonld_site, monkeypatch):
-    from rolewatch import source_discovery, worker
+    from rolewatch import source_discovery
     from rolewatch.telemetry import OPENAI_QUOTA_ERROR
 
     boards.rows[BOARD] = [listing(3, title="Data Engineer")]
@@ -193,7 +193,7 @@ def test_scheduled_discovery_respects_budget_and_attributes_verified_leads(board
                             "extras": {"links": [navigation, f"{CAREERS}/vacatures/planner/"]}}]]
     boards.rows[url] = [listing(12)]
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "0.10")
-    tick = next(job for job in worker.periodic_jobs() if job is source_discovery.discovery_tick)
+    tick = source_discovery.discovery_tick
 
     def paused(*_args, **_kwargs):
         raise paid_usage.PaidUsageLimit("Provider temporarily paused", datetime.now(UTC).date(), reason=OPENAI_QUOTA_ERROR)

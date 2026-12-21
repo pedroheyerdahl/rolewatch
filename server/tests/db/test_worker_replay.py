@@ -1,10 +1,10 @@
 import gc
 import json
 import sys
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar, copy_context
-from datetime import datetime, timedelta, UTC
+from contextvars import copy_context
+from datetime import datetime, UTC
 from functools import partial
 from subprocess import STDOUT, Popen
 from threading import Event
@@ -35,93 +35,39 @@ from rolewatch.paid_usage import INFERENCE_CEILING, PaidUsageLimit, replay_provi
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def test_worker_reuses_background_slots_after_a_job_finishes(workspace_database, monkeypatch):
-    owner = ContextVar("owner")
-    owner.set("worker")
-    futures = {}
-    harvest = worker.index_harvest.harvest_tick
-    embed, dedup = worker.index_crawl.embed_tick, worker.index_dedup.dedup_tick
-    clock = Mock(return_value=100)
-
-    def submit(run_in_context, job, *args, **kwargs):
-        assert run_in_context(owner.set, job).old_value == "worker"
-        futures[job] = Future()
-        return futures[job]
-
-    def periods():
-        yield 0
-        yield 1  # All jobs are still running.
-        futures[harvest].set_result(None)
-        futures[embed].set_result(1)
-        futures[dedup].set_result(0)
-        yield 2  # Only embedding still has a backlog.
-        futures[embed].set_result(0)
-        yield 3
-        assert executor.submit.call_count == worker.BACKGROUND_TASKS + 1
-        clock.return_value += 3600
-        yield 3600 // worker.SCHEDULE_CHECK_SECONDS
-        assert futures[harvest].done()
-        clock.return_value += 5 * 3600
-        yield 6 * 3600 // worker.SCHEDULE_CHECK_SECONDS
-        futures[harvest].set_exception(RuntimeError("harvest failed"))
-        yield 6 * 3600 // worker.SCHEDULE_CHECK_SECONDS + 1
-
-    executor = SimpleNamespace(submit=Mock(side_effect=submit))
-    monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", ",".join(worker.index_store.CRAWL_SCOPES))
-    monkeypatch.setattr(worker, "monotonic", clock)
-    monkeypatch.setattr(worker, "maintenance_tick_period", Mock(side_effect=periods()))
-    monkeypatch.setattr(worker, "sleep", Mock())
-
-    with store.stop_worker_work_on_exit() as stop_work, pytest.raises(RuntimeError, match="harvest failed"):
-        worker.worker_loop(uuid4(), executor, executor, None, True, stop_work=stop_work)
-
-    scheduled = [call.args[1] for call in executor.submit.call_args_list]
-    assert len(scheduled) == worker.BACKGROUND_TASKS + 4
-    assert scheduled.count(embed) == 3
-    assert scheduled.count(dedup) == scheduled.count(harvest) == 2
-    for job in (worker.maintenance_tick, worker.index_store.refresh_board_facts,
-                worker.workday_feed.feed_tick, worker.closure_audit.audit_tick, worker.index_retention.retention_tick,
-                worker.source_discovery.discovery_tick):
-        assert scheduled.count(job) == 1
-
-
-def test_lease_heartbeat_renews_a_run_while_a_write_holds_it_and_the_pool(workspace_database, monkeypatch):
+def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_database):
     with store.db() as conn:
-        store.enqueue_run(conn, "live")
-    owner = uuid4()
+        run_id = store.enqueue_run(conn, "live")
+    with store.own_work() as owner:
+        with store.db(control=True) as conn:
+            claim = screening_runs.claim_run(conn, owner)
+        # However long its process pauses, a live owner keeps its claim.
+        worker.maintenance_tick()
+        with store.bind_run_claim(claim["claim_id"]), store.db() as conn:
+            store.check_run_cancelled(conn, run_id)
+        worker.check_owner_alive(owner)
+    # A worker whose session ends, as in a database restart, stops rather than claim work nobody owns.
+    with pytest.raises(RuntimeError, match="lost its database session"):
+        worker.check_owner_alive(owner)
+    worker.maintenance_tick()
     with store.db(control=True) as conn:
-        claim = screening_runs.claim_run(conn, owner)
-        conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
-    monkeypatch.setattr(worker, "SCHEDULE_CHECK_SECONDS", 0.05)
-
-    # A write batch holds its run's row for longer than the lease, and the work has taken the pool's only connection.
-    with (store.connection_pool(max_size=1) as work, store.bind_connection_pool(work),
-          worker.lease_heartbeat(owner), store.bind_run_claim(claim["claim_id"]), store.db() as writing):
-        store.check_run_cancelled(writing, claim["id"], lock=True)
-        sleep(1.5)
-
-    with store.db(control=True) as conn:
-        left = conn.execute("SELECT lease_expires_at-now() AS left FROM runs").fetchone()["left"]
-    assert left > timedelta(seconds=20)
+        resumed = screening_runs.claim_run(conn, uuid4())
+    assert resumed["id"] == run_id and resumed["claim_id"] != claim["claim_id"]
 
 
 def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
-    owner = uuid4()
     with store.db(control=True) as conn:
-        claim = screening_runs.claim_run(conn, owner)
-        conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
+        claim = screening_runs.claim_run(conn, uuid4())  # An owner no session holds, as after its worker died.
     with store.bind_run_claim(claim["claim_id"]), store.db() as writing:
         store.check_run_cancelled(writing, run_id, lock=True)
         screening_runs.save_run_step(writing, run_id, "committing", "Board")
-        writing.execute("SELECT pg_sleep(1)")
         worker.maintenance_tick()
         with store.db(control=True) as conn:
             assert screening_runs.claim_run(conn, uuid4()) is None
 
-    with store.db(control=True) as conn:
-        screening_runs.renew_leases(conn, owner)
+    worker.maintenance_tick()
     with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
         store.check_run_cancelled(conn, run_id, lock=True)
     worker.maintenance_tick()
@@ -181,7 +127,6 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
 
     code = """
 import os
-from contextlib import nullcontext
 from time import sleep
 from rolewatch import description_facts, graph, store, worker
 from rolewatch.posting_facts import PostingFacts
@@ -199,7 +144,7 @@ def send(_admin, email):
     return True
 
 # The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
-worker.worker_slot = lambda: nullcontext(True)
+worker.worker_slot = store.own_work
 worker.index_crawl.collect = collect
 worker.send_invite_request_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
@@ -302,7 +247,6 @@ def collect(source):
         sleep(60)
     return []
 
-screening_runs.LEASE_DURATION = timedelta(seconds=3)
 worker.SCHEDULE_CHECK_SECONDS = 1
 worker.index_crawl.collect = collect
 worker.main()
@@ -410,7 +354,6 @@ def test_sigterm_reports_the_search_handoff(workspace_database, monkeypatch, tmp
     claimed = tmp_path / "claimed"
     with worker_process(f"""
 import signal
-from datetime import timedelta
 from pathlib import Path
 from time import sleep
 from rolewatch import screening_runs, store, worker
@@ -427,26 +370,22 @@ def fail_release(*_):
     raise RuntimeError('injected claim release failure')
 
 signal.signal(signal.SIGTERM, store.drain_worker)
-screening_runs.LEASE_DURATION = timedelta(minutes=5)
 if {release_fails!r}:
     screening_runs.requeue_claimed_run = fail_release
 # Keep this replay limited to the search and the worker's actual drain loop.
-worker.periodic_jobs = lambda: {{}}
-worker.HOURLY_JOBS = ()
-worker.index_facts.poll_index_facts = lambda **_: False
+worker.background_jobs = lambda *_: []
 worker.process_run = collect
 worker.main()
 """, first_log) as process:
         wait_for_database(lambda _conn: claimed.exists(), first_log)
         with store.db() as conn:
-            original = conn.execute("SELECT claim_id,collection_started_at,lease_expires_at FROM runs").fetchone()
+            original = conn.execute("SELECT claim_id,collection_started_at FROM runs").fetchone()
         process.terminate()
         assert process.wait(timeout=15) == int(release_fails), first_log.read_text()
 
     outcome = 'failed' if release_fails else 'saved'
     assert any(f'"outcome":"{outcome}"' in line for line in first_log.read_text().splitlines()
                if '"message":"worker_drained"' in line)
-    assert datetime.now(UTC) < original["lease_expires_at"]
     with store.db(control=True) as conn:
         if release_fails:
             assert 'injected claim release failure' in first_log.read_text()
@@ -527,33 +466,6 @@ def test_worker_shares_employer_pages_across_workspaces(workspace_database, monk
         patch.setattr(store, "saved_employer_pages", Mock(side_effect=QueryCanceled()))
         assert search(posting, second) == ((), "employer_research_unavailable")
     assert len(exa_transport.requests) == 4
-    writer = posting | {"url": "https://jobs.lever.co/writer-board/1"}
-    claim = store.claim_posting_facts
-
-    @contextmanager
-    def remember_claim(*args):
-        nonlocal claimed
-        with claim(*args) as conn:
-            claimed = conn
-            yield conn
-
-    claimed = None
-    newer = {"results": [{"url": "https://fixture.com/next", "text": "Hires remotely in Brazil"}]}
-
-    def lost_claim(*args, **kwargs):
-        claimed.close()
-        post.side_effect = None
-        post.return_value = newer
-        assert search(writer, first)[0][-1]["url"] == "https://fixture.com/next"
-        return {"results": [{"url": "https://fixture.com/old", "text": "Hires remotely in Chile"}]}
-
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "claim_posting_facts", remember_claim)
-        post = Mock(side_effect=lost_claim)
-        patch.setattr(exa_client, "post", post)
-        assert search(writer, second)[0][-1]["url"] == "https://fixture.com/old"
-        assert search(writer, first)[0][-1]["url"] == "https://fixture.com/next"
-        assert post.call_count == 2
 
 
 @pytest.mark.parametrize("change", [
@@ -574,7 +486,7 @@ def test_screening_nobody_waits_on_is_claimed_as_background_work(workspace_datab
     assert task["background"] is True
 
 
-def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
+def test_a_recovered_assessment_cannot_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
     from rolewatch import employer
     from tests.search_fixtures import POSTING
 
@@ -584,14 +496,10 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
         assert store.version_posting(conn, posting, profile, run)
         record_presence(conn, "fixture", [store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
-    owner = uuid4()
+    owner = uuid4()  # An owner no session holds, so recovery requeues its claim.
     with store.db(control=True) as conn:
         original, = screening_runs.claim_assessments(conn, owner)
         assert original["background"] is False
-        conn.execute("UPDATE assessments SET lease_expires_at=now()+interval '1 second'")
-        screening_runs.renew_leases(conn, owner)
-        assert conn.execute("SELECT lease_expires_at>now()+interval '25 seconds' AS renewed "
-                            "FROM assessments").fetchone()["renewed"]
 
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.007}}'
@@ -599,7 +507,6 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
 
     def resume_model(_, *, context):
         with store.db() as conn:
-            conn.execute("UPDATE assessments SET lease_expires_at=now()-interval '1 second'")
             # The onboarding search stays on Standard even after an hour and a worker recovery.
             conn.execute("UPDATE runs SET collection_started_at=now()-interval '1 hour'")
         worker.maintenance_tick()
@@ -755,9 +662,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     task = assess_next()
     with store.db() as conn:
         if path == "fit_interrupted":
-            conn.execute("UPDATE assessments SET lease_expires_at=now() WHERE version=%s AND state='running'",
-                         (task["version"],))
-            assert screening_runs.requeue_expired_assessments(conn) == 1
+            assert screening_runs.requeue_abandoned_assessments(conn) == 1
         saved = conn.execute("""SELECT state,result,retry_at,attempts,claim_id,error FROM assessments
                              WHERE version=%s""", (task["version"],)).fetchone()
     assert seen == steps, saved["error"]
@@ -1085,7 +990,6 @@ def test_interrupted_research_restarts_without_reading_the_description_again(wor
             assert conn.execute("SELECT state,attempts,result FROM assessments").fetchone() == {
                 "state": "running", "attempts": 1, "result": None,
             }
-            conn.execute("UPDATE assessments SET lease_expires_at=now() WHERE state='running'")
         worker.maintenance_tick()
         assert process_next(pool)
         # The saved description read serves the retry, so only research and the fit step run again.

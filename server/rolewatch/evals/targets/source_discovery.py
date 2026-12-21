@@ -107,7 +107,7 @@ def _seed(conn, snapshot):
 
 
 def _crawl(source_ids):
-    """One crawl of the discovered sources through the worker's own path, lease renewal included, then the
+    """One crawl of the discovered sources through the worker's own path, its claim owner included, then the
     deduplication and embedding passes the worker runs on its own schedule, so openings and spend are counted as the index saves them."""
     if not source_ids:
         return {}

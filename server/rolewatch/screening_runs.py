@@ -22,7 +22,6 @@ from .store import (MAX_ASSESSMENT_ATTEMPTS as MAX_ATTEMPTS, WorkspaceBlocked, c
                     version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
-LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so several run at once.
 CONCURRENT_ASSESSMENTS = 12
 # Match and screen on Standard through onboarding. Use the owning run's start so
@@ -60,9 +59,9 @@ def cancel_run(conn, run_id):
     if state not in ("queued", "running", "screening"):
         raise RunControlError("conflict", "This run has already finished.")
     conn.execute("""UPDATE runs SET cancelled_after_collection=(state='screening'),
-                    state='cancelled',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
+                    state='cancelled',worker_id=NULL,claim_id=NULL,finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
     conn.execute("UPDATE run_steps SET state='cancelled' WHERE run_id=%s AND state='running'", (run_id,))
-    cancelled = conn.execute("""UPDATE assessments SET state='cancelled',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,retry_at=NULL,budget_deferred=false,error=NULL
+    cancelled = conn.execute("""UPDATE assessments SET state='cancelled',worker_id=NULL,claim_id=NULL,retry_at=NULL,budget_deferred=false,error=NULL
                                 WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
     if cancelled.rowcount:
         mark_inbox_changed(conn)
@@ -132,12 +131,12 @@ def claim_run(conn, worker_id):
     # Take a fresh snapshot after locking the workspace, in case another claim just committed.
     return conn.execute(f"""
         UPDATE runs owner SET state='running',collection_started_at=COALESCE(owner.collection_started_at,now()),
-            worker_id=%s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%s
+            worker_id=%s,claim_id=gen_random_uuid()
         WHERE (owner.workspace_id,owner.id)=(%s,%s)
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=owner.workspace_id AND active.state='running')
         RETURNING owner.*,%s::boolean AS first_claim,
                   {REQUESTED_SEARCH.format(run='owner')} AS requested,{BACKGROUND} AS background
-    """, (worker_id, LEASE_DURATION, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
+    """, (worker_id, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
 
 
 def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
@@ -181,7 +180,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
         ), claimed AS (
             UPDATE assessments a SET state='running',retry_at=NULL,budget_deferred=false,
                 attempts=LEAST(b.attempts+1,%(max_attempts)s-1),
-                worker_id=%(worker_id)s,claim_id=gen_random_uuid(),lease_expires_at=clock_timestamp()+%(lease)s
+                worker_id=%(worker_id)s,claim_id=gen_random_uuid()
             FROM batch b LEFT JOIN runs owner ON (owner.workspace_id,owner.id)=(b.workspace_id,b.run_id)
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
@@ -192,7 +191,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             WHERE id IN (SELECT workspace_id FROM claimed)
         )
         SELECT * FROM claimed ORDER BY position
-    """, {"worker_id": worker_id, "lease": LEASE_DURATION,
+    """, {"worker_id": worker_id,
           "max_attempts": MAX_ATTEMPTS, "slots": slots, "idle": slots == CONCURRENT_ASSESSMENTS}).fetchall()
     return _claimed(conn, tasks)
 
@@ -202,28 +201,15 @@ def _claimed(conn, tasks):
             for task in store.screening_inputs(conn, tasks, key="screening_input")]
 
 
-def renew_leases(conn, worker_id):
-    for table in ("runs", "assessments"):
-        conn.execute(f"""
-            WITH active AS (
-                SELECT workspace_id,claim_id FROM {table}
-                WHERE state='running' AND worker_id=%s AND lease_expires_at>clock_timestamp()
-                FOR NO KEY UPDATE SKIP LOCKED
-            )
-            UPDATE {table} q SET lease_expires_at=clock_timestamp()+%s FROM active
-            WHERE (q.workspace_id,q.claim_id)=(active.workspace_id,active.claim_id)
-              AND q.lease_expires_at>clock_timestamp()
-        """, (worker_id, LEASE_DURATION))
-
-
-def requeue_expired_runs(conn):
-    return conn.execute("""
-        WITH expired AS (
-            SELECT workspace_id,id FROM runs WHERE state='running' AND lease_expires_at<=statement_timestamp()
+def requeue_abandoned_runs(conn):
+    """Requeue the running runs whose owner process is gone. Collection resumes from its saved steps."""
+    return conn.execute(f"""
+        WITH abandoned AS (
+            SELECT workspace_id,id FROM runs WHERE state='running' AND {store.owner_gone("worker_id")}
             FOR UPDATE SKIP LOCKED
         ), recovered AS (
-            UPDATE runs r SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
-            FROM expired q WHERE (r.workspace_id,r.id)=(q.workspace_id,q.id)
+            UPDATE runs r SET state='queued',worker_id=NULL,claim_id=NULL
+            FROM abandoned q WHERE (r.workspace_id,r.id)=(q.workspace_id,q.id)
             RETURNING r.workspace_id,r.id
         ), failed_steps AS (
             UPDATE run_steps s SET state='error' FROM recovered r
@@ -233,41 +219,42 @@ def requeue_expired_runs(conn):
     """).fetchall()
 
 
-def requeue_expired_assessments(conn):
+ABANDONED_ASSESSMENT = f"state='running' AND {store.owner_gone('worker_id')}"
+
+
+def requeue_abandoned_assessments(conn):
+    """Requeue the bound workspace's running assessments whose owner process is gone. The attempt counts, so a check
+    that keeps stopping its worker fails instead of looping."""
     # Keep the run-before-assessment locking order used by cancellation and completion.
-    expired = conn.execute("""
+    abandoned = conn.execute(f"""
         WITH locked_runs AS MATERIALIZED (
             SELECT id FROM runs WHERE id IN (
-                SELECT run_id FROM assessments WHERE state='running' AND lease_expires_at<=statement_timestamp()
+                SELECT run_id FROM assessments WHERE {ABANDONED_ASSESSMENT}
             ) ORDER BY id FOR UPDATE SKIP LOCKED
-        ), expired AS (
-            SELECT version FROM assessments WHERE state='running' AND lease_expires_at<=statement_timestamp()
+        ), abandoned AS (
+            SELECT version FROM assessments WHERE {ABANDONED_ASSESSMENT}
               AND (run_id IS NULL OR run_id IN (SELECT id FROM locked_runs))
             FOR UPDATE SKIP LOCKED
         )
         UPDATE assessments a
         SET state=CASE WHEN a.attempts>=%s THEN 'error' ELSE 'queued' END,
             error=CASE WHEN a.attempts>=%s THEN 'Worker stopped repeatedly on this assessment' ELSE a.error END,
-            worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
-        FROM expired q WHERE a.version=q.version RETURNING a.run_id,a.state
+            worker_id=NULL,claim_id=NULL
+        FROM abandoned q WHERE a.version=q.version RETURNING a.run_id,a.state
     """, (MAX_ATTEMPTS, MAX_ATTEMPTS)).fetchall()
-    failed = [row for row in expired if row["state"] == "error"]
+    failed = [row for row in abandoned if row["state"] == "error"]
     for run_id in {row["run_id"] for row in failed if row["run_id"]}:
         settle_run(conn, run_id)
     if failed:
         mark_inbox_changed(conn)
         event("assessment_failed", level="warn", reason="worker_stopped")
-    return len(expired) - len(failed)
+    return len(abandoned) - len(failed)
 
 
 def _assessment_claim_valid(conn, task):
     check_worker_stopping()
-    return conn.execute("""
-        SELECT 1 FROM (
-            SELECT lease_expires_at FROM assessments WHERE version=%s AND state='running' AND claim_id=%s
-            FOR UPDATE
-        ) claimed WHERE lease_expires_at>clock_timestamp()
-    """, (task["version"], task["claim_id"])).fetchone() is not None
+    return conn.execute("SELECT 1 FROM assessments WHERE version=%s AND state='running' AND claim_id=%s FOR UPDATE",
+                        (task["version"], task["claim_id"])).fetchone() is not None
 
 
 def check_assessment_claim(conn, task):
@@ -305,7 +292,7 @@ def record_run_progress(conn, run_id, *, seen=0, new_versions=0, inbox_changed=F
 
 def mark_run_failed(conn, run_id):
     check_run_cancelled(conn, run_id, lock=True)
-    failed = conn.execute("""UPDATE runs SET state='error',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error='Run could not finish',finished_at=now()
+    failed = conn.execute("""UPDATE runs SET state='error',worker_id=NULL,claim_id=NULL,error='Run could not finish',finished_at=now()
         WHERE id=%s AND state<>'cancelled'""", (run_id,)).rowcount
     if failed:
         conn.execute("UPDATE run_steps SET state='error' WHERE run_id=%s AND state='running'", (run_id,))
@@ -475,16 +462,15 @@ def claim_replays(conn, run, tried, limit):
               AND NOT a.version=ANY(%s) AND {RECHECK}
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
-        UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid(),
-            lease_expires_at=clock_timestamp()+%s
+        UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid()
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
         RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,a.attempts+1 AS attempt
-    """, (run["id"], list(tried), limit, run["worker_id"], LEASE_DURATION)).fetchall())
+    """, (run["id"], list(tried), limit, run["worker_id"])).fetchall())
 
 
 def requeue_claimed_assessment(conn, task, *, attempts=None):
     """Release a stopped assessment while it still owns its claim, optionally restoring its retry count."""
-    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,
                      attempts=LEAST(attempts,COALESCE(%s,attempts))
                     WHERE version=%s AND claim_id=%s AND state='running'""",
                  (attempts, task["version"], task["claim_id"]))
@@ -526,7 +512,7 @@ def rescreen_postings(conn, profile, jobs):
 def requeue_claimed_run(conn, run):
     conn.execute("""
         WITH released AS (
-            UPDATE runs SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL
+            UPDATE runs SET state='queued',worker_id=NULL,claim_id=NULL
             WHERE id=%s AND state='running' AND claim_id=%s RETURNING id
         )
         UPDATE run_steps SET state='error' WHERE run_id IN (SELECT id FROM released) AND state='running'
@@ -569,7 +555,7 @@ def settle_run(conn, run_id, *, collected=False, notify=True):
     ).fetchone())
     state = "screening" if pending else ("partial" if failures else "complete")
     conn.execute(
-        """UPDATE runs SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+        """UPDATE runs SET state=%s,worker_id=NULL,claim_id=NULL,
             finished_at=CASE WHEN %s THEN NULL WHEN state='partial' THEN COALESCE(finished_at,now()) ELSE now() END,
             error=%s WHERE id=%s""",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
@@ -714,7 +700,7 @@ def _defer_if_needed(conn, task, exc):
         retry_at = datetime.now(UTC) + timedelta(seconds=max(1, ai_route.paused_seconds()))
     else:
         return False
-    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+    conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,
                     attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s WHERE version=%s""",
                  (reason, retry_at, retry_at is not None, task["version"]))
     return True
@@ -799,7 +785,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
         return
 
     state = "complete" if result is not None else "queued" if delay is not None else "error"
-    conn.execute("""UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,
+    conn.execute("""UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,error=%s,
                     retry_at=now()+%s*interval '1 second',budget_deferred=false,result=COALESCE(%s,result)
                     WHERE version=%s""", (state, error, delay, Jsonb(result) if result is not None else None, task["version"]))
     if question and not result.get("detail_pending") and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):

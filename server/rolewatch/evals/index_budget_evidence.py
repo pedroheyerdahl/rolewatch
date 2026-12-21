@@ -16,7 +16,7 @@ MANUAL_OVERLAP = """EXISTS (
     SELECT 1 FROM rolewatch_index.crawl_runs manual
     WHERE c.source_id=ANY(manual.source_ids)
       AND manual.started_at <= r.finished_at
-      AND COALESCE(manual.finished_at,manual.lease_expires_at) >= r.started_at
+      AND COALESCE(manual.finished_at,now()) >= r.started_at
 )"""
 
 

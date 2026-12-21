@@ -9,7 +9,7 @@
 | `@message:stage_completed AND @outcome:error` | Failed operations. Inspect `stage` and the request or run ID. |
 | `@message:watched_refresh_incomplete` | A workspace search matched saved openings after a watched board read failed or remained paused. |
 | `@message:worker_heartbeat` | Worker activity, queue counts, oldest queued run age in milliseconds, `last_successful_search_at`, and `assessment_inputs_retired` in the last committed batch per workspace. |
-| `@message:worker_recovered` | Work requeued after lease expiry. Collection resumes from saved steps and assessments restart from saved input. |
+| `@message:worker_recovered` | Work requeued because the worker that claimed it is gone (its owner lock is free). Collection resumes from saved steps and assessments restart from saved input. |
 | `@message:scheduled_run_delayed` | A refresh search started collection at least one minute after its index refresh finished, whether the worker queued it late or it waited behind other work. `queue_age_ms` reports the wait from the refresh. Use worker heartbeats to see work still waiting. |
 | `@message:openai_input_usage` | Hosted OpenAI input and reported cache reads and writes. Divide the sum of `cache_read_tokens` by the sum of `input_tokens` for the same period to measure the input-token cache hit rate. |
 

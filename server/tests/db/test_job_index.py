@@ -394,8 +394,6 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
     monkeypatch.setattr(index_store, "record_source_read", saved)
     finished, = index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
                               JOIN rolewatch_index.sources s ON s.id=c.source_id""")
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()")
     boards.reads.clear()
     crawl()
     assert boards.reads == [url for url in (BOARD, OTHER_BOARD) if url != finished["url"]]
@@ -430,8 +428,6 @@ def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads
     # The next worker takes the run over and reads Acme again, then ends the run.
     store._worker_draining.clear()
     monkeypatch.setattr(index_crawl, "read_source", read_source)
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=clock_timestamp()")
     boards.reads.clear()
     crawl()
     assert boards.reads == [BOARD]
@@ -510,7 +506,6 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.crawl_runs SET lease_expires_at=now() WHERE id=%s", (interrupted["id"],))
         resumed = index_store.claim_crawl(conn, uuid4(), "boards")
     assert resumed["id"] == interrupted["id"]
 

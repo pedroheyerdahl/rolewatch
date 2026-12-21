@@ -6,16 +6,18 @@ import os
 import signal
 import sys
 import threading
-from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
+from collections.abc import Callable
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from contextvars import copy_context
+from dataclasses import dataclass
 from datetime import datetime, timedelta, UTC
 from functools import partial
 from itertools import batched
+from math import inf
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
-from uuid import uuid4
 
 from openai import APIError
 from psycopg import Error as DatabaseError
@@ -30,42 +32,21 @@ from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
 from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, connection_pool, current_conninfo, db, drain_worker,
-                    profile_data,
-                    require_database_schema,
-                    refresh_due_workspaces, stop_worker_work_on_exit, worker_slot, worker_draining,
-                    worker_stopping)
+                    check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
+                    require_database_schema, refresh_due_workspaces, stop_worker_work_on_exit, worker_slot,
+                    worker_draining, worker_stopping)
 from .telemetry import context, event, failure_reason, stage
 
 
-def periodic_jobs():
-    # Seconds between checks. Workday chooses its own retry time when another worker holds the file.
-    return {
-        workday_feed.feed_tick: 0,
-        index_harvest.harvest_tick: 6 * 3600,
-        closure_audit.audit_tick: 3600,
-        index_retention.retention_tick: 3600,
-        source_discovery.discovery_tick: 10 * 60,
-    }
-
-
-HOURLY_JOBS = (index_crawl.embed_tick, index_dedup.dedup_tick)
 CONCURRENT_RUNS = 6
-# Maintenance, email delivery and the two facts jobs each reserve one more slot.
-BACKGROUND_TASKS = len(periodic_jobs()) + len(HOURLY_JOBS) + len(index_store.CRAWL_SCOPES) + 4
-# Each background task holds a connection, plus one spare. A run saves its matches holding the index's openings and
-# its workspace at once, and each assessment holds its fact-read claim's connection while a cold read borrows a second,
-# so both count twice. Add the boards and slow sites crawls' writers and known-posting reads (index_crawl), the Workday
-# file's writers and the board facts refresh, and the pages the embedding pass saves at once. The lease heartbeat
-# has a connection of its own. The watch lock sessions reserve one each within this budget.
-WORKER_POOL_SIZE = (2 * CONCURRENT_RUNS + BACKGROUND_TASKS + 1 + 2 * index_crawl.INDEX_WRITERS
-                    + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 # How long a worker asked to stop, as a deploy replaces it, waits for its crawls to save their reads in flight. The
 # platform's draining time (RAILWAY_DEPLOYMENT_DRAINING_SECONDS) must be longer.
 DRAIN_SECONDS = 90
 SCHEDULE_CHECK_SECONDS = 5
 FACTS_POLL_SECONDS = 60
 SECONDS_PER_HOUR = 3600
+# A background job that failed waits at least this long before it runs again, so a lasting fault logs once a minute.
+FAILED_JOB_WAIT_SECONDS = 60
 # On Railway the worker starts beside the API's pre-deploy migration, which has a 120 second timeout.
 SCHEMA_WAIT_SECONDS = 180
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
@@ -101,7 +82,7 @@ def process_rescreen(run):
         replay_rechecks(run, tried)
         with db() as conn:
             if count < RESCREEN_BATCH_SIZE:
-                # The replay ran outside the batch's transaction: a cancel, block or lost lease since then wins.
+                # The replay ran outside the batch's transaction: a cancel, block or recovered claim since then wins.
                 check_run_cancelled(conn, run_id, lock=True)
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
@@ -287,11 +268,9 @@ def queue_refresh_match(refreshed_at) -> bool:
 
 def maintenance_tick():
     with db(control=True) as conn:
-        recovered = screening_runs.requeue_expired_runs(conn)
-        interrupted = conn.execute("""
-            SELECT DISTINCT workspace_id FROM assessments
-            WHERE state='running' AND lease_expires_at<=statement_timestamp()
-        """).fetchall()
+        recovered = screening_runs.requeue_abandoned_runs(conn)
+        interrupted = conn.execute(f"""SELECT DISTINCT workspace_id FROM assessments
+                                       WHERE {screening_runs.ABANDONED_ASSESSMENT}""").fetchall()
         # Every index refresh matches each active account once, as soon as the refresh ends.
         refresh = index_store.latest_crawl(conn)
         due = refresh_due_workspaces(conn, refresh["finished_at"]) if refresh else []
@@ -310,7 +289,7 @@ def maintenance_tick():
         workspace_id = row["workspace_id"]
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             with db() as conn:
-                count = screening_runs.requeue_expired_assessments(conn)
+                count = screening_runs.requeue_abandoned_assessments(conn)
             if count:
                 event("worker_recovered", recovered_assessments=count)
 
@@ -445,32 +424,131 @@ def deliver_emails(admin):
     deliver_first_matches_email()
 
 
-@contextmanager
-def lease_heartbeat(worker_id):
-    """Renew this worker's leases on a thread and connection of their own, so a busy loop, a heavy read or a pool the
-    work has used up never lets them lapse."""
-    stopped = Event()
+@dataclass
+class Job:
+    """A background job of the worker loop. `due` returns the keyword arguments of its next pass, or None while it
+    waits. The loop supervises each pass: a failure logs `stop` and the job runs again after FAILED_JOB_WAIT_SECONDS,
+    so no job can end the worker or the others' work."""
+    name: str
+    call: Callable
+    due: Callable[["Job", float, int], dict | None]
+    stop: str = "background_job_failed"
+    future: Future | None = None
+    result: object = None  # The last pass's result, None after a failure.
+    started: float = -inf  # The last pass's start, by the monotonic clock.
+    hour: int | None = None  # The UTC hour the last pass started in.
+    retry_at: float = -inf  # After a failure, no pass starts before this.
 
-    def beat():
-        with connection_pool(max_size=1, conninfo=current_conninfo()) as own, bind_connection_pool(own):
-            while not stopped.wait(SCHEDULE_CHECK_SECONDS):
-                try:
-                    with db(control=True) as conn:
-                        screening_runs.renew_leases(conn, worker_id)
-                        index_store.renew_crawl_lease(conn, worker_id)
-                except Exception as exc:  # noqa: BLE001 - one failed renewal must never end the heartbeat
-                    event("lease_renewal_failed", level="warn", reason=failure_reason(exc))
 
-    thread = Thread(target=copy_context().run, args=(beat,), name="lease-heartbeat", daemon=True)
-    thread.start()
+def each_tick(_job, _now, _hour):
+    return {}
+
+
+def every(seconds):
+    return lambda job, now, _hour: {} if now >= job.started + seconds else None
+
+
+def while_progressing(job, _now, hour):
+    """Chain passes while each makes progress, then wait for the next UTC hour."""
+    return {} if job.result or hour != job.hour else None
+
+
+def facts_due(job, now, hour):
+    # The facts pass runs on its own schedule, not after crawls, which take many hours. The hourly selection checks new
+    # postings' locations with code and picks up a new UTC day's detail budget, and a poll the worker's stop cut short
+    # selects again.
+    return {"select": bool(job.result) or hour != job.hour} if now >= job.started + FACTS_POLL_SECONDS else None
+
+
+def refresh_board_facts():
+    if refreshed := index_store.refresh_board_facts():
+        event("index_board_facts_refreshed", seen=refreshed)
+
+
+def background_jobs(worker_id, admin, send_emails):
+    return [
+        Job("maintenance", maintenance_tick, each_tick),
+        Job("board_facts_refresh", refresh_board_facts, each_tick),
+        # Each scope reads in a run of its own, so slow sites and Workday never hold up the other boards.
+        *(Job(f"crawl_{scope}", partial(index_crawl.crawl_tick, worker_id, scope), each_tick, "index_crawl_failed")
+          for scope in index_store.crawl_scopes()),
+        Job("index_facts", index_facts.poll_index_facts, facts_due, "index_facts_failed"),
+        Job("embeddings", index_crawl.embed_tick, while_progressing, "index_embedding_failed"),
+        Job("dedup", index_dedup.dedup_tick, while_progressing, "index_dedup_failed"),
+        # Workday chooses its own retry time when another worker holds the file.
+        Job("workday_feed", workday_feed.feed_tick, each_tick, "workday_feed_failed"),
+        *(Job(f"harvest_{name}", partial(index_harvest.harvest_newest, newest), every(6 * SECONDS_PER_HOUR),
+              "index_harvest_failed")
+          for name, newest in (("crawl", index_harvest.newest_crawl), ("wdc", index_harvest.newest_wdc_release))),
+        Job("closure_audit", closure_audit.audit_tick, every(SECONDS_PER_HOUR), "closure_audit_failed"),
+        Job("retention", index_retention.retention_tick, every(SECONDS_PER_HOUR), "index_retention_failed"),
+        Job("source_discovery", source_discovery.discovery_tick, every(10 * 60), "source_discovery_failed"),
+        *([Job("emails", partial(deliver_emails, admin), each_tick)] if send_emails else []),
+    ]
+
+
+def worker_pool_size(jobs):
+    """Connections the worker's pool needs at once. Each background job holds one, plus one spare. A run saves its
+    matches holding the index's openings and its workspace at once, and each assessment holds its fact-read claim's
+    session while a cold read borrows a second, so both count twice. Add the boards and slow sites crawls' writers and
+    known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
+    embedding pass saves at once. The watch lock sessions reserve one each within this budget."""
+    return (2 * CONCURRENT_RUNS + len(jobs) + 1 + 2 * index_crawl.INDEX_WRITERS
+            + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
+
+
+def settle(job, now):
+    """Record a finished pass. A failure is the job's stop, not the worker's."""
     try:
-        yield
-    finally:
-        stopped.set()
-        thread.join()
+        job.result = job.future.result()
+    except CancelledError:
+        job.result = None  # The worker is stopping.
+    except Exception as exc:
+        job.result, job.retry_at = None, now + FAILED_JOB_WAIT_SECONDS
+        event(job.stop, level="error", reason=f"{job.name} {failure_reason(exc)}")
+    job.future = None
 
 
-def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=None, *, stop_work):  # noqa: C901
+def start_due(jobs, runs, now, hour):
+    for job in jobs:
+        if job.future is not None:
+            if not job.future.done():
+                continue
+            settle(job, now)
+        if now >= job.retry_at and (kwargs := job.due(job, now, hour)) is not None:
+            job.future = runs.submit(copy_context().run, job.call, **kwargs)
+            job.started, job.hour = now, hour
+
+
+def drain(claimed, crawls, watched_refreshes, stop_work):
+    """Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes."""
+    draining_since = monotonic()
+    while monotonic() - draining_since < DRAIN_SECONDS:
+        crawl_futures = {job.future for job in crawls if job.future is not None}
+        if not watched_refreshes and all(crawl.done() for crawl in crawl_futures):
+            stop_work()
+            if all(future.done() for future in claimed):
+                try:
+                    for future in claimed:
+                        future.result()
+                except Exception as exc:
+                    event("worker_drained", level="error", outcome="failed", reason=failure_reason(exc))
+                    raise
+                event("worker_drained", outcome="saved")
+                return
+        sleep(1)
+    event("worker_drained", outcome="timed_out")
+
+
+def check_owner_alive(worker_id):
+    """End the worker once its slot session is gone, a database restart say: its owner lock went with it, so recovery
+    would requeue every claim it makes, and another worker can take the slot."""
+    with db(control=True) as conn:
+        if conn.execute(f"SELECT {owner_gone("%s::uuid")} AS gone", (worker_id,)).fetchone()["gone"]:
+            raise RuntimeError("The worker lost its database session")
+
+
+def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_work):
     active_runs = set()
     active_assessments = set()
     watched_refreshes = set()
@@ -481,92 +559,25 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
         future.add_done_callback(watched_refreshes.discard)
         return future
 
-    maintenance = email_delivery = final_attempt = draining_since = None
-    intervals = periodic_jobs()
-    next_check = dict.fromkeys(intervals, 0)
-    periodic = {}
-    hourly = dict.fromkeys(HOURLY_JOBS, (None, None))
-    crawls = dict.fromkeys(index_store.crawl_scopes())
-    facts = board_facts_refresh = None
-    last_tick = last_facts_poll = last_reads_selection = None
+    final_attempt = last_tick = None
     while True:
         if worker_draining():
-            # Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes.
-            draining_since = draining_since or monotonic()
-            crawl_futures = {crawl for crawl in crawls.values() if crawl is not None}
-            crawls_saved = not watched_refreshes and all(crawl.done() for crawl in crawl_futures)
-            active = active_runs | active_assessments | crawl_futures
-            if crawls_saved:
-                stop_work()
-            if crawls_saved and all(future.done() for future in active):
-                try:
-                    for future in active:
-                        future.result()
-                except Exception as exc:
-                    event("worker_drained", level="error", outcome="failed", reason=failure_reason(exc))
-                    raise
-                event("worker_drained", outcome="saved")
-                return
-            if monotonic() - draining_since >= DRAIN_SECONDS:
-                event("worker_drained", outcome="timed_out")
-                return
-            sleep(1)
-            continue
+            drain(active_runs | active_assessments, [job for job in jobs if job.name.startswith("crawl_")],
+                  watched_refreshes, stop_work)
+            return
+        # A claimed run or assessment that fails to save its own outcome stays claimed by this live worker, so the
+        # failure ends the worker and the next one recovers the claim.
         for active in (active_runs, active_assessments):
             for future in tuple(active):
                 if future.done():
                     future.result()
                     active.remove(future)
 
-        if maintenance is not None and maintenance.done():
-            maintenance.result()
-            maintenance = None
         period = maintenance_tick_period()
         if period != last_tick:
-            if maintenance is None:
-                maintenance = runs.submit(copy_context().run, maintenance_tick)
-            if board_facts_refresh is None or board_facts_refresh.done():
-                if board_facts_refresh is not None and (refreshed := board_facts_refresh.result()):
-                    event("index_board_facts_refreshed", seen=refreshed)
-                board_facts_refresh = runs.submit(copy_context().run, index_store.refresh_board_facts)
-            # Each scope reads in a run of its own, so slow sites and Workday never hold up the other boards.
-            for scope, crawl in crawls.items():
-                if crawl is None or crawl.done():
-                    if crawl is not None:
-                        crawl.result()
-                    crawls[scope] = runs.submit(copy_context().run, index_crawl.crawl_tick, worker_id, scope)
-            hour = period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR
-            facts_poll = period * SCHEDULE_CHECK_SECONDS // FACTS_POLL_SECONDS
-            # The facts pass runs on its own schedule, not after crawls, which take many hours. The hourly selection
-            # checks new postings' locations with code and picks up a new UTC day's detail budget.
-            if facts_poll != last_facts_poll and (facts is None or facts.done()):
-                retry_reads = facts is not None and facts.result()
-                facts = runs.submit(copy_context().run, index_facts.poll_index_facts,
-                                    select=retry_reads or hour != last_reads_selection)
-                last_facts_poll, last_reads_selection = facts_poll, hour
-            # Embeddings and dedup each chain passes while they make progress, then wait for the next UTC hour.
-            for job, (future, last_hour) in hourly.items():
-                if future is not None and not future.done():
-                    continue
-                progressed = future is not None and future.result()
-                if progressed or hour != last_hour:
-                    hourly[job] = runs.submit(copy_context().run, job), hour
-                elif future is not None:
-                    hourly[job] = None, last_hour
-            now = monotonic()
-            for job, interval in intervals.items():
-                if job in periodic:
-                    if not periodic[job].done():
-                        continue
-                    periodic.pop(job).result()
-                if now >= next_check[job]:
-                    periodic[job] = runs.submit(copy_context().run, job)
-                    next_check[job] = now + interval
+            check_owner_alive(worker_id)
+            start_due(jobs, runs, monotonic(), period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR)
             last_tick = period
-        if send_emails and (email_delivery is None or email_delivery.done()):
-            if email_delivery is not None:
-                email_delivery.result()
-            email_delivery = runs.submit(copy_context().run, deliver_emails, admin)
 
         for _ in range(CONCURRENT_RUNS - len(active_runs)):
             with db(control=True) as conn:
@@ -591,8 +602,6 @@ def worker_loop(worker_id, runs, assessments, admin, send_emails, watch_pool=Non
 
 
 GC_PAUSE_LOG_SECONDS = 1
-# A third of a run lease (screening_runs.LEASE_DURATION), which a paused heartbeat cannot renew.
-GC_PAUSE_LIMIT_SECONDS = 10
 MEMORY_REPORT_SECONDS = 600
 
 
@@ -601,7 +610,7 @@ class _Mallinfo(ctypes.Structure):
                                                      "fsmblks", "uordblks", "fordblks", "keepcost")]
 
 
-def memory_report(collected=None):
+def memory_report():
     """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
 
     Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
@@ -614,32 +623,12 @@ def memory_report(collected=None):
     heap = mallinfo()
     event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
           malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
-          python_blocks=sys.getallocatedblocks(), threads=threading.active_count(), collected=collected)
-
-
-def collect_garbage():
-    """Run a full collection and log memory on both sides of it, so the second line shows what it freed. Returns
-    the seconds it stopped every thread for.
-
-    Objects in reference cycles that outlive the young generations are freed by nothing else in this worker."""
-    memory_report()
-    started = monotonic()
-    collected = gc.collect()
-    paused = monotonic() - started
-    memory_report(collected=collected)
-    return paused
+          python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
 
 
 @contextmanager
-def worker_garbage_collection():
-    """Own this worker's garbage collection for its lifetime: keep the collector from starting full collections,
-    run them on a schedule instead, and log long pauses.
-
-    Full collections of large boards have paused every thread long enough for run leases to expire, and they came as
-    often as the oldest generation grew. Reference counting frees the acyclic posting trees, and collect_garbage()
-    every few minutes frees the cycles it cannot. Once a scheduled collection pauses the worker too long, only the
-    memory report goes on."""
-    previous_thresholds = gc.get_threshold()
+def worker_memory_watch():
+    """Log memory every few minutes and every long garbage collection pause for the lifetime of this worker."""
     started = None
     stopped = Event()
 
@@ -650,30 +639,22 @@ def worker_garbage_collection():
         elif started is not None and (paused := monotonic() - started) >= GC_PAUSE_LOG_SECONDS:
             event("gc_pause", level="warn", generation=info["generation"], seconds=round(paused, 1))
 
-    def collect():
-        collecting = True
+    def report():
         while not stopped.wait(MEMORY_REPORT_SECONDS):
-            if not collecting:
-                memory_report()
-            elif (paused := collect_garbage()) > GC_PAUSE_LIMIT_SECONDS:
-                # A heap the collection does not shrink only makes each pause longer, up to the run leases' length.
-                collecting = False
-                event("gc_collections_stopped", level="warn", seconds=round(paused, 1))
+            memory_report()
 
-    thread = Thread(target=collect, name="garbage-collection", daemon=True)
+    thread = Thread(target=report, name="memory-report", daemon=True)
     gc.callbacks.append(log_pause)
     try:
-        gc.set_threshold(700, 10, 1_000_000)
         thread.start()
         yield
     finally:
         stopped.set()
         thread.join()
         gc.callbacks.remove(log_pause)
-        gc.set_threshold(*previous_thresholds)
 
 
-@worker_garbage_collection()
+@worker_memory_watch()
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
@@ -696,19 +677,18 @@ def main():
     # Recording outlives the loop, so the failure that ends the worker is a stop too.
     with stops.recording():
         try:
-            with (worker_slot() as slot, connection_pool(max_size=WORKER_POOL_SIZE - CONCURRENT_RUNS) as connections,
-                  bind_connection_pool(connections),
-                  ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-                  ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + BACKGROUND_TASKS) as runs,
-                  ThreadPoolExecutor(max_workers=CONCURRENT_RUNS) as watch_pool,
-                  stop_worker_work_on_exit() as stop_work):
-                if not slot:
+            with worker_slot() as worker_id:
+                if worker_id is None:
                     return
-                worker_id = uuid4()
-                queue_policy_rechecks()
-                with lease_heartbeat(worker_id):
-                    worker_loop(worker_id, runs, assessments, admin_subject(), send_emails, watch_pool,
-                                stop_work=stop_work)
+                jobs = background_jobs(worker_id, admin_subject(), send_emails)
+                with (connection_pool(max_size=worker_pool_size(jobs) - CONCURRENT_RUNS) as connections,
+                      bind_connection_pool(connections),
+                      ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
+                      ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + len(jobs)) as runs,
+                      ThreadPoolExecutor(max_workers=CONCURRENT_RUNS) as watch_pool,
+                      stop_worker_work_on_exit() as stop_work):
+                    queue_policy_rechecks()
+                    worker_loop(worker_id, jobs, runs, assessments, watch_pool, stop_work=stop_work)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise
