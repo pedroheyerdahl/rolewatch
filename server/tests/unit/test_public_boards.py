@@ -440,11 +440,18 @@ def test_bamboohr_detail_without_its_own_status_is_not_a_closure(monkeypatch, ch
 @pytest.mark.parametrize("change", ["gone", "foreign_link"])
 def test_rippling_listed_opening_without_a_matching_detail_is_a_failed_read(monkeypatch, change):
     case = next(case for case in ATS_FEEDS if case["kind"] == "rippling")
-    detail = next(url for url in case["responses"] if "/platform/api/" in url)
+    detail = next(url for url in case["responses"] if not url.endswith("/jobs"))
     payload = 404 if change == "gone" else {
         **case["responses"][detail], "url": "https://ats.rippling.com/other/jobs/" + detail.rsplit("/", 1)[1]}
     with pytest.raises((HTTPError, ValueError)):
         saved_feed(monkeypatch, {**case, "responses": {**case["responses"], detail: payload}})
+
+
+def test_rippling_reads_an_opening_listed_under_several_locations_once(monkeypatch):
+    case = next(case for case in ATS_FEEDS if case["kind"] == "rippling")
+    monkeypatch.setattr(source_http, "fetch_json", lambda url, **_kwargs: case["responses"][url])
+    assert ADAPTERS["rippling"].detail_targets({"url": case["board"]}, set(), exact_only=False) == [
+        "43287c91-dce8-43b8-a750-72bc622a9586"]
 
 
 def test_incomplete_listing_is_an_error():
