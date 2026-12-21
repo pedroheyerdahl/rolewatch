@@ -641,7 +641,7 @@ def collect_garbage():
         gc.garbage.clear()
         gc.collect()
         paused += monotonic() - started
-    memory_report(collected=kinds.total(), kinds=" ".join(f"{kind}={count}" for kind, count in kinds.most_common(15)))
+    memory_report(collected=kinds.total(), kinds=" ".join(f"{kind}={count}" for kind, count in kinds.most_common(15)) or None)
     return paused
 
 
