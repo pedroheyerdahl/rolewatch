@@ -1,6 +1,5 @@
 import json
 import sys
-from time import monotonic
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -219,12 +218,12 @@ def test_a_collection_that_pauses_the_worker_too_long_is_the_last(monkeypatch, c
     pauses = iter((1, 11))  # A third collection would raise and end the reports.
     monkeypatch.setattr(worker, "collect_garbage", lambda: next(pauses))
     monkeypatch.setattr(worker, "MEMORY_REPORT_SECONDS", 0.01)
-    lines, deadline = [], monotonic() + 5
+    reported, memory_report = Event(), worker.memory_report
+    monkeypatch.setattr(worker, "memory_report", lambda: (memory_report(), reported.set()))
     with worker.worker_garbage_collection():
-        while len(lines) < 2 and monotonic() < deadline:
-            lines += capsys.readouterr().out.splitlines()
+        assert reported.wait(5)
 
-    stopped, report = (json.loads(line) for line in lines[:2])
+    stopped, report = (json.loads(line) for line in capsys.readouterr().out.splitlines()[:2])
     assert stopped == {"message": "gc_collections_stopped", "level": "warn", "seconds": 11}
     assert report["message"] == "worker_memory" and "collected" not in report
     assert "gc_collections_stopped" in stops.STOPS
