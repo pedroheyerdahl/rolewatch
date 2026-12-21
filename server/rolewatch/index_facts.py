@@ -21,9 +21,10 @@ DEMAND_PER_POLL = 500
 CARRY_PAGE = 500
 # Versions one page of the code check loads.
 CHECK_PAGE = 1000
-# Pages one selection checks, about 20 minutes. The first check of the whole index takes many hours, and the location
-# keys, demanded details and coverage report of the same selection must not wait behind it.
-CHECK_PAGES = 40
+# Pages one selection checks, about an hour. The first check of the whole index takes over a day, and the location
+# keys, demanded details and coverage report of the same selection must not wait behind it. Each selection first skips
+# the versions already settled, up to a few minutes late in that check, so a smaller slice would spend more on that.
+CHECK_PAGES = 120
 
 
 def carry_reads(step, backlog):
