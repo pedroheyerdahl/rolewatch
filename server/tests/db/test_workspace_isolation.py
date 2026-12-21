@@ -100,9 +100,10 @@ def test_a_deploys_migration_waits_for_the_old_worker_to_drain(unmigrated_databa
         with pytest.raises(RuntimeError, match="still holds the worker slot"):
             store.migrate()
     monkeypatch.setattr(store, "sleep", lambda _: old_worker.close())
-    assert store.migrate() == 1
+    assert store.migrate() == len(store.MIGRATIONS)
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_control.schema_migrations SET version=77")
+        conn.execute("DELETE FROM rolewatch_control.schema_migrations")
+        conn.execute("INSERT INTO rolewatch_control.schema_migrations VALUES (77)")
     with pytest.raises(RuntimeError, match="older than the baseline"):
         store.migrate()
 

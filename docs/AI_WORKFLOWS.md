@@ -412,17 +412,33 @@ paying Exa for a careers search. Unresolved employers back off for
 titles, seniority, work arrangements, and residence. Each active workspace
 contributes one vote across the titles that map to public role labels in the
 index. The planner receives those labels without saved free text or workspace
-identifiers. The planner receives the number of Exa queries the remaining budget
-can cover. Exa receives the public queries the planner writes. Company and
-demand searches both pass candidate URLs to the
-same source validation and registration as the harvest. For a lead that links to
-an independent employer, the validator checks the linked job page before searching
-its site for a job sitemap. Paid responses are saved before validation. The
-validator links newly registered sources to the search in the same transaction,
-so the worker can resume after a stop. Candidates with transient validation
-failures remain in the saved response for up to a week. The next discovery run
-retries those candidates without another Exa search for them. Temporary provider
-pauses leave the day eligible to resume within `SOURCE_DISCOVERY_DAILY_USD`.
+identifiers. The planner can propose one 25-result Exa search per demand group
+in a cycle. The next discovery check picks up a group after its newly
+registered active employer sources have completed a crawl or received a
+Workday feed read, and its queued exact postings have been checked. Two distinct
+employers with newly indexed open postings matching the role, residence and work
+arrangement signal enough breadth to try 100 results if the remaining budget
+covers it. Otherwise, if its fixed cost fits, Exa Agent takes the
+public brief, returned URLs and their known-open, known-closed or unresolved
+states, and asks for additional employer requisitions. This feedback prioritizes
+searches. The index and matching workflow still verify the posting and apply the
+workspace's full criteria.
+
+The wider Search and low-effort Agent each provide one follow-up per initial
+receipt. New searches for the group wait while that cycle is pending, up to a
+week. Paid calls share `SOURCE_DISCOVERY_DAILY_USD`; an Agent submission saves
+its run ID so status reads and retries use the same run. Returned URLs and known
+requisition aliases from the initial search are dropped before validating the
+follow-up. A cycle with zero verified employers across both passes waits out
+its seven-day window before the group can start another query. Later plans
+receive the verified employer counts for each group. Company and demand
+candidates go through the harvest validator. It
+checks linked job pages before searching linked employer sites for sitemaps.
+Paid responses are saved before batch validation, and source attribution is saved
+with registration. Ashby requisitions can be queued even if their board is
+already registered. The board crawl checks a bounded set of exact employer
+pages missing from the listing and closes them only on explicit removal.
+Transient validation retries reuse saved leads.
 
 **Benchmark.** Run `source_discovery` with a frozen registry, rejections, audit
 misses and held-out references. The same evaluator runs employer lookups alone
@@ -431,13 +447,14 @@ to a mapping of case labels to representative saved criteria and `public_titles`
 to role titles drawn independently from the pre-run public index. For each
 independently reviewed eligible reference, set
 `matching_briefs` to the labels it would serve. The benchmark runs normal
-discovery and one normal crawl in a disposable database, then scores unique
+discovery, a normal crawl, and any eligible follow-ups and their new sources
+in a disposable database, then scores unique
 openings found for those briefs per dollar and how many briefs benefit. It
 also reports sources, coverage by sample, and all-in cost. Keep the briefs and
 references fixed for the live comparison.
 
-**Parameters to tune first.** The daily budget and relevant openings found
-with each query.
+**Parameters to tune first.** Verified openings per dollar at each search
+depth, and the number of distinct yielding employers that warrants widening.
 
 ### 5.13 Long-tail extractor writer
 

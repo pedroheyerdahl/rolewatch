@@ -19,7 +19,8 @@
   "screening_route": "69ec2b81158e72f0d92791a578613284a08916c587fb244c851833af36f27c2e",
   "search_suggestions": "dbfaa88cd35c0bf005499722a1e8edcb6565f4e031459f73a7e253f56da5faaf",
   "skill_analysis": "4eff3bed17ce51056bc24daa8c6f973905e65320df76c05e3b90c35e6cf67cf9",
-  "source_discovery_planner": "ee68a5b9859b9e88c4d82054e059fb7261b64dfeca3072c96bca9b37aa3a36d8",
-  "source_discovery_search": "759f3f05009ceecb46da657ea035b35374a01da7dd257891218a7592c5bd81d2",
+  "source_discovery_agent": "d5b82e859a7ef1d350991756d856e260cee499d464577966b6183f9f3c071b13",
+  "source_discovery_planner": "605ad0bbb35616c32751221f0d10050f54a36d92eb7a81b2d17aed3d123e4250",
+  "source_discovery_search": "fda87b1524c3254ee6e90c3be35adb946eb111b85334f11641162fdb7c38a049",
   "title_triage": "988c8584a17559ee1ef8ab05dbe468ae8c7908eefe9f33165af5f922c6b82582"
 }
