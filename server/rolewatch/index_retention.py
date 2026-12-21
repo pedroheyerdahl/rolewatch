@@ -21,13 +21,12 @@ import argparse
 import json
 import os
 from pathlib import Path
-from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
 from . import ai_steps, employer, index_dedup, index_match, index_store, index_text, index_version, read_reuse, store
 from .store import bind_connection_pool, connection_pool, db
-from .telemetry import event, failure_reason
+from .telemetry import event
 
 SAMPLE = "retention"
 # The location benchmark's committed labels. Its panel is rebuilt from the postings they name, so those stay.
@@ -398,22 +397,18 @@ def trim(check_stopping, *, apply):
 
 
 def retention_tick():
-    """Run retention when the last completed run is a day old."""
+    """Run retention when the last completed run is a day old. The worker retries a failed run the next hour."""
+    with db(control=True) as conn:
+        last = index_store.last_coverage_scorecard(conn, SAMPLE)
+    if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
+        return
+    employer.expire_pages()
     try:
-        with db(control=True) as conn:
-            last = index_store.last_coverage_scorecard(conn, SAMPLE)
-        if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
-            return
-        employer.expire_pages()
         card = trim(store.check_worker_stopping, apply=enabled())
-        with db(control=True) as conn:
-            index_store.save_coverage_scorecard(conn, SAMPLE, card)
-    except (CancelledError, IndexNotReady):
+    except IndexNotReady:
         return
-    except Exception as exc:
-        # A failed run must not stop the worker. The next hourly check retries it.
-        event("index_retention_failed", level="error", reason=failure_reason(exc))
-        return
+    with db(control=True) as conn:
+        index_store.save_coverage_scorecard(conn, SAMPLE, card)
     event("index_retention_saved", applied=card["applied"], seconds=card["seconds"], **{
         f"{step}_rows": total["rows"] for step, total in card["steps"].items()})
 

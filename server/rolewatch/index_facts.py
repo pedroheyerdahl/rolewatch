@@ -261,9 +261,9 @@ def run_index_facts(*, select=False):
 
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when the worker stopping cut a step short or the code check has versions
-    left, so the next poll selects again instead of leaving the work until the next scheduled selection. A failure waits for that selection. A selection
-    first checks the unread locations with code and catches up the location keys, since matching filters by location
-    only through current keys."""
+    left, so the next poll selects again instead of leaving the work until the next scheduled selection. A failure
+    waits for that selection. A selection first checks the unread locations with code and catches up the location
+    keys, since matching filters by location only through current keys."""
     unchecked = False
     try:
         if select:
@@ -276,7 +276,4 @@ def poll_index_facts(*, select):
         event("index_facts_idle", level="warn", reason="cancelled",
               stopping=store.worker_stopping(), at=f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}:{frame.lineno}")
         return True
-    except Exception as exc:
-        event("index_facts_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
-        return False
     return unchecked

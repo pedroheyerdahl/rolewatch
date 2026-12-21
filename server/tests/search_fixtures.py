@@ -117,10 +117,9 @@ def screening_inputs(conn, where, *values):
 
 
 def expire_claims(conn):
-    for table in ("runs", "assessments"):
-        conn.execute(f"UPDATE {table} SET lease_expires_at=clock_timestamp() WHERE state='running'")
-    screening_runs.requeue_expired_runs(conn)
-    screening_runs.requeue_expired_assessments(conn)
+    """Recover the claims of owners no session holds, as the worker does for one that died."""
+    screening_runs.requeue_abandoned_runs(conn)
+    screening_runs.requeue_abandoned_assessments(conn)
 
 
 def claim_test_assessments(conn):

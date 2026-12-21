@@ -157,7 +157,7 @@ location and job status. Application decisions have their own history.
 The [worker](../server/rolewatch/worker.py) owns batch transactions and runs
 the graph. It binds the claim once. [Provider usage](../server/rolewatch/paid_usage.py)
 checks that claim when reserving spend or before switching to the index budget
-for a shared read. `finish_assessment` verifies the lease and the job's desired
+for a shared read. `finish_assessment` verifies the claim and the job's desired
 version before publishing the result, settling the run and notifying the inbox
 in one transaction.
 A card shown after the last fit attempt fails follows the same path.
@@ -200,16 +200,24 @@ flowchart LR
 ## Recovery and isolation
 
 The worker claims collection and assessment independently in Postgres. Each
-claim records the worker, a unique claim ID, and a 30-second lease. The worker
-renews its leases every five seconds from a heartbeat thread of its own, so a busy loop
-never lets them lapse. Any worker can recover an expired claim.
+claim records the worker's owner ID and a unique claim ID. A worker holds an advisory lock on its owner ID
+for its whole life, on its slot session, so its claims stay valid exactly as long as that session lives, with
+nothing to renew. Recovery requeues the claims of an owner whose lock no session holds (`store.owner_gone`), which
+covers a worker killed outright, a lost database connection and a replacement worker's start alike. Crawl runs are
+owned the same way.
 Collection resumes from committed run steps. An assessment restarts from its
 saved input and may repeat provider calls. A final attempt runs alone in the
-assessment pool while collection and maintenance continue. If its lease
-expires, the worker marks the assessment failed and settles the run. Writes verify the claim under a key share lock on
-the run, so cancellation and recovery wait for them while the heartbeat can still
-renew the lease of a batch slower than the lease, and a replacement worker can
-resume while an expired worker unwinds.
+assessment pool while collection and maintenance continue. If that attempt is recovered too, the worker marks the
+assessment failed and settles the run. Writes verify the claim under a key share lock on
+the run, so cancellation and recovery wait for them, and a replacement worker can resume while the old one unwinds.
+Fact reads and screening replies are claimed with a session advisory lock outside any transaction, so no
+transaction stays open across a model call.
+
+The worker's background jobs (crawls, facts, embeddings, dedup, the Workday file, harvests, closure audit,
+retention, source discovery, emails) run from one registry in `worker.background_jobs`, each on its own schedule. A
+job that raises logs its stop (`background_job_failed` unless it names its own, such as `index_crawl_failed`) and
+runs again after at least a minute; it never ends the worker. A claimed run or assessment that raises still ends
+the worker, since its claim would otherwise stay owned by a live process.
 
 A worker can collect in up to six workspaces at once, with one collecting run
 per workspace, and screen up to twelve assessments concurrently. User-requested

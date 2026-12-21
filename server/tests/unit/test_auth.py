@@ -62,9 +62,11 @@ def test_a_starting_process_waits_only_for_connection_capacity(monkeypatch):
 
 
 def test_pools_fit_the_database_connection_limit():
-    # Two API instances, one worker pool and heartbeat, and both workers' slot sessions during rollout.
+    # Two API instances, one worker pool, and both workers' slot sessions during rollout. The slot session also holds
+    # the worker's owner lock.
     api_connections = store.API_POOL_SIZE + guest_preview.POOL_SIZE
-    assert 2 * api_connections + worker.WORKER_POOL_SIZE + 1 + 2 < 97
+    pool = worker.worker_pool_size(worker.background_jobs(None, "admin", send_emails=True))
+    assert 2 * api_connections + pool + 2 < 97
 
 
 @pytest.fixture

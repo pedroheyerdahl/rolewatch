@@ -1,6 +1,5 @@
 import json
 import sys
-from time import monotonic
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -161,8 +160,7 @@ def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
     monkeypatch.setattr(gc, "callbacks", [])
     clock = iter((10.0, 10.5, 20.0, 23.0))
     monkeypatch.setattr(worker, "monotonic", lambda: next(clock))
-    with worker.worker_garbage_collection():
-        assert gc.get_threshold() == (700, 10, 1_000_000)
+    with worker.worker_memory_watch():
         for _ in range(2):  # A half-second pause is quiet, a three-second one is logged.
             gc.callbacks[0]("start", {})
             gc.callbacks[0]("stop", {"generation": 2})
@@ -186,44 +184,41 @@ def test_the_memory_report_tells_memory_in_use_from_memory_the_allocator_keeps(c
     assert after["malloc_free_mb"] >= before["malloc_free_mb"] + 8
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")
-def test_the_scheduled_collection_frees_a_cycle_the_worker_thresholds_leave(capsys):
-    import gc
-    import weakref
+def test_a_background_job_reuses_its_slot_and_a_failure_only_delays_that_job(capsys):
+    from concurrent.futures import Future
 
     from rolewatch import worker
 
-    class Read:
-        pass
+    started = []
 
-    with worker.worker_garbage_collection():
-        read = Read()
-        read.itself = read
-        gc.collect()  # The read lives long enough to reach the oldest generation, like a board's.
-        gone = weakref.ref(read)
-        del read
-        gc.collect(1)  # The young generations' collections, the only ones the worker's thresholds allow.
-        assert gone() is not None
-        worker.collect_garbage()
+    def submit(_run, call, **kwargs):
+        started.append((call, kwargs, Future()))
+        return started[-1][2]
 
-    assert gone() is None
-    before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
-    assert "collected" not in before and after["collected"] >= 1
+    runs = SimpleNamespace(submit=submit)
+    jobs = [worker.Job("tick", "tick", worker.each_tick),
+            worker.Job("chained", "chained", worker.while_progressing, "index_dedup_failed"),
+            worker.Job("hourly", "hourly", worker.every(3600), "closure_audit_failed")]
 
+    def calls():
+        return [call for call, _, future in started if not future.done()]
 
-@pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")
-def test_a_collection_that_pauses_the_worker_too_long_is_the_last(monkeypatch, capsys):
-    from rolewatch import stops, worker
+    worker.start_due(jobs, runs, 0, 0)
+    worker.start_due(jobs, runs, 5, 0)  # Each running job keeps its slot.
+    assert calls() == ["tick", "chained", "hourly"] and len(started) == 3
+    started[0][2].set_result(None)
+    started[1][2].set_result(3)  # Progress chains the next pass.
+    started[2][2].set_exception(RuntimeError("boom"))
+    worker.start_due(jobs, runs, 10, 0)
+    assert calls() == ["tick", "chained"]
+    failure, = (json.loads(line) for line in capsys.readouterr().out.splitlines())
+    assert failure["message"] == "closure_audit_failed" and failure["reason"].startswith("hourly ")
 
-    pauses = iter((1, 11))  # A third collection would raise and end the reports.
-    monkeypatch.setattr(worker, "collect_garbage", lambda: next(pauses))
-    monkeypatch.setattr(worker, "MEMORY_REPORT_SECONDS", 0.01)
-    lines, deadline = [], monotonic() + 5
-    with worker.worker_garbage_collection():
-        while len(lines) < 2 and monotonic() < deadline:
-            lines += capsys.readouterr().out.splitlines()
-
-    stopped, report = (json.loads(line) for line in lines[:2])
-    assert stopped == {"message": "gc_collections_stopped", "level": "warn", "seconds": 11}
-    assert report["message"] == "worker_memory" and "collected" not in report
-    assert "gc_collections_stopped" in stops.STOPS
+    started[3][2].set_exception(RuntimeError("boom"))
+    started[4][2].set_result(0)
+    worker.start_due(jobs, runs, 15, 0)  # A failed tick job waits a minute, a pass without progress the next hour.
+    assert calls() == []
+    worker.start_due(jobs, runs, 15 + worker.FAILED_JOB_WAIT_SECONDS, 1)
+    assert calls() == ["tick", "chained"]
+    worker.start_due(jobs, runs, 3600, 1)
+    assert calls() == ["tick", "chained", "hourly"]
