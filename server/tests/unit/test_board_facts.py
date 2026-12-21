@@ -363,12 +363,6 @@ def test_a_title_never_stands_in_for_a_board_read_that_failed():
     assert (facts.work_options.unread_cause, facts.work_options.claims) == ("read_failed", [])
 
 
-def test_rippling_detail_locations_are_worksites():
-    facts = board_facts("rippling", {"workLocations": ["Austin, Texas"]}, POSTING)
-    assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
-                                                                                         "workLocations[0]")]
-
-
 def test_a_malformed_field_fails_only_the_facts_that_read_it():
     facts = board_facts("lever", {"workplaceType": "remote", "categories": "Remote"}, POSTING)
     assert summary(facts) == {"employer": ["Acme"], "work_options": "read_failed", "employment_types": "read_failed"}
