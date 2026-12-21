@@ -456,7 +456,7 @@ def while_progressing(job, _now, hour):
 def facts_due(job, now, hour):
     # The facts pass runs on its own schedule, not after crawls, which take many hours. The hourly selection checks new
     # postings' locations with code and picks up a new UTC day's detail budget, and a poll the worker's stop cut short
-    # selects again.
+    # or whose code check has versions left selects again.
     return {"select": bool(job.result) or hour != job.hour} if now >= job.started + FACTS_POLL_SECONDS else None
 
 
