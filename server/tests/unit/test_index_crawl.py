@@ -209,6 +209,7 @@ def test_the_scheduled_collection_frees_a_cycle_the_worker_thresholds_leave(caps
     assert gone() is None
     before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
     assert "collected" not in before and after["collected"] >= 1
+    assert f"{Read.__module__}.{Read.__qualname__}=1" in after["kinds"].split()
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")

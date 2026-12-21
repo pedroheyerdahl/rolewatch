@@ -6,6 +6,7 @@ import os
 import signal
 import sys
 import threading
+from collections import Counter
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from contextvars import copy_context
@@ -15,6 +16,7 @@ from itertools import batched
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
+from types import FrameType
 from uuid import uuid4
 
 from openai import APIError
@@ -601,7 +603,7 @@ class _Mallinfo(ctypes.Structure):
                                                      "fsmblks", "uordblks", "fordblks", "keepcost")]
 
 
-def memory_report(collected=None):
+def memory_report(collected=None, kinds=None):
     """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
 
     Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
@@ -614,19 +616,29 @@ def memory_report(collected=None):
     heap = mallinfo()
     event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
           malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
-          python_blocks=sys.getallocatedblocks(), threads=threading.active_count(), collected=collected)
+          python_blocks=sys.getallocatedblocks(), threads=threading.active_count(), collected=collected, kinds=kinds)
 
 
 def collect_garbage():
-    """Run a full collection and log memory on both sides of it, so the second line shows what it freed. Returns
-    the seconds it stopped every thread for.
+    """Run a full collection and log memory on both sides of it, so the second line shows what it freed and the
+    commonest kinds of object among them, which point at the code that builds the cycles. Returns the seconds it
+    stopped every thread for.
 
     Objects in reference cycles that outlive the young generations are freed by nothing else in this worker."""
     memory_report()
     started = monotonic()
-    collected = gc.collect()
+    # Saved instead of freed, so they can be counted; the second collection frees them.
+    gc.set_debug(gc.DEBUG_SAVEALL)
+    try:
+        gc.collect()
+    finally:
+        gc.set_debug(0)
+    kinds = Counter(f"frame:{item.f_code.co_qualname}" if isinstance(item, FrameType)
+                    else f"{type(item).__module__}.{type(item).__qualname__}" for item in gc.garbage)
+    gc.garbage.clear()
+    gc.collect()
     paused = monotonic() - started
-    memory_report(collected=collected)
+    memory_report(collected=kinds.total(), kinds=" ".join(f"{kind}={count}" for kind, count in kinds.most_common(15)))
     return paused
 
 
