@@ -377,35 +377,34 @@
   "kind": "rippling",
   "board": "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs",
   "responses": {
-   "https://ats.rippling.com/api/v2/board/dlb-associates/jobs?page=0&pageSize=100": {
-    "items": [
-     {
-      "id": "43287c91-dce8-43b8-a750-72bc622a9586",
-      "name": "Lead Substation Engineer ",
-      "url": "https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586",
-      "department": {
-       "name": "All Open Roles",
-       "displayName": "All Open Roles"
-      },
-      "locations": [
-       {
-        "name": "Remote (United States)",
-        "country": "United States",
-        "countryCode": "US",
-        "state": "",
-        "stateCode": null,
-        "city": "",
-        "workplaceType": "REMOTE"
-       }
-      ],
-      "language": "en-US"
+   "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs": [
+    {
+     "uuid": "43287c91-dce8-43b8-a750-72bc622a9586",
+     "name": "Lead Substation Engineer ",
+     "department": {
+      "id": "All Open Roles",
+      "label": "All Open Roles"
+     },
+     "url": "https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586",
+     "workLocation": {
+      "label": "Remote (United States)",
+      "id": "Remote (United States)"
      }
-    ],
-    "page": 0,
-    "pageSize": 100,
-    "totalItems": 1,
-    "totalPages": 1
-   },
+    },
+    {
+     "uuid": "43287c91-dce8-43b8-a750-72bc622a9586",
+     "name": "Lead Substation Engineer ",
+     "department": {
+      "id": "All Open Roles",
+      "label": "All Open Roles"
+     },
+     "url": "https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586",
+     "workLocation": {
+      "label": "Ashburn, VA",
+      "id": "Ashburn, VA"
+     }
+    }
+   ],
    "https://api.rippling.com/platform/api/ats/v1/board/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586": {
     "uuid": "43287c91-dce8-43b8-a750-72bc622a9586",
     "name": "Lead Substation Engineer ",

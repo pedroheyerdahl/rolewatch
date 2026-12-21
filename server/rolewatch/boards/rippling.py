@@ -1,33 +1,23 @@
 """Rippling career-site listings and opening details."""
 import re
-from urllib.parse import urlencode, urlsplit
 
 from .. import source_http
-from .common import SITE_SLUG, Adapter, ListedRow, format_description, match_opening, opening_path, pages, range_pay, url_parts
+from .common import SITE_SLUG, Adapter, format_description, match_opening, opening_path, range_pay, url_parts
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _BOARD = re.compile(rf"/platform/api/ats/v1/board/({SITE_SLUG})/jobs/?")
-PAGE_SIZE = 100
 
 
 def _targets(source, exact, *, exact_only):
-    """List each opening once with every location the board repeats it under."""
-    slug = _BOARD.fullmatch(urlsplit(source["url"]).path)[1]
-    listing = f"https://ats.rippling.com/api/v2/board/{slug}/jobs?"
-    openings = {}
-    for row in pages(lambda offset: source_http.fetch_json(listing + urlencode(
-            {"page": offset // PAGE_SIZE, "pageSize": PAGE_SIZE})), "items", "totalItems",
-            lambda row: (row.get("id"), str(row.get("locations")))):
-        if not isinstance(row.get("id"), str) or not re.fullmatch(_UUID, row["id"]):
-            raise ValueError("Invalid Rippling listing row")
-        opening = openings.setdefault(row["id"], {"id": row["id"], "locations": []})
-        opening["locations"] += [item for item in row.get("locations") or []
-                                 if isinstance(item, dict) and item not in opening["locations"]]
-    return [ListedRow(req, row) for req, row in openings.items() if not exact_only or req in exact]
+    """List each opening once: the board repeats an opening for every location, and its detail lists them all."""
+    rows = source_http.fetch_json(source["url"])
+    if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("uuid"), str) and re.fullmatch(_UUID, row["uuid"]) for row in rows):
+        raise ValueError("Invalid Rippling listing")
+    return [req for req in dict.fromkeys(row["uuid"] for row in rows) if not exact_only or req in exact]
 
 
-def _detail(source, target):
-    req, row = target.requisition, target.row
+def _detail(source, req):
     # The listing just named this opening, so a missing detail is a failed read, not a closure.
     job = source_http.fetch_json(f"{source['url']}/{req}")
     description = job.get("description") if isinstance(job, dict) else None
@@ -36,12 +26,8 @@ def _detail(source, target):
     if (not isinstance(description, dict) or job.get("uuid") != req or not job.get("name")
             or not lead or lead[1].casefold() != source["url"].casefold() or lead[2] != req):
         raise ValueError("Invalid Rippling opening details")
-    locations = row["locations"]
-    workplaces = {item.get("workplaceType") for item in locations}
     employment = job.get("employmentType") if isinstance(job.get("employmentType"), dict) else {}
-    return {**job, "id": req, "title": job["name"], "locations": locations,
-            "place_labels": [item.get("name") for item in locations] or job.get("workLocations") or [],
-            "workplaceType": workplaces.pop() if len(workplaces) == 1 else None,
+    return {**job, "id": req, "title": job["name"], "place_labels": job.get("workLocations") or [],
             "employmentType": employment.get("label"), "first_published": job.get("createdOn")}
 
 

@@ -1098,13 +1098,8 @@ def bamboohr_(raw):
 
 def rippling_(raw):
     def locations():
-        listed = list(records(raw, "locations"))
-        for path, item in listed:
-            yield place(path + ".name", text(item, "name"), first(source(item, "countryCode", path), source(item, "country", path)),
-                        mode(path + ".workplaceType", item.get("workplaceType")))
-        if not listed:
-            for path, label in records(raw, "workLocations", str):
-                yield place(path, label)
+        for path, label in records(raw, "workLocations", str):
+            yield place(path, label)
 
     def ranges():
         found = []
@@ -1317,7 +1312,6 @@ MAPPINGS = {
     "bamboohr": (bamboohr_, fields("locationType isRemote employmentStatusLabel", atsLocation=BAMBOOHR_LOCATION,
                                    location=BAMBOOHR_LOCATION)),
     "rippling": (rippling_, fields("workLocations employmentType",
-                                   locations=fields("name countryCode country workplaceType"),
                                    payRangeDetails=fields("rangeStart rangeEnd currency frequency location"))),
     "oracle": (oracle, fields("", requisition=fields("PrimaryLocation PrimaryLocationCountry WorkplaceType JobSchedule",
                                                       secondaryLocations=fields("Name CountryCode")))),

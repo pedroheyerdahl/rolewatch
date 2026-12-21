@@ -149,7 +149,7 @@ FULL = {
         "employment_types": ["full-time"],
     }),
     "rippling": ({
-        "locations": [{"name": "Remote (United States)", "countryCode": "US", "workplaceType": "REMOTE"}],
+        "workLocations": ["Remote (United States)"],
         # The adapter saves the label of Rippling's employment type.
         "employmentType": "SALARIED_FT",
         "payRangeDetails": [{"rangeStart": 80, "rangeEnd": 100, "currency": "USD", "frequency": "HOURLY",
@@ -363,12 +363,6 @@ def test_a_title_never_stands_in_for_a_board_read_that_failed():
     assert (facts.work_options.unread_cause, facts.work_options.claims) == ("read_failed", [])
 
 
-def test_rippling_detail_locations_are_worksites_when_the_listing_has_none():
-    facts = board_facts("rippling", {"locations": [], "workLocations": ["Austin, Texas"]}, POSTING)
-    assert [(item.value.worksites, item.ref) for item in facts.work_options.claims] == [(["Austin, Texas"],
-                                                                                         "workLocations[0]")]
-
-
 def test_a_malformed_field_fails_only_the_facts_that_read_it():
     facts = board_facts("lever", {"workplaceType": "remote", "categories": "Remote"}, POSTING)
     assert summary(facts) == {"employer": ["Acme"], "work_options": "read_failed", "employment_types": "read_failed"}
@@ -512,12 +506,10 @@ def test_a_remote_board_field_with_a_place_listed_as_remote_keeps_the_other_coun
 
 
 def test_locations_listed_in_separate_fields_are_one_option_per_mode():
-    raw = {"locations": [{"name": "Remote (United States)", "workplaceType": "REMOTE"},
-                         {"name": "Remote (Canada)", "workplaceType": "REMOTE"}]}
+    raw = {"workLocations": ["Remote (United States)", "Remote (Canada)"]}
     [option] = board_facts("rippling", raw, {}).work_options.claims
     assert (option.value.mode, option.value.hiring_area, option.ref) == (
-        "remote", ["US", "CA"], "locations[0].workplaceType, locations[0].name, locations[1].workplaceType, "
-                                "locations[1].name")
+        "remote", ["US", "CA"], "workLocations[0], workLocations[1]")
 
 
 @pytest.mark.parametrize("interval, period", [("1 MONTH", "monthly"), ("2 WEEK", None), ("0.5 MONTH", None)])
@@ -655,7 +647,7 @@ def test_a_board_country_that_shapes_the_location_is_cited_so_changing_it_change
     ("workday", {"jobPostingInfo": {"remoteType": {"label": "Remote"}}}),
     ("smartrecruiters", {"customField": [{"fieldLabel": "Role Type", "valueLabel": {"label": "Home"}}]}),
     ("pinpoint", {"workplace_type": True}),
-    ("rippling", {"locations": [{"name": "Remote (United States)", "workplaceType": {"id": "REMOTE"}}]}),
+    ("rippling", {"workLocations": [{"name": "Remote (United States)"}]}),
     ("oracle", {"requisition": {"WorkplaceType": ["On-site"]}}),
     ("bamboohr", {"locationType": {"id": 2}}),
     ("recruitee", {"locations": ["Utrecht"]}),
@@ -799,7 +791,7 @@ def test_offices_only_supply_missing_locations():
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "89598852438fb781b69f09804f89bad0744e9c3eb818015f55d3647406e507e7"
+READER_DIGEST = "d8d7784e5a210770cabd45666814e82f5ab1bb2b5c77241b00d29ffeb4a37aa7"
 
 
 def test_reader_edits_decide_the_board_facts_revision():
