@@ -515,7 +515,9 @@ each posting's keys are rebuilt, it passes the location prefilter and loses any
 confirmed-location ranking boost. Each location-key scan covers up to 50,000
 queued openings, and every hourly reads selection publishes scans until the
 queue is empty before it starts the paid reads, which can run for an hour or fail, so a
-new revision is caught up at the start of that selection. A catch-up that fails or does not finish records
+new revision is caught up at the start of that selection. The scans and the location check
+run in a process of their own: inside the worker, one scan beside a crawl took about an
+hour, against two minutes alone. A catch-up that fails or does not finish records
 the urgent stop `index_location_keys_failed`.
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
 candidates it already found and records the stop `index_match_cut` for the

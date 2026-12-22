@@ -2,8 +2,10 @@
 import json
 import os
 import re
+import subprocess
+import sys
 from concurrent.futures import CancelledError
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
@@ -539,6 +541,25 @@ def worker_stopping():
 def check_worker_stopping():
     if worker_stopping():
         raise CancelledError
+
+
+def run_apart(module, *args):
+    """Run a module's `main` in a process of its own and return its exit code. CPU-bound Python inside the worker shares
+    one interpreter lock with the crawl and screening, and runs 10 to 20 times slower than alone. A stopping worker
+    stops the process, so it never outlives the worker's drain."""
+    child = subprocess.Popen([sys.executable, "-m", module, *map(str, args)], cwd=Path(__file__).parent.parent)
+    try:
+        while child.poll() is None:
+            check_worker_stopping()
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=5)
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait()
+    if child.returncode:
+        check_worker_stopping()  # A child that failed as the worker stops, a download cut short say, is a stop.
+    return child.returncode
 
 
 @contextmanager

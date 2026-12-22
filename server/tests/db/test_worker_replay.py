@@ -196,13 +196,15 @@ worker.main()
             assert run_ids
             claimed.extend(run_ids)
         assert len(claimed) == len(set(claimed)) == len(workspaces)
+        # The emails go out on their own schedule, which the runs don't wait for.
+        wait_for_database(lambda conn: conn.execute(
+            "SELECT first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces WHERE id=%s",
+            (workspaces[0],)).fetchone()["emailed"], first_log, second_log)
         with store.db(control=True) as conn:
             assert conn.execute("SELECT DISTINCT attempts,state FROM assessments").fetchall() == [
                 {"attempts": 1, "state": "complete"},
             ]
             assert conn.execute("SELECT email FROM deliveries").fetchall() == [{"email": "queue_0@example.test"}]
-            assert conn.execute("SELECT first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces WHERE id=%s",
-                                (workspaces[0],)).fetchone()["emailed"]
 
 
 def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, hosted_worker_email,

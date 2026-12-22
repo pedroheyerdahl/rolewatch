@@ -3,8 +3,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, store
+from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, stops, store
 from rolewatch import index_facts
+from rolewatch.index_facts import _check_apart as check_apart
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.eligibility import Settings
 from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts
@@ -144,6 +145,23 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
         assert index_rows("SELECT 1 FROM rolewatch_index.crawl_runs WHERE summary ? 'description_facts'")
     assert not index_facts.poll_index_facts(select=True)
     assert not index_rows(entries)
+
+
+def test_the_check_runs_in_a_process_of_its_own(boards, monkeypatch):
+    boards.rows[BOARD] = [listing(1, location={"name": "Remote - Brazil"}, content="Build our search platform.")]
+    crawl()
+    assert not check_apart()
+    assert len(index_rows("SELECT 1 FROM rolewatch_index.location_keys")) == 1
+    # Its failures reach the admin as the worker's own do.
+    with monkeypatch.context() as failing:
+        failing.setattr(stops, "_seen", set())
+        failing.setattr(index_facts, "refresh_location_keys", Mock(side_effect=RuntimeError))
+        with pytest.raises(SystemExit):
+            index_facts.main()
+    assert index_rows("SELECT kind,urgent FROM rolewatch_control.stops") == [
+        {"kind": "index_location_keys_failed", "urgent": True}]
+    monkeypatch.setattr(store, "run_apart", lambda _: index_facts.UNCHECKED)
+    assert check_apart()
 
 
 @pytest.mark.parametrize("superseded", [1, 2])

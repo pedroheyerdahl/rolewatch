@@ -10,11 +10,8 @@ A present posting a site's rows leave out becomes a closure candidate, which our
 workspace needs it (see index_crawl.check_closure_candidates). The third file in a row to leave it out closes it, and a
 later file that lists it reopens it."""
 import argparse
-import contextlib
 import hashlib
 import json
-import subprocess
-import sys
 import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -226,24 +223,10 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
 
 
 def _import_apart(file_id, summary_path):
-    """Download and import the claimed file in a process of its own. The import is CPU-bound Python: inside the
-    worker it shared one interpreter lock with the crawl and screening, used at most one core, and saved ~600 rows a
-    minute against ~8,000 alone. A stopping worker stops it in either phase, so a stalled download never outlives the
-    worker's drain with the file still claimed."""
-    child = subprocess.Popen([sys.executable, "-m", __name__, "--file-id", str(file_id), "--summary", str(summary_path)],
-                             cwd=Path(__file__).parent.parent)
-    try:
-        while child.poll() is None:
-            store.check_worker_stopping()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=5)
-    finally:
-        if child.poll() is None:
-            child.terminate()
-            child.wait()
-    if child.returncode:
-        store.check_worker_stopping()  # A child that failed as the worker stops, a download cut short say, is a stop.
-        raise RuntimeError(f"Workday file import exited with {child.returncode}")
+    """Download and import the claimed file in a process of its own: inside the worker it saved ~600 rows a minute
+    against ~8,000 alone."""
+    if code := store.run_apart(__name__, "--file-id", file_id, "--summary", summary_path):
+        raise RuntimeError(f"Workday file import exited with {code}")
     return json.loads(summary_path.read_text())
 
 

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import index_crawl, index_match, index_store, index_text, index_version, source_http, store
+from rolewatch import index_crawl, index_facts, index_match, index_store, index_text, index_version, source_http, store
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -35,6 +35,8 @@ def boards(disposable_database, monkeypatch):
 
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
+    # The check runs here in the test's own process, where its steps can be faked.
+    monkeypatch.setattr(index_facts, "_check_apart", index_facts.check_open_postings)
     with store.db(control=True) as conn:
         for name, url in (("Acme", BOARD), ("Globex", OTHER_BOARD)):
             index_store.register_source(conn, "greenhouse", url, name, "workspace")
