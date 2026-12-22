@@ -19,12 +19,12 @@ from fastapi.testclient import TestClient
 from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, list_in_index, match_runs, screening_inputs,
+from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, list_in_index, match_runs,
                                    new_workspace,
                                    process_next, record_presence, start_search, version_posting)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_match, index_text, store,
+from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_store, index_match, index_text, store,
                        title_triage, worker)
 from rolewatch.boards.application import Form
 from rolewatch.posting_facts import PostingFacts
@@ -1016,7 +1016,8 @@ def test_a_replaced_check_drops_its_input_until_it_is_requeued(workspace_databas
         cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
-            posting = screening_inputs(conn, "a.version=%s", old["version"])[0]["posting"]
+            opening = conn.execute("SELECT id,current_version FROM rolewatch_index.openings").fetchone()
+            posting = index_store.match_postings(conn, [tuple(opening.values())])[0]["posting"]
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
             new_run = store.enqueue_run(conn, "search")
