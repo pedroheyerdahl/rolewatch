@@ -12,8 +12,8 @@ from psycopg.types.json import Jsonb
 from . import closure_audit, index_retention, index_store, source_discovery
 from .config import (INDEX_WORKSPACE_ID, backlog_allowance, source_discovery_daily_usd,
                      workday_feed_enabled)
-from .invitation_email import send_stop_alert_email
-from .store import PENDING_INVITE_REQUEST, database_url, db, refresh_due_workspaces
+from .emails import send_stop_alert_email
+from .store import database_url, db, refresh_due_workspaces
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -50,8 +50,6 @@ STOPS = {
     "worker_recovered": "Work was requeued after its worker lost it",
     "run_failed": "A search run failed",
     "assessment_failed": "A job gave up screening after its last attempt",
-    "invitation_email_failed": "An invitation email failed",
-    "invite_request_email_failed": "An invite request alert failed",
     "first_matches_email_failed": "A first-matches email failed",
     "location_unread": "Jobs were held out of inboxes because no reader could place their location",
     "location_unverified": "A job was held out of inboxes because its location reading quoted text the posting lacks",
@@ -144,8 +142,6 @@ def watch():
         "first_matches_email_overdue": ("""EXISTS (SELECT FROM rolewatch_control.workspaces
             WHERE first_matches_email_due_at<now()-interval '1 hour' AND first_matches_emailed_at IS NULL
               AND blocked_at IS NULL AND email IS NOT NULL)""", ()),
-        "invite_request_alert_overdue": (f"""EXISTS (SELECT FROM rolewatch_control.invite_requests r
-            WHERE r.notification_due_at<now()-interval '1 hour' AND {PENDING_INVITE_REQUEST})""", ()),
         "index_crawl_overdue": (f"""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
             WHERE {index_store.FULL_BOARDS_CRAWL} AND finished_at>now()-interval '26 hours')""", ()),
         # The slow sites roll in their own run, whose end says nothing of how far it read, so a stall shows as a slow

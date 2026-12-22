@@ -20,12 +20,10 @@ const BetaDismissed = createContext(false);
 
 export function BetaFeedback({
   initiallyDismissed,
-  inviteOnly,
   showBanner,
   children,
 }: {
   initiallyDismissed: boolean;
-  inviteOnly: boolean;
   showBanner: boolean;
   children: ReactNode;
 }) {
@@ -47,8 +45,8 @@ export function BetaFeedback({
       {!dismissed && showBanner && (
         <FeedbackForm
           banner={{
-            label: inviteOnly ? t('Beta') : t('Public beta'),
-            notice: inviteOnly ? t('Rolewatch is in beta.') : t('Rolewatch is in public beta.'),
+            label: t('Public beta'),
+            notice: t('Rolewatch is in public beta.'),
             dismiss,
           }}
         />

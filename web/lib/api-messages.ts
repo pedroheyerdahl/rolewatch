@@ -53,22 +53,6 @@ export const apiMessages = {
     'Esta página está disponível apenas para a administração do Rolewatch.',
     'Esta página solo está disponible para la administración de Rolewatch.',
   ],
-  'Enter a valid email address.': [
-    'Informe um endereço de e-mail válido.',
-    'Introduce una dirección de correo válida.',
-  ],
-  'This invitation is no longer pending.': [
-    'Este convite já não está pendente.',
-    'Esta invitación ya no está pendiente.',
-  ],
-  'Send the invitation before resending it.': [
-    'Envie o convite antes de tentar reenviá-lo.',
-    'Envía la invitación antes de volver a enviarla.',
-  ],
-  'There is no pending request for this email address.': [
-    'Não há solicitação pendente para este endereço de e-mail.',
-    'No hay ninguna solicitud pendiente para esta dirección de correo.',
-  ],
   'Workspace not found.': [
     'Espaço de trabalho não encontrado.',
     'No se encontró el espacio de trabajo.',
@@ -174,9 +158,9 @@ export const apiMessages = {
     'Salve o arquivo TXT com codificação UTF-8 e envie novamente.',
     'Guarda el archivo TXT con codificación UTF-8 y vuelve a subirlo.',
   ],
-  'An invitation is required to use Rolewatch': [
-    'É preciso um convite para usar o Rolewatch',
-    'Necesitas una invitación para usar Rolewatch',
+  'A verified email address is required to use Rolewatch': [
+    'É preciso um email verificado para usar o Rolewatch',
+    'Necesitas un correo verificado para usar Rolewatch',
   ],
   'Finish signing up on Rolewatch': [
     'Conclua seu cadastro no Rolewatch',

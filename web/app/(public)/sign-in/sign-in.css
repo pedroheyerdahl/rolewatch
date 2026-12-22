@@ -85,27 +85,11 @@ body:has(> .sign-in-shell) {
   width: 40px;
   height: 40px;
 }
-.sign-in-beta {
-  margin-top: 22px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: var(--text-control);
-}
-.sign-in-beta a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  text-underline-offset: 3px;
-}
 .entry-form {
   display: grid;
   gap: 14px;
   margin-top: 20px;
   text-align: left;
-}
-.entry-form:not(.signup-form) > button {
-  justify-self: start;
 }
 .entry-form label {
   display: grid;

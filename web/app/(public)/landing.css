@@ -76,11 +76,6 @@
     padding: 9px 17px;
     font-weight: 600;
   }
-  .entry-note {
-    margin-top: 8px;
-    color: var(--muted);
-    font-size: var(--text-control);
-  }
 
   .demo {
     padding-block: clamp(45px, 7vw, 115px);

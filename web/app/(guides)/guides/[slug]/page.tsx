@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { GuideView, LandingLink } from '../../../../components/landing-analytics';
-import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
+import { pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
 import { guestPreviewEnabled } from '../../../../lib/guest-preview';
 import { googleAdsScript, googleAdsSignupSettings } from '../../../../lib/google-ads';
 import { findGuideEdition } from '../../../../lib/guides';
@@ -75,7 +75,6 @@ function renderGuideBody(
   body: string,
   campaign: URLSearchParams,
   signupAction: ReactNode,
-  landingHref: string,
   previewHref: string | undefined,
 ) {
   let sectionId: string | undefined;
@@ -88,8 +87,7 @@ function renderGuideBody(
       if (attribute !== 'href' || !href || (!href.startsWith('/') && !URL.canParse(href))) {
         return href;
       }
-      const home = href === '/' || href === siteOrigin || href === `${siteOrigin}/`;
-      return home ? landingHref : campaignPath(href, campaign);
+      return campaignPath(href, campaign);
     },
     slugify: (text, defaultSlugify) => headingAnchor.exec(text)?.[1] ?? defaultSlugify(text),
     overrides: { tr: GuideTableRow, th: { props: { scope: 'col' } } },
@@ -148,7 +146,7 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   const { guide, editions } = findEdition((await params).slug);
   const locale = guide.language;
   const labels = guideLabels[locale];
-  const showSignup = pilotEnabled() && openSignupEnabled();
+  const showSignup = pilotEnabled();
   const websiteId = showSignup ? process.env.UMAMI_WEBSITE_ID : undefined;
   const visit = websiteId ? `${guide.slug}:${randomUUID()}` : undefined;
   const query = await searchParams;
@@ -162,11 +160,6 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
     [query.gclid, query.gbraid, query.wbraid].some((click) => typeof click === 'string' && click)
       ? googleAdsSignupSettings()
       : undefined;
-  const landingCampaign = new URLSearchParams({
-    utm_source: 'guide',
-    ...Object.fromEntries(campaign),
-  });
-  const landingHref = campaignPath(landingPaths[locale], landingCampaign);
   const signupHref = showSignup ? signupEntryPath(campaign, visit) : undefined;
   const signupAction = signupHref ? (
     <div className="guide-signup">
@@ -224,10 +217,10 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
           </p>
         </header>
         <div className="guide-body">
-          {renderGuideBody(guide.body, campaign, signupAction, landingHref, previewHref)}
+          {renderGuideBody(guide.body, campaign, signupAction, previewHref)}
           {signupAction ?? (
             <p>
-              <Link href={landingHref}>{labels.learn}</Link>
+              <Link href={campaignPath(landingPaths[locale], campaign)}>{labels.learn}</Link>
             </p>
           )}
         </div>

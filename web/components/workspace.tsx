@@ -77,14 +77,12 @@ export function SettingsHeader() {
 export default function Workspace({
   account,
   canAdmin,
-  inviteOnly,
   betaNoticeDismissed,
   signOutAction,
   children,
 }: {
   account?: WorkspaceAccount;
   canAdmin: boolean;
-  inviteOnly: boolean;
   betaNoticeDismissed: boolean;
   signOutAction?: () => Promise<void>;
   children: ReactNode;
@@ -119,11 +117,7 @@ export default function Workspace({
   if (isPreferences && !visitedPreferences) setVisitedPreferences(true);
 
   return (
-    <BetaFeedback
-      initiallyDismissed={betaNoticeDismissed}
-      inviteOnly={inviteOnly}
-      showBanner={fullSearchCompleted}
-    >
+    <BetaFeedback initiallyDismissed={betaNoticeDismissed} showBanner={fullSearchCompleted}>
       <div className="app-shell">
         <a className="skip-link" href="#main-content">
           {t('Skip to content')}

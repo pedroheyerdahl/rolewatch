@@ -1,13 +1,10 @@
 from uuid import uuid4
 
-import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import datetime, time, timedelta, UTC
 from decimal import Decimal
 from io import BytesIO
-from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import HTTPError
@@ -17,7 +14,6 @@ import httpx
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from openai import APIStatusError
-from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
@@ -32,8 +28,7 @@ from tests.search_fixtures import POSTING, ingest_fixture, record_presence, refr
 def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     admin, member = token(), token("user_bob", "bob@example.test")
-    for email, headers in (("alice@example.test", admin), ("bob@example.test", member)):
-        store.allow_workspace_email(email)
+    for headers in (admin, member):
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
 
     submit, review = "/internal/product-feedback", "/api/admin/product-feedback"
@@ -79,128 +74,20 @@ def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client,
     assert pilot_client.get(review, headers=member).json()["new_count"] == 27
 
 
-def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.delenv("RESEND_API_KEY", raising=False)
-    alice, bob = token(), token("user_bob", "bob@example.test")
-    for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
-        store.allow_workspace_email(email)
-        assert pilot_client.get("/api/session", headers=headers).status_code == 200
-    with store.db(control=True) as conn:
-        conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES ('legacy@example.test')")
-
-    path = "/api/admin/invitations/approve"
-    workspaces = "/api/admin/workspaces"
-    requests = "/internal/invite-requests"
-    invite = {"email": "  New.User@Example.test  ", "send_email": True}
-    newcomer = token("user_new", "new.user@example.test")
-    assert pilot_client.post(path, json=invite).status_code == 401
-    assert pilot_client.post(path, headers=bob, json=invite).status_code == 403
-    assert pilot_client.post(requests, json={"email": "invalid address"}).status_code == 422
-    def unavailable_recipient_lookup():
-        raise OperationalError("Admin lookup unavailable")
-
-    with monkeypatch.context() as lookup:
-        lookup.setattr(api, "db", unavailable_recipient_lookup)
-        for address in (invite["email"], "bob@example.test", "legacy@example.test"):
-            assert pilot_client.post(requests, json={
-                "email": address, "source": "private@example.test",
-            }).json() == {"ok": True}
-    assert pilot_client.get("/api/session", headers=newcomer).status_code == 403
-    [first_request] = pilot_client.get(workspaces, headers=alice).json()["invite_requests"]
-    assert first_request["email"] == "new.user@example.test"
-    assert first_request["source"] is None
-    for source in ("linkedin", "reddit"):
-        assert pilot_client.post(requests, json={"email": first_request["email"], "source": source}).status_code == 201
-    assert pilot_client.get(workspaces, headers=alice).json()["invite_requests"] == [
-        {**first_request, "source": "linkedin"},
-    ]
-
-    invalid = pilot_client.post(path, headers=alice, json={"email": "new user@example.test"})
-    assert invalid.status_code == 422
-    for _ in range(2):
-        response = pilot_client.post(path, headers=alice, json=invite)
-        assert response.status_code == 200
-        assert response.json() == {"email": "new.user@example.test", "status": "ready", "email_sent": False,
-                                   "workspace_id": None}
-
-    overview = pilot_client.get(workspaces, headers=alice).json()
-    assert overview["invite_requests"] == []
-    assert [(row["email"], row["source"]) for row in overview["invitations"]] == [
-        ("legacy@example.test", None), ("new.user@example.test", "linkedin"),
-    ]
-    assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
-    assert pilot_client.get(workspaces, headers=alice).json()["invitations"] == [
-        {"email": "legacy@example.test", "approved_at": None, "email_sent_at": None, "source": None},
-    ]
-    assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_joined"
-    changed_email = token("user_new", "changed@example.test")
-    assert pilot_client.get("/api/session", headers=changed_email).status_code == 200
-    joined = pilot_client.get(workspaces, headers=alice).json()["workspaces"]
-    assert next(row["invite_source"] for row in joined if row["email"] == "changed@example.test") == "linkedin"
-    assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_used"
-    legacy = {"email": "legacy@example.test", "approved_at": None}
-    assert pilot_client.post("/api/admin/invitations/cancel", headers=alice, json=legacy).json() == {"canceled": True}
-
-
-@pytest.mark.parametrize("had_untagged_request", [False, True])
-def test_tagged_request_cannot_attribute_an_existing_workspace(pilot_client, token, monkeypatch, had_untagged_request):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    requests = "/internal/invite-requests"
-    email = "alice@example.test"
-    if had_untagged_request:
-        assert pilot_client.post(requests, json={"email": email}).status_code == 201
-    store.allow_workspace_email(email)
-    admin = token()
-    assert pilot_client.get("/api/session", headers=admin).status_code == 200
-
-    current_email = "alice-renamed@example.test"
-    assert pilot_client.get("/api/session", headers=token(email=current_email)).status_code == 200
-    for address in (email, current_email):
-        response = pilot_client.post(requests, json={"email": address, "source": "google_ads"})
-        assert response.status_code == 201
-        assert response.json() == {"ok": True}
-    overview = pilot_client.get("/api/admin/workspaces", headers=admin).json()
-    assert overview["workspaces"][0]["email"] == current_email
-    assert overview["workspaces"][0]["invite_source"] is None
-    with store.db(control=True) as conn:
-        rows = conn.execute("SELECT email, source FROM rolewatch_control.invite_requests").fetchall()
-    assert rows == ([{"email": email, "source": None}] if had_untagged_request else [])
-
-
-def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token):
+def test_existing_only_sign_in_never_creates_a_workspace(pilot_client, token):
     headers = token()
-    store.allow_workspace_email("alice@example.test")
     existing_only = "/api/session/existing"
 
     assert pilot_client.get(existing_only, headers=headers).status_code == 412
+    assert pilot_client.get("/api/session", headers=token(email_verified=False)).status_code == 403
     assert store.workspace_id_for_subject("user_alice") is None
-    assert pilot_client.get("/api/session", headers=headers).status_code == 200
-    assert pilot_client.get(existing_only, headers=headers).status_code == 200
-
-
-def test_signup_is_open_by_default_and_can_return_to_invite_only(pilot_client, token, monkeypatch):
-    monkeypatch.delenv("ROLEWATCH_INVITE_ONLY")
-    monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", raising=False)
-    session = "/api/session"
-    requests = "/internal/invite-requests"
-    invite_request = {"email": "bob@example.test"}
-
-    assert pilot_client.post(requests, json=invite_request).status_code == 404
-    assert pilot_client.get(session, headers=token(email_verified=False)).status_code == 403
-    assert pilot_client.get(session, headers=token()).json()["open_signup_completed"] is True
-
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
-    assert pilot_client.get(session, headers=token()).json()["open_signup_completed"] is False
-    assert pilot_client.get(session, headers=token("user_bob", invite_request["email"])).status_code == 403
-    assert pilot_client.post(requests, json=invite_request).status_code == 201
+    assert pilot_client.get("/api/session", headers=headers).json()["open_signup_completed"] is True
+    assert pilot_client.get(existing_only, headers=headers).json()["open_signup_completed"] is False
 
 
 def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
 
     def sign_in(name):
@@ -210,30 +97,16 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
         attempts = dict(zip(("bob", "chris"), pool.map(sign_in, ("bob", "chris"))))
     assert sorted(attempts.values()) == [200, 409]
 
-    invitation = pilot_client.post("/api/admin/invitations/approve", headers=token(), json={
-        "email": "evan@example.test", "send_email": True,
-    })
-    assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity", "email_sent": None,
-                                 "workspace_id": None}
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
-    assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
-    assert admin["invite_only"] is False
     assert admin["occupied_seats"] == admin["workspace_limit"] == 2
-    assert sign_in("evan") == 409
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
-    assert pilot_client.get("/api/admin/workspaces", headers=token()).json()["invite_only"] is True
     assert sign_in("evan") == 409
     monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
     assert sign_in("evan") == 200
-    for name, status in attempts.items():
-        assert sign_in(name) == (200 if status == 200 else 403)
 
 
 def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     assert pilot_client.get("/api/session", headers=token("user_bob", "bob@example.test")).status_code == 200
 
@@ -254,57 +127,10 @@ def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypat
     assert pilot_client.get("/api/session", headers=token("user_bob", "bob@example.test")).status_code == 423
 
 
-def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.setenv("RESEND_API_KEY", "test-key")
-    monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@rolewatch.example")
-    monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example/auth/callback")
-    store.allow_workspace_email("alice@example.test")
-    admin = token()
-    assert pilot_client.get("/api/session", headers=admin).status_code == 200
-
-    attempts = []
-
-    def send(request, **kwargs):
-        assert request.full_url == "https://api.resend.com/emails"
-        attempts.append((request.get_header("Idempotency-key"), json.loads(request.data)))
-        if len(attempts) == 1:
-            raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
-        return BytesIO(b'{"id":"request_notification_test"}')
-
-    monkeypatch.setattr(source_http.OPENER, "open", send)
-    email = "visitor@example.test"
-    store.allow_workspace_email("approved@example.test")
-
-    def submit(address, source=None):
-        return pilot_client.post("/internal/invite-requests", json={"email": address, "source": source}).status_code
-
-    for already_admitted in ("alice@example.test", "approved@example.test"):
-        assert submit(already_admitted) == 201
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert list(pool.map(submit, (email, " Visitor@Example.test "), (None, "reddit"))) == [201, 201]
-    assert attempts == []
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        list(pool.map(worker.deliver_invite_request_email, ["user_alice", "user_alice"]))
-    [(key, message)] = attempts
-    assert key and message["to"] == ["alice@example.test"]
-    assert email in message["text"] and "https://rolewatch.example/admin" in message["text"]
-    [saved] = pilot_client.get("/api/admin/workspaces", headers=admin).json()["invite_requests"]
-    assert (saved["email"], saved["source"]) == (email, "reddit")
-
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_control.invite_requests SET notification_retry_at=now() WHERE email=%s", (email,))
-    worker.deliver_invite_request_email("user_alice")
-    worker.deliver_invite_request_email("user_alice")
-    assert attempts == [(key, message)] * 2
-
-
 def test_first_finished_search_with_matches_emails_once_in_the_user_language(pilot_client, token, monkeypatch):
     monkeypatch.setenv("RESEND_API_KEY", "test-key")
     monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@rolewatch.example")
     monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example/auth/callback")
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers={**token(), "x-rolewatch-locale": "es"}).status_code == 200
     attempts = []
 
@@ -372,7 +198,6 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     for state, value in (("_seen", set()), ("_next_watch", 0.0), ("_retries", {})):
         monkeypatch.setattr(stops, state, value)
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     alice = store.workspace_id_for_subject("user_alice")
     sent, keys, tick = [], [], 0.0
@@ -493,162 +318,11 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "workday_sites_blocked" not in summary["text"] and "exa_billing" not in summary["text"]
 
 
-def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    monkeypatch.setenv("RESEND_API_KEY", "test-key")
-    monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@example.test")
-    monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example.test/auth/callback")
-    store.allow_workspace_email("alice@example.test")
-    admin = token()
-    email = "new.user@example.test"
-    approval = {"email": email, "send_email": True}
-    base_path = "/api/admin/invitations"
-    approve_path, email_path, cancel_path = (f"{base_path}/{action}" for action in ("approve", "email", "cancel"))
-    overview = "/api/admin/workspaces"
-    attempts = []
-
-    def send(request, *, timeout):
-        assert request.full_url == "https://api.resend.com/emails"
-        assert request.get_method() == "POST"
-        assert request.get_header("Authorization") == "Bearer test-key"
-        payload = json.loads(request.data)
-        assert payload["from"] == "Rolewatch <invites@example.test>"
-        assert payload["to"] == [email]
-        assert payload["subject"] == "Your Rolewatch invite is here"
-        assert ">Let’s find your next role</h1>" in payload["html"]
-        signup = "https://rolewatch.example.test/auth/start?mode=sign-up"
-        assert f'href="{signup}"' in payload["html"]
-        assert ">Accept invite</a>" in payload["html"]
-        assert f"Accept invite\n{signup}" in payload["text"]
-        logo = payload["attachments"][0]
-        assert 'src="cid:rolewatch-logo"' in payload["html"]
-        assert logo["content_id"] == "rolewatch-logo"
-        assert base64.b64decode(logo["content"]).startswith(b"\x89PNG\r\n\x1a\n")
-        attempts.append(request.get_header("Idempotency-key"))
-        with store.db(control=True) as conn:
-            assert conn.execute("SELECT 1 FROM rolewatch_control.invitations WHERE email=%s", (email,)).fetchone()
-        if len(attempts) in (1, 3):
-            raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
-        return BytesIO(b'{"id":"invitation_test"}')
-
-    monkeypatch.setattr(source_http.OPENER, "open", send)
-    assert pilot_client.post("/internal/invite-requests", json={"email": email}).status_code == 201
-    failed = pilot_client.post(approve_path, headers=admin, json=approval).json()
-    assert failed == {"email": email, "status": "ready", "email_sent": False, "workspace_id": None}
-    saved = pilot_client.get(overview, headers=admin).json()
-    assert saved["invite_requests"] == []
-    (pending,) = saved["invitations"]
-    assert pending["email"] == email and pending["email_sent_at"] is None
-    pending_send = {"email": email, "approved_at": pending["approved_at"]}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        sent = list(pool.map(lambda _: pilot_client.post(email_path, headers=admin, json=pending_send).json(), range(2)))
-    assert sent == [{"email": email, "status": "ready", "email_sent": True, "workspace_id": None}] * 2
-    assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
-    saved = pilot_client.get(overview, headers=admin).json()
-    first_sent_at = saved["invitations"][0]["email_sent_at"]
-    resend = {**pending_send, "resend_if_sent_at": first_sent_at}
-    assert pilot_client.post(email_path, headers=admin, json=resend).json()["email_sent"] is False
-    assert pilot_client.get(overview, headers=admin).json()["invitations"][0]["email_sent_at"] == first_sent_at
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        resent = list(pool.map(lambda _: pilot_client.post(email_path, headers=admin, json=resend).json(), range(2)))
-    assert resent == sent
-    assert len(attempts) == 4 and attempts[2] == attempts[3] and attempts[0] != attempts[2]
-    newcomer = token("user_new", email)
-    member = token("user_member", "member@example.test")
-    store.allow_workspace_email("member@example.test")
-    assert pilot_client.get("/api/session", headers=member).status_code == 200
-    cancellation = {**pending_send, "email": email.upper()}
-    assert pilot_client.post(cancel_path, json=cancellation).status_code == 401
-    assert pilot_client.post(cancel_path, headers=member, json=cancellation).status_code == 403
-    assert pilot_client.post(cancel_path, headers=admin, json=cancellation).json() == {"canceled": True}
-    saved = pilot_client.get(overview, headers=admin).json()
-    assert saved["invitations"] == []
-    assert [request["email"] for request in saved["invite_requests"]] == [email]
-    for action in (pending_send, resend):
-        assert pilot_client.post(email_path, headers=admin, json=action).status_code == 404
-    assert pilot_client.post(base_path, headers=admin, json=approval).status_code == 404
-    assert pilot_client.get("/api/session", headers=newcomer).status_code == 403
-    assert len(attempts) == 4
-
-    assert pilot_client.post(approve_path, headers=admin, json=approval).json()["email_sent"] is True
-    assert pilot_client.post(cancel_path, headers=admin, json=cancellation).status_code == 404
-    assert pilot_client.post(email_path, headers=admin, json=resend).status_code == 404
-    assert len(attempts) == 5 and attempts[-1] not in attempts[:4]
-    assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
-    assert pilot_client.post(cancel_path, headers=admin, json=cancellation).status_code == 404
-    assert pilot_client.post(email_path, headers=admin, json=resend).status_code == 404
-    assert len(attempts) == 5
-
-
-def test_only_admin_can_decline_a_pending_invite_request(pilot_client, token, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    for email in ("alice@example.test", "bob@example.test", "approved@example.test"):
-        store.allow_workspace_email(email)
-    admin, member = token(), token("user_bob", "bob@example.test")
-    request_path = "/internal/invite-requests"
-    decline = "/api/admin/invite-requests/decline"
-    request = {"email": "  New.User@Example.test  "}
-    assert pilot_client.post(request_path, json=request).status_code == 201
-    assert pilot_client.post(decline, json=request).status_code == 401
-    assert pilot_client.post(decline, headers=member, json=request).status_code == 403
-    approved = {"email": "approved@example.test"}
-    assert pilot_client.post(request_path, json=approved).status_code == 201
-    assert pilot_client.post(decline, headers=admin, json=approved).status_code == 404
-    for _ in range(2):
-        assert pilot_client.post(decline, headers=admin, json=request).status_code == 200
-
-    assert pilot_client.post(request_path, json=request).status_code == 201
-    saved = pilot_client.get("/api/admin/workspaces", headers=admin).json()
-    assert saved["invite_requests"] == []
-    assert [row["email"] for row in saved["invitations"]] == [approved["email"]]
-    assert pilot_client.get("/api/session", headers=token("user_new", "new.user@example.test")).status_code == 403
-
-
-def test_admin_lists_a_recipient_once_during_first_sign_in(pilot_client, token, monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    alice, bob = token(), token("user_bob", "bob@example.test")
-    store.allow_workspace_email("alice@example.test")
-    store.allow_workspace_email("bob@example.test")
-    assert pilot_client.get("/api/session", headers=alice).status_code == 200
-
-    snapshot, signed_in = Event(), Event()
-
-    @contextmanager
-    def observe_db(**kwargs):
-        with store.db(**kwargs) as conn:
-            if not kwargs.get("read_snapshot"):
-                yield conn
-                return
-
-            def execute(*args, **params):
-                cursor = conn.execute(*args, **params)
-                if not snapshot.is_set():
-                    snapshot.set()
-                    assert signed_in.wait(5)
-                return cursor
-
-            yield SimpleNamespace(execute=execute)
-
-    monkeypatch.setattr(api, "db", observe_db)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        report = pool.submit(pilot_client.get, "/api/admin/workspaces", headers=alice)
-        try:
-            assert snapshot.wait(5)
-            assert pilot_client.get("/api/session", headers=bob).status_code == 200
-        finally:
-            signed_in.set()
-
-    data = report.result().json()
-    assert [row["email"] for row in data["invitations"]] == ["bob@example.test"]
-    assert [workspace["email"] for workspace in data["workspaces"]] == ["alice@example.test"]
-
-
 def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token, monkeypatch):
     alice, bob = token(), token("user_bob", "bob@example.test")
     path = "/api/admin/workspaces"
     assert pilot_client.get(path).status_code == 401
-    for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
-        store.allow_workspace_email(email)
+    for headers in (alice, bob):
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
     assert pilot_client.get(path, headers=alice).status_code == 403
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
@@ -837,8 +511,7 @@ def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(
 ):
     model_name, expected_cost = "gpt-6-luna", 0.00253
     alice, bob = token(), token("user_bob", "bob@example.test")
-    for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
-        store.allow_workspace_email(email)
+    for headers in (alice, bob):
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     # Room for Alice's model call and one $0.007 search, not two, nor Bob's model call after it.
@@ -901,7 +574,6 @@ def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(
 def test_monthly_budget_counts_this_months_reported_and_unreported_calls(pilot_client, token, monkeypatch,
                                                                           exa_transport):
     headers = token()
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=headers).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
     month = datetime.now(UTC).date().replace(day=1)
@@ -953,7 +625,6 @@ def test_a_shared_read_is_billed_to_the_index_and_keeps_the_share_background_wor
         pilot_client, token, monkeypatch):
     """A posting read saved for every account is the index's spend, never the account's own, and a user waits on it, so
     only the whole ceiling stops it."""
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0.10")  # Background work would stop at $0.075.
@@ -980,7 +651,6 @@ def test_a_shared_read_is_billed_to_the_index_and_keeps_the_share_background_wor
 def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_client, token, monkeypatch,
                                                                          exa_transport):
     """The saved pages serve every account, so an account with no budget left still gets the search."""
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
     with store.db(control=True) as conn:
@@ -999,7 +669,6 @@ def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_c
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
     store.migrate()
-    store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     monkeypatch.setenv("DATABASE_URL", make_conninfo(store.database_url(), options="-clock_timeout=500ms"))
 
@@ -1011,11 +680,8 @@ def test_job_identity_matching_does_not_block_paid_reservations(disposable_datab
 
 def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, token, monkeypatch):
     alice, bob = token(), token("user_bob", "bob@example.test")
-    store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=alice).status_code == 200
-    with monkeypatch.context() as signup:
-        signup.setenv("ROLEWATCH_INVITE_ONLY", "false")
-        assert pilot_client.get("/api/session", headers=bob).status_code == 200
+    assert pilot_client.get("/api/session", headers=bob).status_code == 200
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     alice_id = store.workspace_id_for_subject("user_alice")
     bob_id = store.workspace_id_for_subject("user_bob")
@@ -1028,10 +694,6 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert pilot_client.patch(path, headers=alice, json=block).status_code == 200
     assert pilot_client.get("/api/profile", headers=bob).status_code == 423
     assert pilot_client.get("/api/session", headers=bob).status_code == 423
-    invitation = pilot_client.post("/api/admin/invitations/approve", headers=alice, json={"email": "bob@example.test"})
-    assert invitation.json() == {"email": "bob@example.test", "status": "blocked", "workspace_id": str(bob_id),
-                                 "email_sent": None}
-
     with store.bind_workspace(bob_id), pytest.raises(store.WorkspaceBlocked):
         reserve_call("openai", Decimal("0.01"))
 
@@ -1051,7 +713,6 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     with store.bind_workspace(bob_id):
         assert reserve_call("openai", Decimal("0.01"))
     with store.db(control=True) as conn:
-        assert conn.execute("SELECT 1 FROM rolewatch_control.invitations WHERE email='bob@example.test'").fetchone() is None
         actions = conn.execute("""SELECT blocked,reason,admin_subject FROM rolewatch_control.workspace_admin_actions
             WHERE workspace_id=%s ORDER BY id""", (bob_id,)).fetchall()
     assert actions == [

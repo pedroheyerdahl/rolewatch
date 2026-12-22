@@ -11,8 +11,6 @@ import {
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
 test.describe('open signup', () => {
-  test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
-
   test('a Google Ads guide visit reports one verified signup outside the workspace', async ({
     page,
     context,

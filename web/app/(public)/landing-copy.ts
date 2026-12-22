@@ -13,10 +13,8 @@ type LandingCopy = {
   title: string;
   description: string;
   previewAlt: string;
-  requestInvite: string;
   findMatches: string;
   analyticsChoice: { off: string; on: string };
-  inviteNote: string;
   hero: string;
   intro: string;
   orbit: { pause: string; resume: string };
@@ -44,13 +42,11 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     description:
       'Rolewatch checks employer postings and uses AI to assess how they fit your profile. Review your best matches and track applications in one inbox.',
     previewAlt: 'The Rolewatch job inbox and a selected role’s fit assessment',
-    requestInvite: 'Request an invite',
     findMatches: 'Start my search',
     analyticsChoice: {
       off: 'Analytics off for this browser.',
       on: 'Analytics on for this browser.',
     },
-    inviteNote: 'Invite-only during the pilot.',
     hero: 'Spend less time looking for jobs.',
     intro:
       'Rolewatch finds openings on employer boards and careers sites, then checks them against your experience and preferences. See why a job fits and decide whether to apply, all in one inbox.',
@@ -131,13 +127,11 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     description:
       'O Rolewatch usa IA para encontrar vagas no Brasil e remotas em empresas de fora que contratam quem mora aqui. Veja quais combinam com você e acompanhe suas candidaturas.',
     previewAlt: 'Lista de vagas do Rolewatch e análise de compatibilidade de uma vaga',
-    requestInvite: 'Pedir um convite',
     findMatches: 'Começar minha busca',
     analyticsChoice: {
       off: 'Análises desativadas neste navegador.',
       on: 'Análises ativadas neste navegador.',
     },
-    inviteNote: 'Acesso por convite durante o piloto.',
     hero: 'Encontre as vagas certas, aqui ou lá fora.',
     intro:
       'O Rolewatch reúne vagas publicadas pelas empresas e compara os requisitos com a sua experiência e preferências. Veja quais combinam com você e o que o anúncio diz sobre trabalhar do Brasil.',
@@ -227,13 +221,11 @@ export const landingCopy: Record<Locale, LandingCopy> = {
     description:
       'Rolewatch busca vacantes con IA más allá de los portales de empleo. Revisa las ofertas que encajan con tu perfil y sigue tus postulaciones en un solo lugar.',
     previewAlt: 'Bandeja de vacantes de Rolewatch y análisis de compatibilidad de una oferta',
-    requestInvite: 'Solicitar una invitación',
     findMatches: 'Empezar mi búsqueda',
     analyticsChoice: {
       off: 'Analíticas desactivadas en este navegador.',
       on: 'Analíticas activadas en este navegador.',
     },
-    inviteNote: 'Acceso por invitación durante la fase piloto.',
     hero: 'Dedica menos tiempo a buscar empleo.',
     intro:
       'Rolewatch reúne vacantes publicadas por las empresas y compara sus requisitos con tu experiencia y tus preferencias. En tu bandeja puedes ver por qué encaja cada oferta y decidir a cuáles postularte.',

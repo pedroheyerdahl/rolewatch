@@ -18,20 +18,19 @@ from psycopg import Error as DatabaseError
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic.json_schema import models_json_schema
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, index_text, resume, screening_runs, stops, web_bot_auth
 from .api_responses import (AdminOverview, ApplicationReport, ApplicationSaved, CompanySettings, CrawlHistory,
                             GuestPreviewClaim, GuestPreviewOptions, GuestPreviewResult, GuestPreviewStatus,
-                            GuestResume, Invitation, InvitationCanceled, InviteRequestDeclined, JobBrowse, JobDetail,
-                            JobMetadata, JobQueueCounts, LocationCatalog, MatchHistory, MatchingStatus, ParsedResume,
-                            ProductFeedbackCount, ProductFeedbackPage, ResponseSchema, Restored, SavedProfile,
-                            ScreenOuts, ScreeningFeedback, SessionAccess, SessionAdmission, SkillAnalysis, SkillReport,
-                            Skipped)
+                            GuestResume, JobBrowse, JobDetail, JobMetadata, JobQueueCounts, LocationCatalog,
+                            MatchHistory, MatchingStatus, ParsedResume, ProductFeedbackCount, ProductFeedbackPage,
+                            ResponseSchema, Restored, SavedProfile, ScreenOuts, ScreeningFeedback, SessionAccess,
+                            SessionAdmission, SkillAnalysis, SkillReport, Skipped)
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
-from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
+from .config import (INDEX_WORKSPACE_ID, daily_ceilings, model_configured, open_signup_cap,
                      pilot_enabled, validate_pilot_limits)
 from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .content_hash import digest
@@ -39,19 +38,16 @@ from .employer_names import employer_key
 from .criteria import SearchCriteria, Term, search_setup_error
 from .index_store import (COMPANY_OPENINGS, EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl,
                           register_board)
-from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit, spend_today
 from .queues import (APPLICATIONS, CANONICAL_JOB, COVERS, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
-from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES,
-                    UNDONE_DECISION_EVENTS, ProfileTooLarge, WorkspaceBlocked,
-                    allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
-                    record_invite_request, record_status, require_database_schema, save_profile,
-                    saved_criteria,
-                    SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _normalize_invite_email, _pilot_at_capacity)
+from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES,
+                    UNDONE_DECISION_EVENTS, ProfileTooLarge, WorkspaceBlocked, bind_connection_pool, bind_workspace,
+                    connection_pool, db, inbox_onboarding, employer_blocked, employer_keys, occupied_seats,
+                    profile_data, record_status, require_database_schema, save_profile,
+                    saved_criteria, SCHEMA_LOCK, USEFUL_FINISHED_SEARCH, _pilot_at_capacity)
 
 
 @asynccontextmanager
@@ -225,7 +221,7 @@ def web_bot_auth_directory():
 def session(request: Request):
     if not pilot_enabled():
         raise HTTPException(404)
-    return {"ok": True, "open_signup_completed": request.state.workspace_created and not invite_only_enabled()}
+    return {"ok": True, "open_signup_completed": request.state.workspace_created}
 
 
 @app.get("/api/session/access", response_model=SessionAccess)
@@ -886,110 +882,9 @@ def mark_product_feedback_seen(request: Request, seen: ProductFeedbackSeen):
         return {"new_count": _new_feedback_count(conn, subject)}
 
 
-class WorkspaceInvitationRequest(BaseModel):
-    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
-
-
-class PilotInviteRequest(WorkspaceInvitationRequest):
-    source: str | None = None
-
-
-@app.post("/internal/invite-requests", status_code=201)
-def request_pilot_invitation(invitation: PilotInviteRequest):
-    if not pilot_enabled() or not invite_only_enabled():
-        raise HTTPException(404)
-    try:
-        record_invite_request(invitation.email, invitation.source)
-    except ValueError:
-        raise HTTPException(422, "Enter a valid email address.") from None
-    return {"ok": True}
-
-
-class WorkspaceInvitationApproval(WorkspaceInvitationRequest):
-    send_email: bool = False
-
-
-class PendingWorkspaceInvitation(WorkspaceInvitationRequest):
-    approved_at: AwareDatetime | None
-
-
-class WorkspaceInvitationEmail(PendingWorkspaceInvitation):
-    resend_if_sent_at: AwareDatetime | None = None
-
-
-PENDING_INVITATION_MISSING = "This invitation is no longer pending."
-
-
-def _email_workspace_invitation(email, approved_at, resend_if_sent_at=None):
-    with db(control=True) as conn:
-        pending = conn.execute("""
-            SELECT i.email_sent_at FROM rolewatch_control.invitations i
-            WHERE i.email=%s AND i.accepted_by IS NULL AND i.approved_at IS NOT DISTINCT FROM %s
-              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email)
-            FOR UPDATE
-        """, (email, approved_at)).fetchone()
-        if pending is None:
-            raise HTTPException(404, PENDING_INVITATION_MISSING)
-        if _pilot_at_capacity(conn, open_signup_cap()):
-            return {"email": email, "status": "waiting_for_capacity"}
-        sent_at = pending["email_sent_at"]
-        if sent_at is None and resend_if_sent_at is not None:
-            raise HTTPException(409, "Send the invitation before resending it.")
-        if sent_at != resend_if_sent_at:
-            return {"email": email, "status": "ready", "email_sent": True}
-        sent = send_invitation_email(email, delivery_version=sent_at or approved_at)
-        if sent:
-            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (email,))
-    return {"email": email, "status": "ready", "email_sent": sent}
-
-
-@app.post("/api/admin/invitations/approve", dependencies=[Depends(require_admin)], response_model=Invitation)
-def invite_workspace_user(invitation: WorkspaceInvitationApproval):
-    try:
-        result = allow_workspace_email(invitation.email)
-    except ValueError:
-        raise HTTPException(422, "Enter a valid email address.") from None
-    approved_at = result.pop("approved_at", None)
-    if invitation.send_email and result["status"] == "ready":
-        return _email_workspace_invitation(result["email"], approved_at)
-    return result
-
-
-@app.post("/api/admin/invitations/email", dependencies=[Depends(require_admin)], response_model=Invitation)
-def email_pending_invitation(invitation: WorkspaceInvitationEmail):
-    try:
-        email = _normalize_invite_email(invitation.email)
-    except ValueError:
-        raise HTTPException(422, "Enter a valid email address.") from None
-    return _email_workspace_invitation(email, invitation.approved_at, invitation.resend_if_sent_at)
-
-
-@app.post("/api/admin/invitations/cancel", dependencies=[Depends(require_admin)], response_model=InvitationCanceled)
-def cancel_invitation(invitation: PendingWorkspaceInvitation):
-    try:
-        canceled = cancel_workspace_invitation(invitation.email, invitation.approved_at)
-    except ValueError:
-        raise HTTPException(422, "Enter a valid email address.") from None
-    if not canceled:
-        raise HTTPException(404, PENDING_INVITATION_MISSING)
-    return {"canceled": True}
-
-
-@app.post("/api/admin/invite-requests/decline", dependencies=[Depends(require_admin)],
-          response_model=InviteRequestDeclined)
-def decline_workspace_invitation_request(invitation: WorkspaceInvitationRequest):
-    try:
-        declined = decline_invite_request(invitation.email)
-    except ValueError:
-        raise HTTPException(422, "Enter a valid email address.") from None
-    if not declined:
-        raise HTTPException(404, "There is no pending request for this email address.")
-    return {"declined": True}
-
-
 @app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)], response_model=AdminOverview)
 def admin_workspaces(request: Request):
-    with db(control=True, read_snapshot=True) as conn:
+    with db(control=True) as conn:
         workspaces = conn.execute(f"""
             WITH usage AS (
                 SELECT workspace_id,
@@ -1020,7 +915,7 @@ def admin_workspaces(request: Request):
                 FROM rolewatch_control.workspace_admin_actions
                 ORDER BY workspace_id, id DESC
             )
-            SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at, w.invite_source,
+            SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at,
                    w.auth_subject=%s AS is_self,
                    COALESCE(u.openai_calls,0) AS openai_calls,
                    COALESCE(u.input_tokens,0) AS input_tokens,
@@ -1040,27 +935,11 @@ def admin_workspaces(request: Request):
         day = datetime.now(UTC).date()
         spent_today, background_today = spend_today(conn, day)
         ceiling, background_ceiling = daily_ceilings(day)
-        pending_invitations = conn.execute("""
-            SELECT i.email, i.approved_at, i.email_sent_at, r.source
-            FROM rolewatch_control.invitations i
-            LEFT JOIN rolewatch_control.invite_requests r USING (email)
-            WHERE i.accepted_by IS NULL AND NOT EXISTS (
-                SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
-            ) ORDER BY i.email
-        """).fetchall()
-        invite_requests = conn.execute(f"""
-            SELECT r.email, r.requested_at, r.source FROM rolewatch_control.invite_requests r
-            WHERE {PENDING_INVITE_REQUEST}
-            ORDER BY r.requested_at, r.email
-        """).fetchall()
         seats = occupied_seats(conn)
     return {
         "workspaces": workspaces,
-        "invite_requests": invite_requests,
-        "invite_only": invite_only_enabled(),
         "occupied_seats": seats,
         "workspace_limit": open_signup_cap(),
-        "invitations": pending_invitations,
         # Settled and in-flight dollars of the UTC day against the inference ceilings.
         "spend": {"today": float(spent_today), "ceiling": float(ceiling),
                   "background": float(background_today), "background_ceiling": float(background_ceiling)},

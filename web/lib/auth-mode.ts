@@ -17,27 +17,12 @@ export function pilotEnabled() {
   return mode === 'workos';
 }
 
-export function openSignupEnabled() {
-  const value = process.env.ROLEWATCH_INVITE_ONLY ?? '';
-  if (value !== '' && value !== 'false' && value !== 'true')
-    throw new Error('ROLEWATCH_INVITE_ONLY must be true or false');
-  return value !== 'true';
-}
-
-export function signupMode(mode: string | null | undefined) {
-  if (mode === 'invite' || (mode === 'register' && openSignupEnabled())) return mode;
-}
-
-export type SignupMode = NonNullable<ReturnType<typeof signupMode>>;
-
-export function signupPath(mode: SignupMode) {
-  return `/sign-in?mode=${mode}`;
-}
+export const signupPath = '/sign-in?mode=register';
 
 export function signupEntryPath(campaign: URLSearchParams, entry?: string) {
   const query = new URLSearchParams(campaign);
   if (entry) query.set(signupEntryParam, entry);
-  return campaignPath(signupPath('register'), query);
+  return campaignPath(signupPath, query);
 }
 
 export function enabledSocialProviders() {
@@ -47,7 +32,7 @@ export function enabledSocialProviders() {
   return socialProviders.filter(({ id }) => enabled.includes(id));
 }
 
-export const authState = /^rolewatch\.(hosted|social)\.(?:sign-in|invite|register)\.[a-f0-9-]{36}$/;
+export const authState = /^rolewatch\.(hosted|social)\.(?:sign-in|register)\.[a-f0-9-]{36}$/;
 
 /** Cookie settings that prefix the name with `__Host-` whenever the callback is served over HTTPS. */
 export function hostCookie(name: string, callback: URL) {

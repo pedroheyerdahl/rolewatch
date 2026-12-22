@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { chooseOption } from './choose-option';
-import { guidePaths, holdAdminAction, landingEvents, signIn, submitInviteRequest } from './pilot';
+import { signIn } from './pilot';
 
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
@@ -42,7 +42,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     id: 'other',
     auth_subject: 'user_other',
     email: 'other@example.test',
-    invite_source: null,
     joined_at: null,
     last_activity_at: null,
     blocked_at: null as string | null,
@@ -64,11 +63,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
     overview.workspaces.push(other);
     overview.workspace_limit = 2;
     overview.occupied_seats = other.blocked_at ? 1 : 2;
-    overview.invitations.push({
-      email: 'pending@example.test',
-      approved_at: null,
-      email_sent_at: null,
-    });
     await route.fulfill({ response, json: overview });
   });
   await page.route('**/api/admin/workspaces/other', async (route) => {
@@ -85,8 +79,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(usage.getByRole('columnheader', { name: 'Searches', exact: true })).toHaveCount(0);
 
   const seats = page.getByText('Workspaces', { exact: true }).locator('..').getByRole('definition');
-  const sendEmail = page.getByRole('button', { name: 'Send email to pending@example.test' });
-  const warning = page.getByText('You can send more invitations when a workspace slot opens.');
   await page.getByRole('button', { name: 'pilot@example.test' }).click();
   await expect(page.getByRole('button', { name: 'Block workspace' })).toHaveCount(0);
 
@@ -102,8 +94,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   expect(patches).toEqual([{ blocked: true, reason: 'Abuse report' }]);
 
   await expect(seats).toHaveText('1 of 2');
-  await expect(sendEmail).toBeVisible();
-  await expect(warning).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Unblock workspace' }).click();
   const undo = page.getByRole('dialog', { name: 'Unblock workspace?' });
@@ -112,41 +102,6 @@ test('Pilot Admin blocks and unblocks another workspace, never its own', async (
   await expect(undo).toBeHidden();
   expect(patches.at(-1)).toEqual({ blocked: false, reason: 'Resolved' });
   await expect(seats).toHaveText('2 of 2');
-  await expect(warning).toBeVisible();
-  await expect(sendEmail).toHaveCount(0);
-});
-
-test('Pilot Admin explains why an invitation was not saved', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  const outcomes = [
-    [
-      'blocked',
-      'blocked@example.test',
-      '{name} has a blocked workspace. Unblock it to restore access.',
-    ],
-    ['already_joined', 'joined@example.test', '{name} already has access.'],
-    ['already_used', 'used@example.test', '{name} has an invitation that was already used.'],
-  ] as const;
-  let next = 0;
-  await page.route('**/api/admin/invitations/approve', async (route) => {
-    const [status, email] = outcomes[next++];
-    await route.fulfill({ json: { status, email, workspace_id: 'pilot-workspace' } });
-  });
-  await signIn(page);
-  await page.goto('/admin');
-  for (const [, email, message] of outcomes) {
-    await page.getByRole('button', { name: 'Invite user' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Invite user' });
-    await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
-    await dialog.getByRole('button', { name: 'Approve and email' }).click();
-    await expect(dialog).toContainText(message.replace('{name}', email));
-    if (email.startsWith('blocked')) {
-      await dialog.getByRole('button', { name: 'View workspace' }).click();
-      await expect(dialog).toBeHidden();
-    } else {
-      await dialog.getByRole('button', { name: 'Done' }).click();
-    }
-  }
 });
 
 test('Admin shows index crawls and cancels a stuck matching pass', async ({ page }) => {
@@ -220,16 +175,11 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
   await expect(passes.getByText('Cancelled', { exact: true })).toBeVisible();
 });
 
-test('an invitation saved without a seat count stays visible after refresh', async ({ page }) => {
+test('Admin lists each account’s use, sorts them and fits every width', async ({ page }) => {
   await signIn(page);
-  const workspaces = '**/api/admin/workspaces';
-  let overviewReads = 0;
-  await page.route(workspaces, async (route) => {
+  await page.route('**/api/admin/workspaces', async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
-    delete overview.occupied_seats;
-    overview.workspace_limit = 2;
-    overview.spend.today = ++overviewReads;
     overview.workspaces.push({
       ...overview.workspaces[0],
       id: 'first',
@@ -282,33 +232,6 @@ test('an invitation saved without a seat count stays visible after refresh', asy
   await expect(
     usage.getByRole('cell', { name: '73 calls $1,234.56 estimated', exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('Workspaces', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Invite user' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Invite user' });
-  const email = `invite-${Date.now()}@example.test`;
-  await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
-  const refresh = page.waitForResponse((response) =>
-    response.url().endsWith('/api/admin/workspaces'),
-  );
-  await dialog.getByRole('button', { name: 'Create invitation' }).click();
-  const overview = await (await refresh).json();
-  await expect(page.getByText('AI spend today', { exact: true }).locator('..')).toContainText(
-    `$${overview.spend.today}.00`,
-  );
-  await expect(dialog).toBeHidden();
-  const pending = page.getByRole('region', { name: 'Pending invitations' });
-  const invitation = pending.getByRole('listitem').filter({ hasText: email });
-  const sendEmail = invitation.getByRole('button', { name: `Send email to ${email}` });
-  await expect(invitation).toContainText('Email not sent');
-  await expect(sendEmail).toHaveCount(0);
-  await expect(
-    pending.getByText('You can send more invitations when a workspace slot opens.'),
-  ).toHaveCount(0);
-  await expect(pending.and(page.locator('.pilot-admin-table ~ section'))).toBeVisible();
-
-  await page.unroute(workspaces);
-  await page.reload();
-  await expect(sendEmail).toBeVisible();
 
   await test.step('fits the Exa column in Spanish at a narrow desktop width', async () => {
     await page.setViewportSize({ width: 1096, height: 880 });
@@ -321,191 +244,4 @@ test('an invitation saved without a seat count stays visible after refresh', asy
       .poll(() => frame.evaluate((element) => element.scrollWidth - element.clientWidth))
       .toBe(0);
   });
-});
-
-test('landing analytics records the invite click and the successful request separately', async ({
-  page,
-}) => {
-  const events = await landingEvents(page);
-
-  await page.goto('/?utm_source=community');
-  await page.getByRole('link', { name: 'Request an invite' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
-  expect(await events()).toEqual(['invite-cta-clicked']);
-
-  await submitInviteRequest(page, `analytics-${Date.now()}@example.test`);
-  await expect.poll(events).toEqual(['invite-cta-clicked', 'invite-request-submitted']);
-});
-
-test('a visitor’s request can be approved and emailed from Pilot Admin', async ({
-  page,
-  baseURL,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  const email = `request-${Date.now()}@example.test`;
-  const source = '?utm_source=community';
-  await page.goto(`/${source}`);
-  await expect(page.getByRole('link', { name: 'Guides', exact: true })).toHaveCount(1);
-  await page
-    .getByRole('navigation', { name: 'Footer' })
-    .getByRole('link', { name: 'Guides', exact: true })
-    .click();
-  const english = page.locator(`h2 a[href="${guidePaths.en}${source}"]`);
-  const topic = page.getByRole('region').filter({ has: english });
-  await expect(topic.locator('a[hreflang]:not([hreflang="en"])')).toHaveCount(0);
-  await english.click();
-  const examples = page.locator('table[aria-labelledby="location-examples"]');
-  await expect(examples.getByRole('rowheader').first()).toBeVisible();
-  await page.getByLabel('Language', { exact: true }).click();
-  await page.getByRole('link', { name: 'Español', exact: true }).click();
-  await expect(page).toHaveURL(`${guidePaths.es}${source}`);
-  await page.getByLabel('Idioma', { exact: true }).click();
-  await page.getByRole('link', { name: 'Português', exact: true }).click();
-  await expect(page).toHaveURL(`${guidePaths['pt-BR']}${source}`);
-  await expect(page.getByRole('link', { name: 'Todos os guias' })).toHaveAttribute(
-    'href',
-    `/guides${source}`,
-  );
-  await page.locator(`article a[href="/pt-br${source}"]`).first().click();
-  await expect(page.getByRole('link', { name: 'Pedir um convite' }).first()).toHaveAttribute(
-    'href',
-    '/sign-in?request=invite&utm_source=community',
-  );
-  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Entrar no Rolewatch' })).toBeVisible();
-  await page.getByLabel('Idioma', { exact: true }).click();
-  await page.getByRole('button', { name: 'English', exact: true }).click();
-  await page.getByRole('link', { name: 'Request an invite' }).click();
-  await submitInviteRequest(page, email);
-  await signIn(page);
-  const direct = await page.request.post('/api/invite-requests', {
-    headers: { Origin: baseURL! },
-    data: { email },
-  });
-  expect(direct.status()).toBe(404);
-  await page.goto('/admin');
-  const requests = page.getByRole('region', { name: 'Invite requests' });
-  const visitor = requests.getByRole('listitem').filter({ hasText: email });
-  await expect(visitor).toContainText('Source: community');
-  const approve = visitor.getByRole('button', { name: `Invite ${email}` });
-  await approve.click();
-  const dialog = page.getByRole('dialog', { name: 'Invite user' });
-  await expect(dialog.getByRole('textbox', { name: 'Email address' })).toHaveValue(email);
-  await dialog.getByRole('button', { name: 'Approve and email' }).click();
-  await expect(approve).toHaveCount(0);
-  const pending = page.getByRole('region', { name: 'Pending invitations' });
-  const pendingInvite = pending.getByRole('listitem').filter({ hasText: email });
-  await expect(pendingInvite).toContainText('Email sent');
-  await expect(pendingInvite).toContainText('Source: community');
-  await expect(pending.getByRole('button', { name: 'Copy invite link' })).toHaveCount(0);
-});
-
-test('Pilot Admin can decline requests independently and restore focus after the last one', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 430 });
-  const stamp = Date.now();
-  const email = `decline-${stamp}@example.test`;
-  const otherEmail = `other-${stamp}@example.test`;
-  await page.goto('/sign-in?request=invite');
-  await submitInviteRequest(page, email);
-  await page.reload();
-  await submitInviteRequest(page, otherEmail);
-
-  await signIn(page);
-  await page.route('**/api/admin/workspaces', async (route) => {
-    const response = await route.fetch();
-    const overview = await response.json();
-    overview.invite_requests = overview.invite_requests.filter((request: { email: string }) =>
-      [email, otherEmail].includes(request.email),
-    );
-    await route.fulfill({ response, json: overview });
-  });
-  await page.goto('/admin');
-  const requests = page.getByRole('region', { name: 'Invite requests' });
-  const decline = requests.getByRole('button', { name: `Decline ${email}` });
-  const otherDecline = requests.getByRole('button', { name: `Decline ${otherEmail}` });
-  const release = await holdAdminAction(page, 'invite-requests/decline');
-  try {
-    await decline.click();
-    await expect(decline).toBeDisabled();
-    await expect(otherDecline).toBeEnabled();
-    await expect(otherDecline).toHaveText('Decline');
-  } finally {
-    release();
-  }
-  await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.reload();
-  await expect(otherDecline).toBeVisible();
-  await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
-
-  const inviteUser = page.getByRole('button', { name: 'Invite user', exact: true });
-  await otherDecline.focus();
-  await otherDecline.evaluate((button) => button.scrollIntoView({ block: 'center' }));
-  await expect(inviteUser).not.toBeInViewport();
-
-  await otherDecline.press('Enter');
-  await expect(requests).toHaveCount(0);
-  await expect(page.getByRole('status').filter({ hasText: 'Request declined.' })).toBeVisible();
-  await expect(inviteUser).toBeFocused();
-  await expect(inviteUser).toBeInViewport({ ratio: 1 });
-});
-
-test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page);
-  await page.goto('/admin');
-  const email = `retry-${Date.now()}@example.test`;
-  const otherEmail = 'someone-with-a-much-longer-address@example.test';
-  await page.getByRole('button', { name: 'Invite user' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Invite user' });
-  await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
-  await dialog.getByRole('button', { name: 'Approve and email' }).click();
-
-  const pending = page.getByRole('region', { name: 'Pending invitations' });
-  const earlier = pending.getByRole('listitem').filter({ hasText: email });
-  await expect(pending.getByRole('alert')).toContainText(email);
-  await expect(earlier).toContainText('Email not sent');
-  await page.route('**/api/admin/workspaces', async (route) => {
-    const response = await route.fetch();
-    const overview = await response.json();
-    overview.invitations.push({ email: otherEmail, approved_at: null, email_sent_at: null });
-    await route.fulfill({ response, json: overview });
-  });
-  await page.reload();
-  const sendEmail = earlier.getByRole('button', { name: `Send email to ${email}` });
-  const cancel = earlier.getByRole('button', { name: `Cancel invite for ${email}` });
-  const otherSend = pending.getByRole('button', { name: `Send email to ${otherEmail}` });
-  await expect(otherSend).toBeVisible();
-  const release = await holdAdminAction(page, 'invitations/email');
-  try {
-    await sendEmail.click();
-    await expect(sendEmail).toBeDisabled();
-    await expect(sendEmail).toHaveText('Sending…');
-    await expect(cancel).toBeDisabled();
-    await expect(cancel).toHaveCSS('opacity', '1');
-    await expect(otherSend).toBeEnabled();
-    await expect(otherSend).toHaveText('Send email');
-    const sendBox = await sendEmail.boundingBox();
-    const otherBox = await otherSend.boundingBox();
-    if (!sendBox || !otherBox) throw new Error('Both invitation actions must be visible');
-    expect(sendBox.x + sendBox.width).toBeCloseTo(otherBox.x + otherBox.width, 0);
-  } finally {
-    release();
-  }
-  await expect(earlier).toContainText('Email sent');
-  await earlier.getByRole('button', { name: `Resend email to ${email}` }).click();
-  await expect(
-    pending.getByRole('status').filter({ hasText: `Invitation resent to ${email}.` }),
-  ).toBeVisible();
-  page.once('dialog', (confirmation) => confirmation.dismiss());
-  await cancel.click();
-  await expect(earlier).toContainText('Email sent');
-  page.once('dialog', (confirmation) => confirmation.accept());
-  await cancel.click();
-  await expect(earlier).toHaveCount(0);
-  await expect(
-    pending.getByRole('status').filter({ hasText: `Invitation canceled for ${email}.` }),
-  ).toBeVisible();
 });

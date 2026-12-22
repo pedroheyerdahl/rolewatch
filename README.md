@@ -6,7 +6,7 @@ Rolewatch matches openings from employer job boards, careers sites, and public e
 
 **[Open Rolewatch](https://rolewatch.app/)**
 
-Hosted signup is open by default. The operator can require invitations in [pilot access settings](docs/OPERATIONS.md#pilot-access-and-usage).
+Hosted signup is open. The operator can cap total workspaces in [pilot access settings](docs/OPERATIONS.md#pilot-access-and-usage).
 
 ![The Rolewatch inbox showing two example roles and the evidence behind a recommended match](docs/rolewatch-inbox.webp)
 

@@ -16,12 +16,13 @@ Run hosted application commands inside the Railway environment.
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on employer lookups and planning and running demand-driven web searches. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more, and every 10 minutes logs `worker_memory`: resident memory (`rss_mb`) beside what the C allocator has in use (`malloc_used_mb`), holds free (`malloc_free_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large free figure means the allocator is keeping freed memory, and a large used one means live objects. |
-| Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
+| Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview). Without them, Railway hides the preview and the landing button goes to signup. |
 | API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
-| Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
-| API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
-| Worker | `ROLEWATCH_ADMIN_SUBJECT`, `ROLEWATCH_AUTH_CALLBACK_URL`, `RESEND_API_KEY`, and `ROLEWATCH_INVITE_FROM_EMAIL` for invite request alerts, the first-matches email, and [stop alerts](OBSERVABILITY.md#automatic-stops). The hosted worker refuses to start without them. Use the same values as the API. |
+| Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
+| Web, worker | `ROLEWATCH_AUTH_CALLBACK_URL` |
+| API | `WORKOS_JWKS_URL` |
+| Worker | `ROLEWATCH_ADMIN_SUBJECT` with the API's value, `RESEND_API_KEY`, and `ROLEWATCH_INVITE_FROM_EMAIL` for the first-matches email and [stop alerts](OBSERVABILITY.md#automatic-stops). The hosted worker refuses to start without them. |
 | Backup | `BACKUP_BUCKET` and `BACKUP_ENDPOINT` for the S3-compatible bucket name and endpoint URL. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can upload and read objects under `rolewatch/` in that bucket. |
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
@@ -31,11 +32,10 @@ at a separate database.
 
 To enable landing page analytics, add `rolewatch.app` in Umami Cloud and set
 `UMAMI_WEBSITE_ID` to the tracking code’s website ID on the Railway web service.
-For invite-only signup, start the Umami funnel with the landing path for the language
-you want to measure (`/` for English, `/pt-br` for Brazilian Portuguese, or `/es` for Spanish), followed by
-`invite-cta-clicked` and `invite-request-submitted`. Use `invite-request-submitted` as
-the conversion event in the Attribution report.
-For open signup, use `signup-cta-clicked` and `signup-completed`. With the
+Start the Umami funnel with the landing path for the language you want to
+measure (`/` for English, `/pt-br` for Brazilian Portuguese, or `/es` for
+Spanish), followed by `signup-cta-clicked` and `signup-completed`. Use
+`signup-completed` as the conversion event in the Attribution report. With the
 signed-out preview on, the landing button reports `preview-cta-clicked` instead. The completion
 event counts a newly created workspace after sign-in succeeds and carries the
 campaign tags from the landing signup click.
@@ -64,8 +64,7 @@ trusted services. [Railway public networking limits](https://docs.railway.com/ne
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
 In WorkOS, enable **Authentication → Features → Sign-up** so new users can
-create their accounts. In invite-only mode, Rolewatch creates workspaces only
-for approved email addresses.
+create their accounts.
 
 Under **Authentication → Methods**, enable **Email + Password** and keep WorkOS
 verification emails enabled. New password users confirm their password on
@@ -84,15 +83,11 @@ configured providers to show as direct buttons. The default is `google`. An
 empty value hides those buttons on Rolewatch. For email-and-password-only access,
 disable social providers and other sign-in methods in WorkOS as well.
 Social sign-in starts with the chosen provider and falls back to hosted AuthKit
-if WorkOS cannot complete the direct exchange. In invite-only mode, Apple users
-should share the email address on their invitation because Apple’s private relay
-address will differ from the invited address.
+if WorkOS cannot complete the direct exchange.
 
-For branded invitation emails, verify a [sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction).
+For the first-matches email and stop alerts, verify a [sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction).
 Set `ROLEWATCH_INVITE_FROM_EMAIL` to a bare address on that domain and put a
-Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
-on the same host as the configured callback. Rolewatch creates the workspace
-after WorkOS returns the verified invited address.
+Resend sending key on the worker.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for three days (`store.ACTIVE_DAYS`) wait: nothing matches or screens for them until the person returns, and their search then goes first.
 
@@ -143,39 +138,22 @@ hours old and still has no mark.
 
 ### Pilot access and usage
 
-Verified accounts can sign up by default. To require an invitation, set
-`ROLEWATCH_INVITE_ONLY=true` on the Railway web, API, and worker services. Set it
-to `false` or remove it on all three services to reopen signup.
-People who already joined can sign in in either mode. **Admin** shows the
-current mode under **Workspaces**.
+Anyone with a verified email address can sign up. To cap total workspaces, set
+`ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to a positive value on the API. The cap
+includes existing workspaces, and **Admin** shows it under **Workspaces**. Paid
+calls share the [daily inference ceiling](#daily-inference-ceiling).
 
 Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
-and open **Admin** from the workspace menu to review requests and invite users.
-With Resend configured on the worker, Rolewatch emails the admin's verified
-address when a new request enters the review queue. The worker retries failed
-deliveries every five minutes while the request is pending. Requests appear in
-**Admin** as soon as they are saved.
-Approve the email address the recipient will sign in with. Canceling a pending
-invitation revokes the approval and returns the original request to the review
-queue, if there was one. When the workspace limit is reached, Rolewatch saves
-the approval and you can send the email when a slot opens.
+and open **Admin** from the workspace menu.
 
-For launch links, tag the homepage or guide with `utm_source`. Rolewatch
-recognizes `linkedin`, `reddit`, `newsletter`, `community`, `google`, `bing`,
-`chatgpt.com`, and `google_ads`. The guide uses `guide` for untagged visits.
-Admin shows the first known source on the request and pending invitation.
-Rolewatch saves that source when the person joins.
+For launch links, tag the homepage or guide with `utm_source`. Umami's
+signup events carry it.
 
 The API checks the verified subject on every admin request. Blocking or
 unblocking a workspace requires a reason and records the admin and timestamp.
 A block denies workspace access and stops new paid requests. Requests already
 reserved may finish. Unblocking restores access and allows queued work to resume.
-
-To cap total workspaces in either mode, set
-`ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
-worker. The cap includes existing workspaces. Paid calls share the
-[daily inference ceiling](#daily-inference-ceiling).
 
 Each user workspace has a **$2.00 monthly provider budget** per UTC month.
 The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
@@ -197,7 +175,7 @@ background share.
 
 ### Signed-out preview
 
-Where signup is open, the landing button opens `/preview`. A visitor gives up to
+The landing button opens `/preview`. A visitor gives up to
 five job titles, optional skills or focus areas, a country, work setups and an
 optional minimum pay. Résumé import leaves one title slot open for editing. See the
 [preview screening and ranking rules](AI_WORKFLOWS.md#55-posting-screening). Candidate

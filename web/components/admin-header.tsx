@@ -3,7 +3,6 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
 import { adminMessages } from '../lib/admin-messages';
 import { apiQuery, countRefreshOptions } from '../lib/api-client';
 import type { ProductFeedbackPage } from '../lib/types';
@@ -39,8 +38,8 @@ function FeedbackCount() {
   );
 }
 
-/** The admin title, the page's own actions, and one tab per admin section. */
-export function AdminHeader({ children }: { children?: ReactNode }) {
+/** The admin title and one tab per admin section. */
+export function AdminHeader() {
   const t = useT(adminMessages);
   const workspaceText = useT(workspaceMessages);
   const pathname = usePathname();
@@ -48,7 +47,6 @@ export function AdminHeader({ children }: { children?: ReactNode }) {
     <>
       <header className="app-toolbar pilot-admin-toolbar">
         <h1>{workspaceText('Admin')}</h1>
-        {children}
       </header>
       <nav className="workspace-tabs" aria-label={t('Admin sections')}>
         {ADMIN_TABS.map(({ href, label }) => (

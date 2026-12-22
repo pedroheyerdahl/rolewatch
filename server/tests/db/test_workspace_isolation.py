@@ -255,15 +255,14 @@ def test_worker_claims_across_workspaces_on_reused_connections(disposable_databa
 
 
 def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
-    invite = ('user_same', 'same@example.test')
-    store.allow_workspace_email(invite[1])
+    account = ('user_same', 'same@example.test')
     with ThreadPoolExecutor(max_workers=2) as pool:
         (first, first_created), (second, second_created) = pool.map(
-            lambda _: store.provision_workspace(*invite), range(2),
+            lambda _: store.provision_workspace(*account), range(2),
         )
     assert first == second
     assert sorted((first_created, second_created)) == [False, True]
-    assert store.provision_workspace(*invite) == (first, False)
+    assert store.provision_workspace(*account) == (first, False)
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
         assert conn.execute('SELECT count(*) FROM covered_companies').fetchone()['count'] == 0
@@ -297,17 +296,15 @@ def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
     assert pilot_client.get('/api/profile').status_code == 401
     assert pilot_client.get('/api/profile', headers={'X-WorkOS-User': 'user_alice'}).status_code == 401
     assert pilot_client.post('/api/onboarding/dismiss').status_code == 401
-    assert pilot_client.get('/api/profile', headers=token()).status_code == 403
 
 
-def test_invite_is_consumed_by_the_verified_subject(pilot_client, token):
-    store.allow_workspace_email('ALICE@example.test')
+def test_a_workspace_belongs_to_the_verified_subject(pilot_client, token):
     assert pilot_client.get('/api/profile', headers=token(email_verified=False)).status_code == 403
     alice = token()
     assert pilot_client.get('/api/profile', headers=alice).status_code == 200
     assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
-    assert pilot_client.get('/api/profile', headers=token('user_impostor')).status_code == 403
-    assert store.workspace_id_for_subject('user_impostor') is None
+    # The email is not the identity: the same address under another account gets its own workspace.
+    assert pilot_client.get('/api/profile', headers=token('user_impostor')).json()['languages'] == []
     changed_email = token(email='changed@example.test', aud='rolewatch-api')
     assert pilot_client.get('/api/profile', headers=changed_email).json()['languages'] == ['pt']
 
@@ -316,8 +313,7 @@ def test_invite_is_consumed_by_the_verified_subject(pilot_client, token):
 def pilot_accounts(pilot_client, token):
     alice = token()
     bob = token('user_bob', 'bob@example.test')
-    for email, headers in [('alice@example.test', alice), ('bob@example.test', bob)]:
-        store.allow_workspace_email(email)
+    for headers in (alice, bob):
         assert pilot_client.get('/api/profile', headers=headers).status_code == 200
     return alice, bob
 

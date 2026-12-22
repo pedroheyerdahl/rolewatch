@@ -5,7 +5,6 @@ import { completeSignIn } from '../../../lib/complete-sign-in';
 import {
   authState,
   hostCookie,
-  openSignupEnabled,
   pilotCallback,
   pilotEnabled,
   signupPath,
@@ -49,8 +48,7 @@ export async function GET(request: NextRequest) {
     revision,
   );
   if (problem === 'password-confirmation') {
-    const mode = openSignupEnabled() ? 'register' : 'invite';
-    return finish(withPreviewRevision(`${signupPath(mode)}&problem=${problem}`, revision));
+    return finish(withPreviewRevision(`${signupPath}&problem=${problem}`, revision));
   }
   return finish(
     problem

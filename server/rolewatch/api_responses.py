@@ -359,7 +359,6 @@ class AdminWorkspace(BaseModel):
     id: UUID
     auth_subject: str
     email: str | None
-    invite_source: str | None
     joined_at: datetime | None
     last_activity_at: datetime | None
     blocked_at: datetime | None
@@ -377,19 +376,6 @@ class AdminWorkspace(BaseModel):
     exa_estimated_dollars: float | None
 
 
-class PendingInvitation(BaseModel):
-    email: str
-    approved_at: datetime | None
-    email_sent_at: datetime | None
-    source: str | None
-
-
-class InviteRequest(BaseModel):
-    email: str
-    requested_at: datetime
-    source: str | None
-
-
 class AdminSpend(BaseModel):
     today: float
     ceiling: float
@@ -399,11 +385,8 @@ class AdminSpend(BaseModel):
 
 class AdminOverview(BaseModel):
     workspaces: list[AdminWorkspace]
-    invite_requests: list[InviteRequest]
-    invite_only: bool
     occupied_seats: int
     workspace_limit: int | None
-    invitations: list[PendingInvitation]
     spend: AdminSpend
 
 
@@ -467,23 +450,6 @@ class MatchRun(BaseModel):
 
 class MatchHistory(BaseModel):
     match_runs: list[MatchRun]
-
-
-class Invitation(BaseModel):
-    email: str
-    status: Literal["ready", "waiting_for_capacity", "blocked", "already_joined", "already_used"]
-    # Only when the approval asked for an email: whether it was sent.
-    email_sent: bool | None = None
-    # Only for `blocked`: the account to unblock.
-    workspace_id: UUID | None = None
-
-
-class InvitationCanceled(BaseModel):
-    canceled: bool
-
-
-class InviteRequestDeclined(BaseModel):
-    declined: bool
 
 
 class OutcomeCount(BaseModel):
