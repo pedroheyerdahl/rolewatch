@@ -21,7 +21,7 @@ from .content_hash import digest
 from .criteria import stage_brief
 from .eligibility import check, location_keys, search_keys
 from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
-from .posting_facts import Fact, merge
+from .posting_facts import Fact, merge, with_location_read
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding, provider_observer
 from .store import bind_workspace, connect, current_conninfo, current_workspace_id, db, saved_reply, save_reply
 from .telemetry import event, failure_reason
@@ -488,7 +488,7 @@ def index_facts(board, location, detail):
               if facts is None for field in description_facts.STEP_FIELDS[step]}
     if unread:
         board = board.model_copy(update=unread)
-    return merge(board, *(facts for facts in (location, detail) if facts is not None))
+    return merge(with_location_read(board, location), *(facts for facts in (location, detail) if facts is not None))
 
 
 def location_key_rows(conn, opening_ids):
