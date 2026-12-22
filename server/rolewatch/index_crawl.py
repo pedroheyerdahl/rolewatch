@@ -378,7 +378,7 @@ def run_crawl(run):  # noqa: C901
                 for field, count in feed_closures.result().items():
                     totals[field] += count
         if store.worker_draining():
-            raise CancelledError  # Its reads are saved, and the next worker resumes the run.
+            raise CancelledError  # The next worker resumes the run.
         for source in feeds:
             check_cancelled()
             _add_step(totals, read_changes(run, source))
