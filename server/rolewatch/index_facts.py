@@ -1,13 +1,13 @@
-"""Settle the index's locations with code, read demanded details and account for description coverage."""
+"""Settle the index's locations with code and read demanded details."""
 import sys
 import traceback
-from collections import Counter, defaultdict
+from collections import Counter
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import UTC, datetime
 from itertools import batched
 
-from . import ai_steps, description_facts, index_match, index_store, index_version, paid_usage, read_reuse, store
+from . import ai_steps, description_facts, index_match, index_store, paid_usage, read_reuse, store
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
 from .store import db
@@ -22,7 +22,7 @@ CARRY_PAGE = 500
 # Queued openings one page of the code check, or of the search for keys due, loads.
 CHECK_PAGE = 1000
 # Pages one selection checks, about an hour. The first check of the whole index takes over a day, and the location
-# keys, demanded details and coverage report of the same selection must not wait behind it.
+# keys and demanded details of the same selection must not wait behind it.
 CHECK_PAGES = 120
 
 
@@ -131,25 +131,6 @@ def read_details(detail, *, funded):
                 event("index_detail_read_failed", level="warn", reason=failure_reason(exc))
 
 
-def coverage_counts(conn, step_digest):
-    """Count the open index's description coverage by source kind. A saved read that no longer parses is silent."""
-    counts = defaultdict(lambda: Counter(open=0, unread=0, silent=0))
-    for number, row in enumerate(index_store.coverage_rows(conn, step_digest)):
-        if number % 500 == 0:
-            store.check_worker_stopping()
-        count = counts[row["kind"]]
-        count["open"] += 1
-        if row["on_demand"]:
-            count["on_demand"] += 1
-            continue
-        if row["facts"] is None:
-            count["unread"] += 1
-            continue
-        facts = index_version.saved_facts(row["facts"])
-        count["silent"] += facts is None or index_store.needs_description_facts(facts)
-    return counts
-
-
 def location_keys_scan(conn, scan_id, opening_ids=None, *, reads_before=None):
     """Refresh the demanded openings, or the next page of the queue on a scheduled scan."""
     location, detail = index_match.fact_steps()
@@ -217,26 +198,13 @@ def finish_detail_demand(step_digest, detail_digest):
         event("index_detail_demand_failed", level="warn", reason=failure_reason(exc))
 
 
-def description_coverage(counts):
-    batchable = counts["open"] - counts["on_demand"]
-    read = batchable - counts["unread"]
-    return {
-        "open": counts["open"],
-        "on_demand": counts["on_demand"],
-        "unread": counts["unread"],
-        "silent": counts["silent"],
-        "unread_share": counts["unread"] / batchable if batchable else None,
-        "silent_share": counts["silent"] / read if read else None,
-    }
-
-
 def run_index_facts(*, select=False):
     """Retire a page of detail demand. On a selection, also carry earlier detail reads, read the details matching
-    asked for if funded, and give a new crawl its coverage report, which it returns."""
+    asked for if funded, and mark a new crawl settled."""
     step_digest, detail_digest = index_match.fact_steps()
     finish_detail_demand(step_digest, detail_digest)
     if not select:
-        return None
+        return
     # Matching and the detail reads below use detail facts at the current digest, so after a detail reader change
     # the earlier reads of open postings carry here, free, before any is bought or a screening carries each one.
     with db(control=True) as conn:
@@ -245,29 +213,21 @@ def run_index_facts(*, select=False):
         event("index_reads_carried", step=description_facts.STEP, reads=carried)
     read_details(detail_digest, funded=model_configured() and daily_ceilings(datetime.now(UTC).date())[1] > 0)
     with db(control=True) as conn:
-        # The counts go on the crawl chosen before them, so a crawl ending meanwhile stays due.
         crawl = index_store.latest_crawl(conn)
-    if crawl is None or crawl["reported"]:
-        return None
-    with db(control=True) as conn:
-        counts = coverage_counts(conn, step_digest)
-    report = {
-        **description_coverage(sum(counts.values(), Counter())),
-        "by_source_kind": {kind: description_coverage(count) for kind, count in counts.items()},
-    }
-    with db(control=True) as conn:
-        index_store.record_crawl_facts(conn, crawl["id"], report)
-    return report
+        if crawl and not crawl["reported"]:
+            index_store.record_crawl_facts(conn, crawl["id"])
 
 
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when the worker stopping cut a step short or the code check has versions
     left, so the next poll selects again instead of leaving the work until the next scheduled selection. A failure
-    waits for that selection. A selection first checks the unread locations with code and catches up the location
-    keys, since matching filters by location only through current keys."""
+    waits for that selection. A selection first catches up the location keys, since matching filters by location only
+    through current keys and a rules change makes them all stale. It checks the unread locations with code, then catches
+    up the keys of those it settled."""
     unchecked = False
     try:
         if select:
+            catch_up_location_keys()
             unchecked = settle_locations()
             catch_up_location_keys()
         run_index_facts(select=select)

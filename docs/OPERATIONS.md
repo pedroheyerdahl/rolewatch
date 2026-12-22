@@ -132,11 +132,9 @@ still open. The worker reads up to 200 of them an hour, charged to
 `index_details` inside the background share. Detail reads use just the title
 and description.
 
-After the pass, the latest full crawl gets its coverage report. It separates
-Workday listings that need the employer page (`on_demand`) and computes
-`unread_share`, the openings waiting for a screening to read their location,
-over the remaining openings. The urgent stop `index_facts_stalled` fires when
-a full crawl is three hours old and still has no report.
+After the pass, the latest full crawl is marked settled with how many openings
+are open. The urgent stop `index_facts_stalled` fires when a full crawl is three
+hours old and still has no mark.
 
 ### Pilot access and usage
 
@@ -439,15 +437,15 @@ comparisons stop at the first pair that needs one, so the backlog waits. Check t
 pass waits for the next pass and shows in the daily digest. When three passes in a
 row leave a failure, the urgent stop `index_dedup_stalled` fires.
 
-Ranking reads an HNSW index on the embeddings and an index from an embedded
-text to its posting versions. Before each embedding pass the worker builds
-either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
-one an interrupted build left invalid. The first build over the hosted index
-takes tens of minutes and a few GB of disk. It logs
+Ranking compares every embedding with the search in one scan, so the embeddings,
+`open_postings` and `location_keys` are the tables a match needs in memory, about
+3.5 GB in all. Triggers on `openings` keep `open_postings`, the version and
+embedding key each open opening shows, when a save commits.
+Before each embedding pass the worker builds any missing index in
+`index_match.search_indexes`, `CONCURRENTLY` so crawls keep writing, rebuilds one an
+interrupted build left invalid, and drops the retired ones. It logs
 `index_search_index_building` and `index_search_index_built`, or
-`index_search_index_failed`, after which the next pass retries. Ranking gives
-the same order without the indexes, only slower. A new embedding model gets its
-own HNSW index on the next pass.
+`index_search_index_failed`, after which the next pass retries.
 
 ### Index matching
 
@@ -550,7 +548,9 @@ The backup script uses virtual-hosted bucket URLs and the `auto` region. Set a d
 `0 3 * * *` for 03:00 UTC.
 
 The service rotates through seven PostgreSQL dumps, one per day of the week in
-UTC. Use its `Verified backup` log to confirm the latest upload and check for
+UTC. Only Sunday's (`daily-7.dump`) holds the job index embeddings, almost half of an
+archive's size. The other six hold everything else, and a restore from one adds Sunday's embeddings
+([below](#restore-the-embeddings)). Use its `Verified backup` log to confirm the latest upload and check for
 backups older than 26 hours. Each month and before changing or removing important
 data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
@@ -576,6 +576,19 @@ Have the database administrator install pgvector in the target database. Load
 the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
+
+<a id="restore-the-embeddings"></a>
+An archive from Monday to Saturday restores `rolewatch_index.embeddings` empty. Before starting the
+worker, load Sunday's, then make its next pass queue every open posting:
+
+```sh
+pg_restore --data-only --schema=rolewatch_index --table=embeddings --exit-on-error \
+    --dbname="$DATABASE_URL" daily-7.dump
+psql "$DATABASE_URL" -c "DELETE FROM rolewatch_index.opening_work_revisions WHERE job='embeddings'"
+```
+
+The pass buys only the embeddings added since Sunday, under $4 for the busiest week of December 2026 after the
+first import. Without Sunday's archive it buys them all, about $20.
 
 Compare the restored schema version with the release you plan to start. If the archive is older than the target
 release, run [the upgrade](#schema-upgrades-and-backfills) before starting the API and worker; an archive older than

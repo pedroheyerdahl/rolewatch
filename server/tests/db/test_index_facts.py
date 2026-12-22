@@ -54,7 +54,7 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
     assert {row["opening_id"] for row in index_rows("SELECT opening_id FROM rolewatch_index.location_keys")} == {
         clear["id"], carried["id"]}
     report, = index_rows("SELECT summary->'description_facts' AS facts FROM rolewatch_index.crawl_runs")
-    assert (report["facts"]["open"], report["facts"]["unread"]) == (3, 1)
+    assert report["facts"] == {"open": 3}
 
     # The next check loads nothing: every version was checked and none changed.
     with monkeypatch.context() as checked:
@@ -81,6 +81,10 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
         assert not index_rows(queued)
         assert index_rows("SELECT opening_id,version FROM rolewatch_index.location_keys ORDER BY 1") == index_rows(
             "SELECT id AS opening_id,current_version AS version FROM rolewatch_index.openings WHERE state='open' ORDER BY 1")
+        assert index_rows("SELECT * FROM rolewatch_index.open_postings ORDER BY 1") == index_rows(
+            """SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+               JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+               WHERE o.state='open' ORDER BY 1""")
         with store.db(control=True) as conn:
             assert not index_store.keys_due_openings(
                 conn, location, detail, index_match.location_keys_revision(), [one, two, three])
@@ -136,7 +140,7 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
         assert index_facts.poll_index_facts(select=True)  # The next poll selects again.
     assert index_rows(entries) == queued[:-1]
     if cut == "selection_limit":
-        # The rest of the selection still ran: the first crawl has its coverage report.
+        # The rest of the selection still ran: the first crawl is marked settled.
         assert index_rows("SELECT 1 FROM rolewatch_index.crawl_runs WHERE summary ? 'description_facts'")
     assert not index_facts.poll_index_facts(select=True)
     assert not index_rows(entries)
@@ -155,7 +159,7 @@ def test_selection_retries_superseded_key_publication(boards, monkeypatch, super
         return scans[-1]
 
     monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
-    assert not index_facts.poll_index_facts(select=True)
+    index_facts.catch_up_location_keys()
     assert scans == [False] * superseded + [True]
 
 

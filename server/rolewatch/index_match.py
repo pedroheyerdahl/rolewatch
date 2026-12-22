@@ -1,5 +1,4 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
-import heapq
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import ContextVar, copy_context
 from functools import cache
@@ -50,14 +49,6 @@ _deadline = ContextVar("match_deadline", default=None)
 class RankingCut(Exception):
     """Ranking reached the match's deadline."""
 
-OPEN_POSTINGS = """
-    SELECT o.id, v.version, v.posting, v.embedding_key
-    FROM rolewatch_index.openings o
-    JOIN rolewatch_index.posting_versions v
-        ON (v.opening_id, v.version) = (o.id, o.current_version)
-    WHERE o.state = 'open'
-"""
-
 # Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
 # the rules call on worksite labels (which change keys without changing saved facts).
 KEYS_CODE_REVISION = sha256("\n".join([
@@ -77,70 +68,33 @@ def location_keys_revision():
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
 # saved location and detail read of the posting's text. A scan saw every read saved by a transaction older than
 # its snapshot horizon. A read beyond both the last complete scan and the key's own scan makes the key stale.
-CURRENT_KEYS = """(k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
-      AND k.opening_id <> ALL(%(stale)s::bigint[])"""
-# A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys.
-# A posting with no current keys is always kept.
-KEPT_BY_LOCATION = f"""NOT EXISTS (
-    SELECT FROM rolewatch_index.location_keys k
-    WHERE {CURRENT_KEYS} AND NOT (k.keys && %(search_keys)s::text[])
-)"""
-# A posting is confirmed when its current confirmed keys (eligibility.confirmed_keys) hold one of the search's keys.
-# A confirmed posting is always a kept one.
-CONFIRMED_BY_LOCATION = f"""EXISTS (
-    SELECT FROM rolewatch_index.location_keys k
-    WHERE {CURRENT_KEYS} AND k.confirmed && %(search_keys)s::text[]
-)"""
-
-UNEMBEDDED = sql.SQL("""
-    SELECT p.id
-    FROM ({postings}) p
-    LEFT JOIN rolewatch_index.embeddings e ON e.text_digest = p.embedding_key AND e.model = %(model)s
-    WHERE p.id NOT IN (SELECT unnest(%(excluded)s::bigint[]))
-      AND {kept} AND e.embedding IS NULL
-    ORDER BY p.id
-""").format(postings=sql.SQL(OPEN_POSTINGS), kept=sql.SQL(KEPT_BY_LOCATION))
-
-# The open current versions a search may rank, or only the confirmed ones.
-POOL = """
-    SELECT p.id, p.embedding_key FROM ({postings}) p
-    WHERE p.id <> ALL(%(excluded)s::bigint[]) AND {location}
+# Postings share a few thousand key lists, so a search compares its own keys with each list once, before it ranks.
+KEY_LISTS = """
+    SELECT COALESCE(array_agg(id), '{}') AS current_lists,
+           COALESCE(array_agg(id) FILTER (WHERE NOT keys && %(search_keys)s::text[]), '{}') AS excluded_lists,
+           COALESCE(array_agg(id) FILTER (WHERE confirmed && %(search_keys)s::text[]), '{}') AS confirmed_lists
+    FROM rolewatch_index.location_key_lists WHERE revision = %(revision)s
 """
-ELIGIBLE = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.SQL(KEPT_BY_LOCATION))
-CONFIRMED = sql.SQL(POOL).format(postings=sql.SQL(OPEN_POSTINGS), location=sql.SQL(CONFIRMED_BY_LOCATION))
-
-# One query vector's nearest embedded texts among the eligible openings, read in distance order from the HNSW index
-# (ann_index()) and kept only while an eligible opening carries the text. The index reads the cast to the
-# embedding's dimensions; without it, the same query sorts every embedding exactly.
-# Keep the eligibility predicate correlated on the HNSW path. Pulling it up into a join let PostgreSQL pick a
-# full openings and versions scan and sort for each title, even at a depth of ten.
-NEAREST = """
-    WITH nearest AS MATERIALIZED (
-        SELECT e.text_digest, e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims}) AS distance
-        FROM rolewatch_index.embeddings e
-        WHERE e.model = {model} AND EXISTS (
-            SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest {eligibility_offset}
-        )
-        ORDER BY (e.embedding::halfvec({dims}) <=> %(vector)s::halfvec({dims})) {exact}
-        LIMIT %(depth)s
-    )
-    SELECT p.id, n.text_digest, n.distance FROM nearest n JOIN ({eligible}) p ON p.embedding_key = n.text_digest
-"""
-# How many embedded texts the eligible pool holds, which a pass that ends short must have read.
-EMBEDDED_TEXTS = """
-    SELECT count(*) AS n FROM rolewatch_index.embeddings e
-    WHERE e.model = {model} AND EXISTS (SELECT FROM ({eligible}) p WHERE p.embedding_key = e.text_digest)
-"""
-# The confirmed openings, best first by 1 minus the least distance to any query vector, ties by ID: the order
-# `ranked` yields. A search's confirmed openings are few beside the whole index, so one exact pass scores them all
-# faster than a graph scan per vector filtered to them.
-CONFIRMED_SCORES = """
-    SELECT p.id, 1 - min(e.embedding <=> q.vector) AS score
-    FROM ({confirmed}) p
-    JOIN rolewatch_index.embeddings e ON e.text_digest = p.embedding_key AND e.model = {model}
-    CROSS JOIN unnest(%(vectors)s::halfvec({dims})[]) q(vector)
-    GROUP BY p.id
-    ORDER BY score DESC, p.id
+# Every open opening the search may rank, best first by 1 minus the least distance from its text to any query vector.
+# A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys, so
+# one with no current keys is always kept. One is confirmed when its current confirmed keys (eligibility.confirmed_keys)
+# hold one of the search's keys; a confirmed posting is always a kept one. Openings waiting for an embedding come last,
+# so a backlog does not hide them.
+# It compares every text, in one pass for all the query vectors. Over two million texts that takes about six seconds,
+# where an HNSW index filtered to a search's openings took ten per vector and held as much memory as the vectors.
+RANKED = """
+    SELECT p.opening_id AS id,
+           1 - e.distance + CASE WHEN k.list_id = ANY(%(confirmed_lists)s::uuid[]) THEN {boost} ELSE 0 END AS score
+    FROM rolewatch_index.open_postings p
+    LEFT JOIN rolewatch_index.location_keys k ON (k.opening_id, k.version) = (p.opening_id, p.version)
+        AND k.opening_id <> ALL(%(stale)s::bigint[])
+    LEFT JOIN (
+        SELECT text_digest, {distance} AS distance FROM rolewatch_index.embeddings WHERE model = {model}
+    ) e ON e.text_digest = p.embedding_key
+    WHERE p.opening_id <> ALL(%(excluded)s::bigint[])
+      AND (k.list_id = ANY(%(excluded_lists)s::uuid[])) IS NOT TRUE {unscored}
+    ORDER BY score DESC NULLS LAST, id
+    LIMIT %(depth)s OFFSET %(offset)s
 """
 # How far ahead a confirmed opening ranks: as if it were this much closer, in cosine similarity, to the brief. Facts
 # that leave the location open mostly belong to on-site jobs elsewhere, so they rank behind equally close confirmed
@@ -148,15 +102,14 @@ CONFIRMED_SCORES = """
 # 5 accounts): 0.14 kept the most at the cut while the confirmed openings scored below the candidates it reads still
 # rank behind them.
 CONFIRMED_BOOST = .14
-# The first nearest depth per vector, as a multiple of the candidates the match fills. Each deeper pass reads
-# DEEPEN times as far, while the check still needs candidates.
-FIRST_DEPTH = 2
-DEEPEN = 2
-# Iterative scans keep reading the graph past ef_search until the filtered pool fills the depth. The tuple cap does
-# not bind. The memory budget (work_mem times scan_mem_multiplier, 256 MB per scan) holds about 0.4M visited
-# tuples per 64 MB on prod embeddings; a scan it still ends early comes back short, which `ranked` redoes exactly.
-ANN_SEARCH = {"hnsw.ef_search": "400", "hnsw.iterative_scan": "strict_order", "hnsw.max_scan_tuples": "2000000000",
-              "hnsw.scan_mem_multiplier": "4", "work_mem": "64MB"}
+# The first page of the order. Each later page is DEEPEN times as long, while the check still needs candidates. Every
+# page compares every text again, so a search that wants a few candidates reads as many as a full match does.
+FIRST_DEPTH = 2 * MATCH_CANDIDATES
+DEEPEN = 4
+# A search's key lists run to thousands. PostgreSQL hashes them only in a plan made for their values. Over two million
+# openings this memory keeps a search near 120 MB, where 256 MB took 430 MB and was no faster.
+RANKING_SETTINGS = {"work_mem": "64MB", "plan_cache_mode": "force_custom_plan"}
+
 
 def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
@@ -297,12 +250,6 @@ def _settle_pages(done, total, error):
     return total, error
 
 
-def nearest_query(dimensions, *, exact=False):
-    return sql.SQL(NEAREST).format(dims=sql.Literal(dimensions), model=sql.Literal(embedding_model()),
-                                   eligible=ELIGIBLE, exact=sql.SQL("+ 0" if exact else ""),
-                                   eligibility_offset=sql.SQL("" if exact else "OFFSET 0"))
-
-
 def bounded(conn, query, params):
     """A ranking query's rows, within the match's deadline. A statement the deadline cancels rolls back only its
     savepoint, so the snapshot still reads the candidates found before it."""
@@ -321,107 +268,47 @@ def bounded(conn, query, params):
         raise RankingCut from error
 
 
-def nearest(conn, vector, params, depth, *, exact=False):
-    """(opening ID, text digest, cosine distance) for the eligible openings whose texts are among the `depth` texts
-    nearest the query vector, nearest first. `exact` sorts every eligible text instead of scanning the graph."""
-    rows = bounded(conn, nearest_query(len(vector), exact=exact),
-                   params | {"vector": vector_text(vector), "depth": depth})
-    return sorted(((row["id"], row["text_digest"], row["distance"]) for row in rows), key=lambda row: (row[2], row[0]))
-
-
-def ranked(conn, vectors, params, depth):
-    """Yield (opening ID, score) best first, where the score is 1 minus the opening's least distance to any query
-    vector, ties by ID: the order of sorting the whole pool.
-
-    The `depth` best openings are among each vector's `depth` nearest texts, so a pass settles that many places
-    exactly, and only a check that still needs candidates reads a deeper pass. A pass that ends short of its
-    depth for every vector has read the whole embedded pool."""
-    if not vectors:
-        return
-    yielded, texts = set(), None
-    while True:
-        best, exhausted = {}, True
-        for vector in vectors:
-            rows = nearest(conn, vector, params, depth)
-            found = len({digest for _, digest, _ in rows})
-            if found < depth:
-                # A scan that hit pgvector's memory budget returns what it found, short like an exhausted pool. Only
-                # a pass holding every embedded text is one; any other is redone exactly.
-                if texts is None:
-                    texts = bounded(conn, sql.SQL(EMBEDDED_TEXTS).format(model=sql.Literal(embedding_model()),
-                                                                         eligible=ELIGIBLE), params)[0]["n"]
-                if found < texts:
-                    rows = nearest(conn, vector, params, depth, exact=True)
-                    found = len({digest for _, digest, _ in rows})
-            exhausted &= found < depth
-            for opening, _, distance in rows:
-                best[opening] = min(best.get(opening, distance), distance)
-        order = sorted(best.items(), key=lambda item: (item[1], item[0]))
-        for opening, distance in order if exhausted else order[:depth]:
-            if opening not in yielded:
-                yielded.add(opening)
-                yield opening, 1 - distance
-        if exhausted:
-            return
-        depth *= DEEPEN
-
-
-def boosted(conn, vectors, params, depth):
-    """Yield (opening ID, score) best first, where a confirmed opening's score gains CONFIRMED_BOOST. Both orders are
-    best first, so merging them settles each place as soon as both have passed it."""
-    if not vectors:
-        return
-    query = sql.SQL(CONFIRMED_SCORES).format(confirmed=CONFIRMED, model=sql.Literal(embedding_model()),
-                                             dims=sql.Literal(len(vectors[0])))
-    rows = bounded(conn, query, params | {"vectors": [vector_text(vector) for vector in vectors]})
-    confirmed = ((-(row["score"] + CONFIRMED_BOOST), row["id"]) for row in rows)
-    everyone = ((-score, opening) for opening, score in ranked(conn, vectors, params, depth))
-    yielded = set()
-    for score, opening in heapq.merge(confirmed, everyone):
-        if opening not in yielded:
-            yielded.add(opening)
-            yield opening, -score
-
-
 def _pool_params(conn, settings, *, excluded=()):
-    revision = location_keys_revision()
+    lists, = bounded(conn, KEY_LISTS, {"search_keys": search_keys(settings), "revision": location_keys_revision()})
     # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
     scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
     stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {
-        "steps": list(fact_steps()), "revision": revision, "horizon": scan[0]["snapshot_xmin"],
+        "steps": list(fact_steps()), "current_lists": lists["current_lists"], "horizon": scan[0]["snapshot_xmin"],
     }) if scan else []
-    return {"model": embedding_model(),
-            "excluded": list(excluded), "keys_revision": revision,
-            "search_keys": search_keys(settings), "stale": [row["opening_id"] for row in stale]}
+    return {"excluded": list(excluded), "excluded_lists": lists["excluded_lists"],
+            "confirmed_lists": lists["confirmed_lists"], "stale": [row["opening_id"] for row in stale]}
 
 
-def ordered_candidates(conn, vectors, settings, limit, excluded=()):
-    for name, value in ANN_SEARCH.items():
+def ranking_query(vectors):
+    """The ranking query and its vector parameters. Without vectors only the openings with no embedding yet are left."""
+    names = [f"vector{number}" for number in range(len(vectors))]
+    distance = sql.SQL("least({})").format(sql.SQL(", ").join(
+        sql.SQL("embedding <=> {}::halfvec").format(sql.Placeholder(name)) for name in names)) if names else sql.SQL("NULL::float8")
+    query = sql.SQL(RANKED).format(boost=sql.Literal(CONFIRMED_BOOST), distance=distance, model=sql.Literal(embedding_model()),
+                                   unscored=sql.SQL("" if names else "AND e.text_digest IS NULL"))
+    return query, dict(zip(names, map(vector_text, vectors), strict=True))
+
+
+def ordered_candidates(conn, vectors, settings, excluded=()):
+    """Yield (opening ID, score) best first, ties by ID, then the openings with no embedding yet, whose score is None."""
+    for name, value in RANKING_SETTINGS.items():
         conn.execute("SELECT set_config(%s, %s, true)", (name, value))
-    params = _pool_params(conn, settings, excluded=excluded)
-    yield from boosted(conn, vectors, params, FIRST_DEPTH * limit)
-    # Embedding backlogs must not hide verified openings.
-    for row in bounded(conn, UNEMBEDDED, params):
-        yield row["id"], None
+    query, vector_params = ranking_query(vectors)
+    params = _pool_params(conn, settings, excluded=excluded) | vector_params
+    offset, depth = 0, FIRST_DEPTH
+    while True:
+        rows = bounded(conn, query, params | {"depth": depth, "offset": offset})
+        yield from ((row["id"], row["score"]) for row in rows)
+        if len(rows) < depth:
+            return
+        offset, depth = offset + depth, depth * DEEPEN
 
 
-def ann_index_name(model):
-    return f"embeddings_ann_{sha256(model.encode()).hexdigest()[:12]}"
-
-
-# Indexes on the index's big tables: the HNSW index on the current model's embeddings ranking reads, the lookups
-# from an embedded text and from a read text to the versions that carry them, and dedup's lookups by employer, role
-# and places. Each builds CONCURRENTLY outside the migrations, since a build over millions of rows can outlast their
-# statement timeout and a plain build would block the crawl's writes.
-def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
-    model = embedding_model()
+# Indexes on the index's big tables: the lookups from a read text to the versions that carry it, and dedup's lookups by
+# employer, role and places. Each builds CONCURRENTLY outside the migrations, since a build over millions of rows can
+# outlast their statement timeout and a plain build would block the crawl's writes.
+def search_indexes():
     return {
-        ann_index_name(model): sql.SQL(
-            "CREATE INDEX CONCURRENTLY {name} ON rolewatch_index.embeddings "
-            "USING hnsw ((embedding::halfvec({dims})) halfvec_cosine_ops) WHERE model = {model}"
-        ).format(name=sql.Identifier(ann_index_name(model)), dims=sql.Literal(dimensions), model=sql.Literal(model)),
-        "posting_versions_embedding_key": sql.SQL(
-            "CREATE INDEX CONCURRENTLY posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key)"),
         "openings_role": sql.SQL("CREATE INDEX CONCURRENTLY openings_role ON rolewatch_index.openings "
                                  "(employer_key, role_key, id) WHERE state<>'merged'"),
         # Keyed on each side's first place, not the whole lists: one posting can name hundreds of stores, more than
@@ -445,23 +332,22 @@ def search_indexes(dimensions=EMBEDDING_DIMENSIONS):
 
 # Search indexes a later definition replaced. openings_role_places held whole place lists, and a posting naming
 # hundreds of stores made its row too big to save, which failed every dedup signing pass.
-RETIRED_SEARCH_INDEXES = ("openings_role_places",)
+RETIRED_SEARCH_INDEXES = ("openings_role_places", "embeddings_ann_2c3e65913803", "posting_versions_embedding_key")
 
 
-def ensure_search_indexes(dimensions=EMBEDDING_DIMENSIONS):
+def ensure_search_indexes():
     """Drop retired search indexes, then build each missing one, replacing one an interrupted build left invalid.
     Returns the names built. One process builds at a time; another finds the lock held and leaves the build to it."""
     built = []
     with connect(current_conninfo(), autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
             return built
-        # A serial build keeps the graph in this session's memory: parallel builds need the host's small /dev/shm.
+        # Parallel builds need the host's small /dev/shm.
         conn.execute("SET statement_timeout = 0")
-        conn.execute("SET maintenance_work_mem = '2GB'")
         conn.execute("SET max_parallel_maintenance_workers = 0")
         for name in RETIRED_SEARCH_INDEXES:
             conn.execute(sql.SQL("DROP INDEX CONCURRENTLY IF EXISTS rolewatch_index.{}").format(sql.Identifier(name)))
-        for name, create in search_indexes(dimensions).items():
+        for name, create in search_indexes().items():
             row = conn.execute("""SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
                                   WHERE c.relname = %s AND c.relnamespace = 'rolewatch_index'::regnamespace""",
                                (name,)).fetchone()
@@ -491,10 +377,10 @@ def index_facts(board, location, detail):
 
 
 def location_key_rows(conn, opening_ids):
-    """(opening ID, version, read digests, reads saved, keys, confirmed keys) for the openings' current
+    """(opening ID, version, reads saved, keys, confirmed keys) for the openings' current
     versions, from the same facts the check on ranked pages reads."""
     location, detail = fact_steps()
-    return [(row["id"], row["version"], row["read_digests"], row["saved"],
+    return [(row["id"], row["version"], row["saved"],
              *location_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))
@@ -510,10 +396,9 @@ def fact_steps():
 def checked_openings(conn, openings, settings, steps, *, limit=None, detail_candidates=None):
     """Check pages in order, stopping once enough openings pass when a cut is set."""
     location, detail = steps
-    # Check the first ranking pass before asking for more. Grow with the number checked so a
-    # selective preview reaches full pages without paying for a deep search up front.
+    # Check a small page first and grow with the number checked, so a preview reads few facts it will not use.
     order = iter(openings)
-    page_size = min(MATCH_PAGE, FIRST_DEPTH * limit) if limit is not None else MATCH_PAGE
+    page_size = min(MATCH_PAGE, 2 * limit) if limit is not None else MATCH_PAGE
     checked = 0
     while page := tuple(islice(order, page_size)):
         checked += len(page)
@@ -562,11 +447,11 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
 
         def collect(vectors, count, excluded_ids):
             return [ref for ref, result in checked_openings(
-                conn, until_cut(ordered_candidates(conn, vectors, settings, count, excluded_ids)), settings, steps,
+                conn, until_cut(ordered_candidates(conn, vectors, settings, excluded_ids)), settings, steps,
                 limit=count, detail_candidates=detail_candidates) if result.outcome == "continue"]
 
         deadline = monotonic() + rank_seconds
-        focus_seconds = min(6, rank_seconds / 3) if focused else 0
+        focus_seconds = rank_seconds / 3 if focused else 0
         token = _deadline.set(deadline - focus_seconds)
         try:
             candidates = collect(vectors, limit, excluded)

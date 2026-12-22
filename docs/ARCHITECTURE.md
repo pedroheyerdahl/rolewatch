@@ -72,8 +72,8 @@ residence, ranks the rest against the Search Brief (openings whose facts
 confirm the search rank a little ahead of equally close ones), checks ranked pages against the saved settings using
 the index's saved facts, and keeps the `MATCH_CANDIDATES` best-ranked openings
 that continue. The index's facts scan saves those keys once per posting
-version by running the location rules over its facts. Unknown facts never
-exclude at this step. Ranked openings still unread go to the front of the
+version by running the location rules over its facts. Postings with the same
+keys share one saved list. Unknown facts never exclude at this step. Ranked openings still unread go to the front of the
 location reads. Each run evaluates the
 same free stages over the whole index. The workspace reuses its saved Search
 Brief embeddings when the inputs and embedding model match.
