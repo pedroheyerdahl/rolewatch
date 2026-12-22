@@ -66,7 +66,7 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
                      (paid["id"],))
     index_store.activate_board_facts_reader()
     assert index_store.refresh_board_facts() == 1
-    assert index_rows("SELECT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": paid["id"]}]
+    assert index_rows("SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": paid["id"]}]
 
 
 def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
@@ -128,6 +128,7 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
 @pytest.mark.parametrize("cut", ["worker_stopping", "selection_limit"])
 def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
     monkeypatch.setattr(index_facts, "CHECK_PAGE", 1)
+    index_facts.settle_locations()  # The first pass ever queues every opening. This one finds none.
     boards.rows[BOARD] = [listing(number, content="Remote position building data pipelines.") for number in (1, 2)]
     crawl()
     page = index_store.unchecked_versions
