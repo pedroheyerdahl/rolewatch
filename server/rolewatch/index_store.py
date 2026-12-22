@@ -1627,6 +1627,10 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
+# Past every entry ID, so a pass that starts at the newest entry pages by index like the pages after it.
+NEWEST_WORK = 2**63 - 1
+
+
 def queue_all_on_change(conn, job, revision):
     """Queue every open opening for the job when the revision of what it computes changed, such as its rules or its
     model. Returns whether it did. Triggers queue each opening that changes in between."""
@@ -1639,12 +1643,10 @@ def queue_all_on_change(conn, job, revision):
     return True
 
 
-def opening_work(conn, job, limit, before=None):
+def opening_work(conn, job, limit, before=NEWEST_WORK):
     """The job's newest queued openings, before the entry ID `before`. An opening can be queued more than once."""
     return conn.execute("""SELECT id,opening_id FROM rolewatch_index.opening_work
-                           WHERE job=%(job)s AND (%(before)s::bigint IS NULL OR id<%(before)s)
-                           ORDER BY id DESC LIMIT %(limit)s""",
-                        {"job": job, "before": before, "limit": limit}).fetchall()
+                           WHERE job=%s AND id<%s ORDER BY id DESC LIMIT %s""", (job, before, limit)).fetchall()
 
 
 def finish_opening_work(conn, job, work):

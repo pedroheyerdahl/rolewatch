@@ -75,7 +75,7 @@ def settle_locations():
     step = description_facts.LOCATION_STEP
     step_digest, _ = index_match.fact_steps()
     counts = Counter()
-    before = None
+    before = index_store.NEWEST_WORK
     try:
         with db(control=True) as conn:
             index_store.queue_all_on_change(conn, "locations", step_digest)

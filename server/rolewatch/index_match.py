@@ -229,7 +229,7 @@ def embed_openings(check_cancelled):
     if not daily_ceilings(datetime.now(UTC).date())[1]:
         return 0
 
-    before, total, error = None, 0, None
+    before, total, error = index_store.NEWEST_WORK, 0, None
     model = embedding_model()
     pending = set()
     with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET),
