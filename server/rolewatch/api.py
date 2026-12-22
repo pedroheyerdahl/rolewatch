@@ -1219,8 +1219,8 @@ def matching_status():
         "monthly" if row["monthly_resumes_at"] else "limit") if row["resumes_at"] else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
-        "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": refresh["finished_at"],
-                              "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
+        "index": refresh and {"refreshed_at": refresh["finished_at"], "open_jobs": refresh["open_openings"],
+                              "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
                      "resumes_at": {"limit": row["resumes_at"], "monthly": row["monthly_resumes_at"]}.get(delay)},
         "latest_pass": row["latest_pass"], "updated_at": row["updated_at"], "new_since_visit": row["new_since_visit"],

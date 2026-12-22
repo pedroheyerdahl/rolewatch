@@ -212,8 +212,6 @@ class OnboardingStatus(BaseModel):
 
 class IndexRefresh(BaseModel):
     refreshed_at: datetime
-    # shortcut: a tab opened before this release crashes without a date here, drop it in the next release
-    next_refresh_after: datetime | None = None
     open_jobs: int | None
     sources: int | None
 

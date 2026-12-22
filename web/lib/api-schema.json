@@ -1005,19 +1005,6 @@
       },
       "IndexRefresh": {
         "properties": {
-          "next_refresh_after": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Next Refresh After"
-          },
           "open_jobs": {
             "anyOf": [
               {
@@ -1046,7 +1033,7 @@
             "title": "Sources"
           }
         },
-        "required": ["refreshed_at", "next_refresh_after", "open_jobs", "sources"],
+        "required": ["refreshed_at", "open_jobs", "sources"],
         "title": "IndexRefresh",
         "type": "object"
       },
