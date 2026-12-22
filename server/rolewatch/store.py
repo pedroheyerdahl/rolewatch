@@ -1361,6 +1361,10 @@ def keep_one_job(conn, opening_ids):
         ), checks AS (
             DELETE FROM assessments a USING openings o
             WHERE (a.workspace_id,a.job_id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched
+        ), revised AS (
+            -- An open inbox reads its jobs again, so no card outlives its job.
+            UPDATE inbox_revision r SET revision=revision+1
+            WHERE EXISTS (SELECT FROM openings o WHERE o.workspace_id=r.workspace_id AND NOT o.kept)
         )
         DELETE FROM jobs j USING openings o
         WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched""", (opening_ids,))

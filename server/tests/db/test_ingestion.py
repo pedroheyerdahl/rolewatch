@@ -787,6 +787,8 @@ def test_a_merge_leaves_one_job_and_keeps_what_a_person_decided(conn, profile):
     record_status(conn, reopened, "Submitted")
     event_id = record_status(conn, reopened, "Not applied yet")
     openings = jobs()
+    revision = "SELECT revision FROM inbox_revision"
+    before = conn.execute(revision).fetchone()["revision"]
 
     # Each bridge names two postings by their links, so the index merges their openings.
     ingest_fixture(conn, posting("a", application_url=posting("b")["url"]), profile, run)
@@ -795,6 +797,7 @@ def test_a_merge_leaves_one_job_and_keeps_what_a_person_decided(conn, profile):
     ingest_fixture(conn, posting("a", application_url=posting("c")["url"]), profile, run)
     assert jobs() == {applied: openings[applied], reopened: None}
     assert not conn.execute("SELECT 1 FROM assessments WHERE job_id=%s", (untouched,)).fetchone()
+    assert conn.execute(revision).fetchone()["revision"] > before
 
     # A job that gave way comes back with its posting when the merge is reversed.
     conn.execute("RESET ROLE")

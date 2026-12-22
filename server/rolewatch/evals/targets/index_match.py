@@ -467,11 +467,14 @@ def matching_labels(conn, decision_set=None):
         cases = {case["id"]: case for case in decision_set["cases"] if case["label"] in (GOOD, BAD)}
         case_count = len(cases)
         rows = conn.execute("""
-            SELECT o.id,c.label FROM unnest(%s::text[],%s::text[]) c(posting_key,label)
-            JOIN rolewatch_index.posting_presence p USING (posting_key)
-            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'""",
-            ([case["posting"]["key"] for case in cases.values()],
-             ["positive" if case["label"] == GOOD else "dismissed" for case in cases.values()]))
+            SELECT o.id,c.label FROM unnest(%s::text[],%s::text[],%s::text[]) c(job_id,posting_key,label)
+            LEFT JOIN jobs j ON (j.workspace_id,j.id)=(%s::uuid,c.job_id)
+            JOIN rolewatch_index.openings o ON o.state='open' AND o.id=COALESCE(j.opening_id,(
+                SELECT min(p.opening_id) FROM rolewatch_index.posting_presence p
+                WHERE p.posting_key=c.posting_key HAVING count(DISTINCT p.opening_id)=1))""",
+            (list(cases), [case["posting"]["key"] for case in cases.values()],
+             ["positive" if case["label"] == GOOD else "dismissed" for case in cases.values()],
+             decision_set["workspace"]))
     labels = {"positive": set(), "dismissed": set()}
     for row in rows:
         labels[row["label"]].add(row["id"])

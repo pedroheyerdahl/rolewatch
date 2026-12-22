@@ -450,8 +450,9 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
 
     monkeypatch.setattr(index_match, "query_vectors", unexpected)
     panel = {"version": match_target.DECISIONS_VERSION, "workspace": str(LOCAL_WORKSPACE_ID),
-             "cases": [{"id": applied, "posting": postings[0]["posting"], "label": "consider"},
-                       {"id": weak, "posting": postings[2]["posting"], "label": "skip"}]}
+             # An imported application is found by its job, and a case whose job is gone by its posting.
+             "cases": [{"id": applied, "posting": {**postings[0]["posting"], "key": "tracker:1"}, "label": "consider"},
+                       {"id": "gone", "posting": postings[2]["posting"], "label": "skip"}]}
     result = backtest({}, decision_set=panel, query_replies=None)
     assert result["decisions"]["labeled_cases"] == 2
     assert result["decisions"]["strong_positives"] == result["decisions"]["dismissed_labels"] == 1
