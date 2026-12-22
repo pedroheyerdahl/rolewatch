@@ -234,17 +234,17 @@ POSTINGS = {
     "secondary-bare-remote": ("ashby", {"location": "New York, NY, United States", "workplaceType": "Hybrid",
                                         "secondaryLocations": [{"location": "Remote"}]}, BUILD, [], "US", ["remote"],
                               "continue"),
-    # The reader read the same labels, so once it places the job its options replace an offer the label rules could
-    # not finish reading, unless the offer's mode is still unread.
+    # The reader read the same labels, so once it places the job its options replace an offer whose place no rule
+    # reads, unless the offer states a mode and the reader none.
     "label-split-at-a-mode-word": ("greenhouse", label("Remote-Friendly (Travel-Required) | San Francisco, CA | Seattle, WA"),
                                    "We expect all staff to be in one of our offices at least 25% of the time.",
                                    [hybrid("Remote-Friendly (Travel-Required) | San Francisco, CA | Seattle, WA")
                                     | {"countries": ["US"], "worksites": ["San Francisco, CA", "Seattle, WA"]}],
                                    "BR", ["remote"], "excluded"),
-    "unread-mode-stays-without-a-read-one": (
-        "workday", {"jobPostingInfo": {"location": "Mount Laurel, New Jersey", "remoteType": "Flexible"}}, BUILD,
-        [{"mode": None, "countries": ["US"], "worksites": ["Mount Laurel, New Jersey"],
-          "quote": "Mount Laurel, New Jersey"}], "US", ["remote"], "continue"),
+    "remote-label-stays-without-a-read-mode": (
+        "workday", workday("Virtual, Georgia, United States of America"), "Atlanta, GA",
+        [{"mode": None, "countries": ["US"], "worksites": ["Atlanta, GA"], "quote": "Atlanta, GA"}], "US", ["remote"],
+        "continue"),
 }
 
 
