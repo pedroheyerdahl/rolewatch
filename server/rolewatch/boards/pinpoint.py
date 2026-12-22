@@ -2,8 +2,7 @@
 import re
 
 from .. import source_http
-from .common import Adapter, TENANT, format_description, https_parts, range_pay
-from .facts import pinpoint_pay
+from .common import Adapter, TENANT, format_description, https_parts
 
 _HOST = re.compile(rf"({TENANT})\.pinpointhq\.com")
 _OPENING = r"/(?:[a-z]{2}(?:-[A-Za-z]{2})?/)?postings/(?P<req>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
@@ -34,16 +33,10 @@ def places(raw):
     return [location.get("name")]
 
 
-def _salary(raw):
-    terms = pinpoint_pay(raw) or {}
-    return range_pay(terms.get("compensation_minimum"), terms.get("compensation_maximum"),
-                     terms.get("compensation_currency"), terms.get("compensation_frequency"))
-
-
 ADAPTER = Adapter(
     (_HOST, re.compile(r"/(postings)\.json")),
     opening=(_OPENING, "https://{host}/postings.json", None),
-    read_board=_read_board, places=places, salary=_salary,
+    read_board=_read_board, places=places,
     description=lambda raw: format_description([((raw.get(header) or "Details") if header else "Role", raw.get(field))
                                                 for field, header in _SECTIONS]),
     search_domains=("pinpointhq.com",),

@@ -326,7 +326,7 @@ def preset_jobs(conn, profile):
     for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                          ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
         posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
-                   "location": {"open": "US", "review": "Remote"}.get(name, "Mexico"), "workplace": "remote"}
+                   "location": {"open": "US", "review": "Remote"}.get(name, "Mexico"), "raw": {"workplaceType": "remote"}}
         result = {"outcome": "plausible", "location_scope": "eligible"}
         if name == "open":
             result.update(primary_work="target", requirements_fit="met")

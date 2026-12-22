@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from rolewatch import index_store, index_version
-from rolewatch.boards import ADAPTERS, posting_employment, posting_location, stored_shape
+from rolewatch.boards import ADAPTERS, posting_location, stored_shape
 from rolewatch.boards.facts import MAPPINGS, board_facts, board_inputs
 from rolewatch.employer_names import stated_name
 from rolewatch.eligibility import Settings, check
@@ -852,7 +852,6 @@ def test_the_index_stores_every_payload_field_its_readers_use(monkeypatch, kind)
         posting = {"title": "Data Engineer - Remote", "company": "Acme", "url": "https://example.com/job", "raw": raw}
         index_version.read_board_facts(kind, posting)
         posting_location(kind, raw)
-        posting_employment(raw)
         stated_name(raw)
         index_store._published_at(raw)
         if kind in ADAPTERS:

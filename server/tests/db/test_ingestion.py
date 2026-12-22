@@ -12,12 +12,11 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, job_posting, list_in_index,
                                    process_next, record_absences, record_presence, screening_inputs, stored_job, version_posting)
 
-from rolewatch import index_store, screening_runs, store
+from rolewatch import index_store, index_version, screening_runs, store
 from rolewatch import worker
-from rolewatch.store import (
-    MAX_DESCRIPTION_CHARS,
-    enqueue_run, posting_id, record_status, review_fingerprint,
-)
+from rolewatch.boards.facts import board_facts
+from rolewatch.index_text import MAX_DESCRIPTION_CHARS
+from rolewatch.store import enqueue_run, posting_id, record_status, review_fingerprint
 
 
 @pytest.mark.parametrize(("failure", "attempt", "delay"), [
@@ -109,8 +108,7 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile):
     for index in range(screening_runs.CONCURRENT_ASSESSMENTS):
         posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
         assert version_posting(conn, posting, profile, other_run if index else failed_run)
-    conn.execute("UPDATE runs SET created_at=now()-interval '1 minute' WHERE id=%s",
-                 (failed_run,))
+    conn.execute("UPDATE assessments SET queued_at=now()-interval '1 minute' WHERE run_id=%s", (failed_run,))
     screening_runs.save_run_step(conn, failed_run, "board", "Board")
     screening_runs.settle_run(conn, failed_run, collected=True)
     screening_runs.settle_run(conn, other_run, collected=True)
@@ -220,8 +218,7 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     labels = ["Hybrid, United States", "Remote, Brazil"]
     posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
                "url": "https://fixture.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1",
-               "location_evidence": " | ".join(labels), "location_scope": "excluded",
-               "raw": {"place_labels": labels, "screening_locations": [labels[1]], "jobPostingInfo": {
+               "location_scope": "excluded", "raw": {"place_labels": labels, "screening_locations": [labels[1]], "jobPostingInfo": {
                    "location": labels[0], "country": {"alpha2Code": "US"},
                    "additionalLocations": [labels[1]], "remoteType": "Hybrid"}}}
     profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
@@ -229,7 +226,6 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     assert version_posting(conn, posting, profile, run)
     saved = screening_inputs(conn, "a.run_id=%s", run)[0]["posting"]
     assert saved["location"] == posting["location"]
-    assert saved["location_evidence"] == "Remote, Brazil"
     facts = PostingFacts.model_validate(saved["board_facts"])
     assert {(claim.value.mode, tuple(claim.value.hiring_area or ())) for claim in facts.work_options.claims} == {
         ("hybrid", ("US",)), ("remote", ("BR",)),
@@ -283,13 +279,17 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
     assert not version_posting(conn, revised, profile, run)
     revised = {**posting, "raw": {"categories": {"team": "Governance"}}}
     assert not version_posting(conn, revised, profile, run)
+
+    def fingerprint(commitment=None, pay="Not disclosed"):
+        raw = {"categories": {"team": "Governance", "commitment": commitment}}
+        return review_fingerprint({**posting, "raw": raw}, board_facts("lever", raw, posting), pay)
+
     assert conn.execute("SELECT review_fingerprint,posting_published FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
-        "review_fingerprint": review_fingerprint(revised), "posting_published": "2025-01-07"}
+        "review_fingerprint": fingerprint(), "posting_published": "2025-01-07"}
     # Only an ad with the same employment and pay terms joins its group.
-    full_time, spelled, part_time = (review_fingerprint({**revised, "raw": {**revised["raw"], "employmentType": value}})
-                                     for value in ("FullTime", "Full-time", "PartTime"))
-    assert full_time == spelled != part_time
-    assert review_fingerprint({**revised, "salary_cap": {"currency": "CAD"}}) != review_fingerprint(revised)
+    ads = [(None, None), ("FullTime", None), ("Full-time", None), ("PartTime", None), ("FullTime", "USD 90,000 per year")]
+    plain, full_time, spelled, part_time, paid = (fingerprint(commitment, pay) for commitment, pay in ads)
+    assert full_time == spelled and len({plain, full_time, part_time, paid}) == 4
 
 
 @pytest.mark.parametrize("previous_state", ["queued", "cancelled", "error"])
@@ -901,10 +901,13 @@ def test_worker_recovery_requeues_interrupted_work_only(conn):
     ]
 
 
-def test_oversized_posting_description_is_truncated_before_screening(conn, profile):
-    run_id = enqueue_run(conn, "search")
-    posting = {**POSTING, "description": "Own production agent workflows. " + "x" * 200_000}
-    assert version_posting(conn, posting, profile, run_id)
-    assert len(job_posting(conn, posting_id(posting))["description"]) == MAX_DESCRIPTION_CHARS
-    envelope, = screening_inputs(conn, "a.job_id=%s", posting_id(posting))
-    assert len(envelope["posting"]["description"]) == MAX_DESCRIPTION_CHARS
+def test_oversized_posting_description_is_truncated_before_screening(conn):
+    listed, opening_id = list_in_index(conn, POSTING)
+    conn.execute("RESET ROLE")
+    source = conn.execute("SELECT * FROM rolewatch_index.sources WHERE url LIKE 'https://fixture.example/%'").fetchone()
+    index_store._save_postings(conn, source, [{**POSTING, "raw": {}, "description": "Own production agent workflows. " + "x" * 200_000}])
+    version = conn.execute("SELECT version FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["version"]
+    assert version != listed[index_version.INDEX_BOARD_VERSION]
+    index_store._refresh_openings(conn, [opening_id])
+    matched, = index_store.match_postings(conn, [(opening_id, version)])
+    assert len(matched["posting"]["description"]) == MAX_DESCRIPTION_CHARS

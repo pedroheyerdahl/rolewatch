@@ -101,7 +101,7 @@ Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
 considers these fields alongside the posting description. Every source produces
 the same posting fields. Screening applies them without regard to the source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
-posting facts record, and screening reads it first.
+posting facts record. Screening reads it first, and a job's card takes its work mode and pay from it.
 [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
 Postings from different sources can resolve to the same opening through the ATS

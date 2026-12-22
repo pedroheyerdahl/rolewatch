@@ -81,6 +81,11 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
         conn.execute("""INSERT INTO rolewatch_index.posting_presence(source_id,posting_key,opening_id,version,last_seen,present)
                         VALUES (%s,'lever:acme:split',%s,'v',now(),true),(%s,'lever:acme:tracked',%s,'v',now(),true)""",
                      (source, openings["closed"], source, openings["tracked"]))
+        conn.execute("""INSERT INTO rolewatch_index.posting_versions(version,opening_id,source_id,posting,embedding_key,read_digest)
+                        VALUES ('v',%s,%s,'{}','','')""", (openings["closed"], source))
+        conn.execute("""INSERT INTO rolewatch_index.version_board_facts(version,opening_id,revision,facts,location_digest)
+                        VALUES ('v',%s,'r',%s,'d')""", (openings["closed"], Jsonb({"work_options": {"claims": [
+                            {"value": {"mode": "remote"}}, {"value": {"mode": None}}]}})))
     links = {"applied": ["kept"], "copy": ["merged"], "reopened": ["kept"], "split": ["merged", "closed"], "alone": ["closed"],
              "a stale copy": ["closed"]}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
@@ -109,4 +114,7 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
             "imported": (openings["imported"], False), "tracked": (openings["tracked"], False), "unknown": (None, False)}
         assert {row["job_id"] for row in conn.execute("SELECT job_id FROM assessments")} == jobs.keys()
         assert jobs["applied"]["posting"]["raw"] == OLD["raw"]
-        assert jobs["alone"]["posting"] == {"key": "lever:acme:alone", "location": "Remote", "index_board_version": "v"}
+        # The next upgrade gives an undecided card the one work mode its board states.
+        assert jobs["alone"]["posting"] == {"key": "lever:acme:alone", "location": "Remote", "index_board_version": "v",
+                                            "workplace": "remote"}
+        assert "workplace" not in jobs["applied"]["posting"]

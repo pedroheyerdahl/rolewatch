@@ -712,7 +712,7 @@ def finish_workday_detail(request, detail=None, *, throttled=None):
     """Only the current lease can publish. Waiting for a lane spends no attempt."""
     page = None
     if detail is not None:
-        fields = {k: detail[k] for k in ("location", "location_evidence", "workplace", "description", "board_facts")}
+        fields = {k: detail[k] for k in ("location", "location_evidence", "description", "board_facts")}
         source = {"title": request["posting"]["title"], **fields}
         page = Jsonb({"posting": fields, "location_digest": description_facts.read_key(source, description_facts.LOCATION_STEP),
                       "detail_digest": description_facts.read_key(source), "silent": description_facts.location_silent(source)})

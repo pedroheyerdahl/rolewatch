@@ -1,7 +1,6 @@
 """Career sites that publish structured JobPosting data."""
 import json
 import re
-from decimal import Decimal, InvalidOperation
 from functools import partial
 from html.parser import HTMLParser
 from urllib.error import HTTPError
@@ -273,60 +272,22 @@ def _career_board(kind, host, index, name, id_pattern, *, suffix="", allow_slug=
         return value.casefold()
 
     return Adapter(
-        ((host,), re.compile(rf"/({index})/?")), lead=lead, salary=schema_salary,
+        ((host,), re.compile(rf"/({index})/?")), lead=lead,
         detail_targets=partial(_index_targets, suffix=suffix),
         fetch_detail=partial(_structured_job_detail, suffix=suffix, identify=posting_identifier),
     )
-
-
-def structured_salary(salary):
-    if not isinstance(salary, dict):
-        return "Not disclosed", None
-    value = salary.get("value")
-    amount = value if isinstance(value, dict) else {"value": value}
-    currency = str(salary.get("currency") or "").strip().upper()
-    period = str(amount.get("unitText") or "").strip().upper()
-
-    def number(field):
-        try:
-            n = Decimal(str(amount.get(field)))
-        except InvalidOperation:
-            return None
-        return n if n.is_finite() and 0 < n < 10**12 else None
-
-    low, high, fixed = (number(field) for field in ("minValue", "maxValue", "value"))
-    if low and high:
-        if low > high:
-            return "Not disclosed", None
-        label = f"{low:,f} – {high:,f}"
-    elif high:
-        label = f"Up to {high:,f}"
-    elif low:
-        label = f"From {low:,f}"
-    elif fixed:
-        label = f"{fixed:,f}"
-    else:
-        return "Not disclosed", None
-    maximum = high or fixed
-    annual = {"YEAR": 1, "MONTH": 12}.get(period)
-    top = (currency, float(maximum * annual)) if maximum and annual and re.fullmatch(r"[A-Z]{3}", currency) else None
-    return " ".join(filter(None, (currency, label, period.lower()))), top
-
-
-def schema_salary(raw):
-    return structured_salary(raw.get("baseSalary"))
 
 
 ADAPTERS = {
     "strider": Adapter(
         (("www.onstrider.com",), re.compile(r"/(jobs)/?")),
         opening=(r"/jobs/[a-z0-9-]+-(?P<req>[0-9a-f]{8})", "https://{host}/jobs", "Strider"),
-        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=schema_salary,
+        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id),
     ),
     "teamtailor": Adapter(
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?")),
         lead=_teamtailor_opening,
-        read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=schema_salary,
+        read_board=_teamtailor_feed, fetch_detail=_structured_job_detail,
         search_domains=(_TEAMTAILOR_DOMAIN,),
     ),
     "agileengine": _career_board("agileengine", "join.agileengine.com", "open-positions", "AgileEngine", r"id\d+",

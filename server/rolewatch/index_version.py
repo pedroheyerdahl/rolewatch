@@ -83,7 +83,7 @@ def embedding_key(posting):
 
 
 def posting_version(kind, posting):
-    # Display fields such as workplace and salary can change when an adapter interprets the same source fields.
+    # The pay words a card shows can change when an adapter interprets the same source fields.
     material = {key: posting.get(key) for key in POSTING_VERSION_FIELDS}
     return digest([material, board_inputs(kind, posting.get("raw"))])
 

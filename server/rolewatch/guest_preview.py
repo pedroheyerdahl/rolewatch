@@ -23,10 +23,9 @@ from .countries import Country
 from .criteria import MinimumPay, PayCurrency, PayPeriod, SearchCriteria, Term, WorkStatement, criteria_from
 from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
-from .posting_facts import WorkArrangement
+from .posting_facts import PostingFacts, WorkArrangement
 from .telemetry import event, failure_reason
-from .store import (bind_workspace, db, normalize_screening_posting, profile_data,
-                    save_profile, screening_envelope)
+from .store import bind_workspace, card_pay, db, profile_data, save_profile, screening_envelope
 
 # Screen a shortlist first. Keep the rest of the ranked pool for previews with too few matches.
 MAX_CANDIDATES = 65
@@ -149,13 +148,10 @@ def read_resume(text: str, filename: str, reservation):
 
 def _card(posting, result):
     found = result.get("work_location")
-    salary = posting.get("salary")
-    if not salary or salary.strip().casefold() in ("not disclosed", "undisclosed"):
-        salary = result.get("published_pay_quote")
     card = {"title": posting["title"], "company": posting["company"], "location": posting.get("location") or None,
             # The page names the mode in the visitor's language. Places stay as screening found them.
             "work_location": found and {"arrangement": found["arrangement"], "places": found["places"]},
-            "salary": salary or None,
+            "salary": card_pay(posting, PostingFacts.model_validate(posting["board_facts"])) or result.get("published_pay_quote") or None,
             "needs_review": result["outcome"] == "needs_review" or result.get("location_scope") == "unknown"}
     if relationship := result.get("preview_relationship"):
         card["relationship"] = relationship
@@ -216,7 +212,7 @@ def _screen_candidates(candidates, profile, progress, start_before):
                     end = next_rank + to_start
                     with db(control=True) as conn:
                         envelopes = [
-                            screening_envelope(normalize_screening_posting(row["posting"]), profile, conn=conn)
+                            screening_envelope(row["posting"], profile, conn=conn)
                             for row in candidates[next_rank:end]
                         ]
                     for envelope in envelopes:

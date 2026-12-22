@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
 from .. import source_http
-from .career import PageWithoutPosting, employer_name, page_job_postings, schema_posting, schema_salary
+from .career import PageWithoutPosting, employer_name, page_job_postings, schema_posting
 from .common import Adapter, url_parts
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
@@ -323,7 +323,7 @@ def discover(domain, *, job_leads=()):
 ADAPTER = Adapter(
     (_HOST, _SITEMAP),
     detail_targets=_listed_pages, fetch_detail=read_page, target_requisition=lambda _source, url: requisition(url),
-    salary=schema_salary, new_detail_limit=NEW_PAGES_PER_READ,
+    new_detail_limit=NEW_PAGES_PER_READ,
     expired=lambda raw: isinstance(raw.get("jobPosting"), dict) and expired(raw["jobPosting"]),
     stored_fields={"jobPosting": {"validThrough": None}},
 )
