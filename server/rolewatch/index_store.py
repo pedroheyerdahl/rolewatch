@@ -1598,12 +1598,15 @@ def queue_saved_reads(conn, steps, revision):
         # Keys left without their list are not current, as keys of an earlier revision never were.
         conn.execute("DELETE FROM rolewatch_index.location_key_lists WHERE revision<>%s", (revision,))
     else:
+        # The horizon is sent as a value and OFFSET 0 looks up each opening: otherwise PostgreSQL expects far more reads
+        # than an hour saves and scans the whole index.
+        reads_before = conn.execute(
+            "SELECT reads_before FROM rolewatch_index.opening_work_revisions WHERE job='location_keys'").fetchone()["reads_before"]
         conn.execute("""
             INSERT INTO rolewatch_index.opening_work (job,opening_id)
             WITH saved AS MATERIALIZED (
                 SELECT step_digest,read_digest FROM rolewatch_index.saved_facts
-                WHERE step_digest=ANY(%(steps)s) AND saved_xid >= (
-                    SELECT reads_before FROM rolewatch_index.opening_work_revisions WHERE job='location_keys')
+                WHERE step_digest=ANY(%(steps)s) AND saved_xid >= %(reads_before)s
             ), carrying AS (
                 SELECT b.opening_id,b.version FROM saved s
                 JOIN rolewatch_index.version_board_facts b ON b.location_digest=s.read_digest
@@ -1612,8 +1615,10 @@ def queue_saved_reads(conn, steps, revision):
                 JOIN rolewatch_index.posting_versions v ON v.read_digest=s.read_digest
             )
             SELECT 'location_keys',o.id FROM carrying c
-            JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(c.opening_id,c.version) AND o.state='open'
-        """, {"steps": list(steps)})
+            CROSS JOIN LATERAL (
+                SELECT id FROM rolewatch_index.openings
+                WHERE (id,current_version)=(c.opening_id,c.version) AND state='open' OFFSET 0) o
+        """, {"steps": list(steps), "reads_before": reads_before})
     conn.execute("UPDATE rolewatch_index.opening_work_revisions SET reads_before=%s WHERE job='location_keys'", (horizon,))
     return horizon
 
