@@ -60,7 +60,7 @@ to the source version that was checked. Later searches can use it until it expir
 The feed vendor’s inferred country never becomes employer evidence.
 
 Each new version gets facts from the board’s fields and an embedding. Every
-hour, code checks each version that has no location read and saves the clear
+hour, code checks each new or changed version that has no location read and saves the clear
 ones for free. A location only the model can read is read when a screening
 first reaches the posting. All workspaces reuse those facts.
 

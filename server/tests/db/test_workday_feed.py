@@ -95,7 +95,7 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     facts, _ = description_facts.facts_to_save(verified, reading, description_facts.LOCATION_STEP)
     store.save_posting_facts(location, key, facts)
     with store.db(control=True) as conn:
-        assert not index_store.unchecked_versions(conn, location, 0, 10)
+        assert not index_store.unchecked_versions(conn, location, [match["id"]])
         assert index_facts.coverage_counts(conn, location)["workday"]["on_demand"] == 1
     assert not index_match.match(None, {}, settings)
     assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))

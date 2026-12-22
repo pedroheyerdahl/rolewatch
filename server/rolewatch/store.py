@@ -103,8 +103,45 @@ def _title_similarity(conn, _version):
     conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
 
 
+def _opening_work(conn, _version):
+    # A plain insert per change: a job deletes only the entries it read, so a change made meanwhile is never lost.
+    conn.execute("""CREATE TABLE rolewatch_index.opening_work (
+                        job text NOT NULL,
+                        id bigint GENERATED ALWAYS AS IDENTITY,
+                        opening_id bigint NOT NULL,
+                        PRIMARY KEY (job, id)
+                    );
+                    CREATE TABLE rolewatch_index.opening_work_revisions (
+                        job text PRIMARY KEY,
+                        revision text NOT NULL,
+                        reads_before xid8 DEFAULT '0'::xid8 NOT NULL
+                    );
+                    CREATE FUNCTION rolewatch_index.queue_opening_work() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF TG_TABLE_NAME = 'openings' THEN
+                                INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                                VALUES ('embeddings',NEW.id),('locations',NEW.id),('location_keys',NEW.id);
+                            ELSE
+                                INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                                VALUES ('locations',NEW.opening_id),('location_keys',NEW.opening_id);
+                            END IF;
+                            RETURN NULL;
+                        END $$;
+                    CREATE TRIGGER openings_added_work AFTER INSERT ON rolewatch_index.openings
+                        FOR EACH ROW EXECUTE FUNCTION rolewatch_index.queue_opening_work();
+                    CREATE TRIGGER openings_changed_work AFTER UPDATE ON rolewatch_index.openings
+                        FOR EACH ROW WHEN ((OLD.state,OLD.current_version) IS DISTINCT FROM (NEW.state,NEW.current_version))
+                        EXECUTE FUNCTION rolewatch_index.queue_opening_work();
+                    CREATE TRIGGER board_facts_added_work AFTER INSERT ON rolewatch_index.version_board_facts
+                        FOR EACH ROW EXECUTE FUNCTION rolewatch_index.queue_opening_work();
+                    CREATE TRIGGER board_facts_changed_work AFTER UPDATE ON rolewatch_index.version_board_facts
+                        FOR EACH ROW WHEN ((OLD.opening_id,OLD.revision,OLD.location_digest)
+                                           IS DISTINCT FROM (NEW.opening_id,NEW.revision,NEW.location_digest))
+                        EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
-              (82, _title_similarity))
+              (82, _title_similarity), (83, _opening_work))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
