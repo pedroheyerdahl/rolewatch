@@ -295,7 +295,8 @@ def drain_worker(*_):
 
 
 def worker_draining():
-    return _worker_draining.is_set()
+    """Whether the worker is ending: a deploy asked it to stop, or a failure is stopping its work."""
+    return _worker_draining.is_set() or worker_stopping()
 
 
 def worker_stopping():

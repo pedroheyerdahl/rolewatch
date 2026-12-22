@@ -733,6 +733,10 @@ so the next worker can pick them up immediately. Within 90 seconds the worker lo
 needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
 
+A failure that ends the worker (`worker_pass_failed`) stops crawl and harvest reads before their next request too, but
+saves nothing from the reads in flight, so the process exits soon and the platform restarts it. A worker that waits
+over 5 seconds for a database connection doesn't end: it logs `worker_pass_retried` and tries again.
+
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one
 site at a time: the IP's pace sets its requests either way, and a listing read slowly changes midway. A listing that

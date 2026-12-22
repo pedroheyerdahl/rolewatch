@@ -55,6 +55,28 @@ def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_da
     assert resumed["id"] == run_id and resumed["claim_id"] != claim["claim_id"]
 
 
+def test_a_worker_that_waits_too_long_for_a_connection_tries_again(workspace_database, monkeypatch):
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+    monkeypatch.setattr(store, "_worker_draining", Event())
+    claimed = []
+    monkeypatch.setattr(worker, "run_claimed", lambda run, _: claimed.append(run["id"]))
+    with (store.own_work() as owner, store.connection_pool(max_size=1) as pool, store.bind_connection_pool(pool),
+          ThreadPoolExecutor(max_workers=1) as runs):
+        pool.timeout = .1
+        busy = [pool.getconn()]
+
+        def next_pass(_seconds):
+            if busy:
+                pool.putconn(busy.pop())
+            else:
+                store.drain_worker()
+
+        monkeypatch.setattr(worker, "sleep", next_pass)
+        worker.worker_loop(owner, [], runs, None, stop_work=lambda: None)
+    assert claimed == [run_id]
+
+
 def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "search")
