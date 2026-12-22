@@ -79,11 +79,12 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
         conn.execute("UPDATE rolewatch_index.openings SET state='merged',merged_into=%s WHERE title='merged'", (openings["kept"],))
         conn.execute("""INSERT INTO rolewatch_index.posting_presence(source_id,posting_key,opening_id,version,last_seen,present)
                         VALUES (%s,'lever:acme:split',%s,'v',now(),true)""", (source, openings["closed"]))
-    links = {"applied": ["kept"], "copy": ["merged"], "reopened": ["kept"], "split": ["merged", "closed"], "alone": ["closed"]}
+    links = {"applied": ["kept"], "copy": ["merged"], "reopened": ["kept"], "split": ["merged", "closed"], "alone": ["closed"],
+             "a stale copy": ["closed"]}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         for job_id in (*links, "imported", "unknown"):
             status = "Submitted" if job_id in ("applied", "imported", "unknown") else "Not applied yet"
-            posting = {**OLD, "key": f"lever:acme:{job_id}", "index_board_version": "v"}
+            posting = {**OLD, "key": f"lever:acme:{job_id}", "index_board_version": "old" if job_id == "a stale copy" else "v"}
             conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,identity_keys)
                             VALUES (%s,'Engineer','Acme','https://jobs.lever.co/acme/1',%s,%s,%s,%s)""",
                          (job_id, job_id, Jsonb(posting), status, [job_id]))
@@ -100,6 +101,7 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
         jobs = {row.pop("id"): row for row in conn.execute("SELECT id,opening_id,ranked,posting FROM jobs")}
         # `copy` was never acted on, so it goes, and what it ranked for stays with the application. `split` is still open
         # under the opening its first posting merged into, so it is one more copy.
+        # `a stale copy` was judged on a posting the opening no longer shows.
         assert {job_id: (job["opening_id"], job["ranked"]) for job_id, job in jobs.items()} == {
             "applied": (openings["kept"], True), "reopened": (None, False), "alone": (openings["closed"], False),
             "imported": (openings["imported"], False), "unknown": (None, False)}

@@ -108,13 +108,6 @@ def job_posting(conn, job_id):
     return row["posting"]
 
 
-def indexed_posting(conn, job_id):
-    """The posting the index holds for a job, as matching reads it."""
-    opening = conn.execute("""SELECT o.id,o.current_version FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id
-                              WHERE j.id=%s""", (job_id,)).fetchone()
-    return index_store.match_postings(conn, [tuple(opening.values())])[0]["posting"]
-
-
 def screening_inputs(conn, where, *values):
     """The saved inputs of the assessments `a` that `where` selects, whole and with their board facts, as the worker
     gives them to screening."""
