@@ -976,9 +976,8 @@ name. Each table's total includes its indexes, TOAST, and auxiliary storage.
 The report also includes estimated live and dead rows and recorded autovacuum
 activity.
 
-Use [worker heartbeats](OBSERVABILITY.md) to track retirement of obsolete
-assessment input. Autovacuum usually makes freed space reusable inside
-PostgreSQL. Filesystem usage can stay flat after rows are removed and vacuumed.
+Autovacuum usually makes freed space reusable inside PostgreSQL. Filesystem
+usage can stay flat after rows are removed and vacuumed.
 
 ## Workspaces
 
