@@ -17,9 +17,6 @@
   font-size: 18px;
   font-weight: 600;
 }
-.pilot-invite-dialog strong {
-  overflow-wrap: anywhere;
-}
 .pilot-admin-feedback {
   margin-top: 8px;
   color: var(--muted);
@@ -66,54 +63,6 @@
 }
 .pilot-feedback-pagination button {
   min-height: 44px;
-}
-.pilot-invite-list {
-  margin: 8px 0 12px;
-  padding: 0;
-  list-style: none;
-}
-.pilot-invite-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  padding-block: 6px;
-  border-bottom: 1px solid var(--line);
-}
-.pilot-invite-list li:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-.pilot-invite-list li > div:first-child {
-  overflow-wrap: anywhere;
-}
-.pilot-invite-list :is(time, small) {
-  display: block;
-  color: var(--muted);
-  font-size: var(--text-meta);
-}
-.pilot-invite-list button {
-  min-height: 44px;
-}
-.pilot-invite-actions button.quiet {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 500;
-}
-.pilot-invite-actions button.quiet:hover:enabled {
-  background: var(--hover-surface);
-  color: var(--ink);
-}
-.pilot-invite-list .pilot-invite-actions {
-  justify-content: flex-end;
-}
-.pilot-invite-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .pilot-admin-limits {
   display: flex;
@@ -322,16 +271,5 @@ th[aria-sort='descending'] .pilot-admin-sort::after {
 @container (760px < width <= 880px) {
   .pilot-admin tbody tr {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@container (max-width:500px) {
-  .pilot-invite-list li {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-    padding-block: 8px;
-  }
-  .pilot-invite-list .pilot-invite-actions {
-    justify-content: flex-start;
-    margin-left: -10px;
   }
 }

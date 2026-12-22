@@ -29,9 +29,9 @@ from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_fac
 from .config import (INDEX_WORKSPACE_ID, admin_subject, model_configured, pilot_enabled, source_discovery_daily_usd,
                      validate_pilot_limits, workday_feed_enabled)
 from .graph import ScreeningAttempt, build_graph
-from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
+from .emails import email_configured, send_first_matches_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
-from .store import (ACTIVE_WORKSPACE, PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim,
+from .store import (ACTIVE_WORKSPACE, WorkspaceBlocked, bind_connection_pool, bind_run_claim,
                     bind_workspace, check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
                     refresh_due_workspaces, require_database_schema, stop_worker_work_on_exit, worker_draining,
                     worker_slot, worker_stopping)
@@ -340,34 +340,6 @@ def run_claimed(run, submit_watch=None):
                     screening_runs.requeue_claimed_run(conn, run)
 
 
-def deliver_invite_request_email(admin: str):
-    try:
-        with db(control=True) as conn:
-            request = conn.execute(f"""
-                WITH due AS (
-                    SELECT r.email,a.email AS admin_email FROM rolewatch_control.invite_requests r
-                    JOIN rolewatch_control.workspaces a
-                      ON a.auth_subject=%s AND a.blocked_at IS NULL AND a.email IS NOT NULL
-                    WHERE r.notification_due_at<=now() AND {PENDING_INVITE_REQUEST}
-                      AND (r.notification_retry_at IS NULL OR r.notification_retry_at<=now())
-                    ORDER BY r.notification_due_at,r.email LIMIT 1 FOR UPDATE OF r SKIP LOCKED
-                )
-                UPDATE rolewatch_control.invite_requests r
-                SET notification_retry_at=clock_timestamp()+interval '5 minutes'
-                FROM due WHERE r.email=due.email
-                RETURNING r.email,due.admin_email,r.notification_retry_at
-            """, (admin,)).fetchone()
-        # On a retry Resend receives the same idempotency key, including after a worker interruption.
-        if request and send_invite_request_email(request["admin_email"], request["email"]):
-            with db(control=True) as conn:
-                conn.execute("""
-                    UPDATE rolewatch_control.invite_requests SET notification_due_at=NULL,notification_retry_at=NULL
-                    WHERE email=%s AND notification_retry_at=%s
-                """, (request["email"], request["notification_retry_at"]))
-    except DatabaseError:
-        event("invite_request_email_failed", level="warn", reason="database_error")
-
-
 def deliver_first_matches_email():
     try:
         with db(control=True) as conn:
@@ -399,7 +371,6 @@ def deliver_first_matches_email():
 
 def deliver_emails(admin):
     if admin:
-        deliver_invite_request_email(admin)
         try:
             stops.deliver_alerts(admin)
         except DatabaseError:

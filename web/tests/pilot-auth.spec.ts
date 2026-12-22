@@ -57,7 +57,7 @@ test.describe('desktop Google signup', () => {
 
   test('keeps the Google chooser and hosted verification in the same tab', async ({ page }) => {
     await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'verify-google' });
-    await page.goto('/auth/start?mode=sign-up');
+    await page.goto('/sign-in?mode=register');
     await page.getByRole('link', { name: 'Continue with Google' }).click({ noWaitAfter: true });
     const chooseAccount = page.getByRole('button', { name: 'Continue as Pilot Tester' });
     await expect(chooseAccount).toBeVisible();
@@ -79,11 +79,8 @@ test.describe('desktop Google signup', () => {
   });
 });
 
-test('an invitation opens Rolewatch with the configured sign-up methods', async ({ page }) => {
-  await page.goto('/auth/start?mode=sign-up');
-  await expect(page).toHaveURL('/sign-in?mode=invite');
-  await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Request an invite' })).toBeVisible();
+test('sign-up offers the configured methods', async ({ page }) => {
+  await page.goto('/sign-in?mode=register');
   await expect(page.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute(
     'href',
     '/privacy',
@@ -164,7 +161,7 @@ test('a new hosted password user finishes registration on Rolewatch', async ({ p
   await page.getByLabel('Email address').fill('hosted@example.test');
   await page.getByLabel('Password').fill('Fixture password 74!');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL('/sign-in?mode=invite&problem=password-confirmation');
+  await expect(page).toHaveURL('/sign-in?mode=register&problem=password-confirmation');
   expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
     false,
@@ -176,10 +173,10 @@ test('a new hosted password user finishes registration on Rolewatch', async ({ p
   await expect(page).toHaveURL('/inbox');
 });
 
-test('an invited email user corrects a rejected password and verifies before signing in', async ({
+test('a new email user corrects a rejected password and verifies before signing in', async ({
   page,
 }) => {
-  await page.goto('/auth/start?mode=sign-up');
+  await page.goto('/sign-in?mode=register');
   await fillSignupDetails(page, 'signup@example.test');
   await submitSignupPasswords(page, 'weak');
   await expect(page.getByRole('main').getByRole('alert')).toHaveText(
@@ -201,23 +198,8 @@ test('an invited email user corrects a rejected password and verifies before sig
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
-test('a denied signup can request an invite while signed out', async ({ page }) => {
-  await page.goto('/auth/start?mode=sign-up');
-  await fillSignupDetails(page, 'uninvited@example.test');
-  await submitSignupPasswords(page);
-  await page.getByLabel('Verification code').fill('123456');
-  await page.getByRole('button', { name: 'Verify email' }).click();
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Rolewatch invitation');
-  expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
-    false,
-  );
-  expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
-  await page.getByRole('link', { name: 'Request an invite' }).click();
-  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
-});
-
 test('email verification handles the WorkOS resend limit', async ({ page }) => {
-  await page.goto('/auth/start?mode=sign-up');
+  await page.goto('/sign-in?mode=register');
   await fillSignupDetails(page, 'resend@example.test');
   await submitSignupPasswords(page);
   const resend = page.getByRole('button', { name: 'Send a new code' });

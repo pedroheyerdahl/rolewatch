@@ -24,7 +24,6 @@ def search_connections(monkeypatch, conn):
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
-    store.allow_workspace_email(email)
     workspace, _ = store.provision_workspace(subject, email)
     return workspace
 

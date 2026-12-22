@@ -23,7 +23,7 @@ from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
 from .boards.facts import board_facts
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, invite_only_enabled, open_signup_cap
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, open_signup_cap
 from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
 from . import index_text
@@ -105,15 +105,22 @@ def _title_similarity(conn, _version):
 
 def _drop_review_state(conn, _version):
     # Nothing asks a person to accept a result since December 5. The jobs that waited on one keep their result, and a job
-    # someone declined keeps its own status. The next release drops the empty review column.
+    # someone declined keeps its own status.
     conn.execute("""UPDATE public.assessments SET result=result-'review_question',
                         state=CASE state WHEN 'review' THEN 'complete' ELSE state END
                     WHERE state='review' OR result ? 'review_question';
                     UPDATE public.assessments SET state='cancelled',result=NULL,review=NULL WHERE review IS NOT NULL""")
 
 
+def _drop_invitations(conn, _version):
+    conn.execute("""ALTER TABLE public.assessments DROP CONSTRAINT assessments_input_required, DROP COLUMN review,
+                        ADD CONSTRAINT assessments_input_required CHECK (input IS NOT NULL OR state IN ('cancelled','superseded'));
+                    DROP TABLE rolewatch_control.invitations, rolewatch_control.invite_requests;
+                    ALTER TABLE rolewatch_control.workspaces DROP COLUMN invite_source""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
-              (82, _title_similarity), (83, _drop_review_state))
+              (82, _title_similarity), (83, _drop_review_state), (84, _drop_invitations))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -472,89 +479,8 @@ def _pilot_at_capacity(conn, cap: int | None) -> bool:
     return cap is not None and occupied_seats(conn) >= cap
 
 
-PENDING_INVITE_REQUEST = """
-    r.declined_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
-    AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
-"""
-
-
-def _normalize_invite_email(email: str) -> str:
-    email = email.strip().casefold()
-    if (email.count("@") != 1 or not all(email.split("@")) or not email.isprintable()
-            or any(char.isspace() for char in email)):
-        raise ValueError("An email address is required")
-    return email
-
-
-def record_invite_request(email: str, source: str | None = None):
-    email = _normalize_invite_email(email)
-    if source not in {
-        "bing", "chatgpt.com", "community", "google", "google_ads", "guide", "linkedin", "newsletter", "reddit",
-    }:
-        source = None
-    with db(control=True) as conn:
-        conn.execute("""
-            INSERT INTO rolewatch_control.invite_requests AS saved (email, source, notification_due_at)
-            SELECT %(email)s, %(source)s, CASE WHEN invitation.email IS NULL THEN now() END
-            FROM (SELECT %(email)s AS email) AS request
-            LEFT JOIN rolewatch_control.invitations AS invitation USING (email)
-            WHERE invitation.accepted_by IS NULL AND NOT EXISTS (
-                SELECT 1 FROM rolewatch_control.workspaces WHERE email=%(email)s
-            )
-            ON CONFLICT (email) DO UPDATE SET source=EXCLUDED.source
-            WHERE saved.source IS NULL AND EXCLUDED.source IS NOT NULL
-        """, {"email": email, "source": source})
-
-
-def decline_invite_request(email: str) -> bool:
-    email = _normalize_invite_email(email)
-    with db(control=True) as conn:
-        conn.execute(SCHEMA_LOCK)
-        return bool(conn.execute("""
-            UPDATE rolewatch_control.invite_requests r SET declined_at=COALESCE(r.declined_at, now())
-            WHERE r.email=%s
-              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
-              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
-        """, (email,)).rowcount)
-
-
-def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> bool:
-    email = _normalize_invite_email(email)
-    with db(control=True) as conn:
-        return bool(conn.execute("""
-            DELETE FROM rolewatch_control.invitations
-            WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
-        """, (email, approved_at)).rowcount)
-
-
-def allow_workspace_email(email: str) -> dict[str, str | UUID | datetime | None]:
-    email = _normalize_invite_email(email)
-    with db(control=True) as conn:
-        conn.execute(SCHEMA_LOCK)
-        if _schema_version(conn) != MIGRATIONS[-1][0]:
-            raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
-        workspace = conn.execute("""SELECT id, blocked_at FROM rolewatch_control.workspaces
-            WHERE email=%s ORDER BY joined_at DESC NULLS LAST, id LIMIT 1""", (email,)).fetchone()
-        if workspace:
-            if workspace["blocked_at"] is not None:
-                return {"email": email, "status": "blocked", "workspace_id": workspace["id"]}
-            return {"email": email, "status": "already_joined"}
-        invitation = conn.execute("SELECT accepted_by, approved_at FROM rolewatch_control.invitations WHERE email=%s",
-                                  (email,)).fetchone()
-        if invitation is None:
-            invitation = conn.execute("""
-                INSERT INTO rolewatch_control.invitations(email, approved_at) VALUES (%s, clock_timestamp())
-                RETURNING approved_at
-            """, (email,)).fetchone()
-        elif invitation["accepted_by"] is not None:
-            return {"email": email, "status": "already_used"}
-        status = "waiting_for_capacity" if _pilot_at_capacity(conn, open_signup_cap()) else "ready"
-    return {"email": email, "status": status, "approved_at": invitation["approved_at"]}
-
-
 def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
-    """Create a pilot workspace for a verified account if admission is available."""
+    """Create a pilot workspace for a verified account if a seat is free."""
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
     with db(control=True) as conn:
@@ -569,16 +495,8 @@ def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
         if _pilot_at_capacity(conn, cap):
             raise SignupCapacityReached
         workspace_id = uuid4()
-        conn.execute("""
-            INSERT INTO rolewatch_control.workspaces (id, auth_subject, email, invite_source)
-            VALUES (%(id)s, %(subject)s, %(email)s, (
-                SELECT source FROM rolewatch_control.invite_requests WHERE email=%(email)s
-            ))
-        """, {"id": workspace_id, "subject": auth_subject, "email": email})
-        invite = conn.execute("""UPDATE rolewatch_control.invitations SET accepted_by=%s
-            WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, email)).fetchone()
-        if invite_only_enabled() and not invite:
-            raise WorkspaceNotFound("No invitation is available for this account")
+        conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject, email) VALUES (%s,%s,%s)",
+                     (workspace_id, auth_subject, email))
         _initialize_workspace(conn, workspace_id)
         return workspace_id, True
 

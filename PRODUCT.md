@@ -49,8 +49,7 @@ Use the Account menu for appearance and session actions.
 
 Give visitors a clear example of what Rolewatch finds before they sign in.
 Hosted signup is open to verified accounts with shared daily provider limits.
-The operator can require invitations or cap total workspaces. After signing
-in, guide new users through adding experience, confirming their search
+The operator can cap total workspaces. After signing in, guide new users through adding experience, confirming their search
 preferences, and reviewing their first matches.
 
 A private admin page shows workspace signup, activity, search outcomes,

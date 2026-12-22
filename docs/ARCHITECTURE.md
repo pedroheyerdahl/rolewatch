@@ -180,11 +180,10 @@ collecting. The next refresh retries a failed preferences update.
 ## Service boundaries
 
 Next.js serves the web app and forwards API requests to FastAPI. FastAPI reads
-and writes workspace data in Postgres, calls OpenAI for résumé import, search
-suggestions, and skill analysis, and sends invitation emails through Resend.
-A separate worker collects postings, runs assessments, and saves run
-steps and assessment results in the same database. It also sends invite
-request alerts from the database through Resend.
+and writes workspace data in Postgres and calls OpenAI for résumé import, search
+suggestions, and skill analysis. A separate worker collects postings, runs
+assessments, and saves run steps and assessment results in the same database.
+It also sends the first-matches email and stop alerts through Resend.
 
 ```mermaid
 flowchart LR
@@ -253,7 +252,7 @@ queues from saved fact reads and step replies, refusing any paid call. A check t
 needs a paid read or reply goes back to the queue, behind first screenings. A
 rescreen yields between batches when a new search is waiting. The same pass recovers expired work. Heartbeat counts
 run per active workspace. A replaced check loses its saved input in the transaction that replaces it.
-A worker claims each invite request alert before calling Resend, and retries reuse the request's idempotency key.
+A worker claims each email before calling Resend, and retries reuse the same idempotency key.
 
 All workspaces share one set of PostgreSQL tables. Composite keys keep posting,
 run, assessment, and decision IDs scoped to their workspace. For each workspace
@@ -266,7 +265,7 @@ superuser nor `BYPASSRLS` ([application login](OPERATIONS.md#application-login))
 
 The local workspace has a fixed ID. Hosted requests resolve the verified WorkOS
 subject to a workspace in `rolewatch_control.workspaces`. Admission, the admin
-page, invitation alerts, and worker queue claims use explicit control transactions.
+page, and worker queue claims use explicit control transactions.
 The worker binds a workspace before it handles any workspace data. Provider
 reservations read shared usage totals and active workspace counts while still
 writing usage for the bound workspace.

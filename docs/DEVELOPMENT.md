@@ -10,7 +10,7 @@ docker compose up --build -d --wait
 
 Open the [Rolewatch workspace](http://localhost:3039/inbox) or [public landing page](http://localhost:3039). Docker Compose v2 runs `python -m rolewatch.pilot migrate` before starting the API and worker. The migration prepares the local workspace, which opens without sign-in. `docker compose down` stops the app and keeps the database volume.
 
-For hosted WorkOS setup and pilot invites, see [the operations guide](OPERATIONS.md).
+For hosted WorkOS setup, see [the operations guide](OPERATIONS.md).
 
 ## Search and review jobs
 
@@ -282,7 +282,7 @@ Every pull request needs a completed review cycle, which the `review-cycle` chec
 
 ### Browser checks
 
-Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). For the hosted browser tests, use `ROLEWATCH_TEST_PILOT_URL` for the invite-only WorkOS fixture, `ROLEWATCH_TEST_OPEN_SIGNUP_URL` for the open signup fixture with `UMAMI_WEBSITE_ID=fixture` and Cloudflare's Turnstile test keys, and `ROLEWATCH_TEST_UNCONFIGURED_URL` for the unconfigured Railway fixture.
+Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). For the hosted browser tests, use `ROLEWATCH_TEST_PILOT_URL` for the WorkOS fixture with `UMAMI_WEBSITE_ID=fixture` and Cloudflare's Turnstile test keys, and `ROLEWATCH_TEST_UNCONFIGURED_URL` for the unconfigured Railway fixture.
 
 For manual testing with the WorkOS fixture, sign in with `pilot@example.test` and
 `Fixture password 74!`, or choose the test account on a social sign-in screen.

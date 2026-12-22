@@ -37,7 +37,6 @@ export type MatchHistory = Schemas['MatchHistory'];
 export type ApplicationReport = Schemas['ApplicationReport'];
 export type SkillReport = Schemas['SkillReport'];
 export type SkillAnalysis = Schemas['SkillAnalysis'];
-export type Invitation = Schemas['Invitation'];
 export type ProductFeedbackPage = Schemas['ProductFeedbackPage'];
 export type GuestMatch = Schemas['GuestMatch'];
 export type JobFacetName = 'title' | 'place' | 'status';

@@ -4,12 +4,7 @@ import Link from 'next/link';
 import { cache, type ReactNode } from 'react';
 import { LandingLink } from '../../components/landing-analytics';
 import { LanguageMenu } from '../../components/locale-provider';
-import {
-  openSignupEnabled,
-  pilotEnabled,
-  signupEntryPath,
-  workosSessionCookieName,
-} from '../../lib/auth-mode';
+import { pilotEnabled, signupEntryPath, workosSessionCookieName } from '../../lib/auth-mode';
 import { translator, type Locale } from '../../lib/locale';
 import { campaignPath, landingPaths } from '../../lib/public-site';
 import { publicMessages } from './public-messages';
@@ -58,15 +53,14 @@ export async function PublicHeader({
             ) : (
               <>
                 <LandingLink href={campaignPath('/sign-in', campaign)}>{t('Sign in')}</LandingLink>
-                {openSignupEnabled() &&
-                  (signupLink ?? (
-                    <LandingLink
-                      href={signupHref}
-                      event={trackSignup ? 'signup-cta-clicked' : undefined}
-                    >
-                      {t('Sign up')}
-                    </LandingLink>
-                  ))}
+                {signupLink ?? (
+                  <LandingLink
+                    href={signupHref}
+                    event={trackSignup ? 'signup-cta-clicked' : undefined}
+                  >
+                    {t('Sign up')}
+                  </LandingLink>
+                )}
               </>
             )}
           </nav>

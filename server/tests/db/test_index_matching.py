@@ -720,7 +720,6 @@ def test_watch_api_queues_shared_refresh_and_matches_outside_ranking(boards, mon
     claims, subscriptions = [], []
     for name, url in (("alice", BOARD), ("bob", BOARD.replace("/acme/", "/Acme/"))):
         email, subject = f"{name}@example.test", f"user_{name}"
-        store.allow_workspace_email(email)
         workspace, _ = store.provision_workspace(subject, email)
         with store.bind_workspace(workspace), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb({

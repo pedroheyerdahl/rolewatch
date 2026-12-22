@@ -15,9 +15,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 const productFeedback = new Map();
 let productFeedbackSeenId = 0;
 const newFeedbackCount = () => productFeedback.size - productFeedbackSeenId;
-const invitations = new Map();
-/** @type {Map<string, Api['InviteRequest']>} */
-const requests = new Map();
 const guestPreviews = new Map();
 const previewResumes = new Map();
 const guestClaims = new Map();
@@ -81,7 +78,6 @@ export function rolewatchApi(admin) {
     id: 'pilot-workspace',
     auth_subject: admin.id,
     email: admin.email,
-    invite_source: null,
     joined_at: null,
     last_activity_at: null,
     blocked_at: null,
@@ -106,12 +102,6 @@ export function rolewatchApi(admin) {
 
   return async (request, response, url, account) => {
     const route = `${request.method} ${url.pathname}`;
-    if (route === 'POST /internal/invite-requests') {
-      const { email, source } = await sent(request);
-      if (!requests.has(email))
-        requests.set(email, { email, source, requested_at: new Date().toISOString() });
-      return bare(response, 201, { ok: true });
-    }
     if (route === 'POST /internal/product-feedback') {
       const { submission_id, message } = await sent(request);
       if (!submission_id) return bare(response, 422);
@@ -180,11 +170,8 @@ export function rolewatchApi(admin) {
     const existingOnly = route === 'GET /api/session/existing';
     if (route === 'GET /api/session' || existingOnly) {
       if (existingOnly && !workspaceOwners.has(account.id)) return bare(response, 412);
-      const inviteOnly = process.env.ROLEWATCH_INVITE_ONLY === 'true';
-      if (!account.email_verified || (inviteOnly && account.email === 'uninvited@example.test')) {
-        return bare(response, 403);
-      }
-      const open_signup_completed = !inviteOnly && !workspaceOwners.has(account.id);
+      if (!account.email_verified) return bare(response, 403);
+      const open_signup_completed = !workspaceOwners.has(account.id);
       workspaceOwners.add(account.id);
       return reply(response, 'SessionAdmission', { ok: true, open_signup_completed });
     }
@@ -235,58 +222,10 @@ export function rolewatchApi(admin) {
     if (route === 'GET /api/admin/workspaces') {
       return reply(response, 'AdminOverview', {
         workspaces: [workspace],
-        invite_only: process.env.ROLEWATCH_INVITE_ONLY === 'true',
         occupied_seats: 1,
         workspace_limit: null,
-        invitations: [...invitations].map(([email, state]) => ({
-          email,
-          ...state,
-          source: requests.get(email)?.source ?? null,
-        })),
-        invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
         spend: { today: 0, ceiling: 20, background: 0, background_ceiling: 15 },
       });
-    }
-    if (route === 'POST /api/admin/invitations/approve') {
-      const { email, send_email } = await sent(request);
-      const saved = invitations.get(email) ?? {
-        approved_at: new Date().toISOString(),
-        email_sent_at: null,
-      };
-      if (send_email && !email.startsWith('retry-'))
-        saved.email_sent_at ??= new Date().toISOString();
-      invitations.set(email, saved);
-      return reply(response, 'Invitation', {
-        email,
-        status: 'ready',
-        email_sent: send_email ? Boolean(saved.email_sent_at) : null,
-        workspace_id: null,
-      });
-    }
-    if (route === 'POST /api/admin/invitations/email') {
-      const { email, approved_at, resend_if_sent_at } = await sent(request);
-      const saved = invitations.get(email);
-      if (saved?.approved_at !== approved_at) return bare(response, 404);
-      if (saved.email_sent_at === (resend_if_sent_at ?? null)) {
-        saved.email_sent_at = new Date().toISOString();
-      }
-      return reply(response, 'Invitation', {
-        email,
-        status: 'ready',
-        email_sent: true,
-        workspace_id: null,
-      });
-    }
-    if (route === 'POST /api/admin/invitations/cancel') {
-      const { email, approved_at } = await sent(request);
-      if (invitations.get(email)?.approved_at !== approved_at) return bare(response, 404);
-      invitations.delete(email);
-      return reply(response, 'InvitationCanceled', { canceled: true });
-    }
-    if (route === 'POST /api/admin/invite-requests/decline') {
-      const { email } = await sent(request);
-      requests.delete(email);
-      return reply(response, 'InviteRequestDeclined', { declined: true });
     }
     return false;
   };

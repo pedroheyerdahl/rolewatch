@@ -3,10 +3,10 @@
 import { adminMessages } from '../lib/admin-messages';
 import { useLocale, useT } from './locale-provider';
 
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Fragment, useRef, useState } from 'react';
 import { api, send } from '../lib/api-client';
-import type { AdminOverview, Invitation } from '../lib/types';
+import type { AdminOverview } from '../lib/types';
 import { AdminHeader } from './admin-header';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
@@ -43,145 +43,7 @@ function sortValue(row: Workspace, key: SortKey): string | number | null {
   }
 }
 
-type PendingInvitation = Pick<AdminOverview['invitations'][number], 'email' | 'approved_at'>;
-
 const adminQueryKey = ['admin/workspaces'] as const;
-const declineInviteKey = ['admin/decline-invite-request'] as const;
-const sendInviteKey = ['admin/send-invitation-email'] as const;
-const cancelInviteKey = ['admin/cancel-invitation'] as const;
-
-function emailFailed(result: Invitation) {
-  return result.status === 'ready' && result.email_sent === false;
-}
-
-function delivered(result: Invitation) {
-  return result.status === 'ready' && result.email_sent === true;
-}
-
-const inviteMessages = {
-  already_joined: '{name} already has access.',
-  already_used: '{name} has an invitation that was already used.',
-  blocked: '{name} has a blocked workspace. Unblock it to restore access.',
-} as const;
-
-function InviteUser({
-  initialEmail,
-  emailOnApproval,
-  onClose,
-  onSaved,
-  onViewWorkspace,
-}: {
-  initialEmail: string;
-  emailOnApproval: boolean;
-  onClose: () => void;
-  onSaved: (result: Invitation) => void;
-  onViewWorkspace: (id: string, email: string) => void;
-}) {
-  const t = useT(adminMessages);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const message = useRef<HTMLParagraphElement>(null);
-  const [email, setEmail] = useState(initialEmail);
-  const invite = useMutation({
-    mutationFn: (email: string) =>
-      send<Invitation>('admin/invitations/approve', 'POST', { email, send_email: emailOnApproval }),
-    onSuccess: (result) => {
-      if (result.status === 'ready' || result.status === 'waiting_for_capacity') {
-        dialog.current?.close();
-        onSaved(result);
-      }
-    },
-  });
-  const result = invite.data;
-  const refused =
-    result?.status === 'ready' || result?.status === 'waiting_for_capacity'
-      ? undefined
-      : result?.status;
-  const feedback = refused && result;
-  const blockedWorkspace = feedback?.workspace_id;
-
-  useEffect(() => {
-    if (feedback) message.current?.focus();
-  }, [feedback]);
-
-  return (
-    <WorkspaceDialog
-      dialogRef={dialog}
-      titleId="pilot-invite-title"
-      className="pilot-invite-dialog"
-      busy={invite.isPending}
-      onClose={onClose}
-    >
-      <h2 id="pilot-invite-title">{t('Invite user')}</h2>
-      {feedback ? (
-        <>
-          <p ref={message} tabIndex={-1}>
-            {t(inviteMessages[refused], { name: feedback.email })}
-          </p>
-          <div className="dialog-actions">
-            <button type="button" className="quiet" onClick={() => dialog.current?.close()}>
-              {t('Done')}
-            </button>
-            {blockedWorkspace && (
-              <button
-                type="button"
-                onClick={() => {
-                  dialog.current?.close();
-                  onViewWorkspace(blockedWorkspace, feedback.email);
-                }}
-              >
-                {t('View workspace')}
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            invite.mutate(email);
-          }}
-        >
-          <p>{t('Use the email address they’ll use to sign in.')}</p>
-          <label>
-            {t('Email address')}{' '}
-            <input
-              type="email"
-              required
-              maxLength={254}
-              autoComplete="off"
-              value={email}
-              readOnly={invite.isPending}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </label>
-          {invite.error && <ErrorAlert message={invite.error.message} />}
-          <div className="dialog-actions" data-pending-action={invite.isPending || undefined}>
-            <button
-              type="button"
-              className="quiet"
-              disabled={invite.isPending}
-              onClick={() => dialog.current?.close()}
-            >
-              {t('Cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={invite.isPending}
-              aria-busy={invite.isPending || undefined}
-            >
-              {invite.isPending
-                ? t('Approving…')
-                : emailOnApproval
-                  ? t('Approve and email')
-                  : t('Create invitation')}
-            </button>
-          </div>
-        </form>
-      )}
-    </WorkspaceDialog>
-  );
-}
-
 export function PilotAdmin() {
   const t = useT(adminMessages);
   const locale = useLocale();
@@ -209,85 +71,15 @@ export function PilotAdmin() {
     queryFn: ({ signal }) => api<AdminOverview>(adminQueryKey[0], { signal }),
     retry: false,
   });
-  const occupiedSeats = data?.occupied_seats;
-  const workspaceLimit = data?.workspace_limit;
-  const atCapacity =
-    occupiedSeats !== undefined && workspaceLimit != null && occupiedSeats >= workspaceLimit;
-  const canEmail = occupiedSeats !== undefined && !atCapacity;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>();
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
-  const [failedEmails, setFailedEmails] = useState<string[]>([]);
-  // A failure stays until a send to the same address succeeds; other invitations don't clear it.
-  const trackDelivery = (result: Invitation) =>
-    setFailedEmails((failed) => {
-      const others = failed.filter((email) => email !== result.email);
-      return emailFailed(result) ? [...others, result.email] : delivered(result) ? others : failed;
-    });
-  const [inviteEmail, setInviteEmail] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const actionButton = useRef<HTMLButtonElement | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const inviteButton = useRef<HTMLButtonElement>(null);
-  const invitationsHeading = useRef<HTMLHeadingElement>(null);
-  const requestsHeading = useRef<HTMLHeadingElement>(null);
-  const decline = useMutation({
-    mutationKey: declineInviteKey,
-    mutationFn: (email: string) => send('admin/invite-requests/decline', 'POST', { email }),
-    onSuccess: async (_, email) => {
-      const updated = client.setQueryData<AdminOverview>(
-        adminQueryKey,
-        (current) =>
-          current && {
-            ...current,
-            invite_requests: current.invite_requests?.filter((request) => request.email !== email),
-          },
-      );
-      if (updated?.invite_requests?.length) {
-        requestsHeading.current?.focus({ preventScroll: true });
-      } else {
-        (inviteButton.current ?? searchInput.current)?.focus();
-      }
-      await client.invalidateQueries({ queryKey: adminQueryKey });
-    },
-  });
-  const emailInvite = useMutation({
-    mutationKey: sendInviteKey,
-    mutationFn: async (invitation: PendingInvitation & { resend_if_sent_at: string | null }) => {
-      return send<Invitation>('admin/invitations/email', 'POST', invitation);
-    },
-    onSuccess: async (result) => {
-      trackDelivery(result);
-      await client.invalidateQueries({ queryKey: adminQueryKey });
-      invitationsHeading.current?.focus({ preventScroll: true });
-    },
-    onError: () => client.invalidateQueries({ queryKey: adminQueryKey }),
-  });
-  const cancelInvite = useMutation({
-    mutationKey: cancelInviteKey,
-    mutationFn: (invitation: PendingInvitation) =>
-      send('admin/invitations/cancel', 'POST', invitation),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: adminQueryKey });
-      invitationsHeading.current?.focus({ preventScroll: true });
-    },
-    onError: () => client.invalidateQueries({ queryKey: adminQueryKey }),
-  });
-  const decliningEmails = useMutationState({
-    filters: { mutationKey: declineInviteKey, status: 'pending' },
-    select: (mutation) => mutation.state.variables,
-  });
-  const sendingEmails = useMutationState({
-    filters: { mutationKey: sendInviteKey, status: 'pending' },
-    select: (mutation) => (mutation.state.variables as PendingInvitation).email,
-  });
-  const cancelingEmails = useMutationState({
-    filters: { mutationKey: cancelInviteKey, status: 'pending' },
-    select: (mutation) => (mutation.state.variables as PendingInvitation).email,
-  });
   const change = useMutation({
     mutationFn: ({ row, reason }: { row: Workspace; reason: string }) =>
       send(`admin/workspaces/${row.id}`, 'PATCH', {
@@ -301,8 +93,6 @@ export function PilotAdmin() {
   });
 
   const query = search.trim().toLowerCase();
-  const requests = data?.invite_requests ?? [];
-  const invitations = data?.invitations ?? [];
   const filtered =
     data?.workspaces.filter(
       (row) =>
@@ -333,34 +123,7 @@ export function PilotAdmin() {
 
   return (
     <section className="pilot-admin" aria-label={t('Overview')}>
-      <AdminHeader>
-        {data && (
-          <button ref={inviteButton} type="button" onClick={() => setInviteEmail('')}>
-            {t('Invite user')}
-          </button>
-        )}
-      </AdminHeader>
-      {inviteEmail !== null && (
-        <InviteUser
-          initialEmail={inviteEmail}
-          onClose={() => setInviteEmail(null)}
-          emailOnApproval={canEmail}
-          onSaved={async (result) => {
-            trackDelivery(result);
-            if (cancelInvite.variables?.email === result.email) cancelInvite.reset();
-            if (emailInvite.variables?.email === result.email) emailInvite.reset();
-            await client.invalidateQueries({ queryKey: adminQueryKey });
-            invitationsHeading.current?.focus({ preventScroll: true });
-          }}
-          onViewWorkspace={(id, email) => {
-            setSearch(email);
-            setFilter('all');
-            setSelected(id);
-            searchInput.current?.focus();
-            void refetch();
-          }}
-        />
-      )}
+      <AdminHeader />
       {isPending && (
         <p className="panel" role="status">
           {t('Loading workspaces…')}
@@ -370,12 +133,10 @@ export function PilotAdmin() {
       {data && (
         <>
           <dl className="pilot-admin-limits">
-            {occupiedSeats !== undefined && (
-              <div>
-                <dt>{t('Workspaces')}</dt>
-                <dd>{limit(occupiedSeats, data.workspace_limit)}</dd>
-              </div>
-            )}
+            <div>
+              <dt>{t('Workspaces')}</dt>
+              <dd>{limit(data.occupied_seats, data.workspace_limit)}</dd>
+            </div>
             <div>
               <dt>{t('AI spend today')}</dt>
               <dd>
@@ -392,55 +153,6 @@ export function PilotAdmin() {
               </dd>
             </div>
           </dl>
-          {decline.isSuccess && (
-            <p className="pilot-admin-feedback" role="status">
-              {t('Request declined.')}
-            </p>
-          )}
-          {requests.length > 0 && (
-            <section className="panel" aria-labelledby="invite-requests-title">
-              <h2 id="invite-requests-title" ref={requestsHeading} tabIndex={-1}>
-                {t('Invite requests')}
-              </h2>
-              {decline.error && <ErrorAlert message={decline.error.message} />}
-              <ul className="pilot-invite-list">
-                {requests.map(({ email, requested_at, source }) => {
-                  const isDeclining = decliningEmails.includes(email);
-                  return (
-                    <li key={email}>
-                      <div>
-                        <strong>{email}</strong>
-                        <time dateTime={requested_at}>{date.format(new Date(requested_at))}</time>
-                        {source && <small>{t('Source: {source}', { source: source })}</small>}
-                      </div>
-                      <div className="pilot-invite-actions">
-                        <button
-                          className="quiet"
-                          type="button"
-                          aria-label={t('Invite {email}', { email })}
-                          aria-disabled={isDeclining || undefined}
-                          onClick={() => {
-                            if (!isDeclining) setInviteEmail(email);
-                          }}
-                        >
-                          {t('Invite')}
-                        </button>
-                        <button
-                          className="quiet"
-                          type="button"
-                          aria-label={t('Decline {email}', { email })}
-                          disabled={isDeclining}
-                          onClick={() => decline.mutate(email)}
-                        >
-                          {isDeclining ? t('Declining…') : t('Decline')}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
           <div className="pilot-admin-filters">
             <label>
               {t('Find an account')}{' '}
@@ -536,9 +248,6 @@ export function PilotAdmin() {
                           </button>
                           {row.blocked_at && (
                             <span className="pilot-admin-blocked">{t('Blocked')}</span>
-                          )}
-                          {row.invite_source && (
-                            <small>{t('Source: {source}', { source: row.invite_source })}</small>
                           )}
                         </th>
                         <td role="cell" data-label={t('Joined')}>
@@ -638,102 +347,6 @@ export function PilotAdmin() {
                 </tbody>
               </table>
             </div>
-          )}
-          {(invitations.length > 0 || cancelInvite.isSuccess) && (
-            <section className="panel" aria-labelledby="pending-invitations-title">
-              <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>
-                {t('Pending invitations')}
-              </h2>
-              {cancelInvite.isSuccess && (
-                <p role="status">
-                  {t('Invitation canceled for {email}.', { email: cancelInvite.variables.email })}
-                </p>
-              )}
-              {cancelInvite.error && <ErrorAlert message={cancelInvite.error.message} />}
-              {emailInvite.error && <ErrorAlert message={emailInvite.error.message} />}
-              {emailInvite.data?.status === 'ready' &&
-                emailInvite.data.email_sent &&
-                invitations.some((row) => row.email === emailInvite.data?.email) && (
-                  <p role="status">
-                    {t(
-                      emailInvite.variables?.resend_if_sent_at
-                        ? 'Invitation resent to {email}.'
-                        : 'Invitation emailed to {email}.',
-                      { email: emailInvite.data.email },
-                    )}
-                  </p>
-                )}
-              {failedEmails
-                .filter((email) => invitations.some((row) => row.email === email))
-                .map((email) => (
-                  <p key={email} className="error" role="alert">
-                    {t('Rolewatch couldn’t email {email}. Try sending the email again.', { email })}
-                  </p>
-                ))}
-              <ul className="pilot-invite-list">
-                {invitations.map(({ email, approved_at, email_sent_at, source }) => {
-                  const isSending = sendingEmails.includes(email);
-                  const isCanceling = cancelingEmails.includes(email);
-                  const busy = isSending || isCanceling;
-
-                  return (
-                    <li key={email}>
-                      <div>
-                        <span>{email}</span>
-                        <small>{email_sent_at ? t('Email sent') : t('Email not sent')}</small>
-                        {source && <small>{t('Source: {source}', { source: source })}</small>}
-                      </div>
-                      <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
-                        {canEmail && (
-                          <button
-                            type="button"
-                            className="quiet"
-                            aria-label={t(
-                              email_sent_at ? 'Resend email to {email}' : 'Send email to {email}',
-                              { email },
-                            )}
-                            disabled={busy}
-                            aria-busy={isSending || undefined}
-                            onClick={() =>
-                              emailInvite.mutate({
-                                email,
-                                approved_at,
-                                resend_if_sent_at: email_sent_at,
-                              })
-                            }
-                          >
-                            {isSending
-                              ? t('Sending…')
-                              : t(email_sent_at ? 'Resend email' : 'Send email')}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="quiet"
-                          aria-label={t('Cancel invite for {email}', { email })}
-                          disabled={busy}
-                          aria-busy={isCanceling || undefined}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                t('Cancel the pending invitation for {email}?', { email }),
-                              )
-                            ) {
-                              cancelInvite.mutate({ email, approved_at });
-                            }
-                          }}
-                        >
-                          {isCanceling ? t('Canceling…') : t('Cancel invite')}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              {atCapacity && (
-                <p>{t('You can send more invitations when a workspace slot opens.')}</p>
-              )}
-            </section>
           )}
         </>
       )}
