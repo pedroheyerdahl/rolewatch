@@ -573,6 +573,26 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch, board_host, public_h
         collector.collect(board, exact_urls=[url])
 
 
+def test_a_teamtailor_board_that_links_to_the_companys_own_domain_keeps_its_job_addresses(monkeypatch):
+    url = "https://acme.teamtailor.com/jobs/123-engineer"
+    board, _ = ats_lead(url)
+    job = {"@type": "JobPosting", "identifier": {"value": "123"}, "title": "Engineer", "description": "Build data systems"}
+    items = [{"url": "https://careers.acme.example/jobs/123-engineer", "_jobposting": job}]
+
+    def fetch(target, _accept, **_options):
+        if target == url:
+            raise HTTPError(target, 301, "Moved Permanently", {}, None)
+        return json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": items}).encode()
+
+    monkeypatch.setattr(source_http, "fetch", fetch)
+    posting, = collector.collect(board)
+    assert posting["url"] == url
+    assert collector.collect(board, exact_urls=[url]) == [posting]
+    items[0]["url"] = "https://other.teamtailor.com/jobs/123-engineer"
+    with pytest.raises(ValueError, match="Invalid teamtailor posting details"):
+        collector.collect(board)
+
+
 @pytest.mark.parametrize("later_page_fails", [False, True])
 def test_teamtailor_uses_feed_to_verify_exact_postings_without_schema(monkeypatch, later_page_fails):
     url = "https://weroad.teamtailor.com/jobs/123-engineer"

@@ -215,15 +215,15 @@ def _spend_spikes(conn):
 
 def _failing_platforms(conn):
     """The (kind, error) of each platform where a tenth of its boards, and at least ten, last failed on one error within
-    a day. One board failing is its own problem. Many at once mean the platform changed or refuses our reads. Jsonld
-    boards are unrelated sites, so they share no platform."""
+    a day. One board failing is its own problem. Many at once mean the platform changed or refuses our reads. Jsonld and
+    extracted boards are unrelated sites, so they share no platform. A read a newer one replaced did not fail."""
     return [(row["kind"], row["error"]) for row in conn.execute("""
         SELECT kind,left(error,80) AS error FROM (
-            SELECT DISTINCT ON (c.source_id) s.kind,c.error FROM rolewatch_index.crawl_steps c
+            SELECT DISTINCT ON (c.source_id) s.kind,c.state,c.error FROM rolewatch_index.crawl_steps c
             JOIN rolewatch_index.sources s ON s.id=c.source_id
-            WHERE c.finished_at>now()-interval '1 day' AND s.state<>'retired' AND s.kind<>'jsonld'
+            WHERE c.finished_at>now()-interval '1 day' AND s.state<>'retired' AND s.kind NOT IN ('jsonld','extracted')
             ORDER BY c.source_id,c.finished_at DESC) latest
-        WHERE error IS NOT NULL GROUP BY 1,2
+        WHERE state<>'complete' AND error IS NOT NULL GROUP BY 1,2
         HAVING count(*)>=10 AND count(*)*10>=(SELECT count(*) FROM rolewatch_index.sources b
                                               WHERE b.kind=latest.kind AND b.state<>'retired')
         ORDER BY 1,2""")]

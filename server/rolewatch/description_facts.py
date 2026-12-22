@@ -848,10 +848,12 @@ def location_claim(item, title, description, board):
     if not all(code in country_data.COUNTRIES["names"] for code in codes):
         codes = []
     area = location_area(item.hiring_area)
-    # An area or a worksite no code maps could be anywhere.
-    unmapped = item.hiring_area and not area or item.worksites and not codes
+    # An area, a worksite, or a time zone no code maps could be anywhere.
+    zone = zone_range(item.zone_words, item.zone_words or "")
+    unmapped = item.hiring_area and not area or item.worksites and not codes or item.zone_words and not zone
     unverified = Claim(value=WorkOption(
-        mode=item.mode, hiring_area=area or ("anywhere" if unmapped else None), worksite_countries=codes or None),
+        mode=item.mode, hiring_area=area or ("anywhere" if unmapped else None), worksite_countries=codes or None,
+        located_utc_range=zone),
         source="description", ref="description", quote=item.quote)
     labels, passages = cited_passages(item.quote, description, board)
     # A title is loosely written, so an option only it states is uncertain, as one the board reads from it is.
@@ -861,21 +863,26 @@ def location_claim(item, title, description, board):
     uncertain = bool(titled)
     if passages:
         named = [text for text in passages if item.mode and states(posting_facts.MODE_WORDS[item.mode], text)]
-        read = [work_evidence(text, description, item.mode if named else None) for text in named or passages]
-        doubts = [doubt for kept, doubt in read if kept]
-        if not doubts:
+        read = [work_evidence(text, description, item.mode if text in named else None) for text in passages]
+        if not any(kept for kept, _ in read):
             return None, None
-        uncertain = all(doubts)
+        # What the reader took from a pay passage cannot be told apart from what it took from the others.
+        uncertain = any(doubt or not kept for kept, doubt in read)
     evidence = [titled] if titled else [*labels, *passages]
-    quote = PASSAGE_MARK.join(evidence)
+    # One statement, so its own passages are not joined as separate citations are.
+    evidence = [" … ".join(evidence)]
+    quote = evidence[0]
     sites = [site for site in item.worksites if in_quote(site, quote)]
     failed = bool(item.hiring_area and not area)
     if area and item.area_quote:
         area_labels, area_passages = cited_passages(item.area_quote, description, board)
         citations = area_passages or area_labels
-        if not citations and not matching_posting_quote(item.area_quote, title):
-            failed = uncertain = True
-            area = None
+        if not citations:
+            uncertain = True
+            if in_title := matching_posting_quote(item.area_quote, title):
+                citations = [in_title]
+            else:
+                failed, area = True, None
         evidence += [text for text in citations if text not in quote]
     zone_labels, zone_passages = cited_passages(item.zone_quote, description, board)
     zone_quote = PASSAGE_MARK.join([*zone_labels, *zone_passages])
