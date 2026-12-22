@@ -72,11 +72,26 @@ def _discovery_cycles(conn, _version):
                     CREATE INDEX IF NOT EXISTS discovery_exact_search ON rolewatch_index.discovery_exact_postings(search_id)""")
 
 
+def _indexed_queue(conn, _version):
+    conn.execute("""ALTER TABLE assessments ADD COLUMN recheck boolean DEFAULT false NOT NULL,
+                                             ADD COLUMN queued_at timestamptz DEFAULT now() NOT NULL;
+                     UPDATE assessments a SET queued_at=r.created_at,
+                         priority_requested=a.priority_requested OR (r.kind='search' AND r.scheduled_for IS NULL),
+                         recheck=EXISTS (SELECT FROM assessments prior
+                             WHERE (prior.workspace_id,prior.job_id)=(a.workspace_id,a.job_id)
+                               AND prior.version<>a.version AND prior.result IS NOT NULL)
+                     FROM runs r WHERE a.state='queued' AND (r.workspace_id,r.id)=(a.workspace_id,a.run_id);
+                     CREATE INDEX assessments_queue ON assessments
+                         (workspace_id,priority_requested,recheck,queued_at,version) WHERE state='queued';
+                     CREATE INDEX assessments_running ON assessments (workspace_id) WHERE state='running';
+                     DROP INDEX assessments_ready_by_workspace,assessments_retirable_input""")
+
+
 def _title_similarity(conn, _version):
     conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
 
 
-MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _title_similarity))
+MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _title_similarity))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -101,6 +116,7 @@ APPLICATION_STAGES = ("Submitted", "Recruiter screen", *INTERVIEW_STAGES, "Offer
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
+REQUESTED_SEARCH = "({run}.kind='search' AND {run}.scheduled_for IS NULL) IS TRUE"
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 MAX_ASSESSMENT_ATTEMPTS = 3
 STATUSES = (
@@ -745,21 +761,28 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
             last_check_present=job_sources.last_check_present OR excluded.last_check_present""", (applied_id, ids))
 
 
-# An account the person has not used for this long is matched again only once they come back. The local workspace
-# records no activity and is always matched.
-MATCH_ACTIVE_DAYS = 14
+# An account the person has not used for this long is matched, screened and maintained again only once they come back.
+# What it had queued waits. The local workspace records no activity and is always active.
+ACTIVE_DAYS = 3
+ACTIVE_WORKSPACE = f"""(w.blocked_at IS NULL AND (w.last_activity_at IS NULL
+    OR w.last_activity_at>now()-interval '{ACTIVE_DAYS} days'))"""
+# Source discovery finds employers for everyone, so it keeps the searches of people away for a few days.
+DISCOVERY_ACTIVE_DAYS = 14
 
 
-def refresh_due_workspaces(conn, refreshed_at):
-    """Active accounts with a search brief that still need this refresh. Needs control access."""
+def refresh_due_workspaces(conn, refreshed_at) -> dict:
+    """Active accounts with a search brief that still need this refresh, or whose person came back while its search
+    still waits. Each has whether the person has been in the app since the refresh. Needs control access."""
     # Keep one scheduled run per refresh. An older run
     # can cover a newer refresh while it collects or once it has matched the index.
-    rows = conn.execute("""
-        SELECT p.workspace_id,p.data->'criteria' AS criteria
+    rows = conn.execute(f"""
+        SELECT p.workspace_id,p.data->'criteria' AS criteria,visited
         FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
-        WHERE w.blocked_at IS NULL AND w.id<>%(index)s
-          AND (w.last_activity_at IS NULL OR w.last_activity_at>now()-make_interval(days=>%(active)s))
+        CROSS JOIN LATERAL (SELECT (w.last_activity_at>%(refreshed)s) IS TRUE AS visited) v
+        WHERE {ACTIVE_WORKSPACE} AND w.id<>%(index)s
           AND NOT EXISTS (SELECT FROM runs r WHERE r.workspace_id=p.workspace_id AND r.kind='search'
+                          AND NOT (visited AND r.scheduled_for IS NOT NULL
+                                   AND r.state='queued' AND r.collection_started_at IS NULL)
                           AND (COALESCE(r.scheduled_for,r.created_at)>=%(refreshed)s
                                OR (r.state='queued' AND r.collection_started_at IS NULL)
                                OR (r.collection_started_at>=%(refreshed)s AND (
@@ -767,9 +790,9 @@ def refresh_due_workspaces(conn, refreshed_at):
                                        SELECT FROM run_steps s WHERE (s.workspace_id,s.run_id)=(r.workspace_id,r.id)
                                        AND s.step_id='index_match' AND s.state IN ('ok','partial') AND s.error IS NULL)))))
         ORDER BY p.workspace_id
-    """, {"index": INDEX_WORKSPACE_ID, "active": MATCH_ACTIVE_DAYS, "refreshed": refreshed_at}).fetchall()
-    return [row["workspace_id"] for row in rows
-            if not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))]
+    """, {"index": INDEX_WORKSPACE_ID, "refreshed": refreshed_at}).fetchall()
+    return {row["workspace_id"]: row["visited"] for row in rows
+            if not search_setup_error(criteria_from({"criteria": row["criteria"] or {}}))}
 
 
 def active_discovery_criteria(conn):
@@ -780,7 +803,7 @@ def active_discovery_criteria(conn):
         WHERE w.blocked_at IS NULL AND w.id<>%(index)s AND p.data ? 'criteria'
           AND (w.id=%(local)s OR w.last_activity_at>now()-make_interval(days=>%(active)s))
         ORDER BY w.id
-    """, {"index": INDEX_WORKSPACE_ID, "local": LOCAL_WORKSPACE_ID, "active": MATCH_ACTIVE_DAYS})
+    """, {"index": INDEX_WORKSPACE_ID, "local": LOCAL_WORKSPACE_ID, "active": DISCOVERY_ACTIVE_DAYS})
     criteria = (criteria_from({"criteria": row["criteria"] or {}}) for row in rows)
     return [brief for brief in criteria if not search_setup_error(brief)]
 
@@ -1025,7 +1048,7 @@ def assessment_version(posting, profile, policy):
 
 def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_requested=False):
     """Queue the assessment with references to the saved profile, the description's text, which the job it screens
-    already names, and any index board facts."""
+    already names, and any index board facts. It joins the queue where its run stands."""
     posting = envelope["posting"]
     left_out = {"description", "board_facts"} if index_version.INDEX_BOARD_VERSION in posting else {"description"}
     description = posting.get("description")
@@ -1035,9 +1058,14 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
         f"""WITH profile AS (
                INSERT INTO screening_profiles(digest,profile) VALUES ({profile_digest},%(profile)s) ON CONFLICT DO NOTHING
            )
-           INSERT INTO assessments(version,job_id,run_id,input,description_digest,priority_requested)
-           VALUES (%(version)s,%(job_id)s,%(run_id)s,
-                   %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s,%(priority)s)
+           INSERT INTO assessments(version,job_id,run_id,input,description_digest,priority_requested,recheck,queued_at)
+           SELECT %(version)s,%(job_id)s,r.id,
+                  %(envelope)s::jsonb || jsonb_build_object('profile_digest',{profile_digest}),%(description)s::bytea,
+                  %(priority)s OR {REQUESTED_SEARCH.format(run='r')},
+                  EXISTS (SELECT FROM assessments prior WHERE prior.job_id=%(job_id)s AND prior.version<>%(version)s
+                            AND prior.result IS NOT NULL),
+                  COALESCE(r.created_at,now())
+           FROM (SELECT) queued LEFT JOIN runs r ON r.id=%(run_id)s
            ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',
                run_id=excluded.run_id,
                attempts=CASE WHEN assessments.state='superseded' THEN assessments.attempts ELSE 0 END,
@@ -1045,7 +1073,7 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
                retry_at=CASE WHEN assessments.state='superseded' THEN assessments.retry_at END,
                budget_deferred=(assessments.state='superseded' AND assessments.budget_deferred),
                input=COALESCE(assessments.input,excluded.input),description_digest=excluded.description_digest,
-               priority_requested=excluded.priority_requested
+               priority_requested=excluded.priority_requested,recheck=excluded.recheck,queued_at=excluded.queued_at
            WHERE (assessments.state=ANY(%(retryable)s) OR ({WORKDAY_READY_RETRY}))
              AND (assessments.state<>'superseded' OR assessments.attempts<%(max_attempts)s) RETURNING version""",
         {"version": version, "job_id": job_id, "run_id": run_id, "profile": Jsonb(envelope["profile"]),
@@ -1057,7 +1085,8 @@ def queue_assessment(conn, version, job_id, run_id, envelope, *, priority_reques
 
 
 def replace_assessment(conn, job_id, previous, version):
-    """Switch the locked job to its desired check and revoke the old attempt in the same transaction."""
+    """Switch the locked job to its desired check, revoke the old attempt and drop the inputs of the checks the job
+    no longer names, in the same transaction. A later request for one of them reconstructs its input."""
     conn.execute("""
         UPDATE jobs j SET current_version=%s,previous_assessment_version=COALESCE((
             SELECT a.version FROM assessments a
@@ -1071,6 +1100,12 @@ def replace_assessment(conn, job_id, previous, version):
         WHERE j.id=%s
     """, (version, job_id))
     supersede_assessment(conn, previous)
+    conn.execute("""
+        UPDATE assessments a SET input=NULL,description_digest=NULL FROM jobs j
+        WHERE j.id=%s AND a.job_id=j.id AND a.input IS NOT NULL AND a.state IN ('cancelled','superseded')
+          AND a.version<>j.current_version AND a.version IS DISTINCT FROM j.previous_assessment_version
+          AND a.review IS NULL AND NOT COALESCE(a.result ? 'review_question',false)
+    """, (job_id,))
 
 
 def supersede_assessment(conn, version):

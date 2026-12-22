@@ -121,7 +121,12 @@ def job_postings_from_html(html):
 def _structured_job_detail(source, path, *, suffix="", identify=None):
     host = teamtailor_public_host(urlsplit(source["url"]).hostname)
     url = f"https://{host}{path}{suffix}"
-    jobs = page_job_postings(url)
+    try:
+        jobs = page_job_postings(url)
+    except HTTPError as exc:
+        if source["kind"] != "teamtailor" or exc.code != 301:
+            raise
+        jobs = []  # The board moved its pages to the company's own domain. Its feed stays.
     if jobs is None:
         return None
     if not jobs and source["kind"] == "teamtailor":
@@ -209,7 +214,13 @@ def _teamtailor_feed(source, *, requisitions=None):
         for item in feed["items"]:
             if not isinstance(item, dict):
                 raise ValueError("Invalid Teamtailor feed item")
-            if posting := _structured_job(source, item.get("url"), item.get("_jobposting"), requisitions=requisitions):
+            url = item.get("url")
+            parts = url_parts(url)
+            if parts and not _TEAMTAILOR_HOST.fullmatch(teamtailor_board_host(parts.hostname)):
+                # The feed links to the company's own domain. The board's address redirects there and names the job
+                # the same whether or not the company has one.
+                url = parts._replace(netloc=board.netloc).geturl()
+            if posting := _structured_job(source, url, item.get("_jobposting"), requisitions=requisitions):
                 yield posting
         next_url = feed.get("next_url")
         if next_url is None:

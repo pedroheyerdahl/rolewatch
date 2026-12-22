@@ -43,8 +43,8 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
-                    ProfileTooLarge, WorkspaceBlocked,
+from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES,
+                    UNDONE_DECISION_EVENTS, ProfileTooLarge, WorkspaceBlocked,
                     allow_workspace_email, bind_connection_pool, bind_workspace, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, inbox_onboarding, employer_blocked, employer_keys, occupied_seats, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
@@ -1094,7 +1094,9 @@ ADMIN_CRAWLS = """
 # Each account's matching passes of the last two days and any still open, newest first.
 ADMIN_MATCH_RUNS = f"""
     SELECT r.id, r.workspace_id, w.email, r.kind, r.state, r.error, r.created_at, r.finished_at,
-           m.total, m.checked, m.matches, m.waiting, m.resumes_at, m.wait_reasons,
+           m.total, m.checked, m.matches, m.waiting, m.resumes_at,
+           m.wait_reasons || CASE WHEN r.state IN ('queued','running','screening') AND NOT {ACTIVE_WORKSPACE}
+                                  THEN ARRAY['account_inactive'] ELSE ARRAY[]::text[] END AS wait_reasons,
            {RUN_SOURCE_FAILURES} AS issues
     FROM runs r JOIN rolewatch_control.workspaces w ON w.id=r.workspace_id
     CROSS JOIN LATERAL (

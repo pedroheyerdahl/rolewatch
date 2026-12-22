@@ -136,10 +136,15 @@ DIGESTED_AS = {
 SAVED_AS = {
     "314dc9afdb796a6c6cd9adcb5a25258e9d127a582021af8aec4c8aab9e158c0c":  # screening_fit
         "78f908b781d8d3d1ba8403f378d8e2811162dc15af8123e05f3281e7d558e7b1",
-    "f3e6a83d096de8e70a891b36b999c8f597dac9b5b1fed2e6765f9b678a63c60a":  # description_location
-        "a82dbf032997857ec5dc82f02bf58e79c5398d30baf535db865abb942448d238",
     "514dd404912d7f0516ca6bb668f7a971e9673d05639b06ed52fc2fa930a1c6a1":  # description_location, its reading
         "8163d417faf8ddc7f06157692b10e9bf446ec937f130226b44fb1ed25fbee1f2",
+    # Kosovo joined the countries. Grounding every saved read again for it would leave the index unread for a day.
+    "c6f5f2e72c5e9237d69c461c632ae9137ac096b865d74891c525bb3438de66f5":  # description_location
+        "a82dbf032997857ec5dc82f02bf58e79c5398d30baf535db865abb942448d238",
+    "f28ebbf60f61e0fc7b07b7ca630e6aaa9c9c0d76985fafc4e6d216a69ce76c12":  # description_facts
+        "87314e0f0019196349c14c9b31f4e8215090faa43a78fd4fb2841fbdf78f09ac",
+    "04079f31f1047866a392371d9f9eeaca45fd646248e5428a66b9cbd7310e4924":  # research_facts
+        "9f0c2c1f524acbc65e587c43de8350bdc4fbff58f32bc4457825d275fdc0150c",
 }
 # The refs that shape only how code grounds a step's reply, not the reply. A step that saves the model's reading digests
 # it without them, so a change to them grounds the saved readings again instead of buying new ones. MODE_WORDS is not

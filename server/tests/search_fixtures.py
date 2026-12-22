@@ -122,21 +122,29 @@ def expire_claims(conn):
     screening_runs.requeue_abandoned_assessments(conn)
 
 
-def claim_test_assessments(conn):
+def _claim_as_control(conn, claim):
     # Borrow the control role on the rollback connection so claims can see test rows before commit.
     with conn.transaction():
         role = conn.execute("SHOW role").fetchone()["role"]
         if role == "rolewatch_workspace":
             conn.execute("RESET ROLE")
-        tasks = screening_runs.claim_assessments(conn, uuid4())
+        claimed = claim(conn, uuid4())
         if role == "rolewatch_workspace":
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
-    return tasks
+    return claimed
+
+
+def claim_test_run(conn):
+    return _claim_as_control(conn, screening_runs.claim_run)
+
+
+def claim_test_assessments(conn):
+    return _claim_as_control(conn, screening_runs.claim_assessments)
 
 
 def process_next(pool):
     with worker.db() as conn:
-        run = screening_runs.claim_run(conn, uuid4())
+        run = claim_test_run(conn)
         tasks = [] if run else claim_test_assessments(conn)
     if run:
         worker.run_claimed(run)

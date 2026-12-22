@@ -155,7 +155,7 @@ def live_run(run, *, collection_failed=False):
                                           ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
                                           WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
             if run["requested"] and matched_jobs:
-                screening_runs.prioritize_matched_assessments(conn, run["id"], matched_jobs)
+                screening_runs.prioritize_matched_assessments(conn, matched_jobs)
             if matched_jobs or repaired:
                 screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
                                                    inbox_changed=bool(links or repaired))

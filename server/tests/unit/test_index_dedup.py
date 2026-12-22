@@ -1,7 +1,9 @@
+import contextlib
+
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 
-from rolewatch import employer_names, index_dedup, index_version, store
+from rolewatch import employer_names, index_dedup, index_version, stops, store
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
@@ -216,3 +218,21 @@ def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkey
              posting(sources=(4,))]
     ranked = index_dedup.ranked_candidates(posting(), older)
     assert [candidate["sources"] for _, candidate in ranked] == [[4], [3]]
+
+
+def test_dedup_alerts_only_when_passes_keep_failing(monkeypatch, capsys):
+    """One failed call waits for the next pass. Failures pass after pass, whatever part fails, send the urgent alert."""
+    def run(result):
+        def passed(_check):
+            if isinstance(result, Exception):
+                raise result
+            return {"dedup_signed": 0, "dedup_checked": 1, "dedup_failed": result}
+        monkeypatch.setattr(index_dedup, "dedup_new_openings", passed)
+        with contextlib.suppress(OSError):
+            index_dedup.dedup_tick()
+        return "index_dedup_stalled" in capsys.readouterr().out
+
+    monkeypatch.setattr(index_dedup, "_failing_passes", 0)
+    assert [run(result) for result in (1, 1, 0, 1, OSError("connection lost"), 1, 1, 0)] == [
+        False, False, False, False, False, True, True, False]
+    assert "index_dedup_stalled" in stops.URGENT and "index_dedup_failed" not in stops.URGENT

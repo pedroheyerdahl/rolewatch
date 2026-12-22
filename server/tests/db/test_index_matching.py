@@ -261,7 +261,7 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
     screen_inline.assert_not_called()
     with store.db(control=True) as conn:
         (first,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
-        assert (first["run_id"], first["attempt"], first["requested"]) == (refresh, 2, True)
+        assert (first["run_id"], first["attempt"], first["priority_requested"]) == (refresh, 2, True)
         assert first["background"] is True
         (second,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
         assert second["background"] is True
@@ -272,7 +272,7 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
     assert first["job_id"] in {job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]}
 
 
-def test_billing_defers_only_the_check_that_needs_a_provider(match_search, monkeypatch):
+def test_a_billing_refusal_holds_the_accounts_queued_checks(match_search, monkeypatch):
     run, profile, screen = match_search
     monkeypatch.setattr(index_cascade, "title_triage_enabled", lambda: False)
     run()
@@ -303,15 +303,13 @@ def test_billing_defers_only_the_check_that_needs_a_provider(match_search, monke
     assert routes == [ai_route.OPENAI, ai_route.GATEWAY]
 
     client = TestClient(api.app)
-    assert client.get("/api/matching").json()["checking"]["delay"] is None
-    saved = screen()
-    assert len(saved) == 2 and all(task["recheck"] and task["run_id"] == refresh for task in saved)
-    assert client.get("/api/matching").json()["checking"] == {"count": 1, "delay": "billing", "resumes_at": None}
+    assert client.get("/api/matching").json()["checking"] == {"count": 3, "delay": "billing", "resumes_at": None}
     with store.db(control=True) as conn:
         assert not screening_runs.claim_assessments(conn, uuid4())
-        conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (paid["version"],))
-        (retry,) = screening_runs.claim_assessments(conn, uuid4())
-    assert (retry["version"], retry["attempt"]) == (paid["version"], paid["attempt"])
+        conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at IS NOT NULL")
+    resumed = screen()
+    assert len(resumed) == 3 and all(task["recheck"] and task["run_id"] == refresh for task in resumed)
+    assert {task["attempt"] for task in resumed} == {paid["attempt"]}
 
 
 def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_inbox(match_search, boards, monkeypatch):
