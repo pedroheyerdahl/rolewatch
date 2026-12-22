@@ -270,6 +270,7 @@ ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 # A location screening could not read shows as unknown; the card's reason says why it was held back.
 LOCATION_FIT = f"CASE WHEN {LOCATION_SCOPE} IN ('eligible', 'excluded') THEN {LOCATION_SCOPE} ELSE 'unknown' END"
+# Skipped jobs are never screened again, so some keep the name this verdict had before.
 PAY_FIT = """CASE a.result->>'pay_fit'
     WHEN 'at_or_above_target' THEN 'preferred_currency'
     ELSE COALESCE(a.result->>'pay_fit', 'unknown') END"""
@@ -314,14 +315,12 @@ WORK_LOCATION_JOIN = """
 # The location quote a user sees on a screened job, and the one a skip or restore saves.
 SCREENING_LOCATION = "COALESCE(a.result#>>'{remote_evidence,quote}', work_location.evidence)"
 # Why a job was screened out, as the code the web words: the setting or profile rule that decided it, `unplaced` for a
-# location no rule could read, and `location` for a location exclusion saved without a rule or reason. Screenings from
-# before the codes saved one sentence for most location exclusions, which is `location` too. A card with no code keeps
-# the reason its screening saved.
+# location no rule could read, and `location` for a location exclusion saved without a rule or reason. A card with no
+# code keeps the reason its screening saved.
 SCREENING_CRITERION = f"""CASE
     WHEN {ASSESSED_RESULT}->>'outcome'='excluded' AND {LOCATION_SCOPE}='unread' THEN 'unplaced'
     ELSE COALESCE({ASSESSED_RESULT}->>'screening_criterion', CASE
-        WHEN {LOCATION_SCOPE}='excluded' AND COALESCE({ASSESSED_RESULT}->>'reason','')='' THEN 'location'
-        WHEN {ASSESSED_RESULT}->>'reason' LIKE 'The opening is office-based%%' THEN 'location' END)
+        WHEN {LOCATION_SCOPE}='excluded' AND COALESCE({ASSESSED_RESULT}->>'reason','')='' THEN 'location' END)
 END"""
 # The reason a skip or restore saves, so the feedback page can word it later.
 def saved_reason(job):
@@ -1108,9 +1107,9 @@ ADMIN_MATCH_RUNS = f"""
     WHERE (r.workspace_id, r.id) IN (
         -- Every open pass stays listed so it can be cancelled; finished ones are recent history.
         SELECT workspace_id, id FROM runs
-        WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening')
+        WHERE state IN ('queued','running','screening')
         UNION (SELECT workspace_id, id FROM runs
-               WHERE kind IN ('search','live','rescreen') AND created_at>now()-interval '2 days'
+               WHERE created_at>now()-interval '2 days'
                ORDER BY created_at DESC, id DESC LIMIT %s)
     ) AND r.workspace_id<>%s
     ORDER BY r.created_at DESC, r.id DESC
@@ -1186,7 +1185,7 @@ MATCHING_STATUS = f"""
         WHERE id=current_setting('rolewatch.workspace_id')::uuid
     ), latest AS (
         -- A cancelled pass checked nothing, so the status follows the pass before it.
-        SELECT id,created_at,finished_at FROM runs WHERE kind IN ('search','live') AND state<>'cancelled'
+        SELECT id,created_at,finished_at FROM runs WHERE kind='search' AND state<>'cancelled'
         ORDER BY created_at DESC, id DESC LIMIT 1
     ), pending AS (
         SELECT count(*) AS total,
@@ -1197,7 +1196,7 @@ MATCHING_STATUS = f"""
                count(*) FILTER (WHERE state='running' OR retry_at IS NULL OR retry_at<=now()) AS ready
         FROM assessments WHERE state IN ('queued','running') AND retry_at IS DISTINCT FROM 'infinity'::timestamptz
     )
-    SELECT EXISTS (SELECT FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running')) AS matching,
+    SELECT EXISTS (SELECT FROM runs WHERE kind='search' AND state IN ('queued','running')) AS matching,
            COALESCE(pending.billing_waits, false) AS billing_blocked,
            pending.total AS checking, pending.resumes_at, pending.monthly_resumes_at, pending.ready,
            (SELECT jsonb_build_object('started_at',latest.created_at,'finished_at',latest.finished_at,
@@ -1206,7 +1205,7 @@ MATCHING_STATUS = f"""
                        'matches',count(a.version) FILTER (WHERE {MATCH}))
             FROM latest LEFT JOIN assessments a ON a.run_id=latest.id
             GROUP BY latest.created_at,latest.finished_at) AS latest_pass,
-           (SELECT max(r.finished_at) FROM runs r WHERE r.kind IN ('search','live') AND {USEFUL_FINISHED_SEARCH})
+           (SELECT max(r.finished_at) FROM runs r WHERE r.kind='search' AND {USEFUL_FINISHED_SEARCH})
                AS updated_at,
            (SELECT revision::text FROM inbox_revision) AS inbox_revision,
            inbox.*

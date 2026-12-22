@@ -30,7 +30,7 @@ from .telemetry import event
 
 SAMPLE = "retention"
 # The location benchmark's committed labels. Its panel is rebuilt from the postings they name, so those stay.
-LABELS = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "location_bench_labels.json"
+LABELS = Path(__file__).with_name("location_bench_labels.json")
 RUN_INTERVAL = timedelta(days=1)
 EXCERPT_DAYS = 14
 RECORD_DAYS = index_dedup.DEDUP_CLOSED_DAYS

@@ -16,11 +16,10 @@ from psycopg.types.json import Jsonb
 from .boards import (FEEDS, ats_identity_key, ats_lead, board_identity, board_name,
                      is_jobgether_repost_board, posting_key,
                      validate_source, with_greenhouse_pay, workday)
-from .boards.common import host_of, public_url
+from .boards.common import public_url
 from .config import workday_feed_enabled
 from . import content_hash, description_facts, employer_names, index_text, index_version
 from .index_text import MAX_DESCRIPTION_CHARS
-from .employer_names import employer_key
 from .posting_facts import PostingFacts
 from .queues import CANONICAL_JOB, DECIDED, SAME_BOARD, SAME_NATIVE_KEY
 from .store import (APPLICATION_STAGES, WORKDAY_PAGE, add_source,
@@ -32,9 +31,6 @@ PLATFORM_HOST_SOURCES = 20
 # A read that would close more than this share of a source's open openings closes none.
 MAX_CLOSURE_SHARE = 0.5
 FEED_MISSES_TO_CLOSE = 3  # Daily dataset files in a row that leave a posting out close it (Pedro, 2026-12-11).
-EXTRACTOR_QUEUE_BATCH = 30
-EXTRACTOR_SAMPLE_URLS = 5
-EXTRACTOR_RETRY = timedelta(hours=12)
 SOURCE_FAILURE_LIMIT = 5
 # A source paused for repeated failures is read again a day after it paused, so a reader fixed since resumes, then
 # every week, so a board that recovered resumes. One still broken pauses again at once.
@@ -249,91 +245,7 @@ def record_crawl_facts(conn, run_id, report):
                     WHERE id=%s""", (Jsonb(report), run_id))
 
 
-def queue_extractors(conn, misses):
-    """Queue long-tail candidates from the sites harvest rejected for having no job sitemap and the employers discovery recorded."""
-    records = conn.execute("""
-        SELECT evidence AS url,employer FROM rolewatch_index.discovery_employers
-        ORDER BY retry_at DESC
-    """).fetchall()
-    rejected = {host_of(row["url"]) for row in conn.execute("""
-        SELECT url FROM rolewatch_index.harvest_rejections
-        WHERE kind='jsonld' AND reason='invalid' AND rejected_at>now()-%s
-    """, (SITE_REJECTION_DAYS,))}
-    known = conn.execute("""
-        SELECT s.id,s.url,s.employer,x.sample_urls,x.generate_after<=now() AS generation_due
-        FROM rolewatch_index.sources s LEFT JOIN rolewatch_index.extractors x
-          ON x.source_id=s.id AND x.needs_generation AND s.state='active'
-    """).fetchall()
-    hosts = {host_of(row["url"]) for row in known}
-    known_employers = {employer_key(row["employer"]) for row in known}
-    pending = {(host_of(row["url"]), employer_key(row["employer"])): row
-               for row in known if row["sample_urls"] is not None}
-    evidence = {}
-    for candidate in [*misses, *records]:
-        detail, employer = public_url(candidate.get("url")), (candidate.get("employer") or "").strip()
-        if not detail or not employer or ats_lead(detail):
-            continue
-        parts = urlsplit(detail)
-        if parts.path == "/":
-            continue
-        host, key = group = host_of(detail), employer_key(employer)
-        if group not in pending and (host not in rejected or host in hosts or key in known_employers):
-            continue
-        root_url = parts._replace(path="/", query="").geturl()
-        _, _, urls = evidence.setdefault(group, (root_url, employer, {}))
-        urls[detail] = None
-
-    queued = 0
-    for (host, key), (root_url, employer, urls) in evidence.items():
-        if source := pending.get((host, key)):
-            if not source["generation_due"]:
-                continue
-            saved = source["sample_urls"]
-            candidates = list(urls)
-            # Start after the previous batch so earlier misses cannot starve a later URL.
-            start = candidates.index(saved[-1]) + 1 if saved and saved[-1] in urls else 0
-            fresh = [url for url in candidates[start:] + candidates[:start] if url not in saved]
-            samples = [*fresh, *saved][:EXTRACTOR_SAMPLE_URLS]
-            if samples != saved:
-                conn.execute("""
-                    UPDATE rolewatch_index.extractors SET sample_urls=%s
-                    WHERE source_id=%s AND needs_generation AND generate_after<=now()
-                """, (samples, source["id"]))
-            continue
-        if queued == EXTRACTOR_QUEUE_BATCH or host in hosts or key in known_employers:
-            continue
-        row = conn.execute("""
-            INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
-            VALUES ('extracted',%s,%s,'discovery') ON CONFLICT (url) DO NOTHING RETURNING id
-        """, (root_url, employer)).fetchone()
-        if row:
-            conn.execute("INSERT INTO rolewatch_index.extractors (source_id,sample_urls) VALUES (%s,%s)",
-                         (row["id"], list(urls)[:EXTRACTOR_SAMPLE_URLS]))
-            hosts.add(host)
-            known_employers.add(key)
-            queued += 1
-    return queued
-
-
-def extractor_state(conn, source_id):
-    return conn.execute("""
-        SELECT x.sample_urls,x.spec,x.needs_generation,s.read_started_at
-        FROM rolewatch_index.extractors x JOIN rolewatch_index.sources s ON s.id=x.source_id WHERE s.id=%s
-    """, (source_id,)).fetchone()
-
-
-def claim_extractor_generation(conn, source_id, revision):
-    """Only one scheduled or subset crawl may pay to generate a given site's extractor at once."""
-    return conn.execute("""
-        UPDATE rolewatch_index.extractors SET generate_after=now()+%s
-        WHERE source_id=%s AND needs_generation AND generate_after<=now() AND EXISTS (
-            SELECT FROM rolewatch_index.sources s WHERE s.id=source_id AND s.state='active'
-              AND s.read_started_at IS NOT DISTINCT FROM %s)
-        RETURNING source_id
-    """, (EXTRACTOR_RETRY, source_id, revision)).fetchone() is not None
-
-
-def crawl_sources(conn, run, *, generate_extractors=False):
+def crawl_sources(conn, run):
     """The run's active sources it has not finished, and the ones paused for repeated failures whose retry is due,
     the least recently read in full first. A scheduled run reads its
     scope's kinds: Workday, the slow sites or every other board. A scheduled Workday run leaves out the sites the daily
@@ -344,7 +256,7 @@ def crawl_sources(conn, run, *, generate_extractors=False):
         WITH active AS (
             SELECT i.*, count(*) OVER (PARTITION BY substring(i.url FROM '^https://([^/?#:]+)')) AS host_sources
             FROM rolewatch_index.sources i
-            WHERE i.state='active' OR (i.state='paused' AND i.kind<>'extracted' AND i.consecutive_failures>=%(failures)s
+            WHERE i.state='active' OR (i.state='paused' AND i.consecutive_failures>=%(failures)s
                                        AND i.updated_at<now()-CASE WHEN i.consecutive_failures=%(failures)s
                                                                   THEN %(first)s ELSE %(retry)s END)
         )
@@ -354,17 +266,15 @@ def crawl_sources(conn, run, *, generate_extractors=False):
                CASE WHEN i.kind='ashby' THEN EXISTS (
                    SELECT FROM rolewatch_index.discovery_exact_postings e WHERE e.source_id=i.id
                ) ELSE false END AS discovery_exact
-        FROM active i LEFT JOIN rolewatch_index.extractors x ON x.source_id=i.id
-        WHERE (i.kind<>'extracted' OR x.spec IS NOT NULL OR (%(generate)s AND x.generate_after<=now()))
-          AND CASE WHEN %(ids)s::bigint[] IS NULL
+        FROM active i
+        WHERE CASE WHEN %(ids)s::bigint[] IS NULL
                    THEN CASE WHEN i.kind='workday' THEN 'workday' WHEN i.kind=ANY(%(slow)s) THEN 'slow' ELSE 'boards'
                         END=%(scope)s AND (i.pending_closure IS NOT NULL
                                           OR NOT coalesce(i.feed_read_at>now()-%(covered)s,false))
                    ELSE i.id=ANY(%(ids)s) END
           AND NOT EXISTS (SELECT FROM rolewatch_index.crawl_steps c WHERE c.run_id=%(run)s AND c.source_id=i.id)
-        ORDER BY CASE WHEN i.kind='extracted' THEN i.consecutive_failures END NULLS FIRST,
-                 i.last_complete_read NULLS FIRST, i.id
-    """, {"platform": PLATFORM_HOST_SOURCES, "generate": generate_extractors, "ids": run["source_ids"],
+        ORDER BY i.last_complete_read NULLS FIRST, i.id
+    """, {"platform": PLATFORM_HOST_SOURCES, "ids": run["source_ids"],
           "failures": SOURCE_FAILURE_LIMIT, "first": PAUSED_FIRST_RETRY, "retry": PAUSED_RETRY,
           "scope": run["scope"], "slow": list(SLOW_KINDS), "run": run["id"],
           "covered": feed_covers()}).fetchall()
@@ -677,11 +587,11 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
     return count, held
 
 
-def _pause(conn, source_id, reason="mass_closure_held"):
+def _pause(conn, source_id):
     # A pause for review clears the failure count, so the retry of failure-paused sources leaves it alone.
     kind = conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=0,updated_at=now()
                            WHERE id=%s RETURNING kind""", (source_id,)).fetchone()["kind"]
-    event("index_source_paused", level="warn", reason=_paused_reason(reason, kind))
+    event("index_source_paused", level="warn", reason=_paused_reason("mass_closure_held", kind))
 
 
 def _paused_reason(reason, kind, error=None):
@@ -1219,8 +1129,8 @@ def record_closure_checks(source, candidates, checks):
     return _write(save)[0]
 
 
-def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True, board_gone=False):
-    if count_failure and step["state"] != "complete":
+def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, board_gone=False):
+    if step["state"] != "complete":
         # A source paused for review keeps its cleared count, so a read that started before the pause and fails after
         # it cannot make it look failure-paused.
         failures = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
@@ -1313,9 +1223,7 @@ def _board_presence(conn, source, started, complete):
 
 
 def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
-                       without_posting=(), retry=(), fetched=None, extractor_spec=None, extractor_drift=False,
-                       extractor_revision=None, generation_deferred=False, extractor_terminal=False, stopped=False,
-                       board_gone=False):
+                       without_posting=(), retry=(), fetched=None, stopped=False, board_gone=False):
     """Save one source read of a crawl and its step in one transaction.
 
     started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
@@ -1331,39 +1239,19 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
         closed, held, skipped = 0, False, set(without_posting)
         protected = set()
         empty = {"seen": 0, "new_openings": 0, "new_versions": 0, "closed": 0, "feed_leads": 0, "new_sources": 0}
-        if generation_deferred and not complete:
-            # Another run may be generating this extractor. A failed or skipped attempt must not supersede it.
-            step = {"state": "error", **empty}
-            _record_step(conn, run, source, step, error, duration_ms, 0, count_failure=False)
-            return {**step, "held_for_review": False}
         with _crawl_write_phase(source, "claim_source"):
             read = conn.execute("""UPDATE rolewatch_index.sources SET last_read_complete=%(complete)s,
                                read_started_at=COALESCE(%(started)s,clock_timestamp())
-                               WHERE id=%(id)s AND state<>'retired' AND (kind<>'extracted' OR (
-                                 state='active' AND read_started_at IS NOT DISTINCT FROM %(revision)s))
-                                 AND (read_started_at IS NULL
+                               WHERE id=%(id)s AND state<>'retired' AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
                                RETURNING read_started_at,last_complete_read,pending_closure""",
-                            {"started": started, "complete": complete, "id": source["id"],
-                             "revision": extractor_revision}).fetchone()
+                            {"started": started, "complete": complete, "id": source["id"]}).fetchone()
         if not read:
             step = {"state": "complete", **empty}
             if not stopped:
                 _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
                              round((monotonic() - write_started) * 1000))
             return {**step, "held_for_review": False}
-        extracted_source = source.get("kind") == "extracted"
-        if extracted_source:
-            if extractor_drift:
-                conn.execute("UPDATE rolewatch_index.extractors SET needs_generation=true WHERE source_id=%s",
-                             (source["id"],))
-            elif complete:
-                conn.execute("""
-                    UPDATE rolewatch_index.extractors SET spec=COALESCE(%s,spec),needs_generation=false
-                    WHERE source_id=%s
-                """, (Jsonb(extractor_spec) if extractor_spec else None, source["id"]))
-            elif extractor_terminal:
-                _pause(conn, source["id"], "extractor_unsupported")
         if source.get("aggregator"):
             with _crawl_write_phase(source, "save_leads"):
                 keys, confirmed_gone = save_leads(conn, source["id"], postings, gone, fetched)
@@ -1371,8 +1259,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             skipped = {*without_posting, *confirmed_gone}
             seen, counts = len(keys), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
-            # Extractors already checked each missing detail before reporting it gone.
-            listed, protected = _board_presence(conn, source, read["read_started_at"], complete and not extracted_source)
+            listed, protected = _board_presence(conn, source, read["read_started_at"], complete)
             accepted = [posting for posting in postings if posting["key"] not in protected] if protected else postings
             keys = [posting["key"] for posting in accepted]
             gone_keys = set(gone) - protected
@@ -1423,8 +1310,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                          (source["id"],))
         with _crawl_write_phase(source, "record_step"):
             _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                         count_failure=not (extractor_drift or extractor_terminal), board_gone=board_gone)
-        return {**step, "held_for_review": held, "extractor_specs_accepted": bool(extractor_spec and complete)}
+                         board_gone=board_gone)
+        return {**step, "held_for_review": held}
 
     with _crawl_write_phase(source, "transaction"):
         step, write_ms = _write(save)
@@ -2029,9 +1916,9 @@ def employers_waiting(conn):
 def record_employer_lookups(conn, employers, backoff_days):
     """Record one more lookup of each employer. The wait before the next one doubles with each lookup."""
     conn.cursor().executemany("""
-        INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,evidence,retry_at)
-        VALUES (%(key)s,%(employer)s,%(url)s,now() + make_interval(days => %(first)s))
-        ON CONFLICT (employer_key) DO UPDATE SET evidence=COALESCE(NULLIF(EXCLUDED.evidence,''),discovery_employers.evidence),
+        INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,retry_at)
+        VALUES (%(key)s,%(employer)s,now() + make_interval(days => %(first)s))
+        ON CONFLICT (employer_key) DO UPDATE SET
             attempts=discovery_employers.attempts+1,
             retry_at=now() + make_interval(days => least(%(first)s * 2 ^ discovery_employers.attempts, %(last)s)::int)
     """, [{**employer, "first": backoff_days[0], "last": backoff_days[1]} for employer in employers])
@@ -2041,9 +1928,7 @@ def employer_source_urls(conn):
     """Registered sources that publish employers' own postings, by board_identity. An aggregator's postings are only
     leads."""
     return {board_identity(row["kind"], row["url"]) for row in conn.execute("""
-        SELECT kind,url FROM rolewatch_index.sources WHERE NOT aggregator
-        AND (kind<>'extracted' OR last_complete_read IS NOT NULL)
-    """)}
+        SELECT kind,url FROM rolewatch_index.sources WHERE NOT aggregator""")}
 
 
 def saved_discovery_queries(conn, crawl, scope):

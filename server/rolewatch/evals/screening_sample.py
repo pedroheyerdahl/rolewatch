@@ -11,19 +11,10 @@ from .recordings import private_path, write_json
 
 SAMPLE_VERSION = "screening-sample-v1"
 
-# A same-version requeue can replace assessments.run_id. Keep earlier queue
-# receipts from runs that could have screened, and rank history before the window.
+# Rank history from before the window, so a job first screened earlier counts as a recheck.
 HISTORY = f"""
-WITH first_queued AS (
-    SELECT rp.job_id, min(r.created_at) AS created_at
-    FROM run_postings rp JOIN runs r ON r.id=rp.run_id
-    WHERE rp.disposition IN ('new','updated')
-      AND r.state NOT IN ('queued','running')
-      AND (r.state<>'cancelled' OR r.cancelled_after_collection)
-    GROUP BY rp.job_id
-), history AS (
+WITH history AS (
     SELECT a.version AS id, a.job_id, COALESCE(j.duplicate_of,j.id) AS family, r.created_at, r.kind,
-           COALESCE(q.created_at < r.created_at,false) AS seen_in_earlier_run,
            CASE WHEN a.state='error' THEN 'failed' ELSE a.result->>'outcome' END AS outcome,
            CASE WHEN a.state<>'error' THEN (a.result->>'model_calls')::int>0 END AS used_model,
            COALESCE(a.review IS NOT NULL OR a.result->>'reviewed_by_user'='true',false) AS reviewed,
@@ -34,7 +25,6 @@ WITH first_queued AS (
            j.posting->>'application_url' AS application_url,
            j.review_fingerprint, a.input->>'review_fingerprint' AS saved_fingerprint
     FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
-    LEFT JOIN first_queued q ON q.job_id=a.job_id
     WHERE r.created_at <= %(end)s
       AND ((a.state='error' AND a.attempts>0) OR
            (a.state IN ('complete','review','superseded')
@@ -106,7 +96,7 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
     start = end - timedelta(days=30)
     rows = list(conn.execute(HISTORY, {"end": end}))
     reviewed = reviewed_families(rows, prior_cases)
-    groups = {key: [] for key in ("before_exclusions", "rechecks", "earlier_queue", "reviewed_families", "eligible")}
+    groups = {key: [] for key in ("before_exclusions", "rechecks", "reviewed_families", "eligible")}
     for row in rows:
         if row["created_at"] <= start:
             continue
@@ -114,8 +104,6 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
         groups["before_exclusions"].append(row)
         if row["recheck"]:
             groups["rechecks"].append(row)
-        elif row["seen_in_earlier_run"]:
-            groups["earlier_queue"].append(row)
         elif row["family"] in reviewed:
             groups["reviewed_families"].append(row)
         else:

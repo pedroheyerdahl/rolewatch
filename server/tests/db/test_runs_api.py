@@ -128,7 +128,7 @@ def test_billing_status_stays_in_its_workspace(pilot_client, token):
 
 def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
     with store.db() as conn:
-        run_id = enqueue_run(conn, "live")
+        run_id = enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
         for kind, error, deferred, delay in (
             ("ceiling", INFERENCE_CEILING, True, "1 hour"),
@@ -412,7 +412,7 @@ def test_personal_import_routes_and_workspace_query_are_absent(api_client):
 def preset_jobs(conn, profile):
     from psycopg.types.json import Jsonb
 
-    run_id = enqueue_run(conn, "live")
+    run_id = enqueue_run(conn, "search")
     locations = {"open": ["Anywhere"], "review": [], "submitted": ["São Paulo", "Rio de Janeiro"],
                  "skipped": ["Latin America"]}
     locations = {name: {"arrangement": "remote", "places": places, "posted": False}
@@ -452,7 +452,7 @@ def preset_jobs(conn, profile):
 def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, profile):
     pay = "USD 150,000 per year"
     posting = {**POSTING, "description": f"Build production systems. Salary: {pay}.", "salary": "Not disclosed"}
-    run = enqueue_run(conn, "live")
+    run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
     job_id = store.posting_id(posting)
     record_status(conn, job_id, "Submitted")
@@ -638,7 +638,7 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     job_url = "https://jobs.lever.co/fixture/first"
     board = add_source(conn, "Fixture", "lever", board_url)
     other = add_source(conn, "Other", "lever", "https://api.lever.co/v0/postings/other")
-    run_id = enqueue_run(conn, "live")
+    run_id = enqueue_run(conn, "search")
     first = {**POSTING, "key": "fixture:removed", "url": job_url}
     second = {**POSTING, "key": "fixture:both", "url": "https://jobs.lever.co/fixture/second"}
     for posting in (first, second):
@@ -692,7 +692,7 @@ def test_cover_company_reuses_the_keyrus_board_for_official_links(api_client, co
 def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, application_url, expected):
     url = "https://example.test/posting/apply" if expected else application_url
     posting = {**POSTING, "url": url, "application_url": application_url, "tracker_import": expected is None}
-    run_id = enqueue_run(conn, "live")
+    run_id = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run_id)
     row = api_client.get(f"/api/jobs/{store.posting_id(posting)}").json()
     assert row["posting_url"] == expected
