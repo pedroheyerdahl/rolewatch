@@ -258,7 +258,8 @@ Evaluations use Standard and saved-answer replays use cached replies. Every mode
 `openai_input_usage` and every Exa search logs `exa_usage`, each with
 its step and cost.
 
-Admin shows workspace activity and matching pass outcomes. Last active updates
+Admin shows workspace activity and matching pass outcomes. A pass waiting because
+its account went quiet shows `account_inactive`. Last active updates
 on sign-in or a successful write. Workspace totals start when metering began.
 Evaluation reports track their own spend.
 

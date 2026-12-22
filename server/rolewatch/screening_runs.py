@@ -337,14 +337,13 @@ def queue_match(conn, *, refreshed_at=None):
     return queued and queued["id"]
 
 
-def prioritize_matched_assessments(conn, run_id, job_ids):
+def prioritize_matched_assessments(conn, job_ids):
     """Give queued matches priority while keeping their original run and retry state."""
     conn.execute("""
         UPDATE assessments a SET priority_requested=true FROM jobs j
         WHERE (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
           AND j.id=ANY(%s) AND a.state='queued' AND NOT a.priority_requested
-          AND a.run_id IS DISTINCT FROM %s
-    """, (job_ids, run_id))
+    """, (job_ids,))
 
 
 def save_criteria(conn, settings):
@@ -457,7 +456,6 @@ def claim_replays(conn, run, tried, limit):
     return _claimed(conn, conn.execute(f"""
         WITH due AS (
             SELECT a.workspace_id,a.version FROM assessments a
-            JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             WHERE a.run_id=%s AND a.state='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())
               AND NOT a.version=ANY(%s) AND a.recheck
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED

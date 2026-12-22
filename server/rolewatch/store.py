@@ -38,7 +38,6 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # reuse decisions made under the same screening rules.
 POLICY = "2026-12-preference-rank"
 RANK_ONLY_PREDECESSORS = {"2026-12-preference-rank": "2026-12-failed-read-holds"}
-REQUESTED_SEARCH = "({run}.kind='search' AND {run}.scheduled_for IS NULL) IS TRUE"
 # The squash replaced migrations 8 to 78 with one baseline. A database from before it upgrades with the last release
 # that still had them (commit 5d5975b) first.
 BASELINE = 78
@@ -74,10 +73,10 @@ def _discovery_cycles(conn, _version):
 
 
 def _indexed_queue(conn, _version):
-    conn.execute(f"""ALTER TABLE assessments ADD COLUMN recheck boolean DEFAULT false NOT NULL,
+    conn.execute("""ALTER TABLE assessments ADD COLUMN recheck boolean DEFAULT false NOT NULL,
                                              ADD COLUMN queued_at timestamptz DEFAULT now() NOT NULL;
                      UPDATE assessments a SET queued_at=r.created_at,
-                         priority_requested=a.priority_requested OR {REQUESTED_SEARCH.format(run='r')},
+                         priority_requested=a.priority_requested OR (r.kind='search' AND r.scheduled_for IS NULL),
                          recheck=EXISTS (SELECT FROM assessments prior
                              WHERE (prior.workspace_id,prior.job_id)=(a.workspace_id,a.job_id)
                                AND prior.version<>a.version AND prior.result IS NOT NULL)
@@ -113,6 +112,7 @@ APPLICATION_STAGES = ("Submitted", "Recruiter screen", *INTERVIEW_STAGES, "Offer
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
+REQUESTED_SEARCH = "({run}.kind='search' AND {run}.scheduled_for IS NULL) IS TRUE"
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 MAX_ASSESSMENT_ATTEMPTS = 3
 STATUSES = (
