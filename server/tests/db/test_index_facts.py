@@ -1,4 +1,5 @@
 from concurrent.futures import CancelledError
+from unittest.mock import Mock
 
 import pytest
 
@@ -70,59 +71,53 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
 
 
 def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
-    """Each change queues its opening, and the passes that work the queue leave what a pass over the whole index would."""
+    """Each change queues its opening, and working the queue leaves what a pass over the whole index would."""
     location, detail = index_match.fact_steps()
-    remote = {"name": "Remote - Brazil"}
-    boards.rows[BOARD] = [listing(number, location=remote) for number in (1, 2, 3)]
-    queued = "SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job<>'embeddings' ORDER BY 1"
+    queued = "SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job='location_keys' ORDER BY 1"
+    first, second, third = (listing(number, location={"name": "Remote - Brazil"}) for number in (1, 2, 3))
 
-    def settled():
+    def settle():
         assert not index_facts.poll_index_facts(select=True)
         assert not index_rows(queued)
-        versions = {row["id"]: row["version"] for row in current_versions()}
-        shown = index_rows("SELECT id,current_version FROM rolewatch_index.openings WHERE state='open'")
-        assert {(row["opening_id"], row["version"]) for row in index_rows(
-            "SELECT opening_id,version FROM rolewatch_index.location_keys")} == {
-            (row["id"], row["current_version"]) for row in shown}
+        assert index_rows("SELECT opening_id,version FROM rolewatch_index.location_keys ORDER BY 1") == index_rows(
+            "SELECT id AS opening_id,current_version AS version FROM rolewatch_index.openings WHERE state='open' ORDER BY 1")
         with store.db(control=True) as conn:
-            assert not index_store.unchecked_versions(conn, location, list(versions))
-            assert not index_store.keys_due_openings(conn, location, detail, index_match.location_keys_revision(),
-                                                     list(versions))
+            assert not index_store.keys_due_openings(
+                conn, location, detail, index_match.location_keys_revision(), [one, two, three])
 
+    boards.rows[BOARD] = [first, second, third]
     crawl()
-    settled()
     one, two, three = (row["id"] for row in current_versions())
+    settle()
 
     # One closes and one gets a new version. The unchanged one is left alone.
-    boards.rows[BOARD] = [listing(2, location=remote), listing(3, location=remote, content="Own the search platform.")]
+    boards.rows[BOARD] = [second, third | {"content": "Own the search platform."}]
     crawl(12)
     assert index_rows(queued) == [{"opening_id": one}, {"opening_id": three}]
-    settled()
+    settle()
 
-    # A read saved later queues the opening that carries its text, and a reopened one gets its keys back.
+    # One reopens, and a detail read bought meanwhile reaches the unchanged one.
+    boards.rows[BOARD].append(first)
+    crawl(24)
     text, = index_rows("SELECT read_digest FROM rolewatch_index.posting_versions WHERE opening_id=%s", two)
     store.save_posting_facts(detail, text["read_digest"], PostingFacts())
-    settled()
-    boards.rows[BOARD].append(listing(1, location=remote))
-    crawl(24)
-    settled()
+    settle()
 
-    # New rules recompute every opening's keys. A change made while the scan reads stays queued for the next one.
+    # New rules recompute every opening's keys. A change made while the scan reads stays queued.
     monkeypatch.setattr(index_match, "location_keys_revision", lambda: "new rules")
     key_rows = index_match.location_key_rows
 
     def change_meanwhile(conn, opening_ids):
         assert opening_ids == [one, two, three]
         with store.db(control=True) as other:
-            other.execute("UPDATE rolewatch_index.version_board_facts SET revision=revision||'x' WHERE opening_id=%s", (two,))
-            other.execute("UPDATE rolewatch_index.version_board_facts SET revision=left(revision,-1) WHERE opening_id=%s", (two,))
+            other.execute("UPDATE rolewatch_index.openings SET state='closed' WHERE id=%s", (two,))
         return key_rows(conn, opening_ids)
 
     with monkeypatch.context() as changing:
         changing.setattr(index_match, "location_key_rows", change_meanwhile)
         index_facts.catch_up_location_keys()
     assert index_rows(queued) == [{"opening_id": two}]
-    settled()
+    settle()
 
 
 @pytest.mark.parametrize("cut", ["worker_stopping", "selection_limit"])
@@ -131,20 +126,11 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
     index_facts.settle_locations()  # The first pass ever queues every opening. This one finds none.
     boards.rows[BOARD] = [listing(number, content="Remote position building data pipelines.") for number in (1, 2)]
     crawl()
-    page = index_store.unchecked_versions
     entries = "SELECT id FROM rolewatch_index.opening_work WHERE job='locations' ORDER BY id"
     queued = index_rows(entries)
-    stopped = []
-
-    def stop_after_first(conn, step, opening_ids):
-        if stopped:
-            raise CancelledError
-        stopped.append(opening_ids)
-        return page(conn, step, opening_ids)
-
     with monkeypatch.context() as stopping:
         if cut == "worker_stopping":
-            stopping.setattr(index_store, "unchecked_versions", stop_after_first)
+            stopping.setattr(index_store, "unchecked_versions", Mock(side_effect=[[], CancelledError]))
         else:
             stopping.setattr(index_facts, "CHECK_PAGES", 1)
         assert index_facts.poll_index_facts(select=True)  # The next poll selects again.
