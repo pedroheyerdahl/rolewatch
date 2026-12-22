@@ -1,6 +1,6 @@
 import json
 from decimal import Decimal
-from hashlib import sha256
+import ast
 from pathlib import Path
 
 import pytest
@@ -784,19 +784,18 @@ def test_offices_only_supply_missing_locations():
     assert board_inputs("greenhouse", raw | remote) == remote
 
 
-# The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
-READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
-                "city_countries.json")
-READER_DIGEST = "6cedbc36a37999c536e48909fd4cc48423f03e40ad31f071cb2e811b5ed5e042"
-
-
-def test_reader_edits_decide_the_board_facts_revision():
-    root = Path(index_version.__file__).parent
-    digest = sha256(b"".join(sha256((root / path).read_bytes()).digest() for path in READER_FILES)).hexdigest()
-    assert digest == READER_DIGEST, (
-        f"The board-facts reader changed. If its output changed, set index_version.BOARD_FACTS_REVISION to a new "
-        f"value (the worker then rewrites the board facts of every version). Either way, set READER_DIGEST to "
-        f"{digest}.")
+def test_reader_files_cover_every_module_the_reader_imports():
+    root, files = Path(index_version.__file__).parent, set(index_version.READER_FILES)
+    for name in files:
+        if not name.endswith(".py"):
+            continue
+        for node in ast.walk(ast.parse((root / name).read_text())):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                folder = (root / name).parents[node.level - 1]
+                modules = [folder / node.module] if node.module else [folder / alias.name for alias in node.names]
+                for module in modules:
+                    path = str(module.with_suffix(".py").relative_to(root))
+                    assert path in files, f"{name} imports {path}, so add it to index_version.READER_FILES"
 
 
 class Recorded(dict):

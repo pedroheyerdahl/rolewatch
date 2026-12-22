@@ -337,9 +337,27 @@ def _one_job_per_opening(conn, _version):
                         ADD CONSTRAINT jobs_one_per_opening UNIQUE (opening_id,workspace_id) DEFERRABLE INITIALLY DEFERRED""")
 
 
+def _output_versioned_facts(conn, _version):
+    # A reader or rules change now rereads in the background and saves only what differs, so no row carries a revision.
+    # The two revision columns stay, unused, until the release before this one is gone.
+    conn.execute("""ALTER TABLE rolewatch_index.board_facts_reader
+                        ADD COLUMN read_through text DEFAULT '' NOT NULL, ADD COLUMN settled boolean DEFAULT false NOT NULL;
+                    GRANT SELECT ON rolewatch_index.board_facts_reader TO rolewatch_workspace;
+                    ALTER TABLE rolewatch_index.location_key_lists ALTER COLUMN revision DROP NOT NULL;
+                    DROP INDEX rolewatch_index.version_board_facts_revision;
+                    ALTER TABLE rolewatch_index.version_board_facts
+                        ALTER COLUMN revision DROP NOT NULL, DROP COLUMN location_checked;
+                    DROP TRIGGER board_facts_changed_work ON rolewatch_index.version_board_facts;
+                    CREATE TRIGGER board_facts_changed_work AFTER UPDATE ON rolewatch_index.version_board_facts
+                        FOR EACH ROW WHEN ((OLD.opening_id,OLD.location_digest,OLD.facts)
+                                           IS DISTINCT FROM (NEW.opening_id,NEW.location_digest,NEW.facts))
+                        EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
-              (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening))
+              (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
+              (90, _output_versioned_facts))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 FACT_READ_LOCK = 111931

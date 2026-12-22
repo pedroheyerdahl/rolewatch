@@ -56,6 +56,8 @@ def settle_silent(backlog):
         with db(control=True) as conn:
             postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
             settled_keys = [key for key in keys if (posting := postings.get(backlog[key])) is not None
+                            # Until the board facts refresh reaches a version, its key can hold an earlier reading.
+                            and description_facts.read_key(posting, description_facts.LOCATION_STEP) == key
                             and description_facts.location_silent(posting)]
         for key in settled_keys:
             del backlog[key]
@@ -133,14 +135,14 @@ def read_details(detail, *, funded):
 
 def location_keys_scan(conn, scan_id, opening_ids=None, *, reads_before=None):
     """Refresh the demanded openings, or the next page of the queue on a scheduled scan."""
-    location, detail = index_match.fact_steps()
+    location, _ = index_match.fact_steps()
     # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
     horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
     work = [] if opening_ids is not None else index_store.opening_work(conn, "location_keys", KEYS_PER_SCAN)
     due = []
     for page in batched(sorted({entry["opening_id"] for entry in work} if opening_ids is None else opening_ids), CHECK_PAGE):
         store.check_worker_stopping()
-        due += index_store.keys_due_openings(conn, location, detail, index_match.location_keys_revision(), list(page))
+        due += index_store.openings_with_location_read(conn, location, list(page))
     emptied = opening_ids is None and len(work) < KEYS_PER_SCAN
     return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), work,
                                     reads_before if emptied else None)
@@ -153,8 +155,8 @@ def refresh_location_keys(opening_ids=None, *, reads_before=None):
     with db(control=True, read_snapshot=True) as conn:
         keys = location_keys_scan(conn, scan_id, opening_ids, reads_before=reads_before)
     with db(control=True) as conn:
-        if index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
-            index_store.finish_location_keys_work(conn, keys.work)
+        if index_store.save_location_keys(conn, keys):
+            index_store.finish_location_keys_work(conn, keys)
             return keys
     event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
     return None
@@ -162,9 +164,8 @@ def refresh_location_keys(opening_ids=None, *, reads_before=None):
 
 def catch_up_location_keys():
     """Queue what changed, then publish scheduled scans until one empties the queue. Keys need no paid call, so they
-    never wait on the paid reads, and after a rules or reader change every key is recomputed in one pass instead of
-    KEYS_PER_SCAN an hour.
-    Until then matching keeps the postings without current keys, unfiltered."""
+    never wait on the paid reads, and after a rules change every key is recomputed in one pass instead of KEYS_PER_SCAN
+    an hour. Until then matching filters by the keys saved before."""
     try:
         with db(control=True) as conn:
             reads_before = index_store.queue_saved_reads(conn, index_match.fact_steps(), index_match.location_keys_revision())
@@ -187,8 +188,7 @@ def finish_detail_demand(step_digest, detail_digest):
         ready = {row["opening_id"] for row in page if row["active"] and row["saved"] and not row["detail_pending"]}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
-                index_store.finish_detail_demand(conn, page, ready, step_digest, detail_digest,
-                                                 index_match.location_keys_revision())
+                index_store.finish_detail_demand(conn, page, ready, step_digest, detail_digest)
     except CancelledError:
         raise
     except Exception as exc:
@@ -217,8 +217,8 @@ def run_index_facts(*, select=False):
 
 
 def check_open_postings():
-    """Bring the free work on open postings up to date. The location keys go first, since matching filters by location
-    only through current keys and a rules change makes them all stale. Then code checks the unread locations, and the
+    """Bring the free work on open postings up to date. The location keys go first, so matching gets a rules change
+    before the slower check. Then code checks the unread locations, and the
     keys of those it settled catch up. Returns True when versions are left to check."""
     catch_up_location_keys()
     unchecked = settle_locations()

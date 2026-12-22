@@ -33,7 +33,7 @@ from .emails import email_configured, send_first_matches_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
 from .store import (ACTIVE_WORKSPACE, WorkspaceBlocked, bind_connection_pool, bind_run_claim,
                     bind_workspace, check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
-                    refresh_due_workspaces, require_database_schema, stop_worker_work_on_exit, worker_draining,
+                    refresh_due_workspaces, require_database_schema, run_apart, stop_worker_work_on_exit, worker_draining,
                     worker_slot, worker_stopping)
 from .telemetry import context, event, failure_reason, stage
 
@@ -399,8 +399,11 @@ def facts_due(job, now, hour):
 
 
 def refresh_board_facts():
-    if refreshed := index_store.refresh_board_facts():
-        event("index_board_facts_refreshed", seen=refreshed)
+    """After a reader change, read the index's board facts again, about an hour's work, in a process of its own."""
+    with db(control=True) as conn:
+        unsettled = index_store.board_facts_unsettled(conn)
+    if unsettled and (code := run_apart("rolewatch.board_facts_refresh")):
+        raise RuntimeError(f"Board facts refresh exited with {code}")
 
 
 def background_jobs(worker_id, admin, send_emails):

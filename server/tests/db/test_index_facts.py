@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, stops, store
+from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, stops, store, worker
 from rolewatch import index_facts
 from rolewatch.index_facts import _check_apart as check_apart
 from rolewatch.ai_steps import digests, reading_digests
@@ -62,12 +62,20 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
         checked.setattr(index_store, "postings_for_facts", lambda *_, **__: pytest.fail("Checked a version again"))
         assert not index_facts.poll_index_facts(select=True)
 
-    # A board reader change gives the version a new read key, so code checks it again.
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.version_board_facts SET revision='stale' WHERE opening_id=%s",
-                     (paid["id"],))
+    # A board reader change saves only the facts that differ, under a new read key, so code checks that version again.
+    saved = "SELECT opening_id,facts,xmin::text FROM rolewatch_index.version_board_facts ORDER BY 1"
+    before = index_rows(saved)
+    text, = index_rows("SELECT posting->>'title' AS title FROM rolewatch_index.posting_versions WHERE opening_id=%s", paid["id"])
+    revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
+    read_facts = index_version.read_board_facts
+    monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
+    monkeypatch.setattr(index_version, "read_board_facts", lambda kind, posting: (
+        revised.model_dump(mode="json") if posting["title"] == text["title"] else read_facts(kind, posting)))
+    monkeypatch.setattr(index_store, "BOARD_FACTS_PAGE", 1)
     index_store.activate_board_facts_reader()
-    assert index_store.refresh_board_facts() == 1
+    assert index_store.refresh_board_facts() == (3, 1)
+    assert index_store.refresh_board_facts() == (0, 0)
+    assert [new["opening_id"] for old, new in zip(before, index_rows(saved)) if old != new] == [paid["id"]]
     assert index_rows("SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": paid["id"]}]
 
 
@@ -86,9 +94,6 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
             """SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                WHERE o.state='open' ORDER BY 1""")
-        with store.db(control=True) as conn:
-            assert not index_store.keys_due_openings(
-                conn, location, detail, index_match.location_keys_revision(), [one, two, three])
 
     boards.rows[BOARD] = [first, second, third]
     crawl()
@@ -108,7 +113,10 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
     store.save_posting_facts(detail, text["read_digest"], PostingFacts())
     settle()
 
-    # New rules recompute every opening's keys. A change made while the scan reads stays queued.
+    # New rules recompute every opening's keys and write only those that differ. A change made while the scan reads
+    # stays queued.
+    saved_keys = "SELECT k.*,k.xmin::text AS written FROM rolewatch_index.location_keys k ORDER BY opening_id"
+    before = index_rows(saved_keys)
     monkeypatch.setattr(index_match, "location_keys_revision", lambda: "new rules")
     key_rows = index_match.location_key_rows
 
@@ -122,6 +130,7 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
         changing.setattr(index_match, "location_key_rows", change_meanwhile)
         index_facts.catch_up_location_keys()
     assert index_rows(queued) == [{"opening_id": two}]
+    assert index_rows(saved_keys) == before
     settle()
 
 
@@ -147,11 +156,14 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
     assert not index_rows(entries)
 
 
-def test_the_check_runs_in_a_process_of_its_own(boards, monkeypatch):
+def test_the_check_and_the_board_refresh_run_in_processes_of_their_own(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1, location={"name": "Remote - Brazil"}, content="Build our search platform.")]
     crawl()
     assert not check_apart()
     assert len(index_rows("SELECT 1 FROM rolewatch_index.location_keys")) == 1
+    index_store.activate_board_facts_reader()
+    worker.refresh_board_facts()
+    assert index_rows("SELECT settled FROM rolewatch_index.board_facts_reader") == [{"settled": True}]
     # Its failures reach the admin as the worker's own do.
     with monkeypatch.context() as failing:
         failing.setattr(stops, "_seen", set())
@@ -169,11 +181,11 @@ def test_selection_retries_superseded_key_publication(boards, monkeypatch, super
     publish = index_store.save_location_keys
     scans = []
 
-    def publish_after_another_scan(conn, keys, revision):
+    def publish_after_another_scan(conn, keys):
         if len(scans) < superseded:
             with store.db(control=True) as registry:
                 index_store.start_location_keys_scan(registry)
-        scans.append(publish(conn, keys, revision))
+        scans.append(publish(conn, keys))
         return scans[-1]
 
     monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
@@ -199,10 +211,10 @@ def test_detail_demand_retries_unsaved_keys_without_replacing_the_saved_read(boa
 
     save_keys = index_store.save_location_keys
 
-    def fail_targeted_publish(conn, keys, revision):
+    def fail_targeted_publish(conn, keys):
         if keys.rows[0][0] == opening:
             raise RuntimeError("fixture publication failure")
-        return save_keys(conn, keys, revision)
+        return save_keys(conn, keys)
 
     with monkeypatch.context() as fail_publication:
         fail_publication.setattr(index_store, "save_location_keys", fail_targeted_publish)

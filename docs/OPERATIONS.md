@@ -500,45 +500,43 @@ WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
 ### Versioned index board facts
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
-and the raw fields each board-facts mapping in `boards/facts.py` declares. The reader
-revision is the constant `index_version.BOARD_FACTS_REVISION`. Change it only when the
-reader's output changes: every change rewrites the board facts of every version, which
-takes hours. Board facts live in `version_board_facts`, one row per version, apart from
-the posting payloads, so that rewrite stays inside that table. A version without a row
-has no saved facts: a trimmed one, or one saved by a release that wrote elsewhere, which
-its next sighting fills. A unit test in
-`tests/unit/test_board_facts.py` hashes the reader's files and fails on any edit until its
-`READER_DIGEST` is updated, so each edit decides whether to bump the revision. The API
-and worker activate the revision at startup.
-A changed revision also invalidates the location keys used for matching. Until
-each posting's keys are rebuilt, it passes the location prefilter and loses any
-confirmed-location ranking boost. Each location-key scan covers up to 50,000
-queued openings, and every hourly reads selection publishes scans until the
-queue is empty before it starts the paid reads, which can run for an hour or fail, so a
-new revision is caught up at the start of that selection. The scans and the location check
-run in a process of their own: inside the worker, one scan beside a crawl took about an
-hour, against two minutes alone. A catch-up that fails or does not finish records
-the urgent stop `index_location_keys_failed`.
+and the raw fields each board-facts mapping in `boards/facts.py` declares. Board facts
+live in `version_board_facts`, one row per version, apart from the posting payloads. A
+version without a row has no saved facts: a trimmed one, or one saved by a release that
+wrote elsewhere, which its next sighting fills.
+
+The reader's revision, `index_version.BOARD_FACTS_REVISION`, comes from the code of
+`index_version.READER_FILES`, without comments, docstrings or layout, so an edit needs no
+bump. The API and worker activate it at startup. When it changed, the worker reads every
+version again from its saved payload, in a process of its own
+([board_facts_refresh.py](../server/rolewatch/board_facts_refresh.py)), and writes only
+the facts that differ. `board_facts_reader.read_through` holds the version the pass
+reached, so a deploy resumes it, and `settled` turns true at the end. The pass reads about
+1,200 versions a second on one core, so allow about an hour for 3.2 million, and it uses
+no source requests or paid reads. A version whose facts changed can get a new location
+read key, so a paid location read of it repeats when a screening next reaches it. Until
+the pass ends, matching and screening read board facts from the saved payload with the
+running reader, so a change applies at once. Follow it with
+`SELECT read_through, settled FROM rolewatch_index.board_facts_reader`, and find its
+result in the worker log under `index_board_facts_refreshed`.
+
+The location keys used for matching follow the eligibility rules, the reader and the
+description steps. When one of those changes, the hourly facts selection computes every
+open posting's keys again and writes only those that differ. The saved keys keep
+filtering until then, and ranked pages are always checked with the running rules, so for
+that time a search can only miss a posting the earlier rules left out. Each scan covers
+up to 50,000 queued openings, and every hourly reads selection publishes scans until the
+queue is empty before it starts the paid reads, which can run for an hour or fail. The
+scans and the location check run in a process of their own: inside the worker, one scan
+beside a crawl took about an hour, against two minutes alone. A catch-up that fails or
+does not finish records the urgent stop `index_location_keys_failed`.
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
 candidates it already found and records the stop `index_match_cut` for the
 workspace; repeated cuts usually mean the location keys are behind.
-The worker refreshes older verified facts in background batches from saved
-posting payloads, starting with the current versions of open postings. Until the
-batch reaches a version, matching and screening read its board facts from the
-saved payload with the running reader, so a reader change never leaves a posting
-without its board location. The refresh only saves that work. It uses no source
-requests or paid reads.
-Check the share of open postings with current board facts and the number of new
-posting versions during the first few crawls after deploy.
 
-Keep every file that supplies reader behavior, including the location data, in the
-test's `READER_FILES`. When unsure whether an edit changes output, compare the reader
-on both trees and replay the same fixtures to check saved board facts and posting
-version keys. For equivalent behavior, preserve the active revisions or provide a
-migration for existing facts and keys. When saved facts need to change, replay
-affected postings through `index_version.read_board_facts` and check that the
-resulting facts lead to the expected eligibility decisions. Run the
-`posting_facts_board` and `eligibility_check` benchmarks and plan for the refresh.
+Before a change to the reader or the rules ships, compare its output on both trees over
+real postings, and check that the facts that change lead to the expected eligibility
+decisions. Run the `posting_facts_board` and `eligibility_check` benchmarks.
 
 ## Backups and recovery
 

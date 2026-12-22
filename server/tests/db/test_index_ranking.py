@@ -5,7 +5,6 @@ from base64 import b64encode
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
-from uuid import uuid4
 
 import psycopg
 import pytest
@@ -104,9 +103,6 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         ref = {index_version.INDEX_BOARD_VERSION: row["version"], "key": conn.execute(
             "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
     old_revision = index_version.BOARD_FACTS_REVISION
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.version_board_facts SET revision='zzz' WHERE version=%s",
-                     (row["version"],))
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     replacement = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field",
                                                             ref="company", quote="Acme")]))
@@ -134,9 +130,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         assert PostingFacts.model_validate(store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
     with monkeypatch.context() as older_worker:
         older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
-        assert index_store.refresh_board_facts() == 0
+        assert index_store.refresh_board_facts() == (0, 0)
     reader.reset_mock()
-    assert index_store.refresh_board_facts() == 3
+    assert index_store.refresh_board_facts() == (3, 3)
     assert boards.reads == reads_before and reader.call_count == 3
     with store.db(control=True) as conn:
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
@@ -294,13 +290,13 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
-        conn.execute("""WITH list AS (INSERT INTO rolewatch_index.location_key_lists (id,revision,confirmed)
-                                      VALUES (gen_random_uuid(),%s,%s) RETURNING id)
+        conn.execute("""WITH list AS (INSERT INTO rolewatch_index.location_key_lists (id,confirmed)
+                                      VALUES (gen_random_uuid(),%s) RETURNING id)
                         INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
                         SELECT o.id,o.current_version,'{}',(SELECT id FROM list),'0' FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                         WHERE o.id=ANY(%s)""",
-                     (index_match.location_keys_revision(), search_keys(Settings()), list(confirmed)))
+                     (search_keys(Settings()), list(confirmed)))
         boosted = sorted(((opening, score + index_match.CONFIRMED_BOOST * (opening in confirmed))
                           for opening, score in exact), key=lambda row: (-row[1], row[0]))
         assert ranked_scores(conn, vectors, Settings(), limit=10) == boosted[:10]
@@ -311,32 +307,25 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
     assert ensure_search_indexes() == ["openings_role"]
 
 
-def test_stale_key_lookup_starts_from_the_smaller_side_of_the_scan(disposable_database):
+def test_stale_key_lookup_starts_from_the_new_reads(disposable_database):
     with store.db(control=True) as conn:
         steps = list(index_match.fact_steps())
-        current = uuid4()
 
         def plan(horizon):
             return str(conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
-                                    {"steps": steps, "current_lists": [current], "horizon": horizon}).fetchall())
+                                    {"steps": steps, "horizon": horizon}).fetchall())
 
-        # A new revision has few keys but a backlog of saved reads.
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP CONSTRAINT version_board_facts_opening_id_version_fkey")
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_xid)
                         SELECT %s,md5(n::text),'{}',n::text::xid8 FROM generate_series(1,50000) n""", (steps[0],))
-        conn.execute("""INSERT INTO rolewatch_index.version_board_facts (opening_id,version,revision,facts,location_digest)
-                        SELECT n,'v','','{}',md5(n::text) FROM generate_series(1,50000) n""")
+        conn.execute("""INSERT INTO rolewatch_index.version_board_facts (opening_id,version,facts,location_digest)
+                        SELECT n,'v','{}',md5(n::text) FROM generate_series(1,50000) n""")
         conn.execute("CREATE INDEX board_location_digest ON rolewatch_index.version_board_facts (location_digest)")
         conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
-                        SELECT n,'v','{}',CASE WHEN n<=10 THEN %s ELSE %s END,'0' FROM generate_series(1,50000) n""",
-                     (current, uuid4()))
+                        SELECT n,'v','{}',gen_random_uuid(),'0' FROM generate_series(1,50000) n""")
         conn.execute("ANALYZE rolewatch_index.saved_facts,rolewatch_index.version_board_facts,"
                      "rolewatch_index.location_keys")
-        assert "saved_facts_pkey" in plan("0")
-
         # After a complete scan, only the newest reads need a lookup against the keys.
-        conn.execute("UPDATE rolewatch_index.location_keys SET list_id=%s", (current,))
-        conn.execute("ANALYZE rolewatch_index.location_keys")
         assert "saved_facts_saved_xid" in plan("49990")
 
 
@@ -375,12 +364,10 @@ def test_location_keys_catch_up_on_every_selection_before_the_slow_steps(boards,
         for row in conn.execute("SELECT location_digest FROM rolewatch_index.version_board_facts").fetchall():
             store.save_posting_facts(step, row["location_digest"], PostingFacts(), conn=conn)
 
-    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys k JOIN rolewatch_index.location_key_lists l ON l.id=k.list_id WHERE l.revision=%s"
-
     def refused(**_):
         # The code check and the paid reads can run for an hour or be cut short by a deploy, so the keys are already
         # current.
-        assert index_rows(current, index_match.location_keys_revision()) == [{"n": 3}]
+        assert index_rows("SELECT count(*) AS n FROM rolewatch_index.location_keys") == [{"n": 3}]
         raise RuntimeError("The code check failed")
 
     monkeypatch.setattr(index_facts, "settle_locations", refused)

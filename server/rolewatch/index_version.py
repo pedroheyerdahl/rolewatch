@@ -5,7 +5,7 @@ from hashlib import sha256
 from pydantic import ValidationError
 
 from .boards.facts import board_facts, board_inputs
-from .content_hash import digest
+from .content_hash import code_revision, digest
 from .posting_facts import PostingFacts
 
 EMBEDDING_TEXT_CHARS = 2000
@@ -14,20 +14,22 @@ POSTING_TEXT = "{title}\n{description}"
 INDEX_BOARD_VERSION = "index_board_version"
 # Publisher fields that define an index version, beside the raw fields the board-facts mapping reads.
 POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "description")
-# The board-facts reader's output version. Change it only when the reader's output changes: the worker then re-saves
-# the board facts of every version (millions of rewrites in version_board_facts over hours).
-# Reads never wait for it: board_facts_of reads a version the refresh has not reached with the running reader.
-# tests/unit/test_board_facts.py fails on any edit to the reader's files until its digest is updated, so each edit
-# decides whether the output changed.
-BOARD_FACTS_REVISION = "ba3f64a555a44d72595660d909242c45ffcba55050158b168ace21990246f39e"
+# The board-facts reader and every file it reads.
+READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
+                "city_countries.json")
+# An edit to the reader makes the worker read every version again and save the facts that changed
+# (index_store.refresh_board_facts). Reads never wait for it: until it ends, board_facts_of uses the running reader.
+BOARD_FACTS_REVISION = code_revision(*READER_FILES)
 # A version's saved board facts, if any, as `b`, beside `v`, its posting_versions row. A version without a row has
 # no facts yet (a trimmed one never gets them).
 BOARD_FACTS_JOIN = """LEFT JOIN rolewatch_index.version_board_facts b
     ON (b.version,b.opening_id)=(v.version,v.opening_id)"""
-# A version's board facts as the running reader states them (see board_facts_of): the saved ones when this reader
-# wrote them, else the version's posting and source kind to read them from. Needs BOARD_FACTS_JOIN.
-_STALE_BOARD = "b.revision IS DISTINCT FROM %(board_revision)s"
-BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT ({_STALE_BOARD}) THEN b.facts END AS board_facts,
+# A version's board facts as the running reader states them (see board_facts_of): the saved ones once the refresh has
+# checked them all against this reader, else the version's posting and source kind to read them from. Needs
+# BOARD_FACTS_JOIN.
+_STALE_BOARD = """(b.version IS NULL OR NOT EXISTS (
+        SELECT FROM rolewatch_index.board_facts_reader WHERE settled AND revision=%(board_revision)s))"""
+BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT {_STALE_BOARD} THEN b.facts END AS board_facts,
     CASE WHEN {_STALE_BOARD} THEN v.posting END AS board_posting,
     CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
 
