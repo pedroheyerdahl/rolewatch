@@ -36,7 +36,8 @@ STOPS = {
     "index_location_keys_failed": "Location keys stopped updating, so matching ranks postings without the location filter",
     "index_match_cut": "A search's ranking reached its time limit and screened fewer candidates",
     "index_embedding_failed": "Index embedding failed",
-    "index_dedup_failed": "Index deduplication failed",
+    "index_dedup_failed": "Index deduplication failed on an opening or a pass, which a later pass retries",
+    "index_dedup_stalled": "Index deduplication keeps failing",
     "index_coverage_failed": "The coverage scorecard failed",
     "closure_audit_failed": "The weekly closure audit failed",
     "index_retention_failed": "Index retention failed",
@@ -53,11 +54,12 @@ STOPS = {
     "invite_request_email_failed": "An invite request alert failed",
     "first_matches_email_failed": "A first-matches email failed",
     "location_unread": "Jobs were held out of inboxes because no reader could place their location",
+    "location_unverified": "A job was held out of inboxes because its location reading quoted text the posting lacks",
     "rescreen_deferred": "Screening kept saved results for jobs whose index version and listing are both gone",
     "watchdog": "Expected work did not happen",
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
-          "index_harvest_failed", "index_facts_failed", "index_location_keys_failed", "index_embedding_failed", "index_dedup_failed",
+          "index_harvest_failed", "index_facts_failed", "index_location_keys_failed", "index_embedding_failed", "index_dedup_stalled",
           "index_coverage_failed", "closure_audit_failed", "index_retention_failed",
           "workday_feed_failed", "worker_pass_failed", "background_job_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
@@ -80,8 +82,8 @@ def _stop(record):
     if kind not in STOPS:
         return None
     workspace = fields.get("workspace_id") or context_fields().get("workspace_id")
-    # An unread label is the reader's gap, the same in every account that screens the job.
-    if (workspace == str(INDEX_WORKSPACE_ID) or kind == "location_unread"
+    # An unread location is the reader's gap, the same in every account that screens the job.
+    if (workspace == str(INDEX_WORKSPACE_ID) or kind in ("location_unread", "location_unverified")
             or (kind == "paid_limit_reached" and reason.startswith("shared_"))):
         workspace = None
     return kind, reason, workspace

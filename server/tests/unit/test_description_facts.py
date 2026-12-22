@@ -172,6 +172,24 @@ def test_an_area_quote_that_drops_a_bracket_still_grounds():
     assert (dropped, facts.work_options.unread_cause) == ({}, None)
 
 
+@pytest.mark.parametrize("quote, title, claimed, failed", [
+    # The reader sees the labels and the kept passages one after another, so it can quote across a gap.
+    ("Remote role.\nYou must live in Poland.", "Engineer", [("description", "Remote role.\n…\nYou must live in Poland.", False)], False),
+    ("Remote, Poland\nRemote role.", "Engineer", [("description", "Remote, Poland\n…\nRemote role.", False)], False),
+    ("Remote role.\nYou must live in Spain.", "Engineer", [], True),
+    # Only the title states it, so it stays uncertain.
+    ("Engineer (Remote Poland)", "Engineer (Remote Poland)", [("board_field", "Engineer (Remote Poland)", True)], False),
+])
+def test_a_quote_is_checked_passage_by_passage_and_against_the_title(quote, title, claimed, failed):
+    description = "Remote role.\nWe build tools for clinics.\nYou must live in Poland."
+    reading = empty_reading(work_options=[option("remote", quote, hiring_area=["PL"])])
+    facts, _ = description_facts.ground(reading, description, ["Remote, Poland"], title)
+    options = facts.work_options
+    assert [(claim.source, claim.quote, claim.value.uncertain) for claim in options.claims] == claimed
+    assert (options.unread_cause == "read_failed") is failed
+    assert [claim.value.hiring_area for claim in options.unverified] == ([["PL"]] if failed else [])
+
+
 def test_a_partly_unmapped_hiring_area_leaves_the_read_incomplete():
     description = "Fully remote within Brazil or Patagonia."
     reading = empty_reading(work_options=[option("remote", description, hiring_area=["BR", "ZZ"])])

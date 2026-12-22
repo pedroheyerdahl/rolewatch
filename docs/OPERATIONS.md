@@ -469,7 +469,9 @@ crawls: hourly, and again at once while a pass compared some. A pass stops after
 waiting first. Its model calls count against the background share of the
 [daily inference ceiling](#daily-inference-ceiling); when the share is spent,
 comparisons stop at the first pair that needs one, so the backlog waits. Check the worker log for
-`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`.
+`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`. A failed comparison or
+pass waits for the next pass and shows in the daily digest. When three passes in a
+row leave a failure, the urgent stop `index_dedup_stalled` fires.
 
 Ranking reads an HNSW index on the embeddings and an index from an embedded
 text to its posting versions. Before each embedding pass the worker builds

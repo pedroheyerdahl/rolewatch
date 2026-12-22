@@ -122,6 +122,9 @@ ZONE_TOKEN = rf"\b(?:(?:utc|gmt)(?:[+-]\d{{1,2}}(?::[0-5]\d)?(?![\w:])|(?![+-]))
 # A declined sponsorship says no in its quote. "We may sponsor visas" does not.
 DECLINED = r"\b(?:not|no|never|cannot|unable|unavailable|without)\b|n['’]t\b"
 
+# Where a quote that joins passages may break: a line, an ellipsis, or a sentence.
+PASSAGE_BREAK = re.compile(r"\n+|…|\.{3}|(?<=[.!?])\s+")
+
 INSTRUCTIONS = """Report what this job posting's description states. The payload holds the title and the
 description. The title is context. Quote only from the description.
 Every value you report needs evidence in its own quote, and the words you copy as evidence (zone_words, places,
@@ -505,7 +508,7 @@ def read(posting, step) -> tuple[PostingFacts, Counter]:
     """The grounded facts, and the quotes dropped per field. A failed call raises."""
     if step == LOCATION_STEP and location_silent(posting):
         return PostingFacts(), Counter()
-    return ground(reply(posting, step), posting["description"], labels(posting))
+    return ground(reply(posting, step), posting["description"], labels(posting), posting["title"])
 
 
 def read_key(posting, step=STEP):
@@ -522,7 +525,7 @@ def extract(posting, step) -> tuple[PostingFacts, dict]:
 
 def facts_to_save(posting, reading, step):
     """Ground a reading against the posting and compact it for saving."""
-    facts, dropped = ground(reading, posting["description"], labels(posting))
+    facts, dropped = ground(reading, posting["description"], labels(posting), posting["title"])
     if dropped:
         event("description_quotes_dropped", level="warn", step=step, quote_not_found_count=sum(dropped.values()))
     return facts, kept_reading(reading, posting["description"])
@@ -773,6 +776,8 @@ def zone_range(words, quote):
 
 
 def location_area(places):
+    # The reader writes the European Union as `EU`, in the form of a country code.
+    places = [place.casefold() if place == "EU" else place for place in places or ()]
     if not places or any(p not in country_data.COUNTRIES["names"] and p not in country_data.REGIONS
                          and p != "anywhere" for p in places):
         return None
@@ -812,41 +817,73 @@ def residence_zone(words, citation):
         return zone_range(words, citation)
 
 
-def location_claim(item, description, board):
-    """Ground the reader's typed evidence. A citation never has to encode the kind of claim."""
-    label = next((entry for entry in board if matching_posting_quote(item.quote, entry)), None)
-    quote = label or matching_posting_quote(item.quote, description)
-    if not quote:
-        return None, True
-    uncertain = False
-    if not label:
-        named = item.mode and states(posting_facts.MODE_WORDS[item.mode], quote)
-        kept, uncertain = work_evidence(quote, description, item.mode if named else None)
-        if not kept:
-            return None, False
+def cited_passages(quote, description, board):
+    """The posting's own text for a quote: the labels that hold it, and the passages of the description that do. Both
+    are empty when the posting lacks any part of it. The reader sees the labels and the kept passages one after
+    another, so it can quote across a gap between them. Such a quote is checked passage by passage."""
+    def held(text, source):
+        found = matching_posting_quote(text, source)
+        return found if in_quote(found, source) else None
+
+    parts = [quote] if quote else []
+    if quote and not any(matching_posting_quote(quote, source) for source in (*board, description)):
+        parts = [part for part in PASSAGE_BREAK.split(quote) if re.search(r"\w", part)]
+    labels, passages = [], []
+    for part in parts:
+        if label := next((entry for entry in board if matching_posting_quote(part, entry)), None):
+            labels.append(label)
+        elif passage := matching_posting_quote(part, description) if len(parts) == 1 else held(part, description):
+            passages.append(passage)
+        else:
+            return [], []
+    return list(dict.fromkeys(labels)), list(dict.fromkeys(passages))
+
+
+def location_claim(item, title, description, board):
+    """The claim the posting's text supports, or None, and what the reader reported when a citation fails. A citation
+    never has to encode the kind of claim."""
     codes = list(dict.fromkeys(item.countries))
     if not all(code in country_data.COUNTRIES["names"] for code in codes):
         codes = []
-    sites = [site for site in item.worksites if in_quote(site, quote)]
-    evidence = [quote]
     area = location_area(item.hiring_area)
+    # An area or a worksite no code maps could be anywhere.
+    unmapped = item.hiring_area and not area or item.worksites and not codes
+    unverified = Claim(value=WorkOption(
+        mode=item.mode, hiring_area=area or ("anywhere" if unmapped else None), worksite_countries=codes or None),
+        source="description", ref="description", quote=item.quote)
+    labels, passages = cited_passages(item.quote, description, board)
+    # A title is loosely written, so an option only it states is uncertain, as one the board reads from it is.
+    titled = not (labels or passages) and matching_posting_quote(item.quote, title)
+    if not (labels or passages or titled):
+        return None, unverified
+    uncertain = bool(titled)
+    if passages:
+        named = [text for text in passages if item.mode and states(posting_facts.MODE_WORDS[item.mode], text)]
+        read = [work_evidence(text, description, item.mode if named else None) for text in named or passages]
+        doubts = [doubt for kept, doubt in read if kept]
+        if not doubts:
+            return None, None
+        uncertain = all(doubts)
+    evidence = [titled] if titled else [*labels, *passages]
+    quote = PASSAGE_MARK.join(evidence)
+    sites = [site for site in item.worksites if in_quote(site, quote)]
     failed = bool(item.hiring_area and not area)
     if area and item.area_quote:
-        citation = (matching_posting_quote(item.area_quote, description)
-                    or next((entry for entry in board if matching_posting_quote(item.area_quote, entry)), None))
-        if not citation:
+        area_labels, area_passages = cited_passages(item.area_quote, description, board)
+        citations = area_passages or area_labels
+        if not citations and not matching_posting_quote(item.area_quote, title):
             failed = uncertain = True
             area = None
-        elif citation not in quote:
-            evidence.append(citation)
-    zone_quote = matching_posting_quote(item.zone_quote, description)
+        evidence += [text for text in citations if text not in quote]
+    zone_labels, zone_passages = cited_passages(item.zone_quote, description, board)
+    zone_quote = PASSAGE_MARK.join([*zone_labels, *zone_passages])
     zone = residence_zone(item.zone_words, zone_quote)
     if zone and zone_quote not in quote:
         evidence.append(zone_quote)
     if item.zone_words and not zone_quote:
         failed = True
     if not (item.mode or area or sites or zone):
-        return None, failed
+        return None, unverified if failed else None
     basis = item.area_basis if area else None
     if item.mode == "remote" and codes and not area and not sites:
         basis = "partial"
@@ -858,9 +895,8 @@ def location_claim(item, description, board):
                        worksite_countries=codes if codes and (office or sites) else None,
                        attendance=item.attendance if in_quote(item.attendance, quote) else None,
                        located_utc_range=zone)
-    source = "board_field" if label else "description"
-    return Claim(value=value, source=source, ref="location" if label else source,
-                 quote=PASSAGE_MARK.join(dict.fromkeys(evidence))), failed
+    source, ref = (("description", "description") if passages else ("board_field", "title" if titled else "location"))
+    return Claim(value=value, source=source, ref=ref, quote=PASSAGE_MARK.join(dict.fromkeys(evidence))), unverified if failed else None
 
 
 def requirement(reading: RequirementReading, quote):
@@ -1061,16 +1097,17 @@ def readings(reading: LocationReading | DetailReading):
             yield from ((field, item) for item in (items if isinstance(items, list) else [items] if items else []))
 
 
-def ground(reading: LocationReading | DetailReading, description: str, board=()) -> tuple[PostingFacts, Counter]:
+def ground(reading: LocationReading | DetailReading, description: str, board=(), title="") -> tuple[PostingFacts, Counter]:
     """The saved and synchronous paths validate the same evidence."""
-    found, dropped = {name: [] for name in PostingFacts.model_fields}, Counter()
+    found, dropped, unverified = {name: [] for name in PostingFacts.model_fields}, Counter(), []
     for name, item in readings(reading):
         if name == "work_options":
-            claim, failed = location_claim(item, description, board)
+            claim, failed = location_claim(item, title, description, board)
             if claim:
                 found[name].append(claim)
             if failed:
                 dropped[name] += 1
+                unverified.append(failed)
             continue
         if not (quote := matching_posting_quote(item.quote, description)):
             dropped[name] += 1
@@ -1080,7 +1117,8 @@ def ground(reading: LocationReading | DetailReading, description: str, board=())
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A missing quote may be the pay tier or work option that admits this applicant.
     return PostingFacts(**{
-        name: Fact(claims=items, unread_cause="read_failed" if name in ("pay", "work_options") and dropped[name] else None)
+        name: Fact(claims=items, unread_cause="read_failed" if name in ("pay", "work_options") and dropped[name] else None,
+                   unverified=unverified if name == "work_options" else [])
         for name, items in found.items()
     }), dropped
 
