@@ -1,4 +1,4 @@
-from tests.search_fixtures import record_presence
+from tests.search_fixtures import record_presence, version_posting
 
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
@@ -13,7 +13,7 @@ from tests.search_fixtures import claim_test_assessments, claim_test_run, expire
 
 from rolewatch import api, paid_usage, screening_runs, store, worker
 from rolewatch.paid_usage import INFERENCE_CEILING
-from rolewatch.store import add_source, enqueue_run, profile_data, record_status, version_posting
+from rolewatch.store import enqueue_run, profile_data, record_status
 
 from tests.search_fixtures import POSTING
 
@@ -31,7 +31,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     assert api_client.post("/api/matching/visit").status_code == 200
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
-    record_presence(conn, "status-fixture", [store.posting_id(POSTING)])
+    record_presence(conn, [store.posting_id(POSTING)])
     screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     screening_runs.settle_run(conn, run_id, collected=True)
     conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true")
@@ -88,7 +88,7 @@ def test_screen_outs_name_the_setting_behind_most_of_the_checked_jobs(api_client
     postings = {name: {**POSTING, "key": f"fixture:{name}"} for name in outcomes}
     for posting in postings.values():
         assert version_posting(conn, posting, profile, run_id)
-    record_presence(conn, "screen-outs", [store.posting_id(posting) for posting in postings.values()])
+    record_presence(conn, [store.posting_id(posting) for posting in postings.values()])
     screening_runs.settle_run(conn, run_id, collected=True)
     for task in claim_test_assessments(conn):
         criterion = outcomes[next(name for name, posting in postings.items() if store.posting_id(posting) == task["job_id"])]
@@ -115,7 +115,7 @@ def test_billing_status_stays_in_its_workspace(pilot_client, token):
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
-        assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
+        assert version_posting(conn, POSTING, store.profile_data(conn), run_id)
         conn.execute("""UPDATE assessments SET error='openai_billing',budget_deferred=true,
                      retry_at=now()+interval '10 minutes' WHERE run_id=%s""", (run_id,))
 
@@ -136,7 +136,7 @@ def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
             ("manual", None, False, None),
         ):
             posting = {**POSTING, "key": f"fixture:{kind}"}
-            assert store.version_posting(conn, posting, profile, run_id)
+            assert version_posting(conn, posting, profile, run_id)
             conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,retry_at=COALESCE(now()+%s::interval,'infinity'::timestamptz)
                 WHERE job_id=%s""", (error, deferred, delay, store.posting_id(posting)))
         existing_retries = conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall()
@@ -163,7 +163,7 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
         profile = profile_data(conn)
         assert version_posting(conn, POSTING, profile, original)
         store.save_profile(conn, {**profile, "criteria": {"residence": "BR", "skills": ["Build systems"]}})
-        record_presence(conn, "criteria-fixture", [store.posting_id(POSTING)])
+        record_presence(conn, [store.posting_id(POSTING)])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (original,))
         assert process_next(None)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "error"
@@ -188,7 +188,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     initial_run = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile_data(conn), initial_run)
     job_id = store.posting_id(POSTING)
-    record_presence(conn, "cancel-fixture", [job_id])
+    record_presence(conn, [job_id])
     outcome = "strong"
     result = {"outcome": outcome, "location_scope": scope} if scope else {"outcome": outcome}
     if scope == "legacy":
@@ -229,7 +229,7 @@ def job_with_profile_question(conn, profile):
     initial = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, initial)
     job_id = store.posting_id(POSTING)
-    record_presence(conn, "review-source", [job_id])
+    record_presence(conn, [job_id])
     experience = "maintaining production APIs"
     question = {"experience": experience, "quote": "Required: maintaining production APIs.",
                 "fact_id": api.resume.experience_fact_id(experience)}
@@ -278,28 +278,12 @@ def test_rewriting_an_experience_note_releases_the_original_question(api_client,
     assert api_client.post(f"{detail_path}/review", json={"decision": "no", "version": version}).status_code == 200
 
 
-def test_cancelling_during_a_board_read_discards_the_late_postings(conn, monkeypatch, search_connections):
-    run_id = enqueue_run(conn, "search")
-    add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker.index_cascade, "live_run",
-                        lambda *_args, **_kwargs: pytest.fail("Matching started after cancellation"))
-
-    def cancel_refresh(_run):
-        screening_runs.cancel_run(conn, run_id)
-
-    monkeypatch.setattr(worker.index_crawl, "refresh_watched", cancel_refresh)
-    assert process_next(None)
-    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "cancelled"
-    assert conn.execute("SELECT count(*) AS total FROM jobs").fetchone()["total"] == 0
-
-
 @pytest.mark.parametrize("provider_error", [False, True], ids=["result", "retry"])
 def test_cancelling_during_screening_discards_the_late_result_or_retry(conn, profile, monkeypatch, provider_error):
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
     assert version_posting(conn, POSTING, profile, run_id)
-    record_presence(conn, "cancel-fixture", [store.posting_id(POSTING)])
+    record_presence(conn, [store.posting_id(POSTING)])
     task, = claim_test_assessments(conn)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
@@ -363,7 +347,7 @@ def preset_jobs(conn, profile):
             result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
         assert version_posting(conn, posting, profile, run_id)
         job_id = store.posting_id(posting)
-        record_presence(conn, "preset-fixture", [job_id])
+        record_presence(conn, [job_id])
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
         record_status(conn, job_id, status)
         jobs[name] = (job_id, locations[name])
@@ -554,35 +538,6 @@ def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individua
         assert [(job["id"], job["work_location"]) for job in jobs] == [(job_id, location)]
 
 
-def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch(api_client, conn, profile):
-    board_url = "https://api.lever.co/v0/postings/fixture"
-    job_url = "https://jobs.lever.co/fixture/first"
-    board = add_source(conn, "Fixture", "lever", board_url)
-    other = add_source(conn, "Other", "lever", "https://api.lever.co/v0/postings/other")
-    run_id = enqueue_run(conn, "search")
-    first = {**POSTING, "key": "fixture:removed", "url": job_url}
-    second = {**POSTING, "key": "fixture:both", "url": "https://jobs.lever.co/fixture/second"}
-    for posting in (first, second):
-        assert version_posting(conn, posting, profile, run_id)
-    first_id, second_id = (store.posting_id(posting) for posting in (first, second))
-    record_presence(conn, board["id"], [first_id, second_id])
-    record_presence(conn, other["id"], [second_id])
-    record_status(conn, first_id, "Submitted")
-
-    uncover = {"name": "Fixture", "covered": False}
-    assert api_client.put("/api/companies/cover", json=uncover).json() == uncover
-    expire_claims(conn)
-    assert [company["name"] for company in api_client.get("/api/companies").json()["cover"]] == [other["name"]]
-    first_detail = api_client.get(f"/api/jobs/{first_id}").json()
-    assert first_detail["status"] == "Submitted" and not first_detail["has_live_source"]
-    assert first_detail["posting_status"] is None
-    assert api_client.get(f"/api/jobs/{second_id}").json()["has_live_source"]
-
-    assert api_client.put("/api/companies/cover", json={**uncover, "url": job_url, "covered": True}).status_code == 200
-    assert conn.execute("SELECT id FROM sources WHERE watched AND name='Fixture'").fetchone() == {"id": board["id"]}
-    assert not api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
-
-
 @pytest.mark.parametrize("url", ["https://jobs.lever.co/jobgether", "https://jobs.lever.co/jobgether/repost"])
 def test_cover_company_rejects_jobgether_reposts(api_client, url):
     result = api_client.put("/api/companies/cover", json={"name": "Reposts", "url": url, "covered": True})
@@ -592,17 +547,17 @@ def test_cover_company_rejects_jobgether_reposts(api_client, url):
 
 def test_cover_company_reuses_the_keyrus_board_for_official_links(api_client, conn):
     name = "Keyrus Brazil"
-    watched = "SELECT id,kind,url FROM sources WHERE watched"
+    covered = "SELECT source_id FROM covered_companies"
     legacy = api_client.put("/api/companies/cover", json={
         "name": name, "url": "https://keyrusbrazil.teamtailor.com/jobs", "covered": True,
     })
     assert legacy.status_code == 200
-    board = conn.execute(watched).fetchall()
+    board = conn.execute(covered).fetchall()
     for path in ("/jobs", "/jobs/123-engineer"):
         official = api_client.put("/api/companies/cover",
                                   json={"name": name, "url": f"https://jobs.keyrus.com.br{path}", "covered": True})
         assert official.status_code == 200
-        assert conn.execute(watched).fetchall() == board
+        assert conn.execute(covered).fetchall() == board
 
 
 @pytest.mark.parametrize(("application_url", "expected"), [

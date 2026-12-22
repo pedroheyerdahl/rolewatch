@@ -3,14 +3,14 @@ import dataclasses
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
-from itertools import chain, islice
+from itertools import islice
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlunsplit
 
 from . import source_http
 from .boards import (ADAPTERS, ENTERPRISE_KINDS, UNDISCLOSED_EMPLOYER, career, posting_key, stored_inputs,
-                     posting_location, validate_source, with_greenhouse_pay, workday)
+                     posting_location, validate_source, workday)
 from .boards.common import MovingListing, exact_routes, https_parts, plain
 
 # Pages whose last read failed in passing get at most this fraction (1/n) of a read's new-page budget.
@@ -90,7 +90,6 @@ class DetailHistory:
     postings: dict
     refresh: Callable[[str], bool]
     pages: dict[str, bool] = dataclasses.field(default_factory=dict)
-    saved: list = dataclasses.field(default_factory=list)
 
 
 def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None, outcomes=None) -> list[dict]:
@@ -111,8 +110,7 @@ def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None
     if not adapter.fetch_detail:
         raise ValueError(f"{kind} boards are read through their change feed")
 
-    saved_urls = (ad["url"] for _, ad in history.saved) if history else ()
-    routes = exact_routes(source, adapter, exact_urls or saved_urls, strict=bool(exact_urls))
+    routes = exact_routes(source, adapter, exact_urls, strict=True)
     exact = tuple(routes) if kind == "workday" else dict(routes)
     options = {}
     if kind == "workday" and not exact_urls:
@@ -244,7 +242,7 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
     reused.update((posting["key"], posting) for posting in normalize_board_rows(source, rows))
     postings = list(reused.values())
     # A moving listing may have missed a gone page's live alternate.
-    closed = (workday.confirmed_closures(source, targets, closed_targets, chain(known.items(), history.saved if history else ()))
+    closed = (workday.confirmed_closures(source, targets, closed_targets, known.items())
               if closed_targets and listing_error is None else ())
     if error:
         if not postings and not closed:
@@ -311,16 +309,3 @@ def _normalize(source: dict, raw: dict) -> dict:
         "salary": salary, "salary_cap": {"currency": cap[0], "annual_maximum": cap[1]} if cap else None,
         "workplace": workplace, "raw": stored_inputs(kind, raw),
     }
-
-
-def enrich_greenhouse_pay(source, posting):
-    """Fetch pay for a selected Greenhouse posting and preserve its public fields."""
-    source_url = validate_source("greenhouse", source.get("url"))
-    raw = posting.get("raw") or {}
-    identifier = str(raw.get("id") or "")
-    if not identifier.isdecimal():
-        raise ValueError("Invalid Greenhouse posting ID")
-    detail = source_http.fetch_json(f"{source_url}/{identifier}?pay_transparency=true", timeout=5, max_bytes=2_000_000)
-    if not isinstance(detail, dict) or str(detail.get("id")) != identifier:
-        raise ValueError("Invalid Greenhouse posting detail")
-    return with_greenhouse_pay(posting, detail.get("pay_input_ranges"))

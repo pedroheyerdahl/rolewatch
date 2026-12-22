@@ -1,15 +1,9 @@
 """Shared predicates for jobs and assessment queues."""
 
 from . import index_text
-from .boards import CASE_INSENSITIVE_KINDS
 from .eligibility import LOCATION_CRITERIA
 
 CANONICAL_JOB = "j.duplicate_of IS NULL"
-_CASELESS_BOARDS = ",".join(f"'{kind}'" for kind in CASE_INSENSITIVE_KINDS)
-SAME_BOARD = f"""i.kind=w.kind AND i.state<>'retired' AND
-    (i.url=w.url OR i.kind IN ({_CASELESS_BOARDS}) AND lower(i.url)=lower(w.url))"""
-SAME_NATIVE_KEY = f"""(p.posting_key=j.posting->>'key' OR
-    i.kind IN ({_CASELESS_BOARDS}) AND lower(p.posting_key)=lower(j.posting->>'key'))"""
 
 # JOBS exposes j for the job, a for the displayed result, and current_assessment for the desired check.
 # The worker supplies its own a when evaluating the current assessment.
@@ -23,15 +17,15 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
-# A watched board's refresh or the index crawl keeps a job's posting state. The index owns every job it is linked to.
+# The index crawl keeps the posting state of every job it is linked to.
 INDEX_TRACKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
 # The index openings a job links to, followed through merges to the opening that carries them now.
-JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at,ranked) AS (
-            SELECT o.id,o.state,o.merged_into,o.closed_at,x.ranked
+JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at,employer_key,ranked) AS (
+            SELECT o.id,o.state,o.merged_into,o.closed_at,o.employer_key,x.ranked
             FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
             WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
             UNION ALL
-            SELECT o.id,o.state,o.merged_into,o.closed_at,l.ranked
+            SELECT o.id,o.state,o.merged_into,o.closed_at,o.employer_key,l.ranked
             FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
             WHERE l.state='merged'
         )"""
@@ -41,20 +35,17 @@ LINKED_WORKDAY_KEY = f"""({JOB_OPENINGS}
     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
     WHERE l.state='open' AND p.posting_key LIKE 'workday:%%' AND v.posting->>'url'=j.url
     ORDER BY p.source_id LIMIT 1)"""
-ON_BOARD = f"""(EXISTS ({JOB_OPENINGS}
+# A company the workspace covers, `c`, holds an opening by its registry key or by the board the workspace gave for it.
+COVERS = """(c.key={employer_key} OR EXISTS (SELECT FROM rolewatch_index.posting_presence p
+    WHERE p.opening_id={opening_id} AND p.source_id=c.source_id AND p.present))"""
+# An opening below a search's ranking cut stays while the person decided on it or covers its company.
+ON_BOARD = f"""EXISTS ({JOB_OPENINGS}
         SELECT FROM lineage l WHERE l.state='open' AND (l.ranked OR j.status<>'Not applied yet' OR EXISTS (
-            SELECT FROM rolewatch_index.posting_presence p
-            JOIN rolewatch_index.sources i ON i.id=p.source_id
-            JOIN sources w ON {SAME_BOARD} AND w.workspace_id=j.workspace_id
-            WHERE p.opening_id=l.id AND p.present AND w.watched
-        )))
-    OR EXISTS (
-        SELECT FROM job_sources s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id) AND s.on_board
-    ))"""
-# An application's posting is gone: nothing shows it open, and the index or a source check says it left.
-POSTING_CLOSED = f"""NOT {ON_BOARD}
-    AND ({INDEX_TRACKED} OR (EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
-         AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS TRUE)))"""
+            SELECT FROM covered_companies c
+            WHERE c.workspace_id=j.workspace_id AND {COVERS.format(employer_key="l.employer_key", opening_id="l.id")}
+        )))"""
+# An application's posting is gone: the index tracked it and no longer lists it. Nothing says when an untracked one left.
+POSTING_CLOSED = f"NOT {ON_BOARD} AND {INDEX_TRACKED}"
 AWAITING_DECISION = "j.status = 'Not applied yet'"
 DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"

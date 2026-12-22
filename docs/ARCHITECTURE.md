@@ -7,8 +7,8 @@ model step’s contract, its tooling, and the benchmark a change to it must pass
 
 ## Collection and assessment
 
-A run requests a shared refresh for stale watched boards and matches the
-shared job index through one screening workflow.
+A run matches the shared job index through one screening workflow. It reads no
+source itself.
 
 The shared index schedules two full board crawls per day. When a full crawl
 finishes, the worker queues matching for active accounts with saved search
@@ -79,14 +79,14 @@ same free stages over the whole index. The workspace reuses its saved Search
 Brief embeddings when the inputs and embedding model match.
 Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage). A matched job links to its index opening, which owns closure.
 
-### Watched boards
+### Covered companies
 
-A company to cover with a board the user gave, or with a supported job link they
-covered it from, is a watched board. Adding it queues matching. Subscribers
-reuse the same board read, and present openings on watched boards join the
-workspace candidates beyond the ranked cutoff. Removing a watch stops showing
-that board's subscription-only jobs. Linked applications and jobs also found
-by ranking continue to follow the shared opening.
+A company to cover is a preference over the index. It names the company by its
+registry key, and by its board when the user gave one or covered it from a
+supported job link. Its open openings that pass the saved settings join the
+workspace candidates beyond the ranked cutoff. Adding one queues matching.
+Removing it stops showing the undecided jobs only it kept. Applications and
+jobs also found by ranking continue to follow the shared opening.
 
 Adapters retain provider payloads and map advertised worksites, applicant
 locations, workplace mode, employment and pay into source fields. The assessment
@@ -99,6 +99,10 @@ Postings from different sources can resolve to the same opening through the ATS
 requisition or exact application URL. The inbox groups ads with equivalent
 evidence and lets the user choose which posting to act on. Failed reads and
 drops in search ranking preserve the last known state.
+
+A job saved before the index existed has no index version. Only the ones a person
+decided on remain, as history. One a person reopens reads the version the index lists
+for its posting now.
 
 ### Evidence-based screening
 

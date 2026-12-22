@@ -486,7 +486,8 @@ def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_r
     current = {**listing, "description": "Build production systems."}
     version = index_version.posting_version("workday", current)
     alias = "greenhouse:acme:42"
-    workspace_posting = store.stored_posting({**listing, "key": alias, index_version.INDEX_BOARD_VERSION: old})
+    workspace_posting = {key: value for key, value in listing.items() if key != "description"} | {
+        "key": alias, index_version.INDEX_BOARD_VERSION: old}
     job_id = store.posting_id(workspace_posting)
     with store.db(control=True) as conn:
         index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
