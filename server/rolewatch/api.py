@@ -270,7 +270,10 @@ ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 # A location screening could not read shows as unknown; the card's reason says why it was held back.
 LOCATION_FIT = f"CASE WHEN {LOCATION_SCOPE} IN ('eligible', 'excluded') THEN {LOCATION_SCOPE} ELSE 'unknown' END"
-PAY_FIT = "COALESCE(a.result->>'pay_fit', 'unknown')"
+# Skipped jobs are never screened again, so some keep the name this verdict had before.
+PAY_FIT = """CASE a.result->>'pay_fit'
+    WHEN 'at_or_above_target' THEN 'preferred_currency'
+    ELSE COALESCE(a.result->>'pay_fit', 'unknown') END"""
 TARGET_LEVEL_MATCH = f"""(
     NULLIF((SELECT data#>'{{criteria,target_levels}}' FROM profile), '[]'::jsonb)
     ? ({ASSESSED_RESULT}#>>'{{role_level,level}}')
