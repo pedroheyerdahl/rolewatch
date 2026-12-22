@@ -42,8 +42,6 @@ _TRIMMED = re.compile(r"\W*+(?P<core>.*\w)?", re.S)
 _ANYWHERE = frozenset({"anywhere", "worldwide", "world wide", "global"})
 # A label lists its entries on separate lines or between `|`, `;` or `•`.
 _ENTRY_SEPARATOR = re.compile(r"[|;•\n]")
-# Brackets, whose list belongs to the place before them, as in `United States (Austin, TX; Seattle, WA; NYC)`.
-_BRACKETS = re.compile(r"\([^()]*\)")
 # The pieces of one place, between commas or spaced dashes, as in `Austin, TX` or `India - Bengaluru`.
 PLACE_PIECE = re.compile(r",|\s+[-–—]\s+")
 _COMMA = re.compile(",")
@@ -62,15 +60,6 @@ _AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed", "unavailable",
                        "multiplelocations", "variouslocations", "nationwide", "fromjobrequisition"})
-# A label made only of these words or of an initialism such as `G&A` or `R&D` names a business function, not a place:
-# some boards list departments such as `Clinical Development` or `Quality` beside the job's real locations.
-_FUNCTION_WORDS = frozenset({
-    "administration", "administrative", "affairs", "and", "business", "clinical", "commercial", "compliance",
-    "development", "digital", "drug", "engineering", "finance", "financial", "general", "human", "legal",
-    "manufacturing", "marketing", "medical", "operations", "people", "quality", "regulatory", "research", "resources",
-    "sales", "services", "strategy", "supply", "chain", "support", "technical", "technology"})
-_FUNCTION_WORD = re.compile(r"[a-z]{1,3}&[a-z]{1,3}|[a-z]+")
-# One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
 _PERIOD = re.compile(r"(?:1\s+|per[\s_-]+)?(year|annual|month|week|day|dai|hour)(?:ly)?(?:[\s_-]+(?:salary|wage))?",
                      re.I)
 # An explicit list of types, such as `Full Time / Contractor`.
@@ -279,26 +268,10 @@ def board_label(part):
 def label_parts(label):
     """The parts of a label. An `or`, then a comma, separates parts too when each piece names its own mode, as in
     `Remote, US or Remote, Ontario, Canada` and `LATAM (Remote), US (Remote)`, though not in a place such as
-    `Austin, TX`. A list inside brackets names one part per place, each under the text around the brackets, so
-    `Remote (Austin, TX; Toronto, ON)` reads as `Austin, TX, Remote` and `Toronto, ON, Remote`."""
-    for part in filter(str.strip, _entries(label)):
+    `Austin, TX`."""
+    for part in filter(str.strip, _ENTRY_SEPARATOR.split(label)):
         for side in own_mode_pieces(part, _OR):
             yield from map(board_label, own_mode_pieces(side, _COMMA))
-
-
-def _entries(label):
-    """The entries of a label, split at separators outside brackets, with a bracketed list spread over its places."""
-    hidden = _BRACKETS.sub(lambda brackets: brackets[0].replace(";", "\0").replace("|", "\1").replace("•", "\2")
-                           .replace("\n", "\3"), label)
-    for entry in _ENTRY_SEPARATOR.split(hidden):
-        entry = entry.translate({0: ";", 1: "|", 2: "•", 3: "\n"})
-        listed = next((brackets for brackets in _BRACKETS.finditer(entry) if _ENTRY_SEPARATOR.search(brackets[0])), None)
-        if listed is None:
-            yield entry
-            continue
-        around = " ".join(f"{entry[:listed.start()]} {entry[listed.end():]}".split()).replace(" ,", ",").strip(" ,-–—")
-        for place in filter(str.strip, _ENTRY_SEPARATOR.split(listed[0][1:-1])):
-            yield f"{place.strip()}, {around}" if around else place
 
 
 def own_mode_pieces(text, separator):
@@ -332,13 +305,8 @@ def names_mode(text):
 
 
 def no_place(where):
-    """Whether a label's place is a placeholder such as `TBD` or a business function such as `G&A`. Places joined by
-    `&`, such as `US&UK`, stay a place."""
-    words = _FUNCTION_WORD.findall(where.casefold())
-    # A list of placeholders, as iCIMS's `UNAVAILABLE, UNAVAILABLE, UNAVAILABLE`, is one too.
-    return all(re.sub(r"[^a-z]", "", piece.casefold()) in _NO_PLACE for piece in where.split(",")) or bool(words) and all(
-        word in _FUNCTION_WORDS or "&" in word and not all(map(area, word.upper().split("&"))) for word in words
-    ) and not re.search(r"\d", where)
+    """Whether a label's place is a placeholder such as `TBD`, or a list of them, as iCIMS's `UNAVAILABLE, UNAVAILABLE`."""
+    return all(re.sub(r"[^a-z]", "", piece.casefold()) in _NO_PLACE for piece in where.split(","))
 
 
 def area(piece):

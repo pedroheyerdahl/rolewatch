@@ -385,18 +385,13 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("CZE - Remote", [("remote", ["CZ"], [])]),
     # So does a two-letter one, unless it is a US state or Canadian province.
     ("Remote - MX", [("remote", ["MX"], [])]),
-    # A country's official name reads as its short one, and a department listed as a location names no place.
+    # A country's official name reads as its short one.
     ("Remote - United States of America", [("remote", ["US"], [])]),
-    ("Warsaw - Poland | G&A", [(None, ["PL"], ["Warsaw - Poland"])]),
     ("Remote - DE&FR", [("remote", ["DE", "FR"], [])]),
     ("Remote - CA", [("remote", None, ["CA"])]),
     # `OR` is Oregon, not a joining `or`.
     ("Hybrid - Portland, OR", [("hybrid", ["US"], ["Portland, OR"])]),
     ("Austin, TX; Denver, CO", [(None, ["US"], ["Austin, TX", "Denver, CO"])]),
-    # A list inside brackets is places, each under the text around the brackets.
-    ("United States (Austin, TX; Bay Area, CA; NYC)",
-     [(None, ["US"], ["Austin, TX, United States", "Bay Area, CA, United States", "NYC, United States"])]),
-    ("Remote (Austin, TX; Toronto, ON)", [("remote", ["US", "CA"], ["Austin, TX", "Toronto, ON"])]),
     # A city with no country is in the country of the most populous city of that name, and a state name after a
     # city is the state when the city is there.
     ("Lisbon | Remote", [("remote", None, []), (None, ["PT"], ["Lisbon"])]),
@@ -484,8 +479,8 @@ def test_a_location_label_with_a_mode_states_the_option_it_describes(label, opti
     assert {(item.ref, item.quote) for item in facts.work_options.claims} == {("location.name", label)}
 
 
-@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "UNAVAILABLE", "G&A", "Clinical Development",
-                                   "Quality", "UNAVAILABLE, UNAVAILABLE, UNAVAILABLE", "Multiple Locations"])
+@pytest.mark.parametrize("label", ["N/A", "TBD", "Not disclosed", "UNAVAILABLE",
+                                   "UNAVAILABLE, UNAVAILABLE, UNAVAILABLE", "Multiple Locations"])
 def test_a_placeholder_label_names_no_place(label):
     assert board_facts("greenhouse", {"location": {"name": label}}, {}).work_options.state == "unstated"
     assert board_facts("web", {"place_labels": [label]}, {}).work_options.state == "unstated"
