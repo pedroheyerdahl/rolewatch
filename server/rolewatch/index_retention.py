@@ -15,8 +15,8 @@ Steps, by how long an opening has been closed:
 - 90 days: the opening, the openings merged into it, and every row that names them;
 - any time: stored description texts no version, workspace job or saved assessment input names any more.
 
-Never trimmed: an opening a workspace job links to or matches (applications, decisions and the decision set), with
-the openings merged into it, and the posting texts the location benchmark's labels name."""
+Never trimmed: an opening a workspace job links to (applications, decisions and the decision set), with the openings
+merged into it, and the posting texts the location benchmark's labels name."""
 import argparse
 import json
 import os

@@ -287,6 +287,7 @@ def _open_postings(conn, _version):
 def _one_job_per_opening(conn, _version):
     # Each job names the one opening it is: of those it links to, one still open, then the one that holds its own
     # posting. A decided job saved without a link gets the only opening that shares its keys.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
     conn.execute("""
         CREATE TEMP TABLE job_links ON COMMIT DROP AS
         WITH RECURSIVE lineage(workspace_id,job_id,ranked,id,state,merged_into) AS (
@@ -1334,7 +1335,8 @@ def ingest_posting(conn, opening, profile, run_id, *, ranked=False):
 
 def keep_one_job(conn, opening_ids):
     """Leave each workspace one job for each of these openings: the one with a decision, else one a person acted on,
-    else one already screened. A copy no person acted on goes with its checks, and any other stays as history."""
+    else one already screened, on the posting the opening shows if it can. A copy no person acted on goes with its
+    checks, and any other stays as history."""
     # A decision locks its job, so one made meanwhile is seen here.
     conn.execute("SELECT 1 FROM jobs WHERE opening_id=ANY(%s) ORDER BY workspace_id,id FOR UPDATE", (opening_ids,))
     conn.execute(f"""
@@ -1344,8 +1346,9 @@ def keep_one_job(conn, opening_ids):
                    row_number() OVER (PARTITION BY j.workspace_id,j.opening_id ORDER BY
                        j.status='Not applied yet',j.status='Decided not to apply',({UNTOUCHED}),NOT EXISTS (
                            SELECT FROM assessments a WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
-                           AND a.state='complete'),j.id)=1 AS kept
-            FROM jobs j WHERE j.opening_id=ANY(%s)
+                           AND a.state='complete'),
+                       j.posting->>'index_board_version' IS DISTINCT FROM o.current_version,j.id)=1 AS kept
+            FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id WHERE j.opening_id=ANY(%s)
         ), kept AS (
             UPDATE jobs j SET ranked=true FROM openings o
             WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND o.kept AND o.ranked AND NOT j.ranked

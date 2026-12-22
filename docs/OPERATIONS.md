@@ -803,8 +803,8 @@ opening loses the versions no source shows, the saved description reads no kept 
 board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`): the
 version then points at the excerpt, stored as a text of its own. At 30 days, the end of dedup's window, the excerpt
 goes and a small record without text stays (`'record'`). At 90 days the opening, the openings merged into it, and every
-row naming them are deleted. Each run then deletes the description texts no version, workspace job or saved assessment input names any more. Never trimmed: an opening a workspace job links to or
-matches by posting key or identity keys, with its merged openings, and the postings the location benchmark's labels
+row naming them are deleted. Each run then deletes the description texts no version, workspace job or saved assessment input names any more. Never trimmed: an opening a workspace job
+links to, with its merged openings, and the postings the location benchmark's labels
 name (the worker image carries the labels for this). A posting read again under the same version gets its full text
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
