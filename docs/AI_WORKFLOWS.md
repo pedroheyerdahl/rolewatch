@@ -48,7 +48,7 @@ No setting is optional. Each hard setting is compared with one named fact on the
 | Languages the user speaks, from the profile | Full description | The fit step matches them against the profile. Exclude when the posting requires a language at a level the profile explicitly contradicts. A language the profile omits, or a requirement with no level, becomes a question. | Description |
 | Target seniority | `role_level` | Ranking only: the rank step reads the target levels with the description, and the card marks a level match. Making it a hard filter is a separate product decision. | Description |
 | Target titles | Title | Title triage, search vocabulary, and the kind of role the rank step orders by. Never a filter by exact match. | Board |
-| Companies to cover | `employer` | A named company goes to source discovery, which looks up its careers source; a board the user gives is watched. The crawl reads either with every other source, and matching treats their openings like any other. | Board |
+| Companies to cover | `employer` | A named company goes to source discovery, which looks up its careers source; a board the user gives is registered at once. The crawl reads either with every other source, and their openings reach screening even when they rank below the cutoff. | Board |
 | Profile facts | None | Ground every claim about experience in user-confirmed facts, in the fit step, profile questions, and skill analysis. | Profile |
 | Decisions and skip reasons | None | Guide later searches and locate benchmark cases. An employer rejection says nothing about whether surfacing the job was right. | History |
 
@@ -131,7 +131,7 @@ crawl ──► index (openings + facts) ──► match ──► funnel ──
 
 | Stage | Job | Varies by source |
 |---|---|---|
-| Crawl | Read every registered source and watched board, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, schema.org markup reads employer sites, and feed readers read employment services. | Yes |
+| Crawl | Read every registered source, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, schema.org markup reads employer sites, and feed readers read employment services. | Yes |
 | Index facts | Save board facts, a description location read, and an embedding once per posting version for every workspace | No |
 | Match | Rank the open index against the brief, check saved facts against the settings, and cut to the screening budget | No |
 | Funnel | Fill in the facts a setting needs, cheapest first, and decide after each stage whether the opening stays | No |
@@ -225,7 +225,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.1 Title triage
 
-**Contract.** Triage checks distinct titles of ranked and watched candidates without a reusable assessment. Applied jobs can still enter triage. The model reads the Search Brief and uncached titles. Generic and adjacent titles pass.
+**Contract.** Triage checks distinct titles of ranked and covered candidates without a reusable assessment. Applied jobs can still enter triage. The model reads the Search Brief and uncached titles. Generic and adjacent titles pass.
 
 **Structure.** One request carries all unseen titles, and the workspace saves the decisions. An unusable reply or a provider billing refusal passes the undecided titles through. A local spending limit defers them.
 
@@ -245,21 +245,17 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.3 Companies to cover
 
-**Contract.** A company the user names under Companies to cover is a source to read, not a separate search. Source discovery looks it up first when no registered source names it, and the crawl reads the source it adds. When a lookup finds nothing Rolewatch can read, the list asks the user for the careers page; a supported board they give becomes a watched board (5.4). Matching treats the company's openings like any other, so covering a company never widens or narrows the settings.
+**Contract.** A company the user names under Companies to cover is a source to read, not a separate search. Source discovery looks it up first when no registered source names it, and the crawl reads the source it adds. When a lookup finds nothing Rolewatch can read, the list asks the user for the careers page; a supported board they give is registered and read by the next crawl. Its openings face the saved settings like any other, so covering a company never widens or narrows them (5.4).
 
 **Structure.** `index_store.uncovered_companies` lists named companies that no active source names. Source discovery reads the board or site a lookup returns before it registers it, and an employer whose lookup finds nothing waits `EMPLOYER_BACKOFF_DAYS`, doubling each time.
 
 **Benchmark.** Covered by `source_discovery` (5.12).
 
-### 5.4 Watched boards
+### 5.4 Openings of covered companies
 
-**Contract.** Subscribers share a public board read. Present openings on a
-watched board go to matching beyond the ranked cutoff. The workspace applies
-its own title triage and screening once per opening. Shared posting evidence
-determines closure, and a failed read preserves the last known state.
+**Contract.** The open openings of a covered company, found by its registry key or by the board the user gave, go to matching beyond the ranked cutoff when they pass the saved settings. They get the same title triage and screening as a ranked opening.
 
-**Structure.** The shared crawl reads and saves public postings. Matching
-unions watched and ranked openings and runs title triage before screening.
+**Structure.** `index_store.covered_openings` lists them newest first, and `index_match.match` checks them after ranking, up to `MATCH_CANDIDATES`. `queues.ON_BOARD` keeps one below the cutoff in the inbox for as long as the company stays covered.
 
 ### 5.5 Posting screening
 

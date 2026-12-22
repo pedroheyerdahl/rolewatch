@@ -15,8 +15,10 @@ from pathlib import Path
 from .. import store
 from ..boards import ats_lead
 from ..boards.application import Form, read_form as read_application_form
+from ..boards.facts import board_facts
 from ..countries import COUNTRIES
 from ..posting_facts import PostingFacts
+from ..queues import ON_BOARD
 from ..text import text_key
 from .recordings import private_path, write_atomic, write_json
 
@@ -28,8 +30,8 @@ CONFIRMED = {"yes", "y", "x", "true", "1", "confirmed"}
 EMPLOYER_CAP = 3
 REVIEW_ROWS = 60
 
-# Current postings: still on a watched board, with a board payload and a finished screening of the version the job
-# holds now. A refresh that changed the posting moves current_version before its screening completes, so a job in
+# Current postings: still open in the index, with a board payload and a finished screening of the version the job
+# holds now. A crawl that changed the posting moves current_version before its screening completes, so a job in
 # that window is left out rather than paired with the verdict on its previous version.
 CURRENT_POSTINGS = f"""
 SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, j.posting, {store.JOB_CONTENT},
@@ -38,7 +40,7 @@ FROM jobs j
 JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version AND a.state='complete'
 WHERE j.duplicate_of IS NULL
   AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
-  AND EXISTS (SELECT 1 FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board)
+  AND {ON_BOARD}
   AND (%(workspaces)s::uuid[] IS NULL OR j.workspace_id=ANY(%(workspaces)s::uuid[]))
 ORDER BY j.workspace_id, j.id
 """
@@ -96,10 +98,20 @@ def form_text(form):
                      for question in form.get("questions", ()))
 
 
+def posting_board_facts(kind, raw, posting):
+    """The facts the board's own fields state, as a screening input carries them."""
+    return board_facts(kind, raw, posting).model_dump(mode="json")
+
+
+def with_payload_facts(posting, job):
+    """A saved posting with the facts its job's own board payload states, for one that names no index version."""
+    kind = store.board_kind(job, ats_lead(job.get("url", "")))
+    return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
+
+
 def posting_facts(row):
     """The facts the board's fields state, read the way versioning reads them."""
-    kind = store.board_kind(row["posting"], ats_lead(row["url"]))
-    return PostingFacts.model_validate(store.posting_board_facts(kind, row["raw"] or {}, row["posting"]))
+    return PostingFacts.model_validate(with_payload_facts(row["posting"], row["posting"] | {"raw": row["raw"]})["board_facts"])
 
 
 def offered_modes(row):

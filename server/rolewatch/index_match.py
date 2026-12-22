@@ -533,7 +533,8 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
 
 
 def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fact_reads=True, focus_slots=None):
-    """Return the ranked postings that pass eligibility in one read snapshot."""
+    """Return the ranked postings that pass eligibility in one read snapshot, then those of the companies the
+    workspace covers that rank below the cut or have no rank yet."""
     limit = MATCH_CANDIDATES if limit is None else limit
     rank_seconds = MATCH_SECONDS if rank_seconds is None else rank_seconds
     if limit <= 0:
@@ -586,7 +587,13 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
             # Screen what was found rather than hold the snapshot. The next search ranks again.
             event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=rank_seconds,
                   candidates=len(candidates), limit=limit)
-        postings = index_store.match_postings(conn, candidates)
+        found = {opening for opening, _ in candidates}
+        if workspace is not None:
+            covered = index_store.covered_openings(conn, workspace, [*excluded, *found])
+            candidates += [ref for ref, result in checked_openings(
+                conn, covered, settings, steps, limit=limit, detail_candidates=detail_candidates)
+                if result.outcome == "continue"]
+        postings = [row | {"ranked": row["id"] in found} for row in index_store.match_postings(conn, candidates)]
     if detail_candidates is not None:
         # A ranked remote posting with no stated hiring area may name applicant requirements that place it.
         detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates

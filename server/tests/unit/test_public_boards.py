@@ -206,10 +206,6 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
     } for index in (0, 4)]
 
 
-def saved_routes(*urls):
-    return DetailHistory({}, lambda _: False, saved=[(source(url)[1], {"url": url}) for url in urls])
-
-
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
     path = "/Careers/job/NY/Agent-Engineer_JR1234"
     public = "https://test.wd3.myworkdayjobs.com" + path
@@ -230,14 +226,12 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
-    postings = collector.collect(board, history=saved_routes(public))
+    postings = collector.collect(board)
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {req.lower() for req in requisitions}
     assert [payload["offset"] for _, payload in calls if payload is not None] == [0, 20, 40]
     assert len([call for call in calls if call[1] is None]) == len(requisitions)
-    # A saved opening listed without a link stays: a watched board reads its saved page, and a crawl reuses it.
-    saved = public.replace("JR1234", "R34097")
-    watched = collector.collect(board, history=saved_routes(saved))
-    known, = (posting for posting in watched if posting["key"].endswith(":r34097"))
+    # A saved opening listed without a link stays, reused as it was last read.
+    known, = collector.collect(board, exact_urls=[public.replace("JR1234", "R34097")])
     calls.clear()
     crawled = collector.collect(board, history=DetailHistory({known["key"]: known}, lambda _key: False))
     assert known in crawled and not any(url.endswith("R34097") for url, payload in calls if payload is None)
@@ -258,7 +252,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
 
     monkeypatch.setattr(workday, "fetch_json", moving)
     with pytest.raises(collector.PartialBoardRead) as partial:
-        collector.collect(board, history=saved_routes(public))
+        collector.collect(board)
     # Even the saved page that is gone closes nothing, as the listing may have missed its live alternate.
     assert len(partial.value.postings) == len(requisitions) and not partial.value.closed_keys
 
@@ -274,7 +268,6 @@ def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
         raise HTTPError(url, 404 if url.endswith("JR1234") else 410, "Posting unavailable", None, None)
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
-    assert collector.collect(board, history=saved_routes(public, public.replace("JR1234", "JR1235"))) == []
     rows.append({"externalPath": "/job/Engineer_JR1234"})
     outcomes = {}
     assert collector.collect(board, history=DetailHistory({key: {"url": public}}, lambda _: True), outcomes=outcomes) == []
@@ -301,7 +294,7 @@ def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closur
 def test_workday_preserves_opening_when_an_alternate_link_cannot_be_read(monkeypatch, exact):
     public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
     alternate = "/job/New-Engineer_JR1234-1"
-    board, _ = source(public)
+    board, key = source(public)
 
     def fetch(url, payload=None):
         if payload is not None:
@@ -312,7 +305,7 @@ def test_workday_preserves_opening_when_an_alternate_link_cannot_be_read(monkeyp
         raise HTTPError(url, 500, "Alternate detail unavailable", None, None)
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
-    options = {"exact_urls": [public.split("/job/")[0] + alternate, public]} if exact else {"history": saved_routes(public)}
+    options = {"exact_urls": [public.split("/job/")[0] + alternate, public]} if exact else {"history": DetailHistory({key: {"key": key, "url": public}}, lambda _: True)}
     with pytest.raises(HTTPError, match="Alternate detail unavailable") as failure:
         collector.collect(board, **options)
     assert failure.value.code == 500

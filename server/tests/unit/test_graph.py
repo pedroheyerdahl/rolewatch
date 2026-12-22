@@ -12,7 +12,7 @@ from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from rolewatch.posting_facts import PostingFacts
-from rolewatch.store import posting_board_facts
+from rolewatch.evals.posting_facts_sample import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE
 
 DUTY = "Build and own production agent orchestration."

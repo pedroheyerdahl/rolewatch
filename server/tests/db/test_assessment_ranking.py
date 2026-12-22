@@ -19,7 +19,6 @@ def ranked_jobs(conn):
         ("role-unknown", "strong", None, "met", "eligible", None, None),
         ("legacy-plausible", "plausible", None, None, None, None, 95),
     ]
-    conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('rank-test','Rank test','custom','https://example.com')")
     for day, (job_id, outcome, role, requirements, location, pay, score) in enumerate(versions, start=1):
         result = {"outcome": outcome, **{key: value for key, value in (
             ("primary_work", role), ("requirements_fit", requirements), ("location_scope", location), ("pay_fit", pay),
@@ -29,7 +28,7 @@ def ranked_jobs(conn):
             VALUES (%s,%s,'Assessment ranking fixture','',%s,'{}',%s)""", (job_id, job_id, job_id, f"2025-01-{day:02d}"))
         conn.execute("""INSERT INTO assessments(version,job_id,input,state,result)
             VALUES (%s,%s,'{}','complete',%s)""", (job_id, job_id, Jsonb(result)))
-        conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'rank-test')", (job_id,))
+        record_presence(conn, [job_id])
 
 
 def test_recommended_orders_by_preference_score_before_paginating(api_client, ranked_jobs):
@@ -90,6 +89,7 @@ def test_target_level_badge_follows_current_settings_for_saved_assessments(saves
     level = {"level": "staff_principal", "quote": "Set engineering direction across teams."}
     conn.execute("UPDATE assessments SET result=result || %s WHERE job_id='above-target'",
                  (Jsonb({"role_level": level}),))
+    conn.execute("""UPDATE jobs SET posting='{"index_board_version":"fixture"}' WHERE id='above-target'""")
     settings = {"residence": "BR", "skills": ["Build software"]}
     save_profile(conn, {**profile_data(conn), "criteria": settings})
     for targets, staff_matches in ((["staff_principal"], True), (["mid"], False), ([], None)):
@@ -120,10 +120,9 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
          "raw": {"workplaceType": "Remote" if i else None, "publishedAt": f"2025-01-{posted_days[i]:02d}"}}
         for i in range(3)
     ]
-    urls = {post["url"] for post in posts}
     run = enqueue_run(conn, "search")
-    ids = [ingest_fixture(conn, post, profile, run, reposts=[(post, urls)])[0] for post in posts]
-    record_presence(conn, "review-board", ids)
+    ids = [ingest_fixture(conn, post, profile, run)[0] for post in posts]
+    record_presence(conn, ids)
     outcomes = ("strong", "needs_review", "plausible")
     scores = (80, 30, 60)
     for i, job_id in enumerate(ids):

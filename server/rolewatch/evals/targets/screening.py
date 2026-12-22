@@ -15,13 +15,14 @@ from ...content_hash import digest
 from ...criteria import criteria_from
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
+from ...index_version import INDEX_BOARD_VERSION
 from ...posting_facts import Fact, PostingFacts
 from ...queues import APPLICATIONS, CANONICAL_JOB, RECOMMENDED_K, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
 from ...text import text_key
-from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, posting_board_facts, profile_data, screening_inputs,
+from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, profile_data, screening_inputs,
                       with_board_facts)
 from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
-from ..posting_facts_sample import stored_form
+from ..posting_facts_sample import posting_board_facts, stored_form, with_payload_facts
 from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, impact_verdict, measured
 from ..screening_sample import sample_rows, write_sample
 
@@ -324,7 +325,8 @@ BOARD_POSTINGS = "SELECT a.version, j.posting FROM assessments a JOIN jobs j ON 
 
 
 def rows_with_board_facts(workspace, rows):
-    """Envelopes saved before board facts read them from the job's current board payload."""
+    """Envelopes save no board facts: an index posting's come from its version, and one from before the index has them
+    read from its job's own board payload."""
     missing = [row["version"] for row in rows if row["input"] and "board_facts" not in row["input"]["posting"]]
     if not missing:
         return rows
@@ -334,8 +336,9 @@ def rows_with_board_facts(workspace, rows):
             if row["version"] not in missing:
                 continue
             try:
-                row["input"] = {**row["input"], "posting": with_board_facts(row["input"]["posting"], jobs[row["version"]],
-                                                                             conn=conn)}
+                posting = row["input"]["posting"]
+                row["input"] = {**row["input"], "posting": with_board_facts(posting, conn=conn)
+                                if INDEX_BOARD_VERSION in posting else with_payload_facts(posting, jobs[row["version"]])}
             except LookupError:  # KeyError included: the job is gone, or its index version is
                 row["replayable"] = False
     return rows

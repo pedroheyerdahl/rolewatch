@@ -3,9 +3,8 @@ from contextlib import nullcontext
 from datetime import date
 from types import SimpleNamespace
 
-import pytest
 
-from rolewatch import collector, index_store, source_discovery, source_http
+from rolewatch import index_store, source_discovery
 
 
 def test_demand_is_weighted_by_workspace_and_preserves_hiring_preferences():
@@ -43,24 +42,6 @@ def test_plan_accepts_only_fresh_queries_for_current_demand(monkeypatch):
     monkeypatch.setattr(source_discovery, "invoke_openai", lambda *_a, **_k: plan)
     group = {"id": 0}
     assert source_discovery.plan_queries([group], 2) == {"Senior data engineer remote Latin America": group}
-
-
-def test_greenhouse_pay_is_read_from_the_posting_the_search_selected(monkeypatch):
-    urls = []
-
-    def fetch_json(url, **_options):
-        urls.append(url)
-        return {"id": 42, "pay_input_ranges": []}
-
-    monkeypatch.setattr(source_http, "fetch_json", fetch_json)
-    source = {"url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs"}
-    collector.enrich_greenhouse_pay(source, {"raw": {"id": 42}})
-    assert urls == ["https://boards-api.greenhouse.io/v1/boards/acme/jobs/42?pay_transparency=true"]
-    with pytest.raises(ValueError, match="Invalid Greenhouse posting ID"):
-        collector.enrich_greenhouse_pay(source, {"raw": {"id": "x"}})
-    monkeypatch.setattr(source_http, "fetch_json", lambda *_a, **_k: {"id": 7})
-    with pytest.raises(ValueError, match="Invalid Greenhouse posting detail"):
-        collector.enrich_greenhouse_pay(source, {"raw": {"id": 42}})
 
 
 def test_discovery_benchmark_compares_strategies_and_reads_historical_reports(monkeypatch, tmp_path):
