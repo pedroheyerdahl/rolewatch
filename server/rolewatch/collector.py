@@ -116,7 +116,9 @@ def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None
 
 
 def _list_detail_pages(source, adapter, exact, exact_only, history):
-    """The pages to read a board's details from, and the error of a listing that moved while it was read."""
+    """The pages to read a board's details from, and the error of a listing that moved while it was read.
+
+    Called by the read itself, so no caller holds the listing while the read waits on its pages."""
     options = {}
     if source["kind"] == "workday" and not exact_only:
         saved = (posting["url"] for posting in history.postings.values()) if history else ()
