@@ -65,7 +65,7 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
     # A board reader change saves only the facts that differ, under a new read key, so code checks that version again.
     saved = "SELECT opening_id,facts,xmin::text FROM rolewatch_index.version_board_facts ORDER BY 1"
     before = index_rows(saved)
-    text, = index_rows("SELECT posting->>'title' AS title FROM rolewatch_index.posting_versions WHERE opening_id=%s", paid["id"])
+    text, = index_rows("SELECT posting->>'title' AS title FROM rolewatch_index.posting_versions WHERE opening_id=%s", clear["id"])
     revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
     read_facts = index_version.read_board_facts
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
@@ -73,10 +73,18 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
         revised.model_dump(mode="json") if posting["title"] == text["title"] else read_facts(kind, posting)))
     monkeypatch.setattr(index_store, "BOARD_FACTS_PAGE", 1)
     index_store.activate_board_facts_reader()
-    assert index_store.refresh_board_facts() == (3, 1)
+    # A pass a deploy cuts short resumes at the version it reached.
+    with monkeypatch.context() as stopping:
+        stopping.setattr(index_store, "check_worker_stopping", Mock(side_effect=[None, CancelledError]))
+        with pytest.raises(CancelledError):
+            index_store.refresh_board_facts()
+    assert index_store.refresh_board_facts()[0] == 2
     assert index_store.refresh_board_facts() == (0, 0)
-    assert [new["opening_id"] for old, new in zip(before, index_rows(saved)) if old != new] == [paid["id"]]
-    assert index_rows("SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": paid["id"]}]
+    assert [new["opening_id"] for old, new in zip(before, index_rows(saved)) if old != new] == [clear["id"]]
+    assert index_rows("SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": clear["id"]}]
+    # Its old location keys, which could hide it from a search, go before that check reads it again.
+    index_facts.catch_up_location_keys()
+    assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys") == [{"opening_id": carried["id"]}]
 
 
 def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):

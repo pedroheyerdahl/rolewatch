@@ -432,8 +432,7 @@ def worker_pool_size(jobs):
     """Connections the worker's pool needs at once. Each background job holds one, plus one spare. A run saves its
     matches holding the index's openings and its workspace at once, and each assessment holds its fact-read claim's
     session while a cold read borrows a second, so both count twice. Add the boards and slow sites crawls' writers and
-    known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
-    embedding pass saves at once."""
+    known-posting reads (index_crawl), the Workday file's writers, and the pages the embedding pass saves at once."""
     return (2 * CONCURRENT_RUNS + len(jobs) + 1 + 2 * index_crawl.INDEX_WRITERS
             + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 
