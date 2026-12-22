@@ -93,7 +93,8 @@ def test_a_search_covers_a_newer_refresh_while_running_or_after_matching(client,
     assert searches() == before + expected
 
 
-def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys):
+@pytest.mark.parametrize("already_queued", [False, True])
+def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys, already_queued):
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
     finish_searches()
     with store.db() as conn:
@@ -101,11 +102,15 @@ def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys
         assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
         waiting = store.enqueue_run(conn, "rescreen")
+    if already_queued:
+        refresh_index()
+        worker.maintenance_tick()
+        capsys.readouterr()
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '73 hours'")
     refresh_index()
     worker.maintenance_tick()
-    assert len(searches()) == 1 and "worker_heartbeat" not in capsys.readouterr().out
+    assert len(searches()) == 1 + already_queued and "worker_heartbeat" not in capsys.readouterr().out
     with store.db(control=True) as conn:
         assert screening_runs.claim_run(conn, uuid4()) is None
         assert not screening_runs.claim_assessments(conn, uuid4())

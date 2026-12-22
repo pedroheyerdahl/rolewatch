@@ -141,13 +141,16 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
     priority = "(requested AND (%(idle)s OR attempts<%(max_attempts)s-1))"
     tasks = conn.execute(f"""
         WITH eligible AS (
-            -- The first checks of each lane, read in order from assessments_queue, are all this pick can use.
+            -- The first checks of each lane, read in order from assessments_queue, are all this pick can use. Requested
+            -- final attempts have their own lanes, so one waiting for an idle worker hides no check behind it.
             SELECT a.* FROM rolewatch_control.workspaces w
-            CROSS JOIN (VALUES (true,false),(true,true),(false,false),(false,true)) lane(requested,recheck)
+            CROSS JOIN (VALUES (true,false,false),(true,false,true),(true,true,false),(true,true,true),
+                                (false,false,NULL),(false,true,NULL)) lane(requested,recheck,final)
             CROSS JOIN LATERAL (
                 SELECT a.workspace_id,a.version,a.run_id,a.attempts,a.priority_requested AS requested,a.recheck,a.queued_at
                 FROM assessments a
                 WHERE a.workspace_id=w.id AND a.priority_requested=lane.requested AND a.recheck=lane.recheck
+                  AND (lane.final IS NULL OR lane.final=(a.attempts=%(max_attempts)s-1))
                   AND a.state='queued' AND a.attempts<%(max_attempts)s AND (a.retry_at IS NULL OR a.retry_at<=now())
                   AND NOT EXISTS (SELECT FROM runs r WHERE (r.workspace_id,r.id)=(a.workspace_id,a.run_id)
                                   AND r.state IN ('queued','running'))

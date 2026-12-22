@@ -767,15 +767,18 @@ DISCOVERY_ACTIVE_DAYS = 14
 
 
 def refresh_due_workspaces(conn, refreshed_at) -> dict:
-    """Active accounts with a search brief that still need this refresh, each with whether the person has been in the
-    app since it. Needs control access."""
+    """Active accounts with a search brief that still need this refresh, or whose person came back while its search
+    still waits. Each has whether the person has been in the app since the refresh. Needs control access."""
     # Keep one scheduled run per refresh. An older run
     # can cover a newer refresh while it collects or once it has matched the index.
     rows = conn.execute(f"""
-        SELECT p.workspace_id,p.data->'criteria' AS criteria,(w.last_activity_at>%(refreshed)s) IS TRUE AS visited
+        SELECT p.workspace_id,p.data->'criteria' AS criteria,visited
         FROM profile p JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
+        CROSS JOIN LATERAL (SELECT (w.last_activity_at>%(refreshed)s) IS TRUE AS visited) v
         WHERE {ACTIVE_WORKSPACE} AND w.id<>%(index)s
           AND NOT EXISTS (SELECT FROM runs r WHERE r.workspace_id=p.workspace_id AND r.kind='search'
+                          AND NOT (visited AND r.scheduled_for IS NOT NULL
+                                   AND r.state='queued' AND r.collection_started_at IS NULL)
                           AND (COALESCE(r.scheduled_for,r.created_at)>=%(refreshed)s
                                OR (r.state='queued' AND r.collection_started_at IS NULL)
                                OR (r.collection_started_at>=%(refreshed)s AND (

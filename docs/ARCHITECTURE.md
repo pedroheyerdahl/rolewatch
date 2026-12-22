@@ -16,8 +16,8 @@ preferences. Saving preferences for the first time or changing them queues
 matching immediately. An account becomes inactive after three days without a
 sign-in or a save. Its queued searches and checks then wait, and it gets no
 matching, screening or maintenance. When the person returns, the worker queues
-a search for the latest refresh and runs it ahead of background work, like one
-they asked for.
+a search for the latest refresh, or takes the one already waiting, and runs it
+ahead of background work, like one they asked for.
 A search can cover a refresh that finished before collection started, even
 when it was queued earlier. If it ends before matching, a newer refresh it
 could have covered can queue its own search. Refresh
