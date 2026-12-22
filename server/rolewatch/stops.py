@@ -190,9 +190,11 @@ def watch():
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
         unmatched = _unmatched_refresh(conn, now)
         spikes = _spend_spikes(conn)
+        failing = _failing_platforms(conn)
     if (allowance := backlog_allowance()) and allowance[1] < now.date():
         unmet.append("inference_backlog_ended")  # Still set after its last day, so remove it.
     unmet += [f"spend_spike {budget}" for budget in spikes]
+    unmet += [f"platform_failing {kind}: {error}" for kind, error in failing]
     for name in unmet:
         record("watchdog", name)
     for workspace_id in unmatched:
@@ -209,6 +211,22 @@ def _spend_spikes(conn):
               FROM rolewatch_control.daily_budgets p WHERE p.workspace_id=d.workspace_id AND p.budget=d.budget
                 AND p.day BETWEEN (now() AT TIME ZONE 'UTC')::date-8 AND (now() AT TIME ZONE 'UTC')::date-2)
         ORDER BY d.budget""", (INDEX_WORKSPACE_ID,))]
+
+
+def _failing_platforms(conn):
+    """The (kind, error) of each platform where a tenth of its boards, and at least ten, last failed on one error within
+    a day. One board failing is its own problem. Many at once mean the platform changed or refuses our reads. Jsonld
+    boards are unrelated sites, so they share no platform."""
+    return [(row["kind"], row["error"]) for row in conn.execute("""
+        SELECT kind,left(error,80) AS error FROM (
+            SELECT DISTINCT ON (c.source_id) s.kind,c.error FROM rolewatch_index.crawl_steps c
+            JOIN rolewatch_index.sources s ON s.id=c.source_id
+            WHERE c.finished_at>now()-interval '1 day' AND s.state<>'retired' AND s.kind<>'jsonld'
+            ORDER BY c.source_id,c.finished_at DESC) latest
+        WHERE error IS NOT NULL GROUP BY 1,2
+        HAVING count(*)>=10 AND count(*)*10>=(SELECT count(*) FROM rolewatch_index.sources b
+                                              WHERE b.kind=latest.kind AND b.state<>'retired')
+        ORDER BY 1,2""")]
 
 
 def _unmatched_refresh(conn, now):
