@@ -77,7 +77,7 @@ def _drop_unused(conn, _version):
                     ALTER TABLE rolewatch_index.discovery_employers DROP COLUMN IF EXISTS evidence;
                     DROP TABLE IF EXISTS public.run_postings, rolewatch_index.extractors;
                     UPDATE public.runs SET kind='search' WHERE kind IN ('live','links');
-                    DROP INDEX IF EXISTS public.runs_recent;
+                    DROP INDEX IF EXISTS public.runs_recent, public.runs_search_recent;
                     CREATE INDEX runs_recent ON public.runs (workspace_id, created_at DESC, id DESC);
                     DROP INDEX IF EXISTS public.assessments_workday_hold;
                     CREATE INDEX assessments_workday_hold ON public.assessments (workspace_id)
