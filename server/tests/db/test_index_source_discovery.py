@@ -11,14 +11,14 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_dedup, index_store, index_text, paid_usage, source_http, store
+from rolewatch import index_crawl, index_dedup, index_store, index_text, paid_usage, store
 from rolewatch.boards import workday
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from tests.index_fixtures import ACME_JOB, BOARD, OTHER_BOARD, crawl, index_rows, listing, openings
 
 
 def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_crawl(boards, monkeypatch):
-    from rolewatch import index_harvest
+    from rolewatch import index_harvest, source_http
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
     boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None),
