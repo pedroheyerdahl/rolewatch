@@ -232,14 +232,16 @@ def _location_key_lists(conn, _version):
 
 def _open_postings(conn, _version):
     # Matching reads every open opening's current text. A deferred trigger keeps this copy, since a save adds an
-    # opening before the version it shows.
+    # opening before the version it shows. It runs at commit, by when the transaction may have taken the workspace role
+    # again, so it writes as the owner.
     conn.execute("SET LOCAL statement_timeout = '10min'")
     conn.execute("""CREATE TABLE rolewatch_index.open_postings (
                         opening_id bigint PRIMARY KEY,
                         version text NOT NULL,
                         embedding_key text NOT NULL
                     );
-                    CREATE FUNCTION rolewatch_index.show_open_posting() RETURNS trigger LANGUAGE plpgsql AS $$
+                    CREATE FUNCTION rolewatch_index.show_open_posting() RETURNS trigger LANGUAGE plpgsql
+                        SECURITY DEFINER SET search_path = pg_catalog AS $$
                         BEGIN
                             DELETE FROM rolewatch_index.open_postings p WHERE p.opening_id=COALESCE(NEW.id,OLD.id)
                                 AND NOT EXISTS (SELECT FROM rolewatch_index.openings o WHERE o.id=p.opening_id AND o.state='open');
