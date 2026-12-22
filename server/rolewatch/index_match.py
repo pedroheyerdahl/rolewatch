@@ -77,19 +77,24 @@ def location_keys_revision():
 # Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
 # saved location and detail read of the posting's text. A scan saw every read saved by a transaction older than
 # its snapshot horizon. A read beyond both the last complete scan and the key's own scan makes the key stale.
-CURRENT_KEYS = """(k.opening_id, k.version) = (p.id, p.version) AND k.revision = %(keys_revision)s
-      AND k.opening_id <> ALL(%(stale)s::bigint[])"""
+# Postings share a few thousand key lists, so a search compares its own keys with each list once, before it ranks.
+CURRENT_KEYS = """FROM rolewatch_index.location_keys k
+    WHERE (k.opening_id, k.version) = (p.id, p.version) AND k.opening_id <> ALL(%(stale)s::bigint[])"""
+KEY_LISTS = """
+    SELECT COALESCE(array_agg(id), '{}') AS current_lists,
+           COALESCE(array_agg(id) FILTER (WHERE NOT keys && %(search_keys)s::text[]), '{}') AS excluded_lists,
+           COALESCE(array_agg(id) FILTER (WHERE confirmed && %(search_keys)s::text[]), '{}') AS confirmed_lists
+    FROM rolewatch_index.location_key_lists WHERE revision = %(revision)s
+"""
 # A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys.
 # A posting with no current keys is always kept.
 KEPT_BY_LOCATION = f"""NOT EXISTS (
-    SELECT FROM rolewatch_index.location_keys k
-    WHERE {CURRENT_KEYS} AND NOT (k.keys && %(search_keys)s::text[])
+    SELECT {CURRENT_KEYS} AND k.list_id = ANY(%(excluded_lists)s::uuid[])
 )"""
 # A posting is confirmed when its current confirmed keys (eligibility.confirmed_keys) hold one of the search's keys.
 # A confirmed posting is always a kept one.
 CONFIRMED_BY_LOCATION = f"""EXISTS (
-    SELECT FROM rolewatch_index.location_keys k
-    WHERE {CURRENT_KEYS} AND k.confirmed && %(search_keys)s::text[]
+    SELECT {CURRENT_KEYS} AND k.list_id = ANY(%(confirmed_lists)s::uuid[])
 )"""
 
 UNEMBEDDED = sql.SQL("""
@@ -155,8 +160,9 @@ DEEPEN = 2
 # Iterative scans keep reading the graph past ef_search until the filtered pool fills the depth. The tuple cap does
 # not bind. The memory budget (work_mem times scan_mem_multiplier, 256 MB per scan) holds about 0.4M visited
 # tuples per 64 MB on prod embeddings; a scan it still ends early comes back short, which `ranked` redoes exactly.
+# A search's key lists run to thousands. PostgreSQL hashes them only in a plan made for their values.
 ANN_SEARCH = {"hnsw.ef_search": "400", "hnsw.iterative_scan": "strict_order", "hnsw.max_scan_tuples": "2000000000",
-              "hnsw.scan_mem_multiplier": "4", "work_mem": "64MB"}
+              "hnsw.scan_mem_multiplier": "4", "work_mem": "64MB", "plan_cache_mode": "force_custom_plan"}
 
 def embedding_model():
     return f"{EMBEDDING_MODEL}:{EMBEDDING_DIMENSIONS}:{index_version.EMBEDDING_TEXT_CHARS}"
@@ -384,15 +390,14 @@ def boosted(conn, vectors, params, depth):
 
 
 def _pool_params(conn, settings, *, excluded=()):
-    revision = location_keys_revision()
+    lists, = bounded(conn, KEY_LISTS, {"search_keys": search_keys(settings), "revision": location_keys_revision()})
     # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
     scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
     stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {
-        "steps": list(fact_steps()), "revision": revision, "horizon": scan[0]["snapshot_xmin"],
+        "steps": list(fact_steps()), "current_lists": lists["current_lists"], "horizon": scan[0]["snapshot_xmin"],
     }) if scan else []
-    return {"model": embedding_model(),
-            "excluded": list(excluded), "keys_revision": revision,
-            "search_keys": search_keys(settings), "stale": [row["opening_id"] for row in stale]}
+    return {"model": embedding_model(), "excluded": list(excluded), "excluded_lists": lists["excluded_lists"],
+            "confirmed_lists": lists["confirmed_lists"], "stale": [row["opening_id"] for row in stale]}
 
 
 def ordered_candidates(conn, vectors, settings, limit, excluded=()):
@@ -491,10 +496,10 @@ def index_facts(board, location, detail):
 
 
 def location_key_rows(conn, opening_ids):
-    """(opening ID, version, read digests, reads saved, keys, confirmed keys) for the openings' current
+    """(opening ID, version, reads saved, keys, confirmed keys) for the openings' current
     versions, from the same facts the check on ranked pages reads."""
     location, detail = fact_steps()
-    return [(row["id"], row["version"], row["read_digests"], row["saved"],
+    return [(row["id"], row["version"], row["saved"],
              *location_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_store.match_facts(conn, page, (location, detail))

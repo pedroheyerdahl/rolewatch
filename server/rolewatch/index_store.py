@@ -1,4 +1,5 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
+import json
 import os
 from collections import Counter
 from concurrent.futures import CancelledError
@@ -6,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, time, timedelta, UTC
 from time import monotonic
 from typing import NamedTuple
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
@@ -1461,8 +1462,7 @@ def match_facts(conn, opening_ids, step_digests):
     rows = conn.execute(f"""
         SELECT o.id,v.version,{index_version.BOARD_FACTS_COLUMNS},reads.facts,reads.saved,
                b.location_digest IS NOT NULL AS batchable, verified.page->'posting'->'board_facts' AS verified_facts,
-               verified.page->'silent' AS silent,
-               array_remove(ARRAY[digests.location,digests.full],NULL) AS read_digests
+               verified.page->'silent' AS silent
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
         JOIN rolewatch_index.openings o ON o.id=ranked.id AND o.state='open'
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
@@ -1635,8 +1635,8 @@ def finish_detail_demand(conn, page, ready, step_digest, detail_digest, keys_rev
                 AND EXISTS (
                     SELECT FROM rolewatch_index.saved_facts WHERE step_digest=%(detail)s AND read_digest=v.read_digest)
                 AND EXISTS (
-                    SELECT FROM rolewatch_index.location_keys k
-                    WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
+                    SELECT FROM rolewatch_index.location_keys k JOIN rolewatch_index.location_key_lists l ON l.id=k.list_id
+                    WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND l.revision=%(keys_revision)s
                       AND k.reads_saved=({LOCATION_READS_SAVED})))
         ), removed AS (
             DELETE FROM rolewatch_index.read_demand d USING done
@@ -1674,7 +1674,10 @@ def queue_saved_reads(conn, steps, revision):
     reader change. Returns the horizon: each read an older transaction saved is queued by now."""
     # Taken before the reads are, so one that commits meanwhile is at or past the horizon and is queued next time.
     horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
-    if not queue_all_on_change(conn, "location_keys", revision):
+    if queue_all_on_change(conn, "location_keys", revision):
+        # Keys left without their list are not current, as keys of an earlier revision never were.
+        conn.execute("DELETE FROM rolewatch_index.location_key_lists WHERE revision<>%s", (revision,))
+    else:
         conn.execute("""
             INSERT INTO rolewatch_index.opening_work (job,opening_id)
             WITH saved AS MATERIALIZED (
@@ -1705,8 +1708,8 @@ def keys_due_openings(conn, step_digest, detail_digest, keys_revision, opening_i
         JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
         JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=b.location_digest
         WHERE o.state='open' AND b.revision=%(board_revision)s AND o.id=ANY(%(ids)s) AND NOT EXISTS (
-            SELECT FROM rolewatch_index.location_keys k
-            WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
+            SELECT FROM rolewatch_index.location_keys k JOIN rolewatch_index.location_key_lists l ON l.id=k.list_id
+            WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND l.revision=%(keys_revision)s
               AND k.reads_saved=({LOCATION_READS_SAVED}))
         ORDER BY o.id
     """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision, "ids": opening_ids,
@@ -1714,15 +1717,15 @@ def keys_due_openings(conn, step_digest, detail_digest, keys_revision, opening_i
 
 
 # Openings with reads newer than both the complete scan and the scan that wrote their own keys.
-# Give PostgreSQL an index in either join order. @> finds keys for a new read via GIN. While a revision
-# has few keys, ANY finds reads by primary key instead of scanning all saved facts for each key.
-STALE_KEY_OPENINGS = """
-    SELECT DISTINCT k.opening_id FROM rolewatch_index.saved_facts f
-    JOIN rolewatch_index.location_keys k ON k.read_digests @> ARRAY[f.read_digest]
-                                       AND f.read_digest=ANY(k.read_digests)
+# Two plain joins, one per read a key follows, so PostgreSQL can start from the few new reads or, while a revision has
+# few keys, from those.
+STALE_KEY_OPENINGS = " UNION ".join(f"""
+    SELECT k.opening_id FROM rolewatch_index.saved_facts f
+    JOIN rolewatch_index.{table} t ON t.{digest}=f.read_digest
+    JOIN rolewatch_index.location_keys k USING (opening_id,version)
     WHERE f.step_digest=ANY(%(steps)s) AND f.saved_xid >= %(horizon)s
-      AND k.revision=%(revision)s AND f.saved_xid >= k.snapshot_xmin
-"""
+      AND k.list_id=ANY(%(current_lists)s) AND f.saved_xid >= k.snapshot_xmin
+""" for table, digest in (("version_board_facts", "location_digest"), ("posting_versions", "read_digest")))
 
 
 class LocationKeys(NamedTuple):
@@ -1751,15 +1754,22 @@ def save_location_keys(conn, keys, revision):
                            WHERE scan_id=%s RETURNING 1""",
                         (keys.reads_before, keys.scan_id)).fetchone():
         return False
+    shared, rows = {}, []
+    for opening_id, version, saved, *lists in keys.rows:
+        list_id = uuid5(NAMESPACE_OID, json.dumps([revision, *lists]))
+        shared[list_id] = lists
+        rows.append((opening_id, version, saved, list_id, keys.horizon))
     with conn.cursor() as cursor:
         cursor.executemany("""
-            INSERT INTO rolewatch_index.location_keys
-                (opening_id,version,revision,read_digests,reads_saved,keys,confirmed,snapshot_xmin)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-            ON CONFLICT (opening_id,version) DO UPDATE SET revision=EXCLUDED.revision,
-                read_digests=EXCLUDED.read_digests,reads_saved=EXCLUDED.reads_saved,keys=EXCLUDED.keys,
-                confirmed=EXCLUDED.confirmed,snapshot_xmin=EXCLUDED.snapshot_xmin
-        """, [(opening_id, version, revision, *rest, keys.horizon) for opening_id, version, *rest in keys.rows])
+            INSERT INTO rolewatch_index.location_key_lists (id,revision,keys,confirmed) VALUES (%s,%s,%s,%s)
+            ON CONFLICT DO NOTHING
+        """, [(list_id, revision, *lists) for list_id, lists in shared.items()])
+        cursor.executemany("""
+            INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
+            VALUES (%s,%s,%s,%s,%s)
+            ON CONFLICT (opening_id) DO UPDATE SET version=EXCLUDED.version,reads_saved=EXCLUDED.reads_saved,
+                list_id=EXCLUDED.list_id,snapshot_xmin=EXCLUDED.snapshot_xmin
+        """, rows)
     return True
 
 

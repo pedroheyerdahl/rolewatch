@@ -198,8 +198,41 @@ def _opening_work(conn, _version):
                         EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
 
 
+def _location_key_lists(conn, _version):
+    # The keys change place, not value, so matching keeps its location filter from the first query after the deploy.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""CREATE TABLE rolewatch_index.location_key_lists (
+                        id uuid PRIMARY KEY,
+                        revision text NOT NULL,
+                        keys text[],
+                        confirmed text[] NOT NULL
+                    );
+                    ALTER TABLE rolewatch_index.location_keys RENAME TO location_keys_old;
+                    ALTER INDEX rolewatch_index.location_keys_pkey RENAME TO location_keys_old_pkey;
+                    CREATE TABLE rolewatch_index.location_keys (
+                        opening_id bigint NOT NULL,
+                        snapshot_xmin xid8 NOT NULL,
+                        list_id uuid NOT NULL,
+                        version text NOT NULL,
+                        reads_saved timestamptz[] NOT NULL
+                    );
+                    INSERT INTO rolewatch_index.location_keys (opening_id,snapshot_xmin,list_id,version,reads_saved)
+                    SELECT k.opening_id,k.snapshot_xmin,md5(ROW(k.revision,k.keys,k.confirmed)::text)::uuid,k.version,k.reads_saved
+                    FROM rolewatch_index.location_keys_old k
+                    JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(k.opening_id,k.version);
+                    INSERT INTO rolewatch_index.location_key_lists (id,revision,keys,confirmed)
+                    SELECT DISTINCT md5(ROW(revision,keys,confirmed)::text)::uuid,revision,keys,confirmed
+                    FROM rolewatch_index.location_keys_old;
+                    DROP TABLE rolewatch_index.location_keys_old;
+                    ALTER TABLE rolewatch_index.location_keys ADD PRIMARY KEY (opening_id);
+                    CREATE INDEX location_keys_list ON rolewatch_index.location_keys (list_id);
+                    GRANT SELECT ON rolewatch_index.location_keys,rolewatch_index.location_key_lists TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.location_keys,rolewatch_index.location_key_lists""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
-              (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work))
+              (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
+              (86, _location_key_lists))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

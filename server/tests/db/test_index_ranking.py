@@ -5,6 +5,7 @@ from base64 import b64encode
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -307,10 +308,10 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
-        conn.execute("""INSERT INTO rolewatch_index.location_keys
-                            (opening_id,version,revision,read_digests,reads_saved,keys,confirmed)
-                        SELECT o.id,o.current_version,%s,'{}','{}',NULL,%s
-                        FROM rolewatch_index.openings o
+        conn.execute("""WITH list AS (INSERT INTO rolewatch_index.location_key_lists (id,revision,confirmed)
+                                      VALUES (gen_random_uuid(),%s,%s) RETURNING id)
+                        INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
+                        SELECT o.id,o.current_version,'{}',(SELECT id FROM list),'0' FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                         WHERE o.id=ANY(%s)""",
                      (index_match.location_keys_revision(), search_keys(Settings()), list(confirmed)))
@@ -327,24 +328,30 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
 def test_stale_key_lookup_starts_from_the_smaller_side_of_the_scan(disposable_database):
     with store.db(control=True) as conn:
         steps = list(index_match.fact_steps())
-        revision = index_match.location_keys_revision()
+        current = uuid4()
 
         def plan(horizon):
             return str(conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
-                                    {"steps": steps, "revision": revision, "horizon": horizon}).fetchall())
+                                    {"steps": steps, "current_lists": [current], "horizon": horizon}).fetchall())
 
         # A new revision has few keys but a backlog of saved reads.
+        conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP CONSTRAINT version_board_facts_opening_id_version_fkey")
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_xid)
                         SELECT %s,md5(n::text),'{}',n::text::xid8 FROM generate_series(1,50000) n""", (steps[0],))
-        conn.execute("ANALYZE rolewatch_index.saved_facts")
-        conn.execute("ANALYZE rolewatch_index.location_keys")
+        conn.execute("""INSERT INTO rolewatch_index.version_board_facts (opening_id,version,revision,facts,location_digest)
+                        SELECT n,'v','','{}',md5(n::text) FROM generate_series(1,50000) n""")
+        conn.execute("CREATE INDEX board_location_digest ON rolewatch_index.version_board_facts (location_digest)")
+        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
+                        SELECT n,'v','{}',CASE WHEN n<=10 THEN %s ELSE %s END,'0' FROM generate_series(1,50000) n""",
+                     (current, uuid4()))
+        conn.execute("ANALYZE rolewatch_index.saved_facts,rolewatch_index.version_board_facts,"
+                     "rolewatch_index.location_keys")
         assert "saved_facts_pkey" in plan("0")
 
         # After a complete scan, only the newest reads need a lookup against the keys.
-        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,read_digests,reads_saved)
-                        SELECT n,'v',%s,ARRAY[md5(n::text)],'{}' FROM generate_series(1,5000) n""", (revision,))
+        conn.execute("UPDATE rolewatch_index.location_keys SET list_id=%s", (current,))
         conn.execute("ANALYZE rolewatch_index.location_keys")
-        assert "location_keys_read_digests" in plan("49990")
+        assert "saved_facts_saved_xid" in plan("49990")
 
 
 def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monkeypatch, caplog):
@@ -378,7 +385,7 @@ def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards,
         for row in conn.execute("SELECT location_digest FROM rolewatch_index.version_board_facts").fetchall():
             store.save_posting_facts(step, row["location_digest"], PostingFacts(), conn=conn)
 
-    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys WHERE revision=%s"
+    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys k JOIN rolewatch_index.location_key_lists l ON l.id=k.list_id WHERE l.revision=%s"
 
     def refused(**_):
         # Paid reads can run for an hour or be cut short by a deploy, so the keys are already current.
