@@ -41,7 +41,7 @@ from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit, spend_today
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
+                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, REVIEW_PENDING,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES,
                     UNDONE_DECISION_EVENTS, ProfileTooLarge, WorkspaceBlocked,
@@ -235,7 +235,7 @@ def session_access(request: Request):
 
 
 QUEUE_FILTERS = {"applications": APPLICATIONS, "screened_out": SCREENED_OUT, "skipped": SKIPPED, "all": VISIBLE}
-JOB_SORT_ORDER = "newest_at DESC NULLS LAST, preference_score DESC NULLS LAST"
+JOB_SORT_ORDER = "newest_at DESC NULLS LAST, recommended DESC NULLS LAST"
 JOB_TIE_BREAKERS = "queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id"
 JOB_ORDER = f"{JOB_SORT_ORDER}, {JOB_TIE_BREAKERS}"
 STATUS_CHANGED = """(SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
@@ -283,9 +283,14 @@ TARGET_LEVEL_MATCH = f"""(
     NULLIF((SELECT data#>'{{criteria,target_levels}}' FROM profile), '[]'::jsonb)
     ? ({ASSESSED_RESULT}#>>'{{role_level,level}}')
 )"""
-# Recommended order: the rank step's score of how much the person would want the opening. Screening's verdicts only
-# decide what is shown.
+# Recommended order: the rank step's score of how much the person would want the opening, fused with how close its title
+# is to the nearest target title. A job still waiting for its score is last by score and keeps its place by title.
+# Screening's verdicts only decide what is shown.
 PREFERENCE_SCORE = f"({ASSESSED_RESULT}->>'preference_score')::int"
+TITLE_CLOSENESS = """(SELECT max(similarity(j.title, target)) FROM unnest(ARRAY(
+    SELECT jsonb_path_query(data, '$.criteria.titles[*]')#>>'{}' FROM profile)) target)"""
+RECOMMENDED = f"""1.0 / ({RECOMMENDED_K} + rank() OVER (ORDER BY {PREFERENCE_SCORE} DESC NULLS LAST))
+    + 1.0 / ({RECOMMENDED_K} + rank() OVER (ORDER BY {TITLE_CLOSENESS} DESC NULLS LAST))"""
 
 # A JSON null records that screening rejected the posting's options. A missing key still allows board labels.
 # The card carries the arrangement and place names; the web words them. `posted` marks names taken from the board's
@@ -414,7 +419,7 @@ def job_choices(params, *, ordered: bool = False):
     order_columns = f""",
                 CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
-                CASE WHEN %(recommended)s THEN {PREFERENCE_SCORE} END AS preference_score
+                {RECOMMENDED if params["recommended"] else "NULL::numeric"} AS recommended
     """ if ordered else ""
     review = params["queue"] == "review"
     group_key = REVIEW_GROUP_KEY if review else "j.id"
@@ -458,17 +463,17 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     with db() as conn:
         rows = conn.execute(f"""
         WITH {job_choices(params, ordered=True)}, matching AS (
-            SELECT {group_selection} id, job_date, newest_at, queue_date, preference_score
+            SELECT {group_selection} id, job_date, newest_at, queue_date, recommended
             FROM choices WHERE title_ok AND place_ok AND status_ok
             {group_order}
         ), page AS (
             SELECT * FROM matching ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
-            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, preference_score, queue_date, job_date{skip_reason_column}
+            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, recommended, queue_date, job_date{skip_reason_column}
             {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
         SELECT (SELECT revision::text FROM inbox_revision) AS inbox_revision,
-               COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','preference_score','queue_date','job_date']
+               COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','recommended','queue_date','job_date']
                    ORDER BY {JOB_ORDER}), '[]'::jsonb) AS jobs
         FROM cards
         """, params).fetchone()

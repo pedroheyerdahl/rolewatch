@@ -431,7 +431,8 @@ still use them.
 
 The hosted Postgres image must provide pgvector, and the database administrator
 must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
-before its first migration, since the application login cannot.
+before its first migration, since the application login cannot. The image must also
+provide `pg_trgm`, which a migration installs.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
 embedding for their current version. It checks every hour, independent of
