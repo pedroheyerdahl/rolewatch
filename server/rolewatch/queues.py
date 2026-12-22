@@ -94,8 +94,8 @@ SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT 
         SELECT FROM jsonb_array_elements(a.result->'unknowns') u
         WHERE u->>'criterion' IN {LOCATION_CRITERIA})))"""
 TO_REVIEW = f"""{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
-    AND (({POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
-         OR a.result->>'reviewed_by_user'='true')) OR j.restore_override IS NOT NULL)"""
+    AND {POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
+    OR j.restore_override IS NOT NULL)"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"

@@ -178,15 +178,12 @@ test('Admin shows index crawls and cancels a stuck matching pass', async ({ page
             id: 7,
             scope: 'workday',
             state: 'running',
-
             started_at: '2026-12-11T05:00:00Z',
             finished_at: null,
             subset: false,
-
             left_unread: 120,
             read: 180,
             failed: 2,
-
             new_openings: 40,
             closed: 12,
             failures: [{ error: 'MovingListing', sources: 2 }],
