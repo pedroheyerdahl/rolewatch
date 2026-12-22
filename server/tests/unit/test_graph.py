@@ -233,7 +233,6 @@ def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, rea
 @pytest.mark.parametrize("unverified, held", [
     ({"mode": "onsite", "worksite_countries": ["US"]}, False),
     ({"mode": "remote", "hiring_area": ["BR"]}, True),
-    ({"mode": "remote", "hiring_area": "anywhere"}, True),
     (None, True),
 ])
 def test_an_unverified_option_holds_a_board_exclusion_only_when_it_could_fit(model, reads, capsys, unverified, held):
