@@ -19,8 +19,7 @@ STEPS = {
         "index_version.EMBEDDING_INPUT_BYTES", "evals.targets.index_match.RRF_K",
         "index_match.CONFIRMED_BOOST",
     ),
-    "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL",
-                     "title_triage.TITLE_TRIAGE_BATCH"),
+    "title_triage": ("title_triage.TITLE_TRIAGE_PROMPT", "title_triage.TitleTriage", "title_triage.TITLE_TRIAGE_MODEL"),
     "screening_fit": (
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL", "graph.FIT_EFFORT",
     ),
@@ -118,7 +117,6 @@ DIGESTED_AS = {
     "title_triage.TITLE_TRIAGE_PROMPT": "graph.TITLE_TRIAGE_PROMPT",
     "title_triage.TitleTriage": "graph.TitleTriage",
     "title_triage.TITLE_TRIAGE_MODEL": "graph.TITLE_TRIAGE_MODEL",
-    "title_triage.TITLE_TRIAGE_BATCH": "worker.TITLE_TRIAGE_BATCH",
     "evals.jev.MODEL": "jev.MODEL", "evals.jev.TIMEOUT": "jev.TIMEOUT",
     "posting_facts.MODE_WORDS": "criteria.MODE_WORDS", "countries.REGIONS": "criteria.REGIONS",
     "index_version.EMBEDDING_TEXT_CHARS": "index_match.EMBEDDING_TEXT_CHARS",
@@ -129,6 +127,8 @@ DIGESTED_AS = {
 # order left the fit step, and the request's endpoint and cache options the location step), so their leaving re-buys
 # nothing. An entry stops matching, and goes, when its step next changes: the digest test fails on one left behind.
 SAVED_AS = {
+    "12dbbcc9b229ff097c152a999484940035c3a0e75232a4fbe03beb4904b448d2":  # title_triage, before its batch size went
+        "988c8584a17559ee1ef8ab05dbe468ae8c7908eefe9f33165af5f922c6b82582",
     "314dc9afdb796a6c6cd9adcb5a25258e9d127a582021af8aec4c8aab9e158c0c":  # screening_fit
         "78f908b781d8d3d1ba8403f378d8e2811162dc15af8123e05f3281e7d558e7b1",
     "514dd404912d7f0516ca6bb668f7a971e9673d05639b06ed52fc2fa930a1c6a1":  # description_location, its reading

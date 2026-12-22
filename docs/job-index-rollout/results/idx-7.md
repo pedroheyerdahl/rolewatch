@@ -1,6 +1,7 @@
 # idx-7 cadence and index budgets
 
-On December 9, Pedro approved merging idx-7 with provisional settings.
+On December 9, Pedro approved merging idx-7 with provisional settings. The study scripts below left the repository once
+the settings held. Run them from commit bbaf4c69.
 
 ## Settings
 

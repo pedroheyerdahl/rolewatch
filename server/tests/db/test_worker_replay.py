@@ -697,7 +697,7 @@ def screening_replay(monkeypatch, postings, *, headers=None, profile=DEMO_PROFIL
     monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
     monkeypatch.setattr(index_crawl, "collect", lambda _source, **_kw: postings)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
+    monkeypatch.setattr(title_triage, "read_titles", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, profile)
