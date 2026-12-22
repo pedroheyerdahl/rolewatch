@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from html import escape
 from io import BytesIO
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, BrokenBarrierError
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -1449,6 +1449,22 @@ def test_jsonld_posting_repeated_in_an_seo_graph_is_one_posting(jsonld_site):
     graph = {"@context": "https://schema.org", "@graph": [{"@type": "WebPage"}, {**job, "url": url}]}
     pages[url] = pages[url].replace("</head>", f'<script type="application/ld+json">{json.dumps(graph)}</script></head>')
     assert jsonld.read_page(None, url)["jobPosting"]["url"] == url
+
+
+def test_only_two_sitemaps_are_parsed_at_once(monkeypatch):
+    parsing, together = [], Barrier(3)
+
+    def parse(url, _body):
+        parsing.append(url)
+        with pytest.raises(BrokenBarrierError):  # A third parse at the same time would complete the barrier.
+            together.wait(timeout=0.1)
+        return "urlset", {}
+
+    monkeypatch.setattr(jsonld, "_fetch", lambda url, _accept: (url, b""))
+    monkeypatch.setattr(jsonld, "_parse_sitemap", parse)
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(jsonld._sitemap, "abc"))
+    assert sorted(parsing) == ["a", "b", "c"]
 
 
 def test_a_read_drops_its_sitemap_while_it_waits_on_the_pages_it_fetches(jsonld_site, monkeypatch):
