@@ -11,7 +11,6 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openai import OpenAIError
-from psycopg import sql
 
 from rolewatch import (api, index_crawl, index_facts, index_match, index_store, index_version,
                        paid_usage, store)
@@ -19,7 +18,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.index_match import ensure_search_indexes
-from rolewatch.posting_facts import Claim, Fact, PostingFacts
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.search_fixtures import new_workspace
 from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings, ranked_scores
 
@@ -253,7 +252,7 @@ def test_crawls_share_the_daily_background_ceiling_and_pick_up_older_open_postin
     ]
 
 
-def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, monkeypatch):
+def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
     boards.rows[BOARD] = [listing(number) for number in range(1, 121)]
     crawl()
     model = index_match.embedding_model()
@@ -265,8 +264,8 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
                      (model,))
     with store.db(control=True) as conn:
         conn.execute("CREATE INDEX openings_role_places ON rolewatch_index.openings (city_keys)")
-    assert sorted(ensure_search_indexes(dimensions=2)) == sorted(index_match.search_indexes(2))
-    assert ensure_search_indexes(dimensions=2) == []
+    assert sorted(ensure_search_indexes()) == sorted(index_match.search_indexes())
+    assert ensure_search_indexes() == []
     # The retired index is gone, and a posting naming hundreds of stores still fits the dedup indexes.
     with store.db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',role_key='advisor',
@@ -283,28 +282,15 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
         # A first pass settles the cut; reading the whole pool takes deeper passes and keeps the same order.
         assert ranked_scores(conn, vectors, Settings(), limit=10) == exact[:10]
         assert ranked_scores(conn, vectors, Settings(), limit=1) == exact[:1]
-        conn.execute("SET LOCAL enable_seqscan = off")
-        plan = conn.execute(sql.SQL("EXPLAIN {}").format(index_match.nearest_query(2)),
-            index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
-        assert index_match.ann_index_name(model) in str(plan)
-        assert "SubPlan" in str(plan)
-    with store.db(control=True) as conn:
         assert ranked_scores(conn, vectors, Settings()) == exact
-    # A five-job preview should start screening after the first pass when the top five all qualify.
+    # A five-job preview should start screening after the first page when the top five all qualify.
     with monkeypatch.context() as preview:
-        nearest = Mock(wraps=index_match.nearest)
-        preview.setattr(index_match, "nearest", nearest)
+        bounded = Mock(wraps=index_match.bounded)
+        preview.setattr(index_match, "bounded", bounded)
         preview.setattr(index_match, "query_vectors", lambda _: vectors)
         matches = index_match.match(None, {}, Settings(), limit=5)
         assert [row["id"] for row in matches] == [opening for opening, _ in exact[:5]]
-        assert nearest.call_count == len(vectors)
-    # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.
-    scan = index_match.nearest
-    monkeypatch.setattr(index_match, "nearest", lambda conn, vector, params, depth, exact=False: (
-        scan(conn, vector, params, depth, exact=exact) if exact else scan(conn, vector, params, depth)[:3]))
-    with store.db(control=True) as conn:
-        assert ranked_scores(conn, vectors, Settings()) == exact
-    monkeypatch.setattr(index_match, "nearest", scan)
+        assert [call.args[2]["depth"] for call in bounded.call_args_list if "depth" in call.args[2]] == [10]
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
@@ -321,8 +307,8 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
         assert ranked_scores(conn, vectors, Settings()) == boosted
     with psycopg.connect(operator_url()) as conn:
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
-                     (f"rolewatch_index.{index_match.ann_index_name(model)}",))
-    assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]
+                     ("rolewatch_index.openings_role",))
+    assert ensure_search_indexes() == ["openings_role"]
 
 
 def test_stale_key_lookup_starts_from_the_smaller_side_of_the_scan(disposable_database):
@@ -355,23 +341,27 @@ def test_stale_key_lookup_starts_from_the_smaller_side_of_the_scan(disposable_da
 
 
 def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monkeypatch, caplog):
-    boards.rows[BOARD] = [listing(1), listing(2)]
+    text = "Applicants must live in the United States."
+    boards.rows[BOARD] = [listing(1), listing(2, content=text), listing(3)]
     crawl()
-    first, _ = index_rows("""SELECT o.id,v.embedding_key FROM rolewatch_index.openings o JOIN
-        rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version) ORDER BY o.id""")
-    vector = [1.0, *([0.0] * (index_match.EMBEDDING_DIMENSIONS - 1))]
+    first, second, _ = index_rows("SELECT opening_id AS id,location_digest FROM rolewatch_index.version_board_facts ORDER BY 1")
+    in_us = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description", quote=text)
     with store.db(control=True) as conn:
-        conn.execute("INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding) VALUES (%s,%s,%s::halfvec)",
-                     (first["embedding_key"], index_match.embedding_model(), index_match.vector_text(vector)))
-    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [vector])
+        store.save_posting_facts(index_match.fact_steps()[0], second["location_digest"],
+                                 PostingFacts(work_options=Fact(claims=[in_us])), conn=conn)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     monkeypatch.setattr(index_match, "MATCH_SECONDS", 1)
-    # The unembedded tail outlasts the deadline: its statement is cancelled, and the snapshot still checks and returns
-    # the embedded candidate ranked before it, from the page that was still filling.
-    monkeypatch.setattr(index_match, "UNEMBEDDED", "SELECT %(model)s::text AS model, pg_sleep(30) AS id")
+    # The check drops the second opening, so the match needs another page. That one outlasts the deadline: its statement
+    # is cancelled, and the match returns the candidate from the first.
+    monkeypatch.setattr(index_match, "FIRST_DEPTH", 1)
+    monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2)
+    monkeypatch.setattr(index_match, "RANKED", index_match.RANKED.replace(
+        "WHERE p.", "WHERE (%(offset)s = 0 OR pg_sleep(30) IS NOT NULL) AND p."))
     caplog.clear()
+    settings = Settings(work_arrangements=["remote"], residence="BR")
     started = datetime.now()
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, Settings())] == [first["id"]]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [first["id"]]
     assert datetime.now() - started < timedelta(seconds=10)
     cut, = [record for record in caplog.records if record.message == "index_match_cut"]
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))

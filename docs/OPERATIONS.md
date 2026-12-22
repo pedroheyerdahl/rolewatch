@@ -461,15 +461,15 @@ comparisons stop at the first pair that needs one, so the backlog waits. Check t
 pass waits for the next pass and shows in the daily digest. When three passes in a
 row leave a failure, the urgent stop `index_dedup_stalled` fires.
 
-Ranking reads an HNSW index on the embeddings and an index from an embedded
-text to its posting versions. Before each embedding pass the worker builds
-either one that is missing, `CONCURRENTLY` so crawls keep writing, and rebuilds
-one an interrupted build left invalid. The first build over the hosted index
-takes tens of minutes and a few GB of disk. It logs
+Ranking compares every embedding with the search in one scan, so the embeddings,
+`open_postings` and `location_keys` are the tables a match needs in memory, about
+3.5 GB in all. Triggers on `openings` keep `open_postings`, the version and
+embedding key each open opening shows, when a save commits.
+Before each embedding pass the worker builds any missing index in
+`index_match.search_indexes`, `CONCURRENTLY` so crawls keep writing, rebuilds one an
+interrupted build left invalid, and drops the retired ones. It logs
 `index_search_index_building` and `index_search_index_built`, or
-`index_search_index_failed`, after which the next pass retries. Ranking gives
-the same order without the indexes, only slower. A new embedding model gets its
-own HNSW index on the next pass.
+`index_search_index_failed`, after which the next pass retries.
 
 ### Index matching
 

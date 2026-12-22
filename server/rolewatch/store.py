@@ -230,9 +230,43 @@ def _location_key_lists(conn, _version):
                     ANALYZE rolewatch_index.location_keys,rolewatch_index.location_key_lists""")
 
 
+def _open_postings(conn, _version):
+    # Matching reads every open opening's current text. A deferred trigger keeps this copy, since a save adds an
+    # opening before the version it shows.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""CREATE TABLE rolewatch_index.open_postings (
+                        opening_id bigint PRIMARY KEY,
+                        version text NOT NULL,
+                        embedding_key text NOT NULL
+                    );
+                    CREATE FUNCTION rolewatch_index.show_open_posting() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            DELETE FROM rolewatch_index.open_postings p WHERE p.opening_id=COALESCE(NEW.id,OLD.id)
+                                AND NOT EXISTS (SELECT FROM rolewatch_index.openings o WHERE o.id=p.opening_id AND o.state='open');
+                            INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key)
+                            SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+                            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                            WHERE o.id=NEW.id AND o.state='open'
+                            ON CONFLICT (opening_id) DO UPDATE SET version=EXCLUDED.version,embedding_key=EXCLUDED.embedding_key;
+                            RETURN NULL;
+                        END $$;
+                    CREATE CONSTRAINT TRIGGER openings_added_posting AFTER INSERT OR DELETE ON rolewatch_index.openings
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rolewatch_index.show_open_posting();
+                    CREATE CONSTRAINT TRIGGER openings_changed_posting AFTER UPDATE ON rolewatch_index.openings
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                        WHEN ((OLD.state,OLD.current_version) IS DISTINCT FROM (NEW.state,NEW.current_version))
+                        EXECUTE FUNCTION rolewatch_index.show_open_posting();
+                    INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key)
+                    SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                    WHERE o.state='open';
+                    GRANT SELECT ON rolewatch_index.open_postings TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.open_postings""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
-              (86, _location_key_lists))
+              (86, _location_key_lists), (87, _open_postings))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
