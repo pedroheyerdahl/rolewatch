@@ -286,7 +286,8 @@ def _open_postings(conn, _version):
 
 def _one_job_per_opening(conn, _version):
     # Each job names the one opening it is: of those it links to, one still open, then the one that holds its own
-    # posting. A decided job saved without a link gets the only opening that shares its keys.
+    # posting. A decided job saved without a link gets the opening that
+    # holds its posting, else the only one that shares its keys.
     conn.execute("SET LOCAL statement_timeout = '10min'")
     conn.execute("""
         CREATE TEMP TABLE job_links ON COMMIT DROP AS
@@ -307,10 +308,12 @@ def _one_job_per_opening(conn, _version):
         )
         SELECT * FROM linked
         UNION ALL
-        SELECT j.workspace_id,j.id,min(o.id),false
-        FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.merged_into IS NULL
-        WHERE NOT EXISTS (SELECT FROM linked l WHERE (l.workspace_id,l.job_id)=(j.workspace_id,j.id))
-        GROUP BY j.workspace_id,j.id HAVING count(*)=1;
+        SELECT j.workspace_id,j.id,COALESCE(
+                   (SELECT min(p.opening_id) FROM rolewatch_index.posting_presence p
+                    WHERE p.posting_key=j.posting->>'key' HAVING count(DISTINCT p.opening_id)=1),
+                   (SELECT min(o.id) FROM rolewatch_index.openings o
+                    WHERE o.identity_keys && j.identity_keys AND o.merged_into IS NULL HAVING count(*)=1)),false
+        FROM jobs j WHERE NOT EXISTS (SELECT FROM linked l WHERE (l.workspace_id,l.job_id)=(j.workspace_id,j.id));
         ANALYZE job_links;
         DROP TABLE index_job_openings;
         DROP INDEX jobs_status,jobs_with_review_fingerprint;

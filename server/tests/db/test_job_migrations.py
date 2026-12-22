@@ -74,16 +74,18 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
                                  VALUES ('lever','https://api.lever.co/v0/postings/acme','Acme','harvest') RETURNING id""").fetchone()["id"]
         openings = {row["title"]: row["id"] for row in conn.execute("""
             INSERT INTO rolewatch_index.openings(identity_keys,title,current_version,state) VALUES
-                ('{}','kept','v','open'),('{}','closed','v','closed'),('{imported}','imported','v','closed'),('{}','merged','v','closed')
+                ('{}','kept','v','open'),('{}','closed','v','closed'),('{imported}','imported','v','closed'),
+                ('{}','tracked','v','open'),('{}','merged','v','closed')
             RETURNING id,title""")}
         conn.execute("UPDATE rolewatch_index.openings SET state='merged',merged_into=%s WHERE title='merged'", (openings["kept"],))
         conn.execute("""INSERT INTO rolewatch_index.posting_presence(source_id,posting_key,opening_id,version,last_seen,present)
-                        VALUES (%s,'lever:acme:split',%s,'v',now(),true)""", (source, openings["closed"]))
+                        VALUES (%s,'lever:acme:split',%s,'v',now(),true),(%s,'lever:acme:tracked',%s,'v',now(),true)""",
+                     (source, openings["closed"], source, openings["tracked"]))
     links = {"applied": ["kept"], "copy": ["merged"], "reopened": ["kept"], "split": ["merged", "closed"], "alone": ["closed"],
              "a stale copy": ["closed"]}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        for job_id in (*links, "imported", "unknown"):
-            status = "Submitted" if job_id in ("applied", "imported", "unknown") else "Not applied yet"
+        for job_id in (*links, "imported", "tracked", "unknown"):
+            status = "Submitted" if job_id in ("applied", "imported", "tracked", "unknown") else "Not applied yet"
             posting = {**OLD, "key": f"lever:acme:{job_id}", "index_board_version": "old" if job_id == "a stale copy" else "v"}
             conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,identity_keys)
                             VALUES (%s,'Engineer','Acme','https://jobs.lever.co/acme/1',%s,%s,%s,%s)""",
@@ -104,7 +106,7 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
         # `a stale copy` was judged on a posting the opening no longer shows.
         assert {job_id: (job["opening_id"], job["ranked"]) for job_id, job in jobs.items()} == {
             "applied": (openings["kept"], True), "reopened": (None, False), "alone": (openings["closed"], False),
-            "imported": (openings["imported"], False), "unknown": (None, False)}
+            "imported": (openings["imported"], False), "tracked": (openings["tracked"], False), "unknown": (None, False)}
         assert {row["job_id"] for row in conn.execute("SELECT job_id FROM assessments")} == jobs.keys()
         assert jobs["applied"]["posting"]["raw"] == OLD["raw"]
         assert jobs["alone"]["posting"] == {"key": "lever:acme:alone", "location": "Remote", "index_board_version": "v"}
