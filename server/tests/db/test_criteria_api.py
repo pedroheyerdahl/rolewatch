@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.search_fixtures import (claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, process_next,
-                                   record_presence, version_posting)
+                                   record_presence, screening_inputs, version_posting)
 
 from rolewatch import api, description_facts, graph, screening_runs, store, worker
 from rolewatch.posting_facts import PostingFacts
@@ -359,12 +359,9 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     assert process_next(None)
     job = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assert job['current_version'] != before
-    queued = conn.execute(f'SELECT state,{SCREENING_INPUT} AS input FROM assessments a WHERE version=%s',
-                          (job['current_version'],)).fetchone()
-    assert queued['state'] == 'queued'
-    assert queued['input']['profile']['criteria']['employment_types'] == ['full-time']
-    employment, = PostingFacts.model_validate(
-        store.with_board_facts(queued['input']['posting'], conn=conn)['board_facts']).employment_types.claims
+    queued, = screening_inputs(conn, "a.version=%s AND a.state='queued'", job['current_version'])
+    assert queued['profile']['criteria']['employment_types'] == ['full-time']
+    employment, = PostingFacts.model_validate(queued['posting']['board_facts']).employment_types.claims
     assert employment.quote == 'PART_TIME'
 
     # Each later settings change re-screens from the saved facts, so each description group is read only once.

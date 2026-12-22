@@ -240,10 +240,10 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
-    saved = conn.execute("SELECT input->'posting' AS posting FROM assessments WHERE run_id=%s", (run,)).fetchone()["posting"]
+    saved = screening_inputs(conn, "a.run_id=%s", run)[0]["posting"]
     assert saved["location"] == posting["location"]
     assert saved["location_evidence"] == "Remote, Brazil"
-    facts = PostingFacts.model_validate(store.with_board_facts(saved, conn=conn)["board_facts"])
+    facts = PostingFacts.model_validate(saved["board_facts"])
     assert {(claim.value.mode, tuple(claim.value.hiring_area or ())) for claim in facts.work_options.claims} == {
         ("hybrid", ("US",)), ("remote", ("BR",)),
     }
@@ -295,8 +295,10 @@ def test_a_registry_name_change_reuses_the_assessment_by_the_saved_employer_key(
 
 
 def test_board_team_change_updates_review_group_without_rescreening(conn, profile):
-    posting = {**repost_fixture(), "url": "https://jobs.lever.co/example/first",
-               "raw": {"categories": {"team": "Platform"}}}
+    posting = {**POSTING, "url": "https://jobs.lever.co/example/first", "raw": {"categories": {"team": "Platform"}},
+               "description": ("Build pipelines to integrate raw source feeds, serve reliable analytical models, monitor "
+                               "data quality, implement schemas, and own the architecture powering our documented "
+                               "internal reporting, external billing, and daily operations.")}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
@@ -309,6 +311,11 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
     assert not version_posting(conn, revised, profile, run)
     assert conn.execute("SELECT review_fingerprint,posting_published FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
         "review_fingerprint": review_fingerprint(revised), "posting_published": "2025-01-07"}
+    # Only an ad with the same employment and pay terms joins its group.
+    full_time, spelled, part_time = (review_fingerprint({**revised, "raw": {**revised["raw"], "employmentType": value}})
+                                     for value in ("FullTime", "Full-time", "PartTime"))
+    assert full_time == spelled != part_time
+    assert review_fingerprint({**revised, "salary_cap": {"currency": "CAD"}}) != review_fingerprint(revised)
 
 
 @pytest.mark.parametrize("previous_state", ["queued", "cancelled", "error"])
@@ -499,8 +506,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
         assert process_next(pool)
 
     if recorded:
-        saved, = screening_inputs(conn, "a.job_id=%s", job_id)
-        saved = {"input": {**saved, "posting": store.with_board_facts(saved["posting"], conn=conn)}}
+        saved, = ({"input": saved} for saved in screening_inputs(conn, "a.job_id=%s", job_id))
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         with paid_usage.replay_provider_calls(replay, providers={"openai"}):
             output = worker.SCREENING_GRAPH.invoke(saved)
@@ -806,32 +812,6 @@ def test_a_run_whose_last_check_was_replaced_finishes(conn, profile):
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (evening,)).fetchone()["state"] == "running"
 
 
-def repost_fixture():
-
-    posting = {
-        **POSTING, "company": "Repostfixture", "title": "Data Engineer",
-        "description": ("Build pipelines to integrate raw source feeds, serve reliable analytical models, "
-                        "monitor data quality, implement schemas, and own the architecture powering "
-                        "our documented internal reporting, external billing, and daily operations. ") * 2,
-        "location": "Remote Brazil",
-        "raw": {"screening_locations": ["Brazil"], "workplaceType": "Remote"},
-    }
-    return posting
-
-
-@pytest.mark.parametrize(("field", "change"), [
-    ("raw", {"employmentType": "PartTime"}), ("salary_cap", {"currency": "CAD"}),
-], ids=["employment-type", "pay-currency"])
-def test_only_ads_with_the_same_terms_review_together(field, change):
-    posting = {**repost_fixture(), "url": "https://jobs.ashbyhq.com/repostfixture/first", "salary": "$120k per year",
-               "salary_cap": {"currency": "USD", "annual_maximum": 120000}}
-    posting["raw"]["employmentType"] = "FullTime"
-    copy = {**posting, "url": "https://jobs.ashbyhq.com/repostfixture/copy",
-            "raw": {**posting["raw"], "employmentType": "Full-time"}}
-    assert review_fingerprint(copy) == review_fingerprint(posting)
-    assert review_fingerprint({**copy, field: {**copy[field], **change}}) != review_fingerprint(posting)
-
-
 def test_shared_application_link_preserves_copies_with_saved_decisions(conn, profile):
     copy = {**POSTING, "key": "ashby:api.ashbyhq.com:alternate:copy", "url": "https://jobs.ashbyhq.com/alternate/copy"}
     run = enqueue_run(conn, "search")
@@ -863,7 +843,7 @@ def test_a_board_posting_refreshes_the_job_its_web_page_opened(conn, profile):
     saved = saved['posting']
     assert saved['key'] == web['key']
     assert saved['description'] == ats['description']
-    options = PostingFacts.model_validate(store.with_board_facts(saved, conn=conn)['board_facts']).work_options.claims
+    options = PostingFacts.model_validate(saved['board_facts']).work_options.claims
     assert [(claim.value.mode, claim.value.hiring_area) for claim in options] == [('remote', ['CA'])]
 
 

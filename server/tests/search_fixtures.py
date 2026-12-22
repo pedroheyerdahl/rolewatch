@@ -109,8 +109,9 @@ def job_posting(conn, job_id):
 
 
 def screening_inputs(conn, where, *values):
-    """The whole saved inputs of the assessments `a` that `where` selects."""
-    return [row["input"] for row in store.screening_inputs(conn, conn.execute(
+    """The saved inputs of the assessments `a` that `where` selects, whole and with their board facts, as the worker
+    gives them to screening."""
+    return [{**row["input"], "posting": store.with_board_facts(row["input"]["posting"], conn=conn)} for row in store.screening_inputs(conn, conn.execute(
         f"SELECT {SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body FROM assessments a WHERE {where}",
         values).fetchall())]
 
