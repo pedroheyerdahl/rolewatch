@@ -715,7 +715,7 @@ def review(job_id: str, request: ReviewRequest):
     with db() as conn:
         if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
             return {"queued": True}
-    raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
+    raise HTTPException(409, "This question no longer applies. Refresh the job.")
 
 
 @app.patch("/api/jobs/{job_id}/posting-click")
