@@ -153,7 +153,6 @@ export const adminMessages = {
   'Index crawls': ['Coletas do índice', 'Rastreos del índice'],
   Kind: ['Tipo', 'Tipo'],
   Match: ['Correspondência', 'Coincidencia'],
-  'Live update': ['Atualização ao vivo', 'Actualización en vivo'],
   'Preferences update': ['Atualização de preferências', 'Actualización de preferencias'],
   'Matching passes': ['Rodadas de correspondência', 'Pasadas de coincidencia'],
   'New / closed': ['Novas / encerradas', 'Nuevas / cerradas'],

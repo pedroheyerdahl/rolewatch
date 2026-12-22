@@ -9,6 +9,10 @@ avoid_required_duties
 target_levels
 pay_period
 
+# Operators run these by hand: reverse a wrong merge, train a newer text dictionary.
+unmerge_opening
+train
+
 # LangGraph state keys are accessed by string.
 input
 screening_issues

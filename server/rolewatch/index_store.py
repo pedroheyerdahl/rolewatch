@@ -1,6 +1,5 @@
 """The shared job index in schema rolewatch_index: its crawls, openings and versions, and the queries over them."""
 import os
-from base64 import b64decode
 from collections import Counter, defaultdict
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
@@ -2284,52 +2283,6 @@ def unmerge_opening(conn, opening_id):
     _refresh_openings(conn, [into_id, opening_id])
     conn.execute("UPDATE rolewatch_index.opening_merges SET reversed_at=now() WHERE id=%s", (merge["id"],))
     return True
-
-
-def dedup_merges(conn):
-    """Each merge an earlier dedup made that still stands, newest first, with the merged posting's latest version and
-    the survivor's own latest posting, none another merge brought, in the fields dedup compares, each with the sources
-    that list it now. A survivor merged on since has no posting here. Today's dedup records a "same" decision for every merge it makes, so only survivors
-    holding a merge without one are rechecked, with all their merges: today's merges into them were compared
-    against postings an earlier merge may have brought."""
-    fields = """jsonb_build_object('board_facts',jsonb_build_object('work_options',work_options),
-                'unread_posting',unread_posting,'kind',kind,'description_body',encode(description_body,'base64'),
-                'posting',jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
-                                             'location',v.posting->'location'))"""
-    merges = conn.execute(f"""
-        SELECT m.opening_id,m.into_id,m.method,
-               (SELECT {fields} FROM (SELECT v.posting,vt.body AS description_body,b.facts->'work_options' AS work_options,{_UNREAD_POSTING}
-                    FROM rolewatch_index.posting_versions v {index_text.TEXT_JOIN}
-                    {index_version.BOARD_FACTS_JOIN} JOIN rolewatch_index.sources s ON s.id=v.source_id
-                    WHERE v.opening_id=m.into_id AND v.posting->>'key'=ANY(m.posting_keys)
-                    ORDER BY v.seen_at DESC LIMIT 1) v) AS merged,
-               (SELECT {fields} FROM (SELECT v.posting,vt.body AS description_body,b.facts->'work_options' AS work_options,{_UNREAD_POSTING}
-                    FROM rolewatch_index.posting_versions v {index_text.TEXT_JOIN}
-                    {index_version.BOARD_FACTS_JOIN} JOIN rolewatch_index.sources s ON s.id=v.source_id
-                    WHERE v.opening_id=m.into_id AND NOT EXISTS (
-                        SELECT 1 FROM rolewatch_index.opening_merges other
-                        WHERE other.into_id=m.into_id AND other.reversed_at IS NULL
-                          AND v.posting->>'key'=ANY(other.posting_keys))
-                    ORDER BY v.seen_at DESC LIMIT 1) v) AS survivor,
-               ARRAY(SELECT DISTINCT p.source_id FROM rolewatch_index.posting_presence p
-                     WHERE p.opening_id=m.into_id AND p.present AND p.posting_key=ANY(m.posting_keys)) AS merged_sources,
-               ARRAY(SELECT DISTINCT p.source_id FROM rolewatch_index.posting_presence p
-                     WHERE p.opening_id=m.into_id AND p.present AND NOT EXISTS (
-                         SELECT 1 FROM rolewatch_index.opening_merges other
-                         WHERE other.into_id=m.into_id AND other.reversed_at IS NULL
-                           AND p.posting_key=ANY(other.posting_keys))) AS survivor_sources
-        FROM rolewatch_index.opening_merges m JOIN rolewatch_index.openings i ON i.id=m.into_id AND i.state<>'merged'
-        WHERE m.reversed_at IS NULL AND m.method<>'identity_key' AND EXISTS (
-            SELECT FROM rolewatch_index.opening_merges past
-            WHERE past.into_id=m.into_id AND past.method<>'identity_key' AND NOT EXISTS (
-                SELECT FROM rolewatch_index.dedup_decisions d
-                WHERE (d.opening_id,d.other_id,d.verdict)=(past.opening_id,past.into_id,'same')))
-        ORDER BY m.id DESC""").fetchall()
-    sides = [side for merge in merges for side in (merge["merged"], merge["survivor"]) if side]
-    for side in sides:
-        side["description_body"] = side["description_body"] and b64decode(side["description_body"])
-    index_text.describe(conn, sides)
-    return merges
 
 
 # The payload the board reader reads a version's work options from when the version saved none.

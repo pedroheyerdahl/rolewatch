@@ -145,7 +145,6 @@ export function ProfileEditor({
     await queryClient.cancelQueries({ queryKey: ['profile'] });
     queryClient.setQueryData(['profile'], saved);
     setDraft(null);
-    await queryClient.invalidateQueries({ queryKey: ['run-latest', 'onboarding'] });
   }
 
   function save({

@@ -6,7 +6,8 @@ import { useT } from './locale-provider';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, refreshQueries } from '../lib/api-client';
-import { ApplicationFlow, type ApplicationReport } from './application-flow';
+import { ApplicationFlow } from './application-flow';
+import type { ApplicationReport, SkillAnalysis, SkillReport } from '../lib/types';
 import { RetryAlert } from './workflow-feedback';
 import { WorkspaceSelect } from './workspace-select';
 import Link from 'next/link';
@@ -28,22 +29,7 @@ const fitLabels = {
   partial: 'Partial evidence',
   missing: 'Not in profile',
 } as const;
-type Skill = {
-  id: string;
-  name: string;
-  fit: keyof typeof fitLabels;
-  postings: number;
-  suggestion: string | null;
-  profile_evidence: string[];
-  examples: { id: string; title: string; company: string; quote: string }[];
-};
-type SkillGroup = { applications: number; available: number; analyzed: number; skills: Skill[] };
-type SkillReport = {
-  has_profile: boolean;
-  model_available: boolean;
-  all: SkillGroup;
-  roles: (SkillGroup & { id: string; title: string })[];
-};
+type Skill = SkillReport['all']['skills'][number];
 
 function SkillEvidence({ skill, analyzed }: { skill: Skill; analyzed: number }) {
   const t = useT(statsMessages);
@@ -275,13 +261,10 @@ export function StatsTrends() {
       try {
         let more = true;
         while (more && !request.signal.aborted) {
-          const result = await api<{ saved: number; more: boolean; analysis_error?: string }>(
-            skillReportUrl(analysisPeriod),
-            {
-              method: 'POST',
-              signal: request.signal,
-            },
-          );
+          const result = await api<SkillAnalysis>(skillReportUrl(analysisPeriod), {
+            method: 'POST',
+            signal: request.signal,
+          });
           setProgress((count) => count + result.saved);
           if (result.analysis_error) throw new Error(result.analysis_error);
           more = result.more;
