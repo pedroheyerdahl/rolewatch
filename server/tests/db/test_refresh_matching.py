@@ -7,8 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, process_next, record_presence,
-                                   refresh_index)
+from tests.search_fixtures import POSTING, claim_test_assessments, claim_test_run, process_next, refresh_index
 
 from rolewatch import api, screening_runs, stops, store, worker
 
@@ -100,7 +99,6 @@ def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
-        record_presence(conn, "fixture", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
         waiting = store.enqueue_run(conn, "rescreen")
     with store.db(control=True) as conn:
