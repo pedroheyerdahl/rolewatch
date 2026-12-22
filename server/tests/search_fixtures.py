@@ -1,13 +1,13 @@
 from contextvars import copy_context
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, graph, index_cascade, index_crawl, index_text, screening_runs, source_http, store,
-                       title_triage, worker)
+from rolewatch import (api, description_facts, graph, index_cascade, index_store, index_text, index_version, screening_runs, source_http,
+                       store, title_triage, worker)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
@@ -19,7 +19,6 @@ def search_connections(monkeypatch, conn):
     # Index matching commits in its own transactions, which cannot see the rollback connection's rows.
     # tests/db/test_index_matching.py covers it on a disposable database.
     monkeypatch.setattr(index_cascade, "live_run", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(index_crawl, "refresh_watched", lambda *_: None)
 
 
 def new_workspace(subject):
@@ -92,7 +91,7 @@ def search_stack(api_client, conn, monkeypatch, search_connections):
 def stored_job(conn, posting):
     """A posting as a job row keeps it: the values of its `posting` and `description_digest` columns."""
     description, = index_text.save(conn, [posting["description"]])
-    return Jsonb(store.stored_posting(posting)), description
+    return Jsonb({key: value for key, value in posting.items() if key != "description"}), description
 
 
 def stored_input(conn, envelope):
@@ -110,8 +109,9 @@ def job_posting(conn, job_id):
 
 
 def screening_inputs(conn, where, *values):
-    """The whole saved inputs of the assessments `a` that `where` selects."""
-    return [row["input"] for row in store.screening_inputs(conn, conn.execute(
+    """The saved inputs of the assessments `a` that `where` selects, whole and with their board facts, as the worker
+    gives them to screening."""
+    return [{**row["input"], "posting": store.with_board_facts(row["input"]["posting"], conn=conn)} for row in store.screening_inputs(conn, conn.execute(
         f"SELECT {SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body FROM assessments a WHERE {where}",
         values).fetchall())]
 
@@ -122,16 +122,21 @@ def expire_claims(conn):
     screening_runs.requeue_abandoned_assessments(conn)
 
 
-def _claim_as_control(conn, claim):
-    # Borrow the control role on the rollback connection so claims can see test rows before commit.
+@contextmanager
+def _as_control(conn):
+    """Borrow the control role on the rollback connection, so claims see test rows and the index takes new ones."""
     with conn.transaction():
         role = conn.execute("SHOW role").fetchone()["role"]
         if role == "rolewatch_workspace":
             conn.execute("RESET ROLE")
-        claimed = claim(conn, uuid4())
+        yield
         if role == "rolewatch_workspace":
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
-    return claimed
+
+
+def _claim_as_control(conn, claim):
+    with _as_control(conn):
+        return claim(conn, uuid4())
 
 
 def claim_test_run(conn):
@@ -164,26 +169,50 @@ def refresh_index(finished_at=None):
             RETURNING finished_at""", (finished_at,)).fetchone()["finished_at"]
 
 
-def ingest_fixture(conn, posting, profile, run_id, *, reposts=()):
-    """Exercise workspace ingestion without a crawl. Zero stands for an opening outside the shared index."""
-    opening = {"id": 0, "posting": posting, "identity_keys": store.identity_keys(posting)}
-    return store.ingest_posting(conn, opening, profile, run_id, reposts=reposts)
+def ingest_fixture(conn, posting, profile, run_id):
+    """List a posting in the index and resolve it to a workspace job, as matching does before it links them."""
+    listed, opening_id = list_in_index(conn, posting)
+    opening = {"id": opening_id, "posting": listed, "identity_keys": store.identity_keys(posting)}
+    return store.ingest_posting(conn, opening, profile, run_id)
 
 
-def record_presence(conn, source_id: str, job_ids: list[str]):
-    with conn.cursor() as cursor:
-        cursor.executemany(
-            """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
-               ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
-            [(job_id, source_id) for job_id in job_ids],
-        )
+def list_in_index(conn, posting):
+    """List a posting in the shared index, as a crawl does, and return it as matching reads it, with its opening."""
+    kind = posting["key"].split(":", 1)[0]
+    posting = {"title": "", "company": "", "url": "", "description": "", **posting}
+    with _as_control(conn):
+        source = conn.execute("""INSERT INTO rolewatch_index.sources(kind,url,employer,origin) VALUES (%s,%s,'Fixture','workspace')
+                                 ON CONFLICT (url) DO UPDATE SET state='active' RETURNING id""",
+                              (kind, f"https://fixture.example/{kind}")).fetchone()["id"]
+        version, facts = index_version.posting_version(kind, posting), index_version.read_board_facts(kind, posting)
+        opening_id, _, _ = index_store.upsert_posting(conn, source, posting, version=version, facts=facts)
+        index_store._refresh_openings(conn, [opening_id])
+    return {**posting, index_version.INDEX_BOARD_VERSION: version, "board_facts": facts}, opening_id
 
 
-def record_absences(conn, source_id: str, seen_ids: list[str] | None = None) -> int:
-    """Close source links absent from a verified listing, without rewriting sightings."""
-    return conn.execute(
-        """UPDATE job_sources SET on_board=false,last_check_present=false
-           WHERE source_id=%s AND (on_board OR last_check_present IS DISTINCT FROM false)
-             AND NOT (job_id = ANY(%s))""",
-        (source_id, seen_ids or []),
-    ).rowcount
+def version_posting(conn, posting, profile, run_id):
+    """Save an index posting as matching does, before it links the job (record_presence)."""
+    return store.version_posting(conn, list_in_index(conn, posting)[0], profile, run_id)
+
+
+def record_presence(conn, job_ids):
+    """Link each job to an open opening of the index, listing the postings of the jobs a test inserted itself."""
+    for job_id in job_ids:
+        posting = job_posting(conn, job_id)
+        if posting.get("key"):
+            listed, opening_id = list_in_index(conn, posting)
+            conn.execute("UPDATE jobs SET posting=posting || %s WHERE id=%s", (
+                Jsonb({index_version.INDEX_BOARD_VERSION: listed[index_version.INDEX_BOARD_VERSION]}), job_id))
+        else:
+            with _as_control(conn):
+                opening_id = conn.execute("""INSERT INTO rolewatch_index.openings(identity_keys,title,current_version)
+                                             VALUES ('{}','Fixture','fixture') RETURNING id""").fetchone()["id"]
+        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                     (job_id, opening_id))
+
+
+def record_absences(conn, job_ids):
+    """Close the openings of these jobs, as a crawl that no longer lists them does."""
+    with _as_control(conn):
+        conn.execute("""UPDATE rolewatch_index.openings SET state='closed',closed_at=now() WHERE id IN (
+                            SELECT opening_id FROM index_job_openings WHERE job_id=ANY(%s))""", (list(job_ids),))

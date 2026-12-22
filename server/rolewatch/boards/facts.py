@@ -717,12 +717,11 @@ def amount(field):
     return number if number.is_finite() and 0 < number < 10**12 else None
 
 
-def pay(low, high, currency, period=None, market=None, *, scale=1):
+def pay(low, high, currency, period=None, market=None):
     """One published range, when it has a currency and an amount. Each argument is a raw field with its ref, and the
     claim cites every field it used, quoted as published. A range for a named market that is not a country leaves the
     posting's whole pay to the description, because the ranges that remain would not be all of it."""
-    amounts = [amount(field) for field in (low, high)]
-    minimum, maximum = (number / scale if number else None for number in amounts)
+    minimum, maximum = amount(low), amount(high)
     currency_code = word(currency).upper()
     match = _PERIOD.fullmatch(word(period))
     market_label = plain(word(market))
@@ -842,14 +841,6 @@ def greenhouse(raw):
                 for position, value in enumerate(values):
                     yield f"{path}.value" + (f"[{position}]" if isinstance(item.get("value"), list) else ""), value
 
-    def ranges():
-        found = []
-        for path, item in records(raw, "pay_input_ranges"):
-            # The public range has no dependable period field.
-            found += pay(source(item, "min_cents", path), source(item, "max_cents", path),
-                         source(item, "currency_type", path), market=source(item, "title", path), scale=100)
-        return found
-
     def options():
         label = text(child(raw, "location"), "name")
         return work_options([place("location.name", label)],
@@ -859,7 +850,6 @@ def greenhouse(raw):
         "work_options": options,
         "employment_types": lambda: [item for path, value in metadata(EMPLOYMENT_FIELDS)
                                      for item in employment(path, value)],
-        "pay": ranges,
     }
 
 
@@ -1291,8 +1281,7 @@ MAPPINGS = {
                                 "compensationType minValue maxValue currencyCode interval"))))),
     "lever": (lever, fields("country workplaceType", categories=fields("location allLocations commitment"),
                             salaryRange=fields("min max currency interval"))),
-    "greenhouse": (greenhouse, fields("", location=fields("name"), offices=fields("location"), metadata=fields("name value"),
-                                      pay_input_ranges=fields("min_cents max_cents currency_type title"))),
+    "greenhouse": (greenhouse, fields("", location=fields("name"), offices=fields("location"), metadata=fields("name value"))),
     "workable": (workable, fields("workplaceType telecommuting",
                                   locations=fields("city region country countryCode"))),
     "workday": (workday_, WORKDAY),

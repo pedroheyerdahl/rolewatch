@@ -584,13 +584,9 @@ def prepare_assessment(conn, task):
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
         snapshot = task["input"]
         same_policy = snapshot.get("policy") == store.POLICY
-        # Only a posting the index does not hold reads its board facts from its job, which keeps that payload.
-        source = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s",
-                                                      (task["job_id"],)).fetchone()["posting"]
-        posting = store.with_board_facts(snapshot["posting"], source, reread=not same_policy, conn=conn)
+        posting = store.with_board_facts(snapshot["posting"], conn=conn)
         profile = snapshot["profile"] if same_policy else store.screening_profile(snapshot["profile"])
-        version = (task["version"] if same_policy and posting is snapshot["posting"] else
-                   store.assessment_version(posting, profile, store.POLICY))
+        version = store.assessment_version(posting, profile, store.POLICY)
         if same_policy and version == task["version"]:
             snapshot["posting"] = posting
             if job["previous"] and (checkpoint := _screening_checkpoint(conn, task, job["previous"])):

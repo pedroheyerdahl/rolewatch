@@ -1,6 +1,6 @@
 from datetime import UTC
 
-from tests.search_fixtures import job_posting, stored_input, stored_job
+from tests.search_fixtures import job_posting, stored_input, stored_job, version_posting
 
 
 def test_replay_selects_the_latest_retained_screening_before_each_decision(conn):
@@ -56,14 +56,14 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     raw = {**POSTING["raw"], "title": POSTING["title"], "jobUrl": POSTING["url"],
            "descriptionPlain": POSTING["description"]}
     posting = _normalize(board, raw)
-    assert store.version_posting(conn, posting, profile, store.enqueue_run(conn, "search"))
+    assert version_posting(conn, posting, profile, store.enqueue_run(conn, "search"))
     job_id = store.posting_id(posting)
     saved = {"outcome": "strong", "evidence": [{"quote": POSTING["description"], "fact_ids": ["agents"]}]}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({**saved, "profile_facts": profile["facts"]}), job_id))
     store.record_status(conn, job_id, "Submitted")
     changed = _normalize(board, {**raw, "descriptionPlain": "Build a different platform."})
-    assert not store.version_posting(conn, changed, profile, store.enqueue_run(conn, "search"))
+    assert not version_posting(conn, changed, profile, store.enqueue_run(conn, "search"))
     assert job_posting(conn, job_id)["description"] == "Build a different platform."
 
     seen = []
@@ -92,7 +92,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     assert item["current"] == "needs_review"
 
     added = {**posting, "key": "fixture:new-decision", "url": "https://example.test/new-decision"}
-    assert store.version_posting(conn, added, profile, store.enqueue_run(conn, "search"))
+    assert version_posting(conn, added, profile, store.enqueue_run(conn, "search"))
     added_id = store.posting_id(added)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(saved), added_id))
     store.record_status(conn, added_id, "Submitted")

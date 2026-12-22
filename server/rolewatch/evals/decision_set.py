@@ -20,8 +20,8 @@ from uuid import UUID
 from .. import index_text, queues
 from ..index_store import WORKSPACE_OPENINGS
 from ..store import (APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_RAW, JOB_TEXT, PROFILE_DATA, job_postings,
-                     screening_profile, with_board_facts)
-from .posting_facts_sample import read_form
+                     screening_profile)
+from .posting_facts_sample import read_form, with_payload_facts
 from .recordings import private_path, write_json
 
 DECISIONS_VERSION = "screening-decisions-v1"
@@ -174,7 +174,7 @@ def decision_rows(path):
         # and make a comparison depend on the production database.
         material = {key: value for key, value in case["posting"].items()
                     if key not in ASSESSMENT_POSTING_METADATA and key not in ("raw", "board_facts")}
-        posting = with_board_facts(material, case["posting"])
+        posting = with_payload_facts(material, case["posting"])
         if case.get("application") is not None:
             # Screening reads this saved form instead of the live one.
             posting["application"] = case["application"]
