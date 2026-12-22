@@ -26,6 +26,8 @@ CHECK_PAGE = 1000
 CHECK_PAGES = 120
 # The exit code of a check in its own process that has versions left.
 UNCHECKED = 75
+# The argument that makes that process read the board facts again instead.
+BOARD_FACTS = "board-facts"
 
 
 def carry_reads(step, backlog):
@@ -252,10 +254,22 @@ def poll_index_facts(*, select):
     return unchecked
 
 
+def refresh_board_facts():
+    """After a board reader change, read the index's board facts again, about an hour's work, in a process of its own."""
+    with db(control=True) as conn:
+        unsettled = index_store.board_facts_unsettled(conn)
+    if unsettled and (code := store.run_apart(__name__, BOARD_FACTS)):
+        raise RuntimeError(f"Board facts refresh exited with {code}")
+
+
 def main():
-    # One connection, which the worker's waiting facts job leaves free (worker.worker_pool_size).
+    # One connection, which the worker's waiting job leaves free (worker.worker_pool_size).
     with connection_pool(max_size=1) as pool, bind_connection_pool(pool), stops.recording():
-        sys.exit(UNCHECKED if check_open_postings() else 0)
+        if BOARD_FACTS in sys.argv[1:]:
+            read, changed = index_store.refresh_board_facts()
+            event("index_board_facts_refreshed", seen=read, changed=changed)
+        else:
+            sys.exit(UNCHECKED if check_open_postings() else 0)
 
 
 if __name__ == "__main__":

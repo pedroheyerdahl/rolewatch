@@ -508,9 +508,8 @@ wrote elsewhere, which its next sighting fills.
 The reader's revision, `index_version.BOARD_FACTS_REVISION`, comes from the code of
 `index_version.READER_FILES`, without comments, docstrings or layout, so an edit needs no
 bump. The API and worker activate it at startup. When it changed, the worker reads every
-version again from its saved payload, in a process of its own
-([board_facts_refresh.py](../server/rolewatch/board_facts_refresh.py)), and writes only
-the facts that differ. `board_facts_reader.read_through` holds the version the pass
+version again from its saved payload, in a process of its own, and writes only the facts
+that differ. `board_facts_reader.read_through` holds the version the pass
 reached, so a deploy resumes it, and `settled` turns true at the end. The pass reads about
 1,200 versions a second on one core, so allow about an hour for 3.2 million, and it uses
 no source requests or paid reads. A version whose facts changed can get a new location

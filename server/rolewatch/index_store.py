@@ -1530,10 +1530,6 @@ def detail_read_demand(conn, detail, limit):
     return {row["read_digest"]: row["posting"] for row in index_text.describe(conn, rows)}
 
 
-LOCATION_READS_SAVED = f"""SELECT array_agg(saved_at ORDER BY step_digest,read_digest)
-    {MATCH_READS.format(location="b.location_digest", detail="v.read_digest")}"""
-
-
 def finish_detail_demand(conn, page, ready, step_digest, detail_digest):
     """Retire completed versions and cool down the rest of the page, in the matcher's lock order."""
     conn.execute(f"""
@@ -1556,7 +1552,9 @@ def finish_detail_demand(conn, page, ready, step_digest, detail_digest):
                 AND EXISTS (
                     SELECT FROM rolewatch_index.location_keys k
                     WHERE (k.opening_id,k.version)=(v.opening_id,v.version)
-                      AND k.reads_saved=({LOCATION_READS_SAVED})))
+                      AND k.reads_saved=(
+                          SELECT array_agg(saved_at ORDER BY step_digest,read_digest)
+                          {MATCH_READS.format(location="b.location_digest", detail="v.read_digest")})))
         ), removed AS (
             DELETE FROM rolewatch_index.read_demand d USING done
             WHERE (d.opening_id,d.version)=(done.opening_id,done.version)
