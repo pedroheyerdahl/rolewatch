@@ -106,7 +106,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
                       Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
 
     def without_embeddings(conn):
-        order = index_match.ordered_candidates(conn, (), settings, index_match.MATCH_CANDIDATES)
+        order = index_match.ordered_candidates(conn, (), settings)
         return [opening for opening, _ in order]
 
     monkeypatch.setattr(index_match, "MATCH_PAGE", 1)

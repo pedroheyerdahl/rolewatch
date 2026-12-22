@@ -412,7 +412,7 @@ def _audit_ranking(conn, vectors, settings, steps, labels):
     def observed_openings():
         nonlocal pool_size, embedded
         # Count the whole fetched page, even when the cut fills partway through checking it.
-        for opening, score in index_match.ordered_candidates(conn, vectors, settings, limit):
+        for opening, score in index_match.ordered_candidates(conn, vectors, settings):
             pool_size += 1
             embedded += score is not None
             if pool_size <= report_depth:

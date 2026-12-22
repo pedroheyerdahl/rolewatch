@@ -102,13 +102,13 @@ RANKED = """
 # 5 accounts): 0.14 kept the most at the cut while the confirmed openings scored below the candidates it reads still
 # rank behind them.
 CONFIRMED_BOOST = .14
-# The first page of the order, as a multiple of the candidates the match fills. Each later page is DEEPEN times as
-# long, while the check still needs candidates.
-FIRST_DEPTH = 2
+# The first page of the order. Each later page is DEEPEN times as long, while the check still needs candidates. Every
+# page compares every text again, so a search that wants a few candidates reads as many as a full match does.
+FIRST_DEPTH = 2 * MATCH_CANDIDATES
 DEEPEN = 4
-# A search's key lists run to thousands. PostgreSQL hashes them only in a plan made for their values. The memory holds
-# each join's openings in one batch, since a second would write the vectors to disk.
-RANKING_SETTINGS = {"work_mem": "256MB", "plan_cache_mode": "force_custom_plan"}
+# A search's key lists run to thousands. PostgreSQL hashes them only in a plan made for their values. Over two million
+# openings this memory keeps a search near 120 MB, where 256 MB took 430 MB and was no faster.
+RANKING_SETTINGS = {"work_mem": "64MB", "plan_cache_mode": "force_custom_plan"}
 
 
 def embedding_model():
@@ -289,13 +289,13 @@ def ranking_query(vectors):
     return query, dict(zip(names, map(vector_text, vectors), strict=True))
 
 
-def ordered_candidates(conn, vectors, settings, limit, excluded=()):
+def ordered_candidates(conn, vectors, settings, excluded=()):
     """Yield (opening ID, score) best first, ties by ID, then the openings with no embedding yet, whose score is None."""
     for name, value in RANKING_SETTINGS.items():
         conn.execute("SELECT set_config(%s, %s, true)", (name, value))
     query, vector_params = ranking_query(vectors)
     params = _pool_params(conn, settings, excluded=excluded) | vector_params
-    offset, depth = 0, FIRST_DEPTH * limit
+    offset, depth = 0, FIRST_DEPTH
     while True:
         rows = bounded(conn, query, params | {"depth": depth, "offset": offset})
         yield from ((row["id"], row["score"]) for row in rows)
@@ -399,10 +399,9 @@ def fact_steps():
 def checked_openings(conn, openings, settings, steps, *, limit=None, detail_candidates=None):
     """Check pages in order, stopping once enough openings pass when a cut is set."""
     location, detail = steps
-    # Check the first ranking pass before asking for more. Grow with the number checked so a
-    # selective preview reaches full pages without paying for a deep search up front.
+    # Check a small page first and grow with the number checked, so a preview reads few facts it will not use.
     order = iter(openings)
-    page_size = min(MATCH_PAGE, FIRST_DEPTH * limit) if limit is not None else MATCH_PAGE
+    page_size = min(MATCH_PAGE, 2 * limit) if limit is not None else MATCH_PAGE
     checked = 0
     while page := tuple(islice(order, page_size)):
         checked += len(page)
@@ -451,7 +450,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
 
         def collect(vectors, count, excluded_ids):
             return [ref for ref, result in checked_openings(
-                conn, until_cut(ordered_candidates(conn, vectors, settings, count, excluded_ids)), settings, steps,
+                conn, until_cut(ordered_candidates(conn, vectors, settings, excluded_ids)), settings, steps,
                 limit=count, detail_candidates=detail_candidates) if result.outcome == "continue"]
 
         deadline = monotonic() + rank_seconds

@@ -283,14 +283,14 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         assert ranked_scores(conn, vectors, Settings(), limit=10) == exact[:10]
         assert ranked_scores(conn, vectors, Settings(), limit=1) == exact[:1]
         assert ranked_scores(conn, vectors, Settings()) == exact
-    # A five-job preview should start screening after the first page when the top five all qualify.
+    # A five-job preview ranks once: every page compares the whole index again.
     with monkeypatch.context() as preview:
         bounded = Mock(wraps=index_match.bounded)
         preview.setattr(index_match, "bounded", bounded)
         preview.setattr(index_match, "query_vectors", lambda _: vectors)
         matches = index_match.match(None, {}, Settings(), limit=5)
         assert [row["id"] for row in matches] == [opening for opening, _ in exact[:5]]
-        assert [call.args[2]["depth"] for call in bounded.call_args_list if "depth" in call.args[2]] == [10]
+        assert [call.args[2]["depth"] for call in bounded.call_args_list if "depth" in call.args[2]] == [index_match.FIRST_DEPTH]
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
@@ -353,7 +353,7 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     monkeypatch.setattr(index_match, "MATCH_SECONDS", 1)
     # The check drops the second opening, so the match needs another page. That one outlasts the deadline: its statement
     # is cancelled, and the match returns the candidate from the first.
-    monkeypatch.setattr(index_match, "FIRST_DEPTH", 1)
+    monkeypatch.setattr(index_match, "FIRST_DEPTH", 2)
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2)
     monkeypatch.setattr(index_match, "RANKED", index_match.RANKED.replace(
         "WHERE p.", "WHERE (%(offset)s = 0 OR pg_sleep(30) IS NOT NULL) AND p."))
