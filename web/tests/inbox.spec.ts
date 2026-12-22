@@ -811,6 +811,9 @@ test('inbox pages load independently of counts and details during polling', asyn
     await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
     const lastCard = page.getByRole('button', { name: /Analytics Engineer/ });
     await expect(lastCard.getByText('$120–150K/yr', { exact: true })).toBeVisible();
+    const detail = page.getByRole('complementary', { name: 'Job details' });
+    await detail.getByText('Location and compensation', { exact: true }).click();
+    await expect(detail.getByText(lastJob.salary!)).toBeVisible();
 
     await page.getByRole('combobox', { name: 'Per page' }).click();
     await page.getByRole('option', { name: '25', exact: true }).click();

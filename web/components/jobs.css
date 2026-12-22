@@ -358,7 +358,7 @@
   overflow-wrap: anywhere;
 }
 /* Pay with no range read from it is a sentence. The details show it whole. */
-.job-row-pay {
+:is(.job-row-pay, .job-card .job-facts > span) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

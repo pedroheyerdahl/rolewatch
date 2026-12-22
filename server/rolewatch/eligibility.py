@@ -188,7 +188,7 @@ SHOWN_PERIODS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|po
                      ("monthly", "monthly|mensa(?:l|is)|mensual(?:es)?", "month|mo|m[eê]s"),
                      ("weekly", "weekly|semana(?:l|is|les)", "week|wk|semana"),
                      ("daily", "daily|diári[ao]s?|diari[ao]s?", "day|d[ií]a"),
-                     ("hourly", "hourly", "hour|hr|h|hora"))}
+                     ("hourly", "hourly", "hours?|hrs?|h|hora"))}
 
 
 def shown_period(claim):

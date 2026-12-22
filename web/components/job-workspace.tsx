@@ -51,10 +51,8 @@ function savedPageSize(): PageSize {
   }
 }
 
-function watchPageSize(onChange: () => void) {
-  window.addEventListener('storage', onChange);
-  return () => window.removeEventListener('storage', onChange);
-}
+// Only this list changes the size, and changing it renders the list again.
+const watchNothing = () => () => {};
 
 const NOTICE_DURATION = 8_000;
 
@@ -113,7 +111,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const applicationView = queue === 'applications';
   const { searchParams, filters, q, sort, pay, days, eligibility, filtersQuery, jobsQuery } =
     useJobFilters(queue);
-  const pageSize = useSyncExternalStore(watchPageSize, savedPageSize, () => PAGE_SIZES[0]);
+  const pageSize = useSyncExternalStore(watchNothing, savedPageSize, () => PAGE_SIZES[0]);
   const jobsPerPage = Number(pageSize);
   const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
