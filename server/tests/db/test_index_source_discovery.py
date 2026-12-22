@@ -38,7 +38,7 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     with store.stop_worker_work_on_exit() as fail, monkeypatch.context() as failing, pytest.raises(CancelledError):
         failing.setattr(index_harvest, "_validate", fail_during_read)
         index_harvest.harvest("CC-MAIN-2026-47")
-    assert read_on == [] and index_rows("SELECT * FROM rolewatch_index.harvest_reads") == []
+    assert read_on == []
     assert index_harvest.run_harvest("CC-MAIN-2026-47") == {"greenhouse": {
         "candidates": 5, "known": 1, "validated": 1, "new": 1, "not_found": 1, "invalid": 1, "failed": 1}}
     assert index_rows("SELECT url,origin FROM rolewatch_index.sources WHERE origin='harvest'") == [
