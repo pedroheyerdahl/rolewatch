@@ -53,7 +53,7 @@ def test_each_refresh_queues_one_search_unless_a_waiting_one_covers_it(client):
     assert searches()[1:] == [{"state": "queued", "scheduled_for": refreshed}]
     index = client.get("/api/matching").json()["index"]
     assert (index["open_jobs"], index["sources"]) == (700, 38)
-    assert datetime.fromisoformat(index["next_refresh_after"]) > datetime.fromisoformat(index["refreshed_at"])
+    assert datetime.fromisoformat(index["refreshed_at"]) == refreshed
 
     # A later refresh queues again once the earlier search started.
     with store.db() as conn:

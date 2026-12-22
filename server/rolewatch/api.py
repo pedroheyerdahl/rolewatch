@@ -36,7 +36,7 @@ from .countries import COUNTRIES, EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS
 from .content_hash import digest
 from .employer_names import employer_key
 from .criteria import SearchCriteria, Term, search_setup_error
-from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, next_slot, watch_board
+from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit, spend_today
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
@@ -1228,8 +1228,8 @@ def matching_status():
         "monthly" if row["monthly_resumes_at"] else "limit") if row["resumes_at"] else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
-        "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": next_slot(datetime.now(UTC)),
-                              "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
+        "index": refresh and {"refreshed_at": refresh["finished_at"], "open_jobs": refresh["open_openings"],
+                              "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
                      "resumes_at": {"limit": row["resumes_at"], "monthly": row["monthly_resumes_at"]}.get(delay)},
         "latest_pass": row["latest_pass"], "updated_at": row["updated_at"], "new_since_visit": row["new_since_visit"],

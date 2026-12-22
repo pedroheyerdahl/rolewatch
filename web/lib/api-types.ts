@@ -311,11 +311,6 @@ export interface components {
     };
     /** IndexRefresh */
     IndexRefresh: {
-      /**
-       * Next Refresh After
-       * Format: date-time
-       */
-      next_refresh_after: string;
       /** Open Jobs */
       open_jobs: number | null;
       /**

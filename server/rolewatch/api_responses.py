@@ -212,7 +212,6 @@ class OnboardingStatus(BaseModel):
 
 class IndexRefresh(BaseModel):
     refreshed_at: datetime
-    next_refresh_after: datetime
     open_jobs: int | None
     sources: int | None
 

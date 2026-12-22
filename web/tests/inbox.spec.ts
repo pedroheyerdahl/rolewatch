@@ -668,7 +668,6 @@ test('the inbox popover describes coverage of the shared index', async ({ page }
     ...matchingStatus(false),
     index: {
       refreshed_at: '2026-11-24T12:00:00Z',
-      next_refresh_after: '2026-11-25T00:00:00Z',
       open_jobs: 2_100_000,
       sources: 10_000,
     },
@@ -681,6 +680,7 @@ test('the inbox popover describes coverage of the shared index', async ({ page }
       'The shared job index has 2,100,000 open jobs. The last crawl attempted 10,000 sources.',
     ),
   ).toBeVisible();
+  await expect(page.getByText(/Job boards last read Nov 24, 2026/)).toBeVisible();
 });
 
 test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {

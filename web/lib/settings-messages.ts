@@ -21,9 +21,9 @@ export const settingsMessages = {
     'Confirmar preferências de busca',
     'Confirmar preferencias de búsqueda',
   ],
-  'After that, Rolewatch checks new openings twice a day.': [
-    'Depois, o Rolewatch verifica novas vagas duas vezes por dia.',
-    'Después, Rolewatch revisa nuevas vacantes dos veces al día.',
+  'After that, Rolewatch checks new openings every day.': [
+    'Depois, o Rolewatch verifica novas vagas todos os dias.',
+    'Después, Rolewatch revisa nuevas vacantes todos los días.',
   ],
   'Dismiss setup': ['Dispensar configuração', 'Cerrar configuración'],
   'Original résumé wording': ['Texto original do currículo', 'Texto original del currículum'],

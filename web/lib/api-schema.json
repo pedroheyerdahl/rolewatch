@@ -760,11 +760,6 @@
       },
       "IndexRefresh": {
         "properties": {
-          "next_refresh_after": {
-            "format": "date-time",
-            "title": "Next Refresh After",
-            "type": "string"
-          },
           "open_jobs": {
             "anyOf": [
               {
@@ -793,7 +788,7 @@
             "title": "Sources"
           }
         },
-        "required": ["refreshed_at", "next_refresh_after", "open_jobs", "sources"],
+        "required": ["refreshed_at", "open_jobs", "sources"],
         "title": "IndexRefresh",
         "type": "object"
       },

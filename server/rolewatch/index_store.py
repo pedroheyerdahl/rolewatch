@@ -40,6 +40,9 @@ SOURCE_FAILURE_LIMIT = 5
 # every week, so a board that recovered resumes. One still broken pauses again at once.
 PAUSED_FIRST_RETRY = timedelta(days=1)
 PAUSED_RETRY = timedelta(days=7)
+# While at least this many active boards of a kind, and half of them, fail, its platform is down. Failures then never add
+# up to a pause, so every board is read again at the first crawl after it recovers.
+PLATFORM_DOWN_BOARDS = 10
 # The pause, the retry a day later and one weekly retry: a board still gone then has been gone for over a week.
 SOURCE_RETIRE_FAILURES = SOURCE_FAILURE_LIMIT + 2
 DEADLOCK_ATTEMPTS = 3
@@ -181,13 +184,6 @@ def due_slot(now):
     slots = [datetime.combine(now.date() - timedelta(days=days), time.fromisoformat(slot), UTC)
              for days in (0, 1) for slot in CRAWL_SLOTS]
     return max(slot for slot in slots if slot <= now)
-
-
-def next_slot(now):
-    """Return the first crawl slot after now."""
-    slots = (datetime.combine(now.date() + timedelta(days=days), time.fromisoformat(slot), UTC)
-             for days in (0, 1) for slot in CRAWL_SLOTS)
-    return min(slot for slot in slots if slot > now)
 
 
 def queue_crawl(conn, slot, scope):
@@ -1219,17 +1215,26 @@ def record_closure_checks(source, candidates, checks):
     return _write(save)[0]
 
 
+def _platform_down(conn, kind):
+    return conn.execute("""SELECT count(*) FILTER (WHERE consecutive_failures>0)>=greatest(%s,count(*)/2.0) AS down
+                           FROM rolewatch_index.sources WHERE kind=%s AND state='active'""",
+                        (PLATFORM_DOWN_BOARDS, kind)).fetchone()["down"]
+
+
 def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count_failure=True, board_gone=False):
     if count_failure and step["state"] != "complete":
         # A source paused for review keeps its cleared count, so a read that started before the pause and fails after
         # it cannot make it look failure-paused.
         failures = conn.execute("""UPDATE rolewatch_index.sources SET consecutive_failures=CASE
                                 WHEN state='paused' AND consecutive_failures<%s THEN consecutive_failures
-                                ELSE consecutive_failures+1 END,
-                            state=CASE WHEN consecutive_failures+1>=%s THEN 'paused' ELSE state END,
-                            updated_at=now() WHERE id=%s RETURNING consecutive_failures""",
-                                (SOURCE_FAILURE_LIMIT, SOURCE_FAILURE_LIMIT, source["id"])
+                                ELSE consecutive_failures+1 END,updated_at=now()
+                            WHERE id=%s RETURNING consecutive_failures""", (SOURCE_FAILURE_LIMIT, source["id"])
                                 ).fetchone()["consecutive_failures"]
+        if failures == SOURCE_FAILURE_LIMIT and _platform_down(conn, source["kind"]):
+            failures -= 1
+            conn.execute("UPDATE rolewatch_index.sources SET consecutive_failures=%s WHERE id=%s", (failures, source["id"]))
+        elif failures >= SOURCE_FAILURE_LIMIT:
+            conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE id=%s", (source["id"],))
         if failures == SOURCE_FAILURE_LIMIT:
             event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
         elif board_gone and failures >= SOURCE_RETIRE_FAILURES:
