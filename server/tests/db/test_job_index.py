@@ -18,7 +18,8 @@ from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
 from rolewatch import (ai_steps, api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
-                       index_dedup, index_match, index_retention, index_store, index_text, index_version, paid_usage, read_reuse, screening_runs, source_http, stops, store)
+                       index_dedup, index_match, index_retention, index_store, index_text, index_version, paid_usage,
+                       read_reuse, screening_runs, source_http, stops, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
