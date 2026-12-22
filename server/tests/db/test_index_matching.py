@@ -496,21 +496,19 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert index_rows("SELECT count(*) AS n FROM jobs") == [{"n": 3}]
     assert index_rows("""SELECT count(*) AS n FROM assessments WHERE input->'posting' ? 'index_board_version'
                          AND NOT input->'posting' ? 'board_facts'""") == [{"n": 3}]
-    assert index_rows("SELECT job_id FROM index_job_openings JOIN jobs ON id=job_id WHERE title='Engineer 1'") == [
-        {"job_id": job_id},
-    ]
+    assert index_rows("SELECT id FROM jobs WHERE title='Engineer 1'") == [{"id": job_id}]
     assert len(screen()) == 3
     assert index_rows("SELECT DISTINCT state,result->>'outcome' AS outcome FROM assessments") == [
         {"state": "complete", "outcome": "strong"},
     ]
-    # A link made only because its company is covered becomes ranked even when the assessment is reused.
+    # A job matched only because its company is covered becomes ranked even when the assessment is reused.
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("UPDATE index_job_openings SET ranked=false WHERE job_id=%s", (job_id,))
+        conn.execute("UPDATE jobs SET ranked=false WHERE id=%s", (job_id,))
     with monkeypatch.context() as reuse:
         reuse.setattr(store, "ingest_posting", ingest := Mock(wraps=store.ingest_posting))
         run()
         ingest.assert_not_called()
-    assert index_rows("SELECT ranked FROM index_job_openings WHERE job_id=%s", job_id) == [{"ranked": True}]
+    assert index_rows("SELECT ranked FROM jobs WHERE id=%s", job_id) == [{"ranked": True}]
     with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
         conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}','"gone"')
                         WHERE input->'posting' ? 'index_board_version'""")
@@ -536,7 +534,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     with store.db(control=True) as conn:
         assert index_store.merge_openings(conn, second["id"], first["id"], "model", {})
     assert index_rows(f"SELECT title FROM jobs j WHERE {ON_BOARD} ORDER BY title") == [
-        {"title": "Engineer 1"}, {"title": "Engineer 2"}, {"title": "Engineer 3"},
+        {"title": "Engineer 1"}, {"title": "Engineer 3"},
     ]
 
 
@@ -563,7 +561,7 @@ def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_sear
     monkeypatch.setenv("MATCH_CANDIDATES", "2")
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     run()
-    assert index_rows("SELECT ranked,count(*) AS n FROM index_job_openings GROUP BY ranked") == [{"ranked": True, "n": 2}]
+    assert index_rows("SELECT ranked,count(*) AS n FROM jobs GROUP BY ranked") == [{"ranked": True, "n": 2}]
     with store.db(control=True) as conn:
         other = new_workspace("user_other")
         conn.execute("UPDATE rolewatch_index.openings SET employer_key='acme'")
@@ -573,7 +571,7 @@ def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_sear
     run()
 
     def on_board():
-        return index_rows(f"SELECT x.ranked,{ON_BOARD} AS shown FROM jobs j JOIN index_job_openings x ON x.job_id=j.id ORDER BY x.ranked")
+        return index_rows(f"SELECT j.ranked,{ON_BOARD} AS shown FROM jobs j ORDER BY j.ranked")
     assert on_board() == [{"ranked": False, "shown": True}, *[{"ranked": True, "shown": True}] * 2]
     with store.db(control=True) as conn:
         conn.execute("UPDATE covered_companies SET workspace_id=%s", (other,))
@@ -646,16 +644,16 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
                 SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s
             ) WHERE id=%s""", (older, ACME_JOB + "2", older))
     run()
-    prior, = index_rows("SELECT job_id FROM index_job_openings WHERE opening_id=%s", older)
+    prior, = index_rows("SELECT id FROM jobs WHERE opening_id=%s", older)
     with store.db(control=True) as conn:
         assert index_store.unmerge_opening(conn, newer)
     run()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        links = {row["opening_id"]: row["job_id"] for row in conn.execute(
-            "SELECT opening_id,job_id FROM index_job_openings WHERE opening_id=ANY(%s)", ([older, newer],))}
+        links = {row["opening_id"]: row["id"] for row in conn.execute(
+            "SELECT opening_id,id FROM jobs WHERE opening_id=ANY(%s)", ([older, newer],))}
         assert links[older] != links[newer]
         owned = newer if newer_representative else older
-        assert links[owned] == prior["job_id"]
+        assert links[owned] == prior["id"]
         store.record_status(conn, links[owned], "Submitted")
         assert index_store.decided_openings(conn) == [owned]
 

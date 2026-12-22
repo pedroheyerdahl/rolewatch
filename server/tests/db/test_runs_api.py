@@ -156,7 +156,7 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
         raise ValueError("simulated preparation failure")
 
     with monkeypatch.context() as failure:
-        failure.setattr(screening_runs, "version_posting", fail_preparation)
+        failure.setattr(store, "ingest_posting", fail_preparation)
         original = enqueue_run(conn, "search")
         profile = profile_data(conn)
         assert version_posting(conn, POSTING, profile, original)
@@ -565,8 +565,9 @@ def test_cover_company_reuses_the_keyrus_board_for_official_links(api_client, co
 ])
 def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, application_url, expected):
     url = "https://example.test/posting/apply" if expected else application_url
-    posting = {**POSTING, "url": url, "application_url": application_url, "tracker_import": expected is None}
+    posting = {**POSTING, "url": url, "application_url": application_url}
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run_id)
+    conn.execute("UPDATE jobs SET posting=posting || %s", (Jsonb({"tracker_import": expected is None}),))
     row = api_client.get(f"/api/jobs/{store.posting_id(posting)}").json()
     assert row["posting_url"] == expected

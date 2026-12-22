@@ -101,10 +101,18 @@ def stored_input(conn, envelope):
 
 
 def job_posting(conn, job_id):
-    """A job's whole posting, as screening reads it."""
-    row, = store.job_postings(conn, conn.execute(
-        f"SELECT j.posting,{store.JOB_CONTENT} FROM jobs j WHERE j.id=%s", (job_id,)).fetchall())
+    """What a job keeps of its posting."""
+    row, = index_text.describe(conn, conn.execute(
+        f"""SELECT j.posting || jsonb_build_object('title',j.title,'company',j.company,'url',j.url) AS posting,
+                   {store.JOB_TEXT} AS description_body FROM jobs j WHERE j.id=%s""", (job_id,)))
     return row["posting"]
+
+
+def indexed_posting(conn, job_id):
+    """The posting the index holds for a job, as matching reads it."""
+    opening = conn.execute("""SELECT o.id,o.current_version FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id
+                              WHERE j.id=%s""", (job_id,)).fetchone()
+    return index_store.match_postings(conn, [tuple(opening.values())])[0]["posting"]
 
 
 def screening_inputs(conn, where, *values):
@@ -169,10 +177,9 @@ def refresh_index(finished_at=None):
 
 
 def ingest_fixture(conn, posting, profile, run_id):
-    """List a posting in the index and resolve it to a workspace job, as matching does before it links them."""
+    """List a posting in the index and save it as a workspace job, as matching does."""
     listed, opening_id = list_in_index(conn, posting)
-    opening = {"id": opening_id, "posting": listed, "identity_keys": store.identity_keys(posting)}
-    return store.ingest_posting(conn, opening, profile, run_id)
+    return store.ingest_posting(conn, {"id": opening_id, "posting": listed}, profile, run_id, ranked=True)
 
 
 def list_in_index(conn, posting):
@@ -198,7 +205,11 @@ def record_presence(conn, job_ids):
     """Link each job to an open opening of the index, listing the postings of the jobs a test inserted itself."""
     for job_id in job_ids:
         posting = job_posting(conn, job_id)
-        if posting.get("key"):
+        listed = conn.execute("SELECT opening_id FROM rolewatch_index.posting_presence WHERE posting_key=%s",
+                              (posting.get("key"),)).fetchone()
+        if listed:
+            opening_id = listed["opening_id"]
+        elif posting.get("key"):
             listed, opening_id = list_in_index(conn, posting)
             conn.execute("UPDATE jobs SET posting=posting || %s WHERE id=%s", (
                 Jsonb({index_version.INDEX_BOARD_VERSION: listed[index_version.INDEX_BOARD_VERSION]}), job_id))
@@ -206,12 +217,11 @@ def record_presence(conn, job_ids):
             with _as_control(conn):
                 opening_id = conn.execute("""INSERT INTO rolewatch_index.openings(identity_keys,title,current_version)
                                              VALUES ('{}','Fixture','fixture') RETURNING id""").fetchone()["id"]
-        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-                     (job_id, opening_id))
+        conn.execute("UPDATE jobs SET opening_id=%s,ranked=true WHERE id=%s", (opening_id, job_id))
 
 
 def record_absences(conn, job_ids):
     """Close the openings of these jobs, as a crawl that no longer lists them does."""
     with _as_control(conn):
         conn.execute("""UPDATE rolewatch_index.openings SET state='closed',closed_at=now() WHERE id IN (
-                            SELECT opening_id FROM index_job_openings WHERE job_id=ANY(%s))""", (list(job_ids),))
+                            SELECT opening_id FROM jobs WHERE id=ANY(%s))""", (list(job_ids),))

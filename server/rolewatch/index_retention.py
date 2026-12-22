@@ -77,21 +77,10 @@ def bench_digests():
 
 
 def _pin(conn):
-    """Save the surviving openings of every family a workspace job links to or matches, by link, posting key or
-    identity keys, the way the decision set finds them."""
+    """Save the openings the workspace jobs are."""
     conn.execute("DROP TABLE IF EXISTS pg_temp.retention_pinned")
-    conn.execute("""
-        CREATE TEMP TABLE retention_pinned AS
-        WITH RECURSIVE pinned(id) AS (
-            SELECT opening_id FROM index_job_openings
-            UNION SELECT p.opening_id FROM jobs j
-                  JOIN rolewatch_index.posting_presence p ON p.posting_key=j.posting->>'key'
-            UNION SELECT o.id FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys
-        ), lineage(id,merged_into) AS (
-            SELECT o.id,o.merged_into FROM rolewatch_index.openings o JOIN pinned USING (id)
-            UNION SELECT o.id,o.merged_into FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
-        )
-        SELECT DISTINCT id FROM lineage WHERE merged_into IS NULL""")
+    conn.execute("""CREATE TEMP TABLE retention_pinned AS
+                    SELECT DISTINCT opening_id AS id FROM jobs WHERE opening_id IS NOT NULL""")
     conn.execute("ALTER TABLE retention_pinned ADD PRIMARY KEY (id)")
 
 

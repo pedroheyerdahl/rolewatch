@@ -11,13 +11,12 @@ from uuid import UUID
 
 from openai import RateLimitError
 from psycopg import sql
-from psycopg.types.json import Jsonb
 
-from ... import eligibility, index_cascade, index_match, index_store, index_text, index_version, store
+from ... import eligibility, index_cascade, index_match, index_text, index_version, store
 from ...config import admin_subject
 from ...criteria import stage_brief
 from ...posting_facts import PostingFacts
-from ...queues import APPLICATIONS, CANONICAL_JOB, DECIDED, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
+from ...queues import APPLICATIONS, DECIDED, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...paid_usage import replay_provider_calls
 from ...source_http import retry_after_seconds
 from ..decision_set import BAD, DECISIONS_VERSION, GOOD
@@ -300,20 +299,17 @@ def build(workspace, *, filtered=False):
                              for row in index_text.describe(conn, page)]
         labels = conn.execute(f"""
             WITH workspace_jobs AS (
-                SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
+                SELECT j.opening_id,
                     CASE WHEN {APPLICATIONS} THEN 'applied'
                          WHEN {SKIPPED} THEN 'negative'
                          WHEN {TO_REVIEW} AND {INBOX_ASSESSMENT} THEN 'visible' END AS label
                 {JOBS}
-                WHERE {CANONICAL_JOB}
             )
             SELECT o.id,
                 bool_or(l.label = 'applied') AS applied,
                 bool_or(l.label = 'negative') AS dismissed,
                 bool_or(l.label = 'visible') AS visible
-            FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs l
-              ON (l.workspace_id,l.id)=(m.workspace_id,m.job_id)
-            JOIN rolewatch_index.openings o ON o.id=m.opening_id
+            FROM workspace_jobs l JOIN rolewatch_index.openings o ON o.id=l.opening_id
             WHERE l.label IS NOT NULL AND o.state = 'open'
             GROUP BY o.id ORDER BY o.id
         """).fetchall()
@@ -461,34 +457,24 @@ def matching_labels(conn, decision_set=None):
     """Resolve current workspace decisions or a frozen panel to open postings. A positive wins a tie."""
     if decision_set is None:
         case_count = None
-        jobs = f"""
-            SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key,
-                   CASE WHEN {SKIPPED} THEN 'dismissed' ELSE 'positive' END AS label
-            FROM jobs j WHERE {CANONICAL_JOB} AND ({DECIDED} OR j.restore_override IS NOT NULL)
-        """
-        params = None
+        rows = conn.execute(f"""
+            SELECT o.id,CASE WHEN {SKIPPED} THEN 'dismissed' ELSE 'positive' END AS label
+            FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id AND o.state='open'
+            WHERE {DECIDED} OR j.restore_override IS NOT NULL""")
     else:
         if decision_set.get("version") != DECISIONS_VERSION:
             raise ValueError("Unsupported decision set version.")
         cases = {case["id"]: case for case in decision_set["cases"] if case["label"] in (GOOD, BAD)}
         case_count = len(cases)
-        postings = [{"id": job_id, "posting_key": case["posting"]["key"],
-                     "identity_keys": store.identity_keys(case["posting"]),
-                     "label": "positive" if case["label"] == GOOD else "dismissed"} for job_id, case in cases.items()]
-        jobs = """
-            SELECT %s::uuid AS workspace_id,id,identity_keys,posting_key,label
-            FROM jsonb_to_recordset(%s) j(id text,identity_keys text[],posting_key text,label text)
-        """
-        params = (decision_set["workspace"], Jsonb(postings))
-    rows = conn.execute(f"""
-        WITH workspace_jobs AS ({jobs})
-        SELECT j.label,m.opening_id FROM ({index_store.WORKSPACE_OPENINGS}) m JOIN workspace_jobs j
-          ON (j.workspace_id,j.id)=(m.workspace_id,m.job_id)
-        JOIN rolewatch_index.openings o ON o.id=m.opening_id AND o.state='open'
-    """, params)
+        rows = conn.execute("""
+            SELECT o.id,c.label FROM unnest(%s::text[],%s::text[]) c(posting_key,label)
+            JOIN rolewatch_index.posting_presence p USING (posting_key)
+            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'""",
+            ([case["posting"]["key"] for case in cases.values()],
+             ["positive" if case["label"] == GOOD else "dismissed" for case in cases.values()]))
     labels = {"positive": set(), "dismissed": set()}
     for row in rows:
-        labels[row["label"]].add(row["opening_id"])
+        labels[row["label"]].add(row["id"])
     labels["dismissed"] -= labels["positive"]
     return labels, case_count
 
@@ -497,8 +483,7 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
     """Audit the current local index. Rank only with exact recorded query embeddings."""
     with store.db(control=True, read_snapshot=True) as conn:
         workspaces = {str(row["workspace_id"]) for row in conn.execute(f"""
-            SELECT DISTINCT j.workspace_id FROM jobs j WHERE {CANONICAL_JOB}
-              AND ({DECIDED} OR j.restore_override IS NOT NULL)
+            SELECT DISTINCT j.workspace_id FROM jobs j WHERE {DECIDED} OR j.restore_override IS NOT NULL
         """)}
         has_embeddings = conn.execute(f"""SELECT EXISTS (
             SELECT FROM ({index_match.OPEN_POSTINGS}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key

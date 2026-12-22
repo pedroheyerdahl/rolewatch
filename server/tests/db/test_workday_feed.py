@@ -421,9 +421,8 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                        VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}')""")
-        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('nurse',%s)", (nurse,))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,opening_id)
+                        VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}',%s)""", (nurse,))
         assert api.job_detail(conn, "nurse")["may_be_closed"]
     with store.db(control=True) as conn:
         index_store.request_closure_checks(conn)
@@ -469,15 +468,6 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
         # An application shows when its posting closed.
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id='nurse'")
         assert api.job_detail(conn, "nurse")["posting_closed_at"] is not None
-    # Merged while open into an opening that later closed: the date follows the merge.
-    with store.db(control=True) as conn:
-        closed = conn.execute("""UPDATE rolewatch_index.openings SET state='merged',closed_at=NULL,
-                                 merged_into=(SELECT id FROM rolewatch_index.openings WHERE title='Therapist')
-                                 WHERE id=%s RETURNING merged_into""", (nurse,)).fetchone()["merged_into"]
-        conn.execute("""UPDATE rolewatch_index.openings SET state='closed',closed_at='2026-12-01' WHERE id=%s""",
-                     (closed,))
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        assert api.job_detail(conn, "nurse")["posting_closed_at"].date().isoformat() == "2026-12-01"
 
 
 def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_results(workspace_database, monkeypatch):
@@ -499,24 +489,15 @@ def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_r
     with store.db() as conn:
         store.save_profile(conn, {"facts": [], "languages": [],
                                   "criteria": {"residence": "BR", "work_arrangements": ["remote"]}})
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-                        SELECT id,%(title)s,%(company)s,%(url)s,id,%(posting)s,status
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,opening_id,ranked)
+                        SELECT id,%(title)s,%(company)s,%(url)s,id,%(posting)s,status,
+                               CASE WHEN id=%(id)s THEN %(opening)s::bigint END,true
                         FROM (VALUES (%(id)s,'Not applied yet'),('saved','Submitted')) AS j(id,status)""",
-                     listing | {"id": job_id, "posting": Jsonb(workspace_posting)})
-        conn.execute("INSERT INTO index_job_openings(job_id,opening_id,ranked) VALUES (%s,%s,true),('saved',%s,true)",
-                     (job_id, opening, opening))
+                     listing | {"id": job_id, "posting": Jsonb(workspace_posting), "opening": opening})
         held = {"outcome": "needs_review", "location_scope": "unread", "detail_pending": True}
         conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
                         SELECT id,id,'complete',%s,%s FROM jobs""",
                      (Jsonb({"posting": {index_version.INDEX_BOARD_VERSION: old}}), Jsonb(held)))
-        # A legacy workspace can keep a different, still-live ATS key for the same job.
-        for source_version in (None, old, version):
-            material = store.screening_posting(
-                {**workspace_posting, index_version.INDEX_BOARD_VERSION: source_version}, conn=conn)
-            assert (material["key"], workday.native_key(material)) == (alias, listing["key"])
-            assert material[store.WORKDAY_PAGE] == "pending"
-            if source_version is None:
-                assert index_store.collected_posting(material) is None
 
     client = TestClient(api.app)
 

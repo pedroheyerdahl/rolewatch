@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, job_posting, list_in_index, match_runs,
+from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, indexed_posting, list_in_index, match_runs,
                                    new_workspace,
                                    process_next, record_presence, start_search, version_posting)
 
@@ -1016,7 +1016,7 @@ def test_a_replaced_check_drops_its_input_until_it_is_requeued(workspace_databas
         cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
-            posting = job_posting(conn, old["job_id"])
+            posting = indexed_posting(conn, old["job_id"])
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
             new_run = store.enqueue_run(conn, "search")
@@ -1151,7 +1151,7 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
 def test_a_policy_change_rechecks_open_results_and_keeps_application_history(workspace_database, monkeypatch):
     postings = [job for job in screening_postings() if job["key"] == "agent"]
     submitted_id = store.posting_id(postings[0])
-    legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States",
+    legacy = {**postings[0], "key": "web:example.test:legacy", "url": "https://example.test/legacy", "location": "San Francisco, United States",
               "salary_cap": {"currency": "USD", "annual_maximum": 150000}}
     legacy_id = store.posting_id(legacy)
 
@@ -1176,9 +1176,9 @@ def test_a_policy_change_rechecks_open_results_and_keeps_application_history(wor
         submitted = detail(submitted_id)
         assert submitted["status_changed_at"]
         old_version = detail(legacy_id)["version"]
-        search_id = start_search()
-        drain()
         worker.queue_policy_rechecks()
+        drain()
+        search_id = start_search()
         drain()
         with store.db() as conn:
             assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (search_id,)).fetchone()["new_versions"] == 0

@@ -21,7 +21,6 @@ from psycopg_pool import ConnectionPool
 from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
                      url_identity_key, workday)
 from .boards.facts import board_facts
-from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, open_signup_cap
 from .criteria import criteria_from, search_setup_error
@@ -29,7 +28,7 @@ from . import content_hash, index_version
 from . import index_text
 from .index_text import MAX_DESCRIPTION_CHARS
 from .posting_facts import PostingFacts
-from .queues import INDEX_TRACKED, JOB_OPENINGS, LINKED_WORKDAY_KEY, PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT
+from .queues import PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT
 from .employer_names import employer_key
 from .text import text_key
 
@@ -115,12 +114,23 @@ def _drop_review_state(conn, _version):
 # Jobs saved before the shared index carry their board payload instead of an index version. The ones the index knows get
 # the version they were read from, the ones a person decided on stay as they are, and the rest are deleted.
 _OLD_JOB = "NOT j.posting ? 'index_board_version'"
-_UNTOUCHED = """j.status='Not applied yet' AND j.next_action IS NULL AND j.restore_override IS NULL
+# A job no person acted on.
+UNTOUCHED = """j.status='Not applied yet' AND j.next_action IS NULL AND j.restore_override IS NULL
     AND NOT EXISTS (SELECT FROM application_events e WHERE (e.workspace_id,e.job_id)=(j.workspace_id,j.id))
     AND NOT EXISTS (SELECT FROM decision_feedback d WHERE (d.workspace_id,d.job_id)=(j.workspace_id,j.id))
     AND NOT EXISTS (SELECT FROM application_skill_analysis s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id))
     AND NOT EXISTS (SELECT FROM assessments a WHERE (a.workspace_id,a.job_id)=(j.workspace_id,j.id)
                     AND a.result->>'reviewed_by_user'='true')"""
+
+
+# The index openings a job linked to until migration 89, followed through merges to the opening that carries them.
+_LINKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
+_LINKED_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into) AS (
+            SELECT o.id,o.state,o.merged_into FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+            WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
+            UNION ALL
+            SELECT o.id,o.state,o.merged_into FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
+        )"""
 
 
 def _retire_old_jobs(conn, _version):
@@ -139,9 +149,9 @@ def _retire_old_jobs(conn, _version):
         SELECT j.workspace_id,j.id,COALESCE(
             (SELECT p.version FROM rolewatch_index.posting_presence p WHERE p.posting_key=j.posting->>'key'
              ORDER BY p.present DESC,p.source_id LIMIT 1),
-            ({JOB_OPENINGS} SELECT o.current_version FROM lineage l JOIN rolewatch_index.openings o USING (id)
+            ({_LINKED_OPENINGS} SELECT o.current_version FROM lineage l JOIN rolewatch_index.openings o USING (id)
              WHERE l.state<>'merged' ORDER BY l.state='open' DESC,l.id LIMIT 1)) AS version
-        FROM jobs j WHERE {_OLD_JOB} AND j.status='Not applied yet' AND {INDEX_TRACKED};
+        FROM jobs j WHERE {_OLD_JOB} AND j.status='Not applied yet' AND {_LINKED};
         UPDATE jobs j SET posting=(j.posting - 'raw') || jsonb_build_object('index_board_version',c.version)
             || CASE WHEN jsonb_typeof(j.posting#>'{{raw,publisher}}')='object'
                     THEN jsonb_build_object('raw',jsonb_build_object('publisher',j.posting#>'{{raw,publisher}}')) ELSE '{{}}' END
@@ -152,7 +162,7 @@ def _retire_old_jobs(conn, _version):
           AND a.input ? 'posting' AND NOT a.input->'posting' ? 'index_board_version'""")
     conn.execute(f"""
         CREATE TEMP TABLE deleted_jobs ON COMMIT DROP AS
-        SELECT j.workspace_id,j.id FROM jobs j WHERE {_OLD_JOB} AND {_UNTOUCHED} AND NOT {INDEX_TRACKED};
+        SELECT j.workspace_id,j.id FROM jobs j WHERE {_OLD_JOB} AND {UNTOUCHED} AND NOT {_LINKED};
         UPDATE jobs j SET duplicate_of=NULL FROM deleted_jobs d WHERE (j.workspace_id,j.duplicate_of)=(d.workspace_id,d.id);
         DROP TABLE job_sources,sources;
         DELETE FROM assessments a USING deleted_jobs d WHERE (a.workspace_id,a.job_id)=(d.workspace_id,d.id);
@@ -205,12 +215,58 @@ def _drop_invitations(conn, _version):
                     ALTER TABLE rolewatch_control.workspaces DROP COLUMN invite_source""")
 
 
+def _one_job_per_opening(conn, _version):
+    # Each job names the one opening it is: of those it links to, one still open, then the one that holds its own
+    # posting. A decided job saved without a link gets the only opening that shares its keys.
+    conn.execute("""
+        CREATE TEMP TABLE job_links ON COMMIT DROP AS
+        WITH RECURSIVE lineage(workspace_id,job_id,ranked,id,state,merged_into) AS (
+            SELECT x.workspace_id,x.job_id,x.ranked,o.id,o.state,o.merged_into
+            FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+            UNION ALL
+            SELECT l.workspace_id,l.job_id,l.ranked,o.id,o.state,o.merged_into
+            FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
+        ), linked AS (
+            SELECT DISTINCT ON (l.workspace_id,l.job_id) l.workspace_id,l.job_id,l.id AS opening_id,
+                   bool_or(l.ranked) OVER (PARTITION BY l.workspace_id,l.job_id) AS ranked
+            FROM lineage l JOIN jobs j ON (j.workspace_id,j.id)=(l.workspace_id,l.job_id)
+            WHERE l.merged_into IS NULL
+            ORDER BY l.workspace_id,l.job_id,l.state='open' DESC,EXISTS (
+                SELECT FROM rolewatch_index.posting_presence p
+                WHERE p.posting_key=j.posting->>'key' AND p.opening_id=l.id) DESC,l.id
+        )
+        SELECT * FROM linked
+        UNION ALL
+        SELECT j.workspace_id,j.id,min(o.id),false
+        FROM jobs j JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.merged_into IS NULL
+        WHERE NOT EXISTS (SELECT FROM linked l WHERE (l.workspace_id,l.job_id)=(j.workspace_id,j.id))
+        GROUP BY j.workspace_id,j.id HAVING count(*)=1;
+        ANALYZE job_links;
+        DROP TABLE index_job_openings;
+        DROP INDEX jobs_status,jobs_with_review_fingerprint;
+        ALTER TABLE jobs ADD COLUMN opening_id bigint, ADD COLUMN ranked boolean DEFAULT false NOT NULL""")
+    # An undecided job keeps only what its card shows. The index has the rest.
+    conn.execute("""UPDATE jobs j SET opening_id=l.opening_id,ranked=l.ranked,posting=CASE
+                        WHEN j.status='Not applied yet' THEN j.posting - %s::text[] ELSE j.posting END
+                    FROM job_links l WHERE (l.workspace_id,l.job_id)=(j.workspace_id,j.id)""",
+                 (["title", "company", "url", "employer_key", "salary_cap", "source_facts", "location_scope",
+                   "required_languages", "raw", "workday_posting_key"],))
+    # The jobs' reference to their copies goes first, so a deleted job looks up none.
+    conn.execute("ALTER TABLE jobs DROP COLUMN identity_keys, DROP COLUMN duplicate_of")
+    keep_one_job(conn, [row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT opening_id FROM jobs WHERE opening_id IS NOT NULL GROUP BY workspace_id,opening_id HAVING count(*)>1""")])
+    conn.execute("""CREATE INDEX jobs_status ON jobs(workspace_id,status);
+                    CREATE INDEX jobs_with_review_fingerprint ON jobs(workspace_id) WHERE review_fingerprint IS NOT NULL;
+                    ALTER TABLE jobs
+                        ADD CONSTRAINT jobs_opening_id_fkey FOREIGN KEY (opening_id) REFERENCES rolewatch_index.openings(id),
+                        ADD CONSTRAINT jobs_one_per_opening UNIQUE (opening_id,workspace_id) DEFERRABLE INITIALLY DEFERRED""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
-              (86, _drop_invitations))
+              (86, _drop_invitations), (89, _one_job_per_opening))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
-JOB_IDENTITY_LOCK = 111921
 FACT_READ_LOCK = 111931
 # One worker at a time holds this for its whole life. A deploy starts the new worker while the old one drains, and two
 # worker pools do not fit the database's connection limit, so the new one waits here until the old exits.
@@ -263,10 +319,6 @@ _worker_stopping = ContextVar[Event | None]("rolewatch_worker_stopping", default
 
 class ProfileTooLarge(ValueError):
     """The submitted profile exceeds the per-workspace storage and model-input bound."""
-
-
-class BoardFactsUnavailable(LookupError):
-    """An index posting whose version the index no longer holds and whose key it no longer lists."""
 
 
 class WorkspaceNotFound(LookupError):
@@ -673,78 +725,6 @@ def review_fingerprint(posting):
     return f"{terms_key}:{body_key}"
 
 
-def _publisher_domain(publisher, url):
-    return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
-
-
-# A confirmed current posting or open link owns a workspace job after an index split.
-INDEX_IDENTITY_CONFLICT = """
-    EXISTS (
-        SELECT FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
-        WHERE x.job_id=j.id AND o.state='open' AND o.id<>%(opening)s
-    ) OR EXISTS (
-        SELECT FROM rolewatch_index.posting_presence p JOIN rolewatch_index.openings o ON o.id=p.opening_id
-        WHERE p.posting_key=j.posting->>'key' AND o.state='open' AND o.id<>%(opening)s
-    )
-"""
-
-
-def resolve_job_identity(conn, keys, *, posting, web_id, opening_id):
-    rows = conn.execute(
-        f"""SELECT id, status, url, posting->>'key' AS key, posting #> '{{raw,publisher}}' AS publisher
-            FROM jobs j WHERE j.duplicate_of IS NULL AND (j.identity_keys && %(keys)s OR j.id=%(native)s)
-              AND NOT ({INDEX_IDENTITY_CONFLICT})""",
-        {"keys": keys, "native": web_id, "opening": opening_id},
-    ).fetchall() if keys or web_id else []
-    blocked_web_id = False
-    if web_id and rows:
-        publisher = (posting.get("raw") or {}).get("publisher")
-        domain = _publisher_domain(publisher, posting["url"])
-        shortlink = (workable_shortlink_path(url_parts(posting["url"]))
-                     or workable_shortlink_path(url_parts(posting.get("application_url"))))
-        eligible = []
-        for row in rows:
-            custom_web = row["publisher"] or (row["key"] or "").startswith("web:")
-            if (row["url"] == posting["url"] or not custom_web or ats_lead(row["url"])
-                    or (shortlink and shortlink == workable_shortlink_path(url_parts(row["url"])))
-                    or (domain and domain == _publisher_domain(row["publisher"], row["url"]))):
-                eligible.append(row)
-            elif row["id"] == web_id:
-                blocked_web_id = True
-        rows = eligible
-    match = min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
-                                      row["status"] == "Not applied yet", row["id"]), default=None)
-    if match and match["status"] in APPLIED_STATUSES:
-        copies = sorted({row["id"] for row in rows if row["status"] == "Not applied yet"})
-        if copies:
-            reconcile_inbox_copies(conn, match["id"], copies)
-    return match, blocked_web_id
-
-
-def remember_identities(conn, job_id, keys):
-    conn.execute("""UPDATE jobs SET identity_keys=ARRAY(
-        SELECT DISTINCT unnest(COALESCE(identity_keys,'{}') || %s::text[]))
-        WHERE id=%s AND (identity_keys IS NULL OR NOT identity_keys @> %s::text[])""", (keys, job_id, keys))
-
-
-def reconcile_inbox_copies(conn, applied_id, copy_ids):
-    # Lock the jobs before checking for decisions that a concurrent request could have saved.
-    statuses = {row["id"]: row["status"] for row in conn.execute(
-        "SELECT id,status FROM jobs WHERE id=ANY(%s) ORDER BY id FOR UPDATE", ([applied_id, *copy_ids],),
-    )}
-    if statuses.get(applied_id) not in APPLIED_STATUSES:
-        return
-    copies = conn.execute("""UPDATE jobs j SET duplicate_of=%s
-        WHERE j.id=ANY(%s) AND j.duplicate_of IS NULL AND j.status='Not applied yet'
-          AND j.next_action IS NULL AND j.restore_override IS NULL
-          AND NOT EXISTS (SELECT FROM application_events e WHERE e.job_id=j.id)
-          AND NOT EXISTS (SELECT FROM decision_feedback d WHERE d.job_id=j.id)
-        RETURNING j.id,j.identity_keys""", (applied_id, copy_ids)).fetchall()
-    if not copies:
-        return
-    remember_identities(conn, applied_id, sorted({key for row in copies for key in row["identity_keys"] or ()}))
-
-
 # An account the person has not used for this long is matched, screened and maintained again only once they come back.
 # What it had queued waits. The local workspace records no activity and is always active.
 ACTIVE_DAYS = 3
@@ -1078,25 +1058,16 @@ def board_kind(posting, lead):
 
 
 def with_board_facts(posting, *, conn=None):
-    """A posting with the facts its board states in the index: at the version it names, or at the one listed now for a job
-    saved before the index and reopened. Raises LookupError when the index holds neither."""
+    """A posting with the facts its board states in the index: at the version it names, or at the one listed now when
+    the index dropped that. Raises LookupError when the index holds neither."""
     board = posting.get("board_facts")
     if board is None:
         columns = f"{index_version.BOARD_FACTS_COLUMNS},v.posting->>'key' AS source_key"
-        lookup = index_version.workspace_version(columns, "%(version)s", "%(key)s")
         params = {"version": posting.get(index_version.INDEX_BOARD_VERSION), "key": workday.native_key(posting),
                   "board_revision": index_version.BOARD_FACTS_REVISION}
-        row = conn.execute(lookup, params).fetchone()
-        if ((row is None or row["board_version"] is None)
-                and (lead := ats_lead(posting.get("url", ""))) and lead[0]["kind"] == "workday"):
-            # The old index version can disappear before a legacy job records its native Workday key.
-            linked = conn.execute(f"SELECT {LINKED_WORKDAY_KEY} AS key FROM jobs j WHERE j.id=%s",
-                                  (posting_id(posting),)).fetchone()
-            if linked and linked["key"] and linked["key"] != params["key"]:
-                row = conn.execute(lookup, {**params, "key": linked["key"]}).fetchone()
+        row = conn.execute(index_version.workspace_version(columns, "%(version)s", "%(key)s"), params).fetchone()
         if row is None:
-            raise BoardFactsUnavailable(
-                f"Index version {params['version']} of {posting['key']} not found")
+            raise LookupError(f"Index version {params['version']} of {posting['key']} not found")
         source_key = row["source_key"]
         if source_key and source_key.startswith("workday:") and source_key != posting["key"]:
             posting = {**posting, workday.SOURCE_POSTING_KEY: source_key}
@@ -1151,26 +1122,10 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-# A job row keeps its posting without what the index stores once: the description, a shared text the row names by
-# digest, and an index posting's board payload, which its version holds. The publisher stays, since a job keeps the
-# one it was first seen with (ingest_posting). JOB_CONTENT selects both beside `j.posting`, and job_postings puts
-# them back.
+# What a job keeps of its posting beside its own columns: the fields its card shows. Its opening has the rest.
+JOB_POSTING_FIELDS = ("key", index_version.INDEX_BOARD_VERSION, "location", "location_evidence", "workplace", "salary",
+                      "application_url")
 JOB_TEXT = index_text.body_of("j.description_digest")
-JOB_RAW = f"""CASE WHEN j.posting ? '{index_version.INDEX_BOARD_VERSION}' THEN (SELECT found.raw FROM ({
-    index_version.workspace_version("v.posting->'raw' AS raw", f"j.posting->>'{index_version.INDEX_BOARD_VERSION}'",
-                                    f"COALESCE(j.posting->>'{workday.SOURCE_POSTING_KEY}',j.posting->>'key')")}) found) END"""
-JOB_CONTENT = f"{JOB_TEXT} AS description_body, {JOB_RAW} AS index_raw"
-
-
-def job_postings(conn, rows):
-    """Complete each row's `posting`, selected with JOB_CONTENT. An index posting whose version and key the index no
-    longer holds has no board payload."""
-    for row in index_text.describe(conn, rows):
-        if isinstance(raw := row.pop("index_raw"), dict):
-            row["posting"]["raw"] = raw | row["posting"].get("raw", {})
-    return rows
-
-
 # The publish date a board payload states, kept on the job row: an index posting's payload stays with its version.
 PUBLISHED_AT = "COALESCE(%(raw)s::jsonb->>'publishedAt', %(raw)s::jsonb->>'first_published')"
 PUBLISHED = f"posting_published=COALESCE({PUBLISHED_AT},posting_published)"
@@ -1184,15 +1139,14 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
     board = posting.pop("board_facts", None)
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
+                                     posting->>'index_board_version' AS index_board_version,
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     fingerprint = review_fingerprint(posting)
     employer = posting_employer_key(posting)
     if current and current["status"] != "Not applied yet":
         posting = posting | {"url": current["url"], "application_url": current["application_url"]}
-    stored = {key: value for key, value in posting.items() if key not in ("description", "raw")}
-    if publisher := (posting.get("raw") or {}).get("publisher"):
-        stored["raw"] = {"publisher": publisher}
+    stored = {key: posting[key] for key in JOB_POSTING_FIELDS if key in posting}
     description, = index_text.save(conn, [posting["description"]])
     job = {"id": job_id, "title": posting["title"], "company": posting["company"], "employer": employer,
            "url": posting["url"], "posting": Jsonb(stored), "description": description,
@@ -1210,12 +1164,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
         envelope["review_fingerprint"] = fingerprint
     envelope["employer_key"] = employer
     if current and current["current_version"] == version:
-        links = {"url": posting["url"], "application_url": posting.get("application_url")}
-        updates = {key: value for key, value in links.items() if current[key] != value}
-        review_changed = current["review_fingerprint"] != fingerprint
-        if review_changed and "raw" in stored:
-            updates["raw"] = stored["raw"]
-        if updates or review_changed:
+        updates = {key: posting.get(key) for key in ("application_url", index_version.INDEX_BOARD_VERSION)
+                   if current[key] != posting.get(key)}
+        if updates or current["url"] != posting["url"] or current["review_fingerprint"] != fingerprint:
             conn.execute(f"""UPDATE jobs SET url=%(url)s,posting=posting || %(updates)s,{PUBLISHED},
                                  review_fingerprint=%(fingerprint)s WHERE id=%(id)s""", job | {"updates": Jsonb(updates)})
         existing = conn.execute(f"""SELECT state,({WORKDAY_READY_RETRY}) AS detail_retry
@@ -1280,44 +1231,64 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
     return inserted
 
 
-def ingest_posting(conn, opening, profile, run_id):
-    """Resolve a shared opening to a workspace job and report whether it queued screening."""
-    posting, opening_id, keys = opening["posting"], opening["id"], opening["identity_keys"]
-    native = posting_id(posting)
-    if employer_blocked(conn, [posting_employer_key(posting)]):
-        # A tracked application still gets posting updates after the employer is blocked.
-        if not conn.execute("SELECT 1 FROM jobs WHERE id=%s AND status<>'Not applied yet'", (native,)).fetchone():
-            return None, False
-    web_id = native if posting["key"].startswith("web:") else None
-    if keys or web_id:
-        # Serialize identity resolution within the bound workspace.
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_setting('rolewatch.workspace_id'), %s))",
-                     (JOB_IDENTITY_LOCK,))
-    match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id, opening_id=opening_id)
-    if blocked_web_id and not match:
-        # The original URL still owns the row's key after a move.
+def as_job(posting, key):
+    """An opening's posting under the key its job started with. The job keeps its identity, and its checks, whichever
+    board lists the opening now."""
+    if posting["key"] == key:
+        return posting
+    if posting["key"].startswith("workday:"):
+        posting = {**posting, workday.SOURCE_POSTING_KEY: posting["key"]}
+    return {**posting, "key": key}
+
+
+def ingest_posting(conn, opening, profile, run_id, *, ranked=False):
+    """Save a shared opening as the workspace's one job for it, and report the job and whether it queued screening.
+    The job of a posting the index moved to another opening follows it, and a decision saved before the index held
+    the opening is found by its link."""
+    posting = opening["posting"]
+    job = conn.execute("""SELECT id,status,opening_id,ranked,posting->>'key' AS key FROM jobs
+                          WHERE opening_id=%(opening)s OR id=%(native)s OR (opening_id IS NULL AND url=%(url)s)
+                          ORDER BY (opening_id=%(opening)s) IS TRUE DESC,id=%(native)s DESC,id LIMIT 1 FOR UPDATE""",
+                       {"opening": opening["id"], "native": posting_id(posting), "url": posting["url"]}).fetchone()
+    decided = job is not None and job["status"] != "Not applied yet"
+    # A tracked application still gets posting updates after the employer is blocked.
+    if not decided and employer_blocked(conn, [posting_employer_key(posting)]):
         return None, False
-    if web_id and match and match["publisher"] and match["url"] == posting["url"]:
-        raw = posting.get("raw") or {}
-        if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
-            posting = {**posting, "raw": {**raw, "publisher": match["publisher"]}}
-    if match and match["id"] != native:
-        job_id = match["id"]
-        remember_identities(conn, job_id, keys)
-        if match["status"] != "Not applied yet":
-            return job_id, False
-        if workday.native_key(posting).startswith("workday:"):
-            posting = {**posting, workday.SOURCE_POSTING_KEY: workday.native_key(posting)}
-        queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
-        return job_id, queued
-    if not match and conn.execute(
-            f"SELECT 1 FROM jobs j WHERE j.id=%(native)s AND ({INDEX_IDENTITY_CONFLICT})",
-            {"native": native, "opening": opening_id}).fetchone():
-        return None, False
-    conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
-    queued = version_posting(conn, posting, profile, run_id)
-    remember_identities(conn, native, keys)
-    return native, queued
+    # A decided job shows the posting it was decided on, so another board's listing changes nothing.
+    queued = (False if decided and job["key"] != posting["key"]
+              else version_posting(conn, as_job(posting, job["key"]) if job else posting, profile, run_id))
+    job_id = job["id"] if job else posting_id(posting)
+    if job is None or job["opening_id"] != opening["id"] or (ranked and not job["ranked"]):
+        conn.execute("UPDATE jobs SET opening_id=%s,ranked=ranked OR %s WHERE id=%s", (opening["id"], ranked, job_id))
+    return job_id, queued
+
+
+def keep_one_job(conn, opening_ids):
+    """Leave each workspace one job for each of these openings: the one with a decision, else one a person acted on,
+    else one already screened. A copy no person acted on goes with its checks, and any other stays as history."""
+    # A decision locks its job, so one made meanwhile is seen here.
+    conn.execute("SELECT 1 FROM jobs WHERE opening_id=ANY(%s) ORDER BY workspace_id,id FOR UPDATE", (opening_ids,))
+    conn.execute(f"""
+        WITH openings AS (
+            SELECT j.workspace_id,j.id,{UNTOUCHED} AS untouched,
+                   bool_or(j.ranked) OVER (PARTITION BY j.workspace_id,j.opening_id) AS ranked,
+                   row_number() OVER (PARTITION BY j.workspace_id,j.opening_id ORDER BY
+                       j.status='Not applied yet',j.status='Decided not to apply',({UNTOUCHED}),NOT EXISTS (
+                           SELECT FROM assessments a WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
+                           AND a.state='complete'),j.id)=1 AS kept
+            FROM jobs j WHERE j.opening_id=ANY(%s)
+        ), kept AS (
+            UPDATE jobs j SET ranked=true FROM openings o
+            WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND o.kept AND o.ranked AND NOT j.ranked
+        ), history AS (
+            UPDATE jobs j SET opening_id=NULL FROM openings o
+            WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND NOT o.kept AND NOT o.untouched
+        ), checks AS (
+            DELETE FROM assessments a USING openings o
+            WHERE (a.workspace_id,a.job_id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched
+        )
+        DELETE FROM jobs j USING openings o
+        WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched""", (opening_ids,))
 
 
 _USE_CURRENT_STAGE = object()

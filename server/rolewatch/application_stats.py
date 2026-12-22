@@ -14,7 +14,7 @@ from . import index_text
 from .config import OPENAI_MODEL, model_configured
 from .content_hash import digest
 from .paid_usage import invoke_openai, structured_model
-from .queues import APPLICATIONS, CANONICAL_JOB
+from .queues import APPLICATIONS
 from .resume import contains_text, profile_facts
 from .posting_facts import matching_posting_quote
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, INTERVIEW_STAGES, UNKNOWN_APPLICATION_STAGE,
@@ -36,7 +36,7 @@ APPLICATION_JOBS = f"""
         SELECT COALESCE(max(id), 0) AS event_id FROM application_events
         WHERE job_id=j.id AND status='Not applied yet'
     ) reset
-    WHERE {CANONICAL_JOB} AND {APPLICATIONS}
+    WHERE {APPLICATIONS}
 """
 APPLICATION_EVENTS = """
     FROM application_events e WHERE e.job_id=c.id AND e.id>c.reset_id

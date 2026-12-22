@@ -12,12 +12,11 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, job_posting, list_in_index,
                                    process_next, record_absences, record_presence, screening_inputs, stored_job, version_posting)
 
-from rolewatch import screening_runs, store
+from rolewatch import index_store, screening_runs, store
 from rolewatch import worker
-from rolewatch.content_hash import digest
 from rolewatch.store import (
     MAX_DESCRIPTION_CHARS,
-    enqueue_run, identity_keys, posting_id, record_status, review_fingerprint,
+    enqueue_run, posting_id, record_status, review_fingerprint,
 )
 
 
@@ -166,31 +165,19 @@ def test_cross_source_opening_preserves_existing_application(conn, api_client, p
     ]
 
 
-@pytest.mark.parametrize("saved_source", ["historical-board", "web"])
-def test_shortlink_refresh_preserves_the_saved_application(conn, profile, saved_source):
+def test_shortlink_refresh_preserves_the_saved_application(conn, profile):
     shortlink = "https://apply.workable.com/j/27254F1D50"
     url = "https://acme.com/jobs/engineer"
-    web = {"key": "web:" + url, "url": url, "company": "Acme", "title": "Engineer",
-           "application_url": shortlink}
-    board = {"key": "workable:apply.workable.com:acme:27254f1d50", "url": shortlink,
-             "company": "Acme", "title": "Engineer"}
-    if saved_source == "historical-board":
-        # The feed dropped its application URL before the upgrade.
-        saved, incoming = {**board, "url": "https://apply.workable.com/acme/j/27254F1D50"}, web
-        old_key = "url:" + digest(["apply.workable.com", "/j/27254F1D50/apply", [], "acme", "engineer"])
-    else:
-        saved, incoming = web, board
-        old_key = "url:" + digest(["acme.com", "/jobs/engineer", [], "acme", "engineer"])
+    saved = {"key": "web:" + url, "url": url, "company": "Acme", "title": "Engineer", "application_url": shortlink}
+    incoming = {"key": "workable:apply.workable.com:acme:27254f1d50", "url": shortlink, "company": "Acme", "title": "Engineer"}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, saved, profile, run)
     job_id = posting_id(saved)
-    conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", ([old_key, *identity_keys(saved)], job_id))
     event_id = record_status(conn, job_id, "Submitted")
     record_presence(conn, [job_id])
     record_absences(conn, [job_id])
 
     assert ingest_fixture(conn, incoming, profile, run) == (job_id, False)
-    assert old_key in conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
     assert conn.execute("SELECT job_id,status FROM application_events WHERE id=%s", (event_id,)).fetchone() == {
         "job_id": job_id, "status": "Submitted",
     }
@@ -249,19 +236,6 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     }
     # The US worksite keeps the opening for a US resident, though the screening location names Brazil.
     assert check(facts, graph.settings({"profile": profile})).outcome != "excluded"
-
-
-def test_a_rescreen_counts_a_posting_whose_board_facts_are_unreadable_and_queues_the_rest(conn, profile, caplog):
-    from rolewatch import index_version
-
-    unread = {**POSTING, "key": "greenhouse:fixture:unread", "url": "https://example.test/unread",
-              index_version.INDEX_BOARD_VERSION: "gone"}
-    # A job saved before the index names no version, and reads the one its key shows now.
-    list_in_index(conn, POSTING)
-    jobs = [{"posting": posting, "description_body": None, "index_raw": None} for posting in (unread, POSTING)]
-    assert screening_runs.rescreen_postings(conn, profile, jobs) == 1
-    deferred, = (record for record in caplog.records if record.message == "rescreen_deferred")
-    assert deferred.reason == "1 of 2 jobs"
 
 
 def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reopen_it(conn):
@@ -800,18 +774,32 @@ def test_a_run_whose_last_check_was_replaced_finishes(conn, profile):
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (evening,)).fetchone()["state"] == "running"
 
 
-def test_shared_application_link_preserves_copies_with_saved_decisions(conn, profile):
-    copy = {**POSTING, "key": "ashby:api.ashbyhq.com:alternate:copy", "url": "https://jobs.ashbyhq.com/alternate/copy"}
-    run = enqueue_run(conn, "search")
-    applied_id, _ = ingest_fixture(conn, POSTING, profile, run)
-    copy_id, _ = ingest_fixture(conn, copy, profile, run)
-    record_status(conn, applied_id, "Submitted")
-    record_status(conn, copy_id, "Submitted")
-    event_id = record_status(conn, copy_id, "Not applied yet")
+def test_a_merge_leaves_one_job_and_keeps_what_a_person_decided(conn, profile):
+    def posting(name, **fields):
+        return {**POSTING, "key": f"ashby:api.ashbyhq.com:alternate:{name}", "url": f"https://jobs.ashbyhq.com/alternate/{name}"} | fields
 
-    ingest_fixture(conn, {**copy, "application_url": POSTING["url"]}, profile, run)
-    assert conn.execute("SELECT duplicate_of FROM jobs WHERE id=%s", (copy_id,)).fetchone()["duplicate_of"] is None
-    assert conn.execute("SELECT job_id FROM application_events WHERE id=%s", (event_id,)).fetchone()["job_id"] == copy_id
+    def jobs():
+        return {row["id"]: row["opening_id"] for row in conn.execute("SELECT id,opening_id FROM jobs")}
+
+    run = enqueue_run(conn, "search")
+    applied, reopened, untouched = [ingest_fixture(conn, posting(name), profile, run)[0] for name in "abc"]
+    record_status(conn, applied, "Submitted")
+    record_status(conn, reopened, "Submitted")
+    event_id = record_status(conn, reopened, "Not applied yet")
+    openings = jobs()
+
+    # Each bridge names two postings by their links, so the index merges their openings.
+    ingest_fixture(conn, posting("a", application_url=posting("b")["url"]), profile, run)
+    assert jobs() == openings | {reopened: None}
+    assert conn.execute("SELECT job_id FROM application_events WHERE id=%s", (event_id,)).fetchone()["job_id"] == reopened
+    ingest_fixture(conn, posting("a", application_url=posting("c")["url"]), profile, run)
+    assert jobs() == {applied: openings[applied], reopened: None}
+    assert not conn.execute("SELECT 1 FROM assessments WHERE job_id=%s", (untouched,)).fetchone()
+
+    # A job that gave way comes back with its posting when the merge is reversed.
+    conn.execute("RESET ROLE")
+    assert index_store.unmerge_opening(conn, openings[reopened])
+    assert jobs() == {applied: openings[applied], reopened: openings[reopened]}
 
 
 def test_a_board_posting_refreshes_the_job_its_web_page_opened(conn, profile):
@@ -833,47 +821,6 @@ def test_a_board_posting_refreshes_the_job_its_web_page_opened(conn, profile):
     assert saved['description'] == ats['description']
     options = PostingFacts.model_validate(saved['board_facts']).work_options.claims
     assert [(claim.value.mode, claim.value.hiring_area) for claim in options] == [('remote', ['CA'])]
-
-
-@pytest.fixture
-def web_posting():
-    def opening(url, home):
-        return {"key": "web:" + url, "url": url, "company": "Fixture Employer", "title": "Data Engineer",
-                "description": "Build and maintain data pipelines.",
-                "application_url": "https://jobs.ashbyhq.com/fixture-employer/req",
-                "raw": {"publisher": {"homepage": home}}}
-    return opening
-
-
-@pytest.mark.parametrize("same_publisher", [True, False], ids=["same-publisher", "different-publishers"])
-def test_web_requisition_matches_respect_publisher_domain(conn, profile, web_posting, same_publisher):
-    original = web_posting("https://fixture-employer.com/jobs/engineer", "https://fixture-employer.com/")
-    new_home = "https://www.fixture-employer.com/" if same_publisher else "https://other-fixture.com/"
-    incoming = web_posting("https://fixture-careers.com/jobs/engineer", new_home)
-    run = enqueue_run(conn, "search")
-    original_id, _ = ingest_fixture(conn, original, profile, run)
-    incoming_id, _ = ingest_fixture(conn, incoming, profile, run)
-
-    if same_publisher:
-        assert incoming_id == original_id
-        expected = {original_id: incoming["url"]}
-    else:
-        assert incoming_id != original_id
-        expected = {original_id: original["url"], incoming_id: incoming["url"]}
-    assert {row["id"]: row["url"] for row in conn.execute("SELECT id,url FROM jobs")} == expected
-
-
-def test_web_refresh_keeps_publisher_evidence_for_the_same_posting_url(conn, profile, web_posting):
-    url = "https://fixture-careers.com/jobs/engineer"
-    original = web_posting(url, "https://fixture-employer.com/")
-    incoming = web_posting(url, "https://other-fixture.com/")
-    incoming["description"] = "Build data pipelines and monitor their reliability."
-    run = enqueue_run(conn, "search")
-    job_id, _ = ingest_fixture(conn, original, profile, run)
-    assert ingest_fixture(conn, incoming, profile, run)[0] == job_id
-    saved = job_posting(conn, job_id)
-    assert saved["description"] == incoming["description"]
-    assert saved["raw"]["publisher"] == original["raw"]["publisher"]
 
 
 def test_status_events_are_recorded_only_for_a_change_to_a_known_job(conn):

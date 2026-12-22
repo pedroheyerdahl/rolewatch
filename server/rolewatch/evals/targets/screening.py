@@ -17,7 +17,7 @@ from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...index_version import INDEX_BOARD_VERSION
 from ...posting_facts import Fact, PostingFacts
-from ...queues import APPLICATIONS, CANONICAL_JOB, RECOMMENDED_K, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
+from ...queues import APPLICATIONS, RECOMMENDED_K, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
 from ...text import text_key
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, profile_data, screening_inputs,
                       with_board_facts)
@@ -51,7 +51,7 @@ WITH decisions AS (
  SELECT j.id, {DECISION_CASE} AS label,
         (SELECT min(e.recorded_at) FROM application_events e WHERE e.job_id=j.id
          AND e.status<>'Not applied yet') AS decided_at
- FROM jobs j WHERE {CANONICAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
+ FROM jobs j WHERE ({DECISION_CASE}) IS NOT NULL
 )
 SELECT d.label, screening.stratum, screening.version, screening.input, screening.description_body,
        screening.result AS original_result

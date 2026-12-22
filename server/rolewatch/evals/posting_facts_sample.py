@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, UTC
 from pathlib import Path
 
-from .. import store
+from .. import index_text, index_version, store
 from ..boards import ats_lead
 from ..boards.application import Form, read_form as read_application_form
 from ..boards.facts import board_facts
@@ -34,12 +34,13 @@ REVIEW_ROWS = 60
 # holds now. A crawl that changed the posting moves current_version before its screening completes, so a job in
 # that window is left out rather than paired with the verdict on its previous version.
 CURRENT_POSTINGS = f"""
-SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, j.posting, {store.JOB_CONTENT},
+SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, v.posting, {store.JOB_TEXT} AS description_body,
        split_part(j.posting->>'key', ':', 1) AS kind, a.version, a.result
 FROM jobs j
 JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version AND a.state='complete'
-WHERE j.duplicate_of IS NULL
-  AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
+JOIN rolewatch_index.posting_versions v
+  ON (v.opening_id,v.version)=(j.opening_id,j.posting->>'{index_version.INDEX_BOARD_VERSION}')
+WHERE a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
   AND {ON_BOARD}
   AND (%(workspaces)s::uuid[] IS NULL OR j.workspace_id=ANY(%(workspaces)s::uuid[]))
 ORDER BY j.workspace_id, j.id
@@ -157,7 +158,7 @@ def build(conn, destination, *, workspaces, size, seed):
     sample_path, review_path = destination / "sample.json", destination / "review.csv"
     if sample_path.exists() or review_path.exists():
         raise ValueError("A sample already exists at this destination. Choose a new --build directory.")
-    rows = store.job_postings(conn, conn.execute(CURRENT_POSTINGS, {"workspaces": workspaces or None}).fetchall())
+    rows = index_text.describe(conn, conn.execute(CURRENT_POSTINGS, {"workspaces": workspaces or None}).fetchall())
     rows = [{**row, "raw": row["posting"].pop("raw")} for row in rows if isinstance(row["posting"].get("raw"), dict)]
     if len(rows) < 150:
         raise ValueError(f"Only {len(rows)} current postings have a saved board payload. At least 150 are needed.")

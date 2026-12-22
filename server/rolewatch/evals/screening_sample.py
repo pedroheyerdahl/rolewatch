@@ -14,13 +14,13 @@ SAMPLE_VERSION = "screening-sample-v1"
 # Rank history from before the window, so a job first screened earlier counts as a recheck.
 HISTORY = f"""
 WITH history AS (
-    SELECT a.version AS id, a.job_id, COALESCE(j.duplicate_of,j.id) AS family, r.created_at, r.kind,
+    SELECT a.version AS id, a.job_id, r.created_at, r.kind,
            CASE WHEN a.state='error' THEN 'failed' ELSE a.result->>'outcome' END AS outcome,
            CASE WHEN a.state<>'error' THEN (a.result->>'model_calls')::int>0 END AS used_model,
            (jsonb_typeof(a.input->'posting')='object' AND jsonb_typeof({SCREENING_INPUT}->'profile')='object'
             AND a.description_digest<>sha256('')) IS TRUE AS replayable,
            COALESCE(NULLIF(a.input#>>'{{posting,company}}',''),j.company) AS employer,
-           j.identity_keys, j.url, j.title, j.company, j.posting->>'key' AS posting_key,
+           j.url, j.title, j.company, j.posting->>'key' AS posting_key,
            j.posting->>'application_url' AS application_url,
            j.review_fingerprint, a.input->>'review_fingerprint' AS saved_fingerprint
     FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
@@ -60,14 +60,14 @@ def reviewed_families(rows, prior_cases):
     for row in rows:
         if (row["id"] in ids or row["review_fingerprint"] in fingerprints
                 or row["saved_fingerprint"] in fingerprints):
-            families.add(row["family"])
+            families.add(row["job_id"])
         elif aliases:
-            keys = row["identity_keys"] or identity_keys({
+            keys = identity_keys({
                 "key": row["posting_key"] or "", "url": row["url"], "application_url": row["application_url"],
                 "company": row["company"], "title": row["title"],
             })
             if aliases.intersection(keys):
-                families.add(row["family"])
+                families.add(row["job_id"])
     return families
 
 
@@ -103,7 +103,7 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
         groups["before_exclusions"].append(row)
         if row["recheck"]:
             groups["rechecks"].append(row)
-        elif row["family"] in reviewed:
+        elif row["job_id"] in reviewed:
             groups["reviewed_families"].append(row)
         else:
             groups["eligible"].append(row)
@@ -130,7 +130,7 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
             employers[employer] += 1
             descriptions.add(description)
             quality.append(row)
-        cases.append({**case, "family": row["family"], "employer": employer,
+        cases.append({**case, "family": row["job_id"], "employer": employer,
                       "event_time": row["created_at"].isoformat(),
                       "production_outcome": row["outcome"], "replayable": row["replayable"],
                       "traffic": True, "quality": exclusion is None})

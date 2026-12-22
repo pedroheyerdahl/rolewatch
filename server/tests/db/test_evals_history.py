@@ -138,7 +138,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
                    "company": employer, "description": description or job}
         envelope = {"posting": posting, "profile": {"facts": []}, "policy": "historical"}
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest)
-                        VALUES (%s,'Engineer',%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        VALUES (%s,'Engineer',%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,id) DO NOTHING""",
                      (job, employer, posting["url"], version, *stored_job(conn, posting)))
         state = "queued" if queued else "error" if failed else "superseded" if retired else "complete"
         result = {"outcome": "excluded"}
@@ -254,18 +254,13 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn, 
     # The build reads production as a role that sees every workspace and the job index.
     conn.execute("RESET ROLE")
 
-    def job(job_id, status, description, keys=(), restore=None):
+    def job(job_id, status, description, opening=None, restore=None):
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status,
-                                         identity_keys,restore_override)
+                                         opening_id,restore_override)
                         VALUES (%s,'Job','Acme','','v',%s,%s,%s,%s,%s)""",
-                     (job_id, *stored_job(conn, {"description": description}), status, list(keys),
+                     (job_id, *stored_job(conn, {"description": description}), status, opening,
                       restore and Jsonb(restore)))
 
-    job("applied", "Submitted", "Build pipelines.")
-    job("stage-unknown", "Stage unknown", "Build pipelines.")
-    job("restored", "Not applied yet", "Build pipelines.", restore={"restored_from": "skipped"})
-    job("waiting", "Not applied yet", "Build pipelines.")
-    job("tracked", "Decided not to apply", "", keys=["url:acme.example/1"])
     source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
                              VALUES ('greenhouse','https://acme.example/jobs','Acme','workspace') RETURNING id""").fetchone()["id"]
     opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
@@ -274,13 +269,20 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn, 
                         (opening_id,version,posting,description_digest,source_id,seen_at,embedding_key,read_digest)
                     VALUES (%s,'1','{}',%s,%s,now(),'','')""", (opening, *index_text.save(conn, ["Indexed text."]), source))
 
+    job("applied", "Submitted", "Build pipelines.")
+    job("stage-unknown", "Stage unknown", "Build pipelines.")
+    job("restored", "Not applied yet", "Build pipelines.", restore={"restored_from": "skipped"})
+    job("waiting", "Not applied yet", "Build pipelines.")
+    job("tracked", "Decided not to apply", "", opening=opening)
+
     def rows(query):
         return conn.execute(query.replace("%(workspace)s", f"'{store.current_workspace_id()}'")).fetchall()
 
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: rows(query))
     assert [(job["id"], job["posting"]) for job in decision_set.decided_jobs(None)] == [
-        ("applied", {"description": "Build pipelines."}), ("restored", {"description": "Build pipelines."}),
-        ("stage-unknown", {"description": "Build pipelines."}), ("tracked", {"description": ""})]
+        (job_id, {"title": "Job", "company": "Acme", "url": "", "description": description}) for job_id, description in (
+            ("applied", "Build pipelines."), ("restored", "Build pipelines."), ("stage-unknown", "Build pipelines."),
+            ("tracked", ""))]
     assert {row["id"]: row["scope"] for row in rows(decision_set.SCOPES)} == dict.fromkeys(
         ("applied", "restored", "stage-unknown", "tracked"), "unknown")
     assert [(row["id"], index_text.decode(conn, base64.b64decode(row["description"])))

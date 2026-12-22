@@ -18,8 +18,9 @@ from .config import workday_feed_enabled
 from . import content_hash, description_facts, employer_names, index_text, index_version
 from .index_text import MAX_DESCRIPTION_CHARS
 from .posting_facts import PostingFacts
-from .queues import CANONICAL_JOB, DECIDED
-from .store import (WORKDAY_PAGE, check_worker_stopping, db, identity_keys, owner_gone, request_workday_pages)
+from .queues import DECIDED
+from .store import (WORKDAY_PAGE, check_worker_stopping, db, identity_keys, keep_one_job, owner_gone,
+                    request_workday_pages)
 from .telemetry import event
 
 # A host listing this many active sources is a shared ATS API, such as Greenhouse's, which serves every tenant.
@@ -1019,8 +1020,7 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
 def request_closure_checks(conn, opening_ids=None):
     """Make the closure candidates of these openings due an on-demand check, or, when none are given, those of the
     openings in an inbox. Returns how many became due."""
-    inbox = ("SELECT x.opening_id FROM index_job_openings x JOIN jobs j ON (j.workspace_id,j.id)=(x.workspace_id,x.job_id)"
-             " WHERE j.status='Not applied yet' AND j.duplicate_of IS NULL")
+    inbox = "SELECT opening_id FROM jobs WHERE status='Not applied yet'"
     return conn.execute(f"""
         UPDATE rolewatch_index.posting_presence SET check_due_at=now()
         WHERE present AND feed_missing_since IS NOT NULL AND check_due_at IS NULL
@@ -1341,60 +1341,10 @@ def needs_description_facts(facts: PostingFacts) -> bool:
     return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
 
 
-# Use exact posting ownership if known. An alias alone has no authority when it reaches
-# multiple open openings, as can happen when an operator reverses a merge.
-WORKSPACE_OPENINGS = """
-    SELECT j.workspace_id, j.id AS job_id, refs.opening_id FROM workspace_jobs j
-    CROSS JOIN LATERAL (
-        SELECT min(p.opening_id) AS opening_id FROM rolewatch_index.posting_presence p
-        WHERE p.posting_key=j.posting_key HAVING count(DISTINCT p.opening_id)=1
-    ) refs
-    UNION ALL
-    SELECT j.workspace_id,j.id,min(o.id) FROM workspace_jobs j
-    JOIN rolewatch_index.openings o ON o.identity_keys && j.identity_keys AND o.state<>'merged'
-    WHERE NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p WHERE p.posting_key=j.posting_key)
-    GROUP BY j.workspace_id,j.id HAVING count(*)=1
-"""
-DECIDED_OPENINGS = f"""
-    WITH workspace_jobs AS (
-        SELECT j.workspace_id,j.id,j.identity_keys,j.posting->>'key' AS posting_key FROM jobs j
-        WHERE {DECIDED} AND {CANONICAL_JOB}
-    )
-    SELECT DISTINCT opening_id FROM ({WORKSPACE_OPENINGS}) matches
-    JOIN rolewatch_index.openings o ON o.id=matches.opening_id AND o.state='open'
-"""
-
-
 def decided_openings(conn):
-    return [row["opening_id"] for row in conn.execute(DECIDED_OPENINGS)]
-
-
-def repair_split_links(conn, openings, job_ids):
-    """Keep a workspace job with the exact posting that was returned to it by an index split."""
-    rows = conn.execute("""
-        WITH linked AS (
-            SELECT DISTINCT x.workspace_id,x.job_id FROM index_job_openings x
-            WHERE x.opening_id=ANY(%s) OR x.job_id=ANY(%s)
-        ), native AS (
-            SELECT j.workspace_id,j.id AS job_id,min(p.opening_id) AS opening_id FROM linked
-            JOIN jobs j ON (j.workspace_id,j.id)=(linked.workspace_id,linked.job_id)
-            JOIN rolewatch_index.posting_presence p ON p.posting_key=j.posting->>'key'
-            JOIN rolewatch_index.openings o ON o.id=p.opening_id AND o.state='open'
-            GROUP BY j.workspace_id,j.id HAVING count(DISTINCT p.opening_id)=1
-        ), moved AS (
-            DELETE FROM index_job_openings x USING native n,rolewatch_index.openings o
-            WHERE (x.workspace_id,x.job_id)=(n.workspace_id,n.job_id)
-              AND x.opening_id<>n.opening_id AND o.id=x.opening_id AND o.state='open'
-            RETURNING x.workspace_id,x.job_id,x.ranked
-        ), relink AS (
-            INSERT INTO index_job_openings AS x(workspace_id,job_id,opening_id,ranked)
-            SELECT n.workspace_id,n.job_id,n.opening_id,bool_or(m.ranked) FROM native n JOIN moved m USING (workspace_id,job_id)
-            GROUP BY n.workspace_id,n.job_id,n.opening_id
-            ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked
-        )
-        SELECT DISTINCT job_id FROM moved
-    """, (openings, job_ids))
-    return {row["job_id"] for row in rows}
+    return [row["opening_id"] for row in conn.execute(f"""
+        SELECT j.opening_id FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id
+        WHERE {DECIDED} AND o.state='open'""")]
 
 
 # The open openings of a covered company `c`: the ones queues.COVERS keeps on a board.
@@ -1421,13 +1371,7 @@ def match_postings(conn, refs, *, lock=False):
                -- Workspaces show the employer by its registry name, whichever board's spelling the posting has, and
                -- find it by its key, once dedup has signed this version; until then by its own company.
                COALESCE(e.name,v.posting->>'company') AS company,
-               CASE WHEN o.signed_version=o.current_version THEN o.employer_key END AS employer_key,ARRAY(
-            SELECT key FROM unnest(o.identity_keys) AS key
-            WHERE key NOT LIKE 'feed-lead:%%' AND NOT EXISTS (
-                SELECT FROM rolewatch_index.openings other WHERE other.id<>o.id AND other.state='open'
-                  AND other.identity_keys @> ARRAY[key]
-            )
-        ) AS identity_keys
+               CASE WHEN o.signed_version=o.current_version THEN o.employer_key END AS employer_key
         FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) WITH ORDINALITY wanted(id,version,position)
         JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(wanted.id,wanted.version)
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(wanted.id,wanted.version)
@@ -1438,7 +1382,7 @@ def match_postings(conn, refs, *, lock=False):
     """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions),
                                               "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
     index_text.describe(conn, rows)
-    return [{"id": row["id"], "version": row["version"], "identity_keys": row["identity_keys"],
+    return [{"id": row["id"], "version": row["version"],
              "posting": row["posting"] | {"company": row["company"], "employer_key": row["employer_key"],
                                           index_version.INDEX_BOARD_VERSION: row["version"],
                                           "board_facts": index_version.board_facts_of(row)}}
@@ -2040,7 +1984,8 @@ def merge_repeat(conn, opening_id, into_id, method, evidence):
 
 
 def merge_openings(conn, opening_id, into_id, method, evidence):
-    """Move a newer opening's postings, sources, and identity keys to an older opening. Returns whether it merged."""
+    """Move a newer opening's postings, sources, identity keys and workspace jobs to an older opening. Returns whether
+    it merged."""
     rows = conn.execute("""SELECT id,state,identity_keys FROM rolewatch_index.openings
                            WHERE id IN (%s,%s) ORDER BY id FOR UPDATE""", (opening_id, into_id)).fetchall()
     if len(rows) != 2 or opening_id <= into_id or any(row["state"] == "merged" for row in rows):
@@ -2069,6 +2014,10 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
     conn.execute("""UPDATE rolewatch_index.openings SET state='merged',merged_into=%s,
                         dedup_checked_at=COALESCE(dedup_checked_at,now()) WHERE id=%s""", (into_id, opening_id))
     _refresh_openings(conn, [into_id])
+    # Screening locks an account's jobs in this order too.
+    conn.execute("SELECT 1 FROM jobs WHERE opening_id IN (%s,%s) ORDER BY workspace_id,id FOR UPDATE", (opening_id, into_id))
+    conn.execute("UPDATE jobs SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
+    keep_one_job(conn, [into_id])
     conn.execute("""INSERT INTO rolewatch_index.opening_merges
                         (opening_id,into_id,method,evidence,keys_added,posting_keys)
                     VALUES (%s,%s,%s,%s,%s,%s)""",
@@ -2132,16 +2081,10 @@ def unmerge_opening(conn, opening_id):
     """, (opening_id, into_id, merge["posting_keys"])).fetchall()
     conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
                     WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
-    # A workspace job found from a returned posting follows it, so its state is that posting's opening's.
-    conn.execute("""WITH moved AS (
-                        DELETE FROM index_job_openings x USING jobs j
-                        WHERE x.opening_id=%(into)s AND (j.workspace_id,j.id)=(x.workspace_id,x.job_id)
-                          AND j.posting->>'key'=ANY(%(keys)s)
-                        RETURNING x.workspace_id,x.job_id,x.ranked)
-                    INSERT INTO index_job_openings AS x(workspace_id,job_id,opening_id,ranked)
-                    SELECT workspace_id,job_id,%(opening)s,ranked FROM moved
-                    ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=x.ranked OR EXCLUDED.ranked""",
-                 {"into": into_id, "keys": merge["posting_keys"], "opening": opening_id})
+    # A workspace job that started from a returned posting follows it, also one that gave way to another job.
+    conn.execute("""UPDATE jobs SET opening_id=%s WHERE (opening_id=%s OR opening_id IS NULL)
+                      AND posting->>'key'=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
+    keep_one_job(conn, [opening_id])
     returned = {key for row in moved for key in _posting_keys(row["posting"])}
     held = [row["posting"] for row in conn.execute(
         "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,))]
