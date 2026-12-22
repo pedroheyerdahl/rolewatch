@@ -7,6 +7,7 @@ import zlib
 from collections import Counter
 from datetime import UTC, date, datetime
 from itertools import zip_longest
+from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
@@ -29,6 +30,9 @@ NEW_PAGES_PER_READ = 50
 SAMPLE_PAGES = 3
 # Postings a validation reads to tell an employer's own site from an aggregator.
 EMPLOYER_SAMPLE = 10
+# Hundreds of reads start together, and memory the process grows to is rarely given back. Parsing runs on one core
+# whatever the threads, so parsing two at a time takes no longer and holds two sitemaps' trees instead of hundreds.
+_parsing = BoundedSemaphore(2)
 
 
 class SiteBlocked(ValueError):
@@ -85,6 +89,11 @@ def _sitemap(url):
             error.close()
             raise SiteBlocked(f"{url} refuses the crawler") from error
         raise
+    with _parsing:
+        return url, *_parse_sitemap(url, body)
+
+
+def _parse_sitemap(url, body):
     if body[:2] == b"\x1f\x8b":
         inflate = zlib.decompressobj(wbits=31)
         try:
@@ -107,7 +116,7 @@ def _sitemap(url):
         raise ValueError(f"Invalid sitemap {url}") from error
     if root is None or _tag(root) not in ("urlset", "sitemapindex"):
         raise ValueError(f"Invalid sitemap {url}")
-    return url, _tag(root), entries
+    return _tag(root), entries
 
 
 def sitemap_pages(url, robots, *, seen=None, failures=None):

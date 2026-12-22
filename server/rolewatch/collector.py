@@ -114,21 +114,23 @@ def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None
     saved_urls = (ad["url"] for _, ad in history.saved) if history else ()
     routes = exact_routes(source, adapter, exact_urls or saved_urls, strict=bool(exact_urls))
     exact = tuple(routes) if kind == "workday" else dict(routes)
+    return _read_detail_pages(source, adapter, exact, bool(exact_urls), history, outcomes if outcomes is not None else {})
+
+
+def _list_detail_pages(source, adapter, exact, exact_only, history):
+    """The pages to read a board's details from, and the error of a listing that moved while it was read."""
     options = {}
-    if kind == "workday" and not exact_urls:
+    if source["kind"] == "workday" and not exact_only:
         saved = (posting["url"] for posting in history.postings.values()) if history else ()
         options["saved"] = tuple(exact_routes(source, adapter, saved, strict=False))
-    listing_error = None
     try:
-        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
-                   if adapter.detail_targets else sorted(exact.values()))
+        return (adapter.detail_targets(source, exact, exact_only=exact_only, **options)
+                if adapter.detail_targets else sorted(exact.values())), None
     except MovingListing as moving:
         if moving.targets is None:
             raise
         # The pages a moving listing named are read, but the read is partial, so it closes nothing it missed.
-        targets, listing_error = moving.targets, moving
-    return _read_detail_pages(source, adapter, exact, targets, listing_error, history,
-                              outcomes if outcomes is not None else {})
+        return moving.targets, moving
 
 
 def _pages_to_read(source, adapter, targets, history, outcomes, forced):
@@ -168,8 +170,9 @@ def _pages_to_read(source, adapter, targets, history, outcomes, forced):
     return unread, keys, reused
 
 
-def _read_detail_pages(source, adapter, exact, targets, listing_error, history, outcomes):  # noqa: C901
+def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  # noqa: C901
     kind = source["kind"]
+    targets, listing_error = _list_detail_pages(source, adapter, exact, exact_only, history)
     forced = {workday._detail_path(path) for _, path in exact} if kind == "workday" else set()
     selected, keys, reused = _pages_to_read(source, adapter, targets, history, outcomes, forced)
     known = history.postings if history else {}
@@ -178,6 +181,11 @@ def _read_detail_pages(source, adapter, exact, targets, listing_error, history, 
     # A failed page can stand in for its saved posting only when target keys identify postings.
     # Workday routing keys can be shorter than the saved requisition. Some career sites publish IDs only on the page.
     keys_match = kind != "workday" and (not known or not known.keys().isdisjoint(keys.values()))
+    # A site can list tens of thousands of pages, and its read can wait hours on the few it fetches. Hundreds of reads
+    # are in flight at once, so each keeps only those few. Workday's closure check still needs its whole listing.
+    keys = {target: keys[target] for target in selected if target in keys}
+    if kind != "workday":
+        targets = None
     closed_targets = set()
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in selected]

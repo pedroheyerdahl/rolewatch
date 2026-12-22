@@ -1,3 +1,4 @@
+import gc
 import json
 from contextlib import nullcontext
 from contextvars import ContextVar, copy_context
@@ -13,6 +14,7 @@ from threading import Barrier
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
+from weakref import ref
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -1454,6 +1456,27 @@ def test_jsonld_posting_repeated_in_an_seo_graph_is_one_posting(jsonld_site):
     graph = {"@context": "https://schema.org", "@graph": [{"@type": "WebPage"}, {**job, "url": url}]}
     pages[url] = pages[url].replace("</head>", f'<script type="application/ld+json">{json.dumps(graph)}</script></head>')
     assert jsonld.read_page(None, url)["jobPosting"]["url"] == url
+
+
+def test_a_read_drops_its_sitemap_while_it_waits_on_the_pages_it_fetches(jsonld_site, monkeypatch):
+    class Listing(list):  # Unlike a list, it can be weakly referenced.
+        pass
+
+    adapter, held = ADAPTERS["jsonld"], []
+
+    def targets(*args, **kwargs):
+        listing = Listing(adapter.detail_targets(*args, **kwargs))
+        held.append(ref(listing))
+        return listing
+
+    def detail(source, url):
+        gc.collect()
+        assert held[0]() is None
+        return adapter.fetch_detail(source, url)
+
+    monkeypatch.setitem(ADAPTERS, "jsonld", replace(adapter, detail_targets=targets, fetch_detail=detail))
+    board = {"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"}
+    assert len(collector.collect(board, history=DetailHistory({}, lambda _key: False))) == 3
 
 
 @pytest.mark.parametrize(("domain", "sources"), [
