@@ -36,7 +36,8 @@ STOPS = {
     "index_location_keys_failed": "Location keys stopped updating, so matching ranks postings without the location filter",
     "index_match_cut": "A search's ranking reached its time limit and screened fewer candidates",
     "index_embedding_failed": "Index embedding failed",
-    "index_dedup_failed": "Index deduplication failed",
+    "index_dedup_failed": "Index deduplication failed on an opening or a pass, which a later pass retries",
+    "index_dedup_stalled": "Index deduplication keeps failing",
     "index_coverage_failed": "The coverage scorecard failed",
     "closure_audit_failed": "The weekly closure audit failed",
     "index_retention_failed": "Index retention failed",
@@ -53,11 +54,12 @@ STOPS = {
     "invite_request_email_failed": "An invite request alert failed",
     "first_matches_email_failed": "A first-matches email failed",
     "location_unread": "Jobs were held out of inboxes because no reader could place their location",
+    "location_unverified": "A job was held out of inboxes because its location reading quoted text the posting lacks",
     "rescreen_deferred": "Screening kept saved results for jobs whose index version and listing are both gone",
     "watchdog": "Expected work did not happen",
 }
 URGENT = {"provider_billing", "source_discovery_paused", "source_discovery_failed", "index_crawl_failed",
-          "index_harvest_failed", "index_facts_failed", "index_location_keys_failed", "index_embedding_failed", "index_dedup_failed",
+          "index_harvest_failed", "index_facts_failed", "index_location_keys_failed", "index_embedding_failed", "index_dedup_stalled",
           "index_coverage_failed", "closure_audit_failed", "index_retention_failed",
           "workday_feed_failed", "worker_pass_failed", "background_job_failed", "watchdog"}
 BILLING = {OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR}
@@ -80,8 +82,8 @@ def _stop(record):
     if kind not in STOPS:
         return None
     workspace = fields.get("workspace_id") or context_fields().get("workspace_id")
-    # An unread label is the reader's gap, the same in every account that screens the job.
-    if (workspace == str(INDEX_WORKSPACE_ID) or kind == "location_unread"
+    # An unread location is the reader's gap, the same in every account that screens the job.
+    if (workspace == str(INDEX_WORKSPACE_ID) or kind in ("location_unread", "location_unverified")
             or (kind == "paid_limit_reached" and reason.startswith("shared_"))):
         workspace = None
     return kind, reason, workspace
@@ -188,9 +190,11 @@ def watch():
                  if conn.execute(f"SELECT {query} AS unmet", params).fetchone()["unmet"]]
         unmatched = _unmatched_refresh(conn, now)
         spikes = _spend_spikes(conn)
+        failing = _failing_platforms(conn)
     if (allowance := backlog_allowance()) and allowance[1] < now.date():
         unmet.append("inference_backlog_ended")  # Still set after its last day, so remove it.
     unmet += [f"spend_spike {budget}" for budget in spikes]
+    unmet += [f"platform_failing {kind}: {error}" for kind, error in failing]
     for name in unmet:
         record("watchdog", name)
     for workspace_id in unmatched:
@@ -207,6 +211,22 @@ def _spend_spikes(conn):
               FROM rolewatch_control.daily_budgets p WHERE p.workspace_id=d.workspace_id AND p.budget=d.budget
                 AND p.day BETWEEN (now() AT TIME ZONE 'UTC')::date-8 AND (now() AT TIME ZONE 'UTC')::date-2)
         ORDER BY d.budget""", (INDEX_WORKSPACE_ID,))]
+
+
+def _failing_platforms(conn):
+    """The (kind, error) of each platform where a tenth of its boards, and at least ten, last failed on one error within
+    a day. One board failing is its own problem. Many at once mean the platform changed or refuses our reads. Jsonld and
+    extracted boards are unrelated sites, so they share no platform. A read a newer one replaced did not fail."""
+    return [(row["kind"], row["error"]) for row in conn.execute("""
+        SELECT kind,left(error,80) AS error FROM (
+            SELECT DISTINCT ON (c.source_id) s.kind,c.state,c.error FROM rolewatch_index.crawl_steps c
+            JOIN rolewatch_index.sources s ON s.id=c.source_id
+            WHERE c.finished_at>now()-interval '1 day' AND s.state<>'retired' AND s.kind NOT IN ('jsonld','extracted')
+            ORDER BY c.source_id,c.finished_at DESC) latest
+        WHERE state<>'complete' AND error IS NOT NULL GROUP BY 1,2
+        HAVING count(*)>=10 AND count(*)*10>=(SELECT count(*) FROM rolewatch_index.sources b
+                                              WHERE b.kind=latest.kind AND b.state<>'retired')
+        ORDER BY 1,2""")]
 
 
 def _unmatched_refresh(conn, now):

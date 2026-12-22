@@ -139,7 +139,12 @@ class _PublicOnly:
 
     def connect(self):
         if self._tunnel_host:  # Behind a proxy the proxy connects, so check the host it is asked to reach.
-            public_addresses(self._tunnel_host, self._tunnel_port)
+            try:
+                public_addresses(self._tunnel_host, self._tunnel_port)
+            except socket.gaierror:
+                # A vendor can give this server no address, as iCIMS has since 2026-12-20. The proxy looks it up.
+                if not proxied(self._tunnel_host):
+                    raise
             return super().connect()
         addresses = public_addresses(self.host, self.port)
         # Connect to the addresses just checked rather than resolving the name again.

@@ -417,6 +417,19 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         # A slow site has gone three days without a complete read.
         conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin,created_at)
                         VALUES ('icims','https://careers-x.icims.com/jobs','X','harvest',now()-interval '4 days')""")
+        # Ten of eleven Breezy boards last failed the same way. One Teamtailor board failing is its own problem, and
+        # a read of a Personio board that a newer one replaced did not fail.
+        conn.execute("""WITH boards AS (
+                            INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
+                            SELECT kind,'https://'||kind||n||'.example/',kind,'harvest'
+                            FROM (VALUES ('breezy',11),('teamtailor',1),('personio',10)) k(kind,boards), generate_series(1,boards) n
+                            RETURNING id,kind,url)
+                        INSERT INTO rolewatch_index.crawl_steps
+                            (run_id,source_id,state,seen,new_openings,new_versions,closed,error,duration_ms,write_ms)
+                        SELECT (SELECT max(id) FROM rolewatch_index.crawl_runs),id,
+                               CASE kind WHEN 'personio' THEN 'complete' ELSE 'error' END,0,0,0,0,
+                               CASE kind WHEN 'personio' THEN 'Superseded' ELSE 'HTTPError: 504' END,1,1
+                        FROM boards WHERE url<>'https://breezy11.example/'""")
         # The last closure audit is nine days old.
         conn.execute("""INSERT INTO rolewatch_index.coverage_scorecards (sample,scorecard,created_at)
                         VALUES ('closures','{}',now()-interval '9 days')""")
@@ -451,6 +464,8 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert "(index_facts_stalled)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_blocked)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
+    assert "(platform_failing breezy: HTTPError: 504)" in urgent["text"]
+    assert "teamtailor" not in urgent["text"] and "personio" not in urgent["text"]
     assert "(spend_spike index_embedding)" in urgent["text"] and "index_dedup" not in urgent["text"]
     assert "(inference_backlog_ended)" in urgent["text"]
     assert "JTC Summit" not in urgent["text"] and "Harbour Campus" not in urgent["text"]

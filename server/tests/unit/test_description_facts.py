@@ -172,6 +172,40 @@ def test_an_area_quote_that_drops_a_bracket_still_grounds():
     assert (dropped, facts.work_options.unread_cause) == ({}, None)
 
 
+@pytest.mark.parametrize("quote, title, claimed, failed", [
+    # The reader sees the labels and the kept passages one after another, so it can quote across a gap.
+    ("Remote role.\nYou must live in Poland.", "Engineer", [("description", "Remote role. … You must live in Poland.", False)], False),
+    ("Remote, Poland\nRemote role.", "Engineer", [("description", "Remote, Poland … Remote role.", False)], False),
+    ("Remote role.\nYou must live in Spain.", "Engineer", [], True),
+    ("Remote role.\nland", "Engineer", [], True),
+    # Only the title states it, so it stays uncertain.
+    ("Engineer (Remote Poland)", "Engineer (Remote Poland)", [("board_field", "Engineer (Remote Poland)", True)], False),
+])
+def test_a_quote_is_checked_passage_by_passage_and_against_the_title(quote, title, claimed, failed):
+    description = "Remote role.\nWe build tools for clinics.\nYou must live in Poland."
+    reading = empty_reading(work_options=[option("remote", quote, hiring_area=["PL"])])
+    facts, _ = description_facts.ground(reading, description, ["Remote, Poland"], title)
+    options = facts.work_options
+    assert [(claim.source, claim.quote, claim.value.uncertain) for claim in options.claims] == claimed
+    assert (options.unread_cause == "read_failed") is failed
+    assert [claim.value.hiring_area for claim in options.unverified] == ([["PL"]] if failed else [])
+
+
+def test_what_a_stitched_or_title_quote_states_loosely_never_rules_a_job_out():
+    description = "Fully remote role.\nWe build tools.\nSalary by market:\nRemote, Canada: $100,000 - $120,000"
+    pay = option("remote", "Fully remote role.\nRemote, Canada: $100,000 - $120,000", hiring_area=["CA"])
+    titled = option("remote", "Fully remote role.", hiring_area=["US"], area_quote="Engineer (US)")
+    facts, dropped = description_facts.ground(empty_reading(work_options=[pay, titled]), description, (), "Engineer (US)")
+    assert dropped == {} and [claim.value.uncertain for claim in facts.work_options.claims] == [True, True]
+    assert facts.work_options.claims[1].quote == f"Fully remote role.{PASSAGE_MARK}Engineer (US)"
+
+
+def test_an_unverified_option_keeps_the_time_zone_it_reported():
+    reading = empty_reading(work_options=[option("remote", "Remote role.", zone_words="UTC-3", zone_quote="Live in UTC-3.")])
+    facts, _ = description_facts.ground(reading, "Remote role.")
+    assert [claim.value.located_utc_range for claim in facts.work_options.unverified] == [(-3, -3)]
+
+
 def test_a_partly_unmapped_hiring_area_leaves_the_read_incomplete():
     description = "Fully remote within Brazil or Patagonia."
     reading = empty_reading(work_options=[option("remote", description, hiring_area=["BR", "ZZ"])])
