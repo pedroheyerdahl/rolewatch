@@ -282,7 +282,7 @@ def test_the_workday_file_imports_apart_and_resumes_where_a_stopped_worker_left_
             stopping.set()
             self.returncode = 1
 
-    monkeypatch.setattr(workday_feed.subprocess, "Popen", FailsAsWorkerStops)
+    monkeypatch.setattr(store.subprocess, "Popen", FailsAsWorkerStops)
     token = store._worker_stopping.set(stopping)
     with pytest.raises(CancelledError):
         workday_feed.feed_tick(now=now + timedelta(hours=1, minutes=3))
