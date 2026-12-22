@@ -53,8 +53,8 @@ READ_ERRORS = (APIError, ValueError, ModelRefusalError, LengthFinishReasonError,
 # after a rule, board-fact or unrelated profile change reuses them.
 SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requirement_confirmation",
                                "qualification_confirmation", "preference_rank"})
-# Earlier step digests whose saved replies still stand: the fit step before it ran at low effort.
 EARLIER_REPLIES_UNTIL = date(2027, 1, 14)
+# Earlier step digests whose saved replies still stand: the fit step before it ran at low effort.
 KEPT_REPLIES = {"screening_fit": ("47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d",)}
 
 

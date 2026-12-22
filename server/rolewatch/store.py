@@ -74,6 +74,7 @@ def _drop_unused(conn, _version):
     conn.execute("""ALTER TABLE public.runs DROP COLUMN IF EXISTS lease_expires_at;
                     ALTER TABLE public.assessments DROP COLUMN IF EXISTS lease_expires_at;
                     ALTER TABLE rolewatch_index.crawl_runs DROP COLUMN IF EXISTS lease_expires_at;
+                    ALTER TABLE rolewatch_index.discovery_employers DROP COLUMN IF EXISTS evidence;
                     DROP TABLE IF EXISTS public.run_postings, rolewatch_index.extractors;
                     UPDATE public.runs SET kind='search' WHERE kind IN ('live','links');
                     DROP INDEX IF EXISTS public.runs_recent;

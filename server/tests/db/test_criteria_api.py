@@ -128,8 +128,8 @@ def test_cover_company_from_job(conn, api_client, supported_board):
 
     # Discovery looked for the named company and found no source it can read, so the list asks for its careers page.
     conn.execute("SET LOCAL ROLE NONE")
-    conn.execute("""INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,evidence,retry_at)
-                    VALUES ('existing','Existing','',now()+interval '1 day')""")
+    conn.execute("""INSERT INTO rolewatch_index.discovery_employers (employer_key,employer,retry_at)
+                    VALUES ('existing','Existing',now()+interval '1 day')""")
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
     assert api_client.get("/api/companies").json()["cover"][0]["state"] == "not_found"
 
