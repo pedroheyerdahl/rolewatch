@@ -226,8 +226,8 @@ FULL_BOARDS_CRAWL = "source_ids IS NULL AND scope='boards' AND state='complete'"
 
 
 def latest_crawl(conn):
-    """The latest complete full crawl, the index's last refresh, or None. It carries the description coverage report
-    and how many sources it read."""
+    """The latest complete full crawl, the index's last refresh, or None. It carries how many
+    openings were open once the facts pass settled it, None before, and how many sources it read."""
     return conn.execute(f"""SELECT id, finished_at, summary ? 'description_facts' AS reported,
                                   (summary#>>'{{description_facts,open}}')::int AS open_openings,
                                   (summary->>'sources')::int AS sources
@@ -236,10 +236,12 @@ def latest_crawl(conn):
                            ORDER BY finished_at DESC LIMIT 1""").fetchone()
 
 
-def record_crawl_facts(conn, run_id, report):
+def record_crawl_facts(conn, run_id):
+    """Mark that a facts pass finished after this crawl, with how many openings were open."""
     conn.execute("""UPDATE rolewatch_index.crawl_runs
-                    SET summary=summary || jsonb_build_object('description_facts',%s::jsonb)
-                    WHERE id=%s""", (Jsonb(report), run_id))
+                    SET summary=summary || jsonb_build_object('description_facts',jsonb_build_object(
+                        'open',(SELECT count(*) FROM rolewatch_index.open_postings)))
+                    WHERE id=%s""", (run_id,))
 
 
 def crawl_sources(conn, run):
@@ -1334,14 +1336,6 @@ def index_summary(conn):
     """).fetchone()
 
 
-def needs_description_facts(facts: PostingFacts) -> bool:
-    """Whether the current evidence leaves the mode or hiring area undetermined."""
-    modes = {claim.value.mode for claim in facts.work_options.claims}
-    # Eligibility combines location claims for the same work mode.
-    placed_modes = {claim.value.mode for claim in facts.work_options.claims if claim.value.hiring_area}
-    return not modes or None in modes or bool((modes & {"remote", "hybrid"}) - placed_modes)
-
-
 # Use exact posting ownership if known. An alias alone has no authority when it reaches
 # multiple open openings, as can happen when an operator reverses a merge.
 WORKSPACE_OPENINGS = """
@@ -1649,24 +1643,6 @@ def finish_detail_demand(conn, page, ready, step_digest, detail_digest, keys_rev
           AND NOT EXISTS (SELECT FROM done WHERE (done.opening_id,done.version)=(d.opening_id,d.version))
     """, {"ids": [row["opening_id"] for row in page], "versions": [row["version"] for row in page],
           "ready": list(ready), "step": step_digest, "detail": detail_digest, "keys_revision": keys_revision})
-
-
-def coverage_rows(conn, step_digest):
-    """Stream each open current version's source kind and its saved read at the step, None when unread."""
-    check_worker_stopping()
-    # The report consumes the entire cursor, so let PostgreSQL plan for the full scan.
-    conn.execute("SET LOCAL cursor_tuple_fraction = 1.0")
-    with conn.cursor("coverage_rows") as cursor:
-        cursor.execute("""
-            SELECT s.kind,f.facts,b.revision=%s AND b.location_digest IS NULL AS on_demand
-            FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            JOIN rolewatch_index.sources s ON s.id=v.source_id
-            LEFT JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
-            LEFT JOIN rolewatch_index.saved_facts f ON f.step_digest=%s AND f.read_digest=b.location_digest
-            WHERE o.state='open'
-        """, (index_version.BOARD_FACTS_REVISION, step_digest))
-        yield from cursor
 
 
 def queue_saved_reads(conn, steps, revision):

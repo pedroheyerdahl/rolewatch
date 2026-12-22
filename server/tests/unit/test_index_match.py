@@ -1,6 +1,5 @@
 import pytest
 
-from rolewatch import index_store
 from rolewatch.eligibility import (INDEX_LOCATION_CRITERIA, MODE_SETS, Settings, check, location_keys,
                                   search_keys)
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
@@ -72,15 +71,3 @@ def test_location_keys_keep_exactly_the_searches_the_check_keeps(options):
             certain = result.outcome == "continue" and not {unknown.criterion for unknown in result.unknowns}.intersection(
                 INDEX_LOCATION_CRITERIA)
             assert bool(set(confirmed) & set(search_keys(settings))) == certain, (modes, residence)
-
-
-@pytest.mark.parametrize(("options", "needs_read"), [
-    ([], True),
-    ([option(mode=None, worksites=["Berlin"])], True),
-    ([option(mode="remote")], True),
-    ([option(mode="hybrid", hiring_area=["DE"])], False),
-    ([option(mode="remote", hiring_area=["US"]), option(mode="hybrid")], True),
-    ([option(mode="remote", hiring_area=["US"]), option(mode="onsite")], False),
-])
-def test_a_description_read_is_bought_only_when_the_board_leaves_the_mode_or_hiring_area_open(options, needs_read):
-    assert index_store.needs_description_facts(PostingFacts(work_options=Fact(claims=options))) is needs_read

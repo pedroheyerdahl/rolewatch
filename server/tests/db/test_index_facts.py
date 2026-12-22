@@ -54,7 +54,7 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
     assert {row["opening_id"] for row in index_rows("SELECT opening_id FROM rolewatch_index.location_keys")} == {
         clear["id"], carried["id"]}
     report, = index_rows("SELECT summary->'description_facts' AS facts FROM rolewatch_index.crawl_runs")
-    assert (report["facts"]["open"], report["facts"]["unread"]) == (3, 1)
+    assert report["facts"] == {"open": 3}
 
     # The next check loads nothing: every version was checked and none changed.
     with monkeypatch.context() as checked:
@@ -136,7 +136,7 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
         assert index_facts.poll_index_facts(select=True)  # The next poll selects again.
     assert index_rows(entries) == queued[:-1]
     if cut == "selection_limit":
-        # The rest of the selection still ran: the first crawl has its coverage report.
+        # The rest of the selection still ran: the first crawl is marked settled.
         assert index_rows("SELECT 1 FROM rolewatch_index.crawl_runs WHERE summary ? 'description_facts'")
     assert not index_facts.poll_index_facts(select=True)
     assert not index_rows(entries)

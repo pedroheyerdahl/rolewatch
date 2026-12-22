@@ -169,8 +169,8 @@ def watch():
             AND NOT EXISTS (SELECT FROM rolewatch_index.coverage_scorecards
                 WHERE sample=%(sample)s AND created_at>now()-interval '2 days')""", {"sample": index_retention.SAMPLE}),
     }
-    # Each hourly facts pass checks the unread locations with code and gives the latest full crawl its coverage report,
-    # so a crawl hours old with no report means the pass keeps failing or being cut short.
+    # Each hourly facts pass checks the unread locations with code and marks the latest full crawl settled,
+    # so a crawl hours old without the mark means the pass keeps failing or being cut short.
     checks["index_facts_stalled"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
                 WHERE {index_store.FULL_BOARDS_CRAWL}
                 ORDER BY finished_at DESC LIMIT 1) latest

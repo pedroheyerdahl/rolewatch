@@ -137,11 +137,9 @@ still open. The worker reads up to 200 of them an hour, charged to
 `index_details` inside the background share. Detail reads use just the title
 and description.
 
-After the pass, the latest full crawl gets its coverage report. It separates
-Workday listings that need the employer page (`on_demand`) and computes
-`unread_share`, the openings waiting for a screening to read their location,
-over the remaining openings. The urgent stop `index_facts_stalled` fires when
-a full crawl is three hours old and still has no report.
+After the pass, the latest full crawl is marked settled with how many openings
+are open. The urgent stop `index_facts_stalled` fires when a full crawl is three
+hours old and still has no mark.
 
 ### Pilot access and usage
 
