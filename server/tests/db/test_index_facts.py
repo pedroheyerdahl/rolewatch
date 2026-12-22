@@ -159,7 +159,7 @@ def test_selection_retries_superseded_key_publication(boards, monkeypatch, super
         return scans[-1]
 
     monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
-    assert not index_facts.poll_index_facts(select=True)
+    index_facts.catch_up_location_keys()
     assert scans == [False] * superseded + [True]
 
 

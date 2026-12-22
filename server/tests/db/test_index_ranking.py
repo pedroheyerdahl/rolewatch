@@ -367,7 +367,7 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))
 
 
-def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards, monkeypatch):
+def test_location_keys_catch_up_on_every_selection_before_the_slow_steps(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     step = index_match.fact_steps()[0]
@@ -378,14 +378,15 @@ def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards,
     current = "SELECT count(*) AS n FROM rolewatch_index.location_keys k JOIN rolewatch_index.location_key_lists l ON l.id=k.list_id WHERE l.revision=%s"
 
     def refused(**_):
-        # Paid reads can run for an hour or be cut short by a deploy, so the keys are already current.
+        # The code check and the paid reads can run for an hour or be cut short by a deploy, so the keys are already
+        # current.
         assert index_rows(current, index_match.location_keys_revision()) == [{"n": 3}]
-        raise RuntimeError("The batch upload was refused")
+        raise RuntimeError("The code check failed")
 
-    monkeypatch.setattr(index_facts, "run_index_facts", refused)
+    monkeypatch.setattr(index_facts, "settle_locations", refused)
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
-    # A selection publishes every key due, one scan page after another, before the paid step.
-    with pytest.raises(RuntimeError, match="batch upload was refused"):
+    # A selection publishes every key due, one scan page after another, before those steps.
+    with pytest.raises(RuntimeError, match="code check failed"):
         index_facts.poll_index_facts(select=True)
 
 

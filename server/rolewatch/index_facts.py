@@ -221,11 +221,13 @@ def run_index_facts(*, select=False):
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when the worker stopping cut a step short or the code check has versions
     left, so the next poll selects again instead of leaving the work until the next scheduled selection. A failure
-    waits for that selection. A selection first checks the unread locations with code and catches up the location
-    keys, since matching filters by location only through current keys."""
+    waits for that selection. A selection first catches up the location keys, since matching filters by location only
+    through current keys and a rules change makes them all stale. It checks the unread locations with code, then catches
+    up the keys of those it settled."""
     unchecked = False
     try:
         if select:
+            catch_up_location_keys()
             unchecked = settle_locations()
             catch_up_location_keys()
         run_index_facts(select=select)
