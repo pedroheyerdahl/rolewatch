@@ -25,7 +25,7 @@ ROBOTS_AGENT = "rolewatch"
 USER_AGENT = f"{ROBOTS_AGENT} (+https://rolewatch.app/crawler)"
 # The index crawl and the harvest set a per-host request slot (HostSlots). Workspace reads leave it unset.
 request_slot = ContextVar("request_slot", default=None)
-# The index crawl sets when its reads stop: as its rolling run hands over, or as the worker drains for a deploy. Its
+# The index crawl and the harvest set when their reads stop: as the worker ends, or as a rolling crawl hands over. Their
 # request slots and Workday's lanes check it before each request.
 stop_reads = ContextVar("stop_reads", default=None)
 
