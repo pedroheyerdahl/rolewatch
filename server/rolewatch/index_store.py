@@ -42,6 +42,7 @@ PAUSED_FIRST_RETRY = timedelta(days=1)
 PAUSED_RETRY = timedelta(days=7)
 # While at least this many active boards of a kind, and half of them, fail, its platform is down. Failures then never add
 # up to a pause, and a paused board that fails its retry resumes, so all are read at the first crawl after it recovers.
+# The alert in stops.py fires at a tenth, but that few can also be boards that closed, which should still pause.
 PLATFORM_DOWN_BOARDS = 10
 # The pause, the retry a day later and one weekly retry: a board still gone then has been gone for over a week.
 SOURCE_RETIRE_FAILURES = SOURCE_FAILURE_LIMIT + 2
@@ -1230,12 +1231,12 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, count
                                 ELSE consecutive_failures+1 END,updated_at=now()
                             WHERE id=%s RETURNING consecutive_failures""", (SOURCE_FAILURE_LIMIT, source["id"])
                                 ).fetchone()["consecutive_failures"]
-        if failures >= SOURCE_FAILURE_LIMIT and _platform_down(conn, source["kind"]):
-            failures = SOURCE_FAILURE_LIMIT - 1
-            conn.execute("UPDATE rolewatch_index.sources SET state='active',consecutive_failures=%s WHERE id=%s",
-                         (failures, source["id"]))
-        elif failures >= SOURCE_FAILURE_LIMIT:
-            conn.execute("UPDATE rolewatch_index.sources SET state='paused' WHERE id=%s", (source["id"],))
+        if failures >= SOURCE_FAILURE_LIMIT:
+            state = "paused"
+            if _platform_down(conn, source["kind"]):
+                state, failures = "active", SOURCE_FAILURE_LIMIT - 1
+            conn.execute("UPDATE rolewatch_index.sources SET state=%s,consecutive_failures=%s WHERE id=%s",
+                         (state, failures, source["id"]))
         if failures == SOURCE_FAILURE_LIMIT:
             event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
         elif board_gone and failures >= SOURCE_RETIRE_FAILURES:
