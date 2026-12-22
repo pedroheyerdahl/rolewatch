@@ -164,6 +164,28 @@ def unread_facts(fields, cause: UnreadCause) -> PostingFacts:
     return PostingFacts(**{field: Fact(unread_cause=cause) for field in fields})
 
 
+def with_location_read(board: PostingFacts, read: PostingFacts | None) -> PostingFacts:
+    """The board's facts beside a location read that places the job. The reader read the same labels with the
+    description, so once it says where the job is worked, its options replace each offer the label rules could not
+    finish reading: one left with words no rule places, as `Remote-Friendly (Travel-Required)`
+    split into a remote option at `Friendly (Travel-Required`, or the remote `Virtual, Georgia` beside "a hybrid
+    position based in Atlanta". An offer that says how the job is worked, or says it in words the rules don't know,
+    needs a read that says how too. An offer the rules read whole stays, as a bare `Remote` does, and so does a
+    title's, which names no worksite."""
+    options = read.work_options if read is not None else Fact()
+    certain = [claim.value for claim in options.claims if not claim.value.uncertain]
+    if options.unread_cause or not any(option.hiring_area or option.worksite_countries for option in certain):
+        return board
+    states_mode = any(option.mode for option in certain)
+
+    def replaced(option):
+        unfinished = option.mode_unread or option.worksites and not (option.hiring_area or option.worksite_countries)
+        return unfinished and (states_mode or not (option.mode or option.mode_unread))
+
+    kept = [claim for claim in board.work_options.claims if not replaced(claim.value)]
+    return board.model_copy(update={"work_options": board.work_options.model_copy(update={"claims": kept})})
+
+
 def merge(*records: PostingFacts) -> PostingFacts:
     """Keep every claim. A fact stays unread while any source that could state it was not read."""
     merged: dict[str, Any] = {}

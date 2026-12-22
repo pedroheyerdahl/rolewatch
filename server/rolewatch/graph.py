@@ -30,7 +30,7 @@ from .eligibility import INDEX_LOCATION_CRITERIA, LOCATION_CRITERIA, RULE_FACTS,
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
-                            unread_facts)
+                            unread_facts, with_location_read)
 from .resume import experience_fact_id, profile_facts
 from .store import claim_screening_reply, current_workspace_id, save_reply, saved_reply
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
@@ -188,7 +188,9 @@ def unread(name, cause: UnreadCause) -> PostingFacts:
 def facts_of(state) -> PostingFacts:
     """Every claim read so far. A field a stage that has not run could supply stays unread with not_run."""
     stages = state.get("stages", {})
-    return merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
+    records = {name: stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER}
+    records["board_facts"] = with_location_read(records["board_facts"], stages.get(FIT_INPUT_STAGE))
+    return merge(*records.values())
 
 
 def unread_location(result: Check):
