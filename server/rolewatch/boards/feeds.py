@@ -161,22 +161,6 @@ def _greenhouse_places(raw):
     return [raw["location"].get("name")] if isinstance(raw.get("location"), dict) else []
 
 
-def _greenhouse_salary(raw):
-    ranges = []
-    for pay in raw.get("pay_input_ranges") or []:
-        if not isinstance(pay, dict):
-            continue
-        currency, low, high = (pay.get(key) for key in ("currency_type", "min_cents", "max_cents"))
-        if not (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
-                and type(low) is int and type(high) is int and 0 < low <= high):
-            continue
-        lower, upper = (f"{cents / 100:,.2f}".removesuffix(".00") for cents in (low, high))
-        amount = lower if low == high else f"{lower}–{upper}"
-        ranges.append(f"{currency} {amount}")
-    # The public range has no dependable period or market field.
-    return " | ".join(dict.fromkeys(ranges)) or "Not disclosed", None
-
-
 def _lever_places(raw):
     categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
     return categories.get("allLocations") or [categories.get("location")]
@@ -245,7 +229,7 @@ ADAPTERS = {
     ),
     "greenhouse": Adapter(
         (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$")),
-        case_insensitive=True, read_board=_feed_reader("content=true"), lead=_public_lead("greenhouse"), places=_greenhouse_places, salary=_greenhouse_salary,
+        case_insensitive=True, read_board=_feed_reader("content=true"), lead=_public_lead("greenhouse"), places=_greenhouse_places,
     ),
     "lever": Adapter(
         (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$")),

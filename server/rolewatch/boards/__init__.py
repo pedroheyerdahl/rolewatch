@@ -46,10 +46,10 @@ _JOBGETHER_REPOST_BOARDS = frozenset(
 )
 
 
-# Payload fields read after a posting is stored, beside its mapping's: employer names, publish dates, Greenhouse pay
-# and its revision, locations and employment terms (boards.posting_location, boards.posting_employment), and the
-# department and team that repost review compares. tests/unit/test_board_facts.py records every reader's lookups.
-STORED_FIELDS = fields("id company company_name publisher pay_input_ranges updated_at publishedAt first_published "
+# Payload fields read after a posting is stored, beside its mapping's: employer names, publish dates, locations and
+# employment terms (boards.posting_location, boards.posting_employment), and the department and team that repost review
+# compares. tests/unit/test_board_facts.py records every reader's lookups.
+STORED_FIELDS = fields("id company company_name publisher publishedAt first_published "
                        "place_labels screening_locations workplaceType telecommuting employmentType timeType "
                        "typeOfEmployment department team categories")
 

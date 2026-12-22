@@ -36,14 +36,13 @@ from tests.search_fixtures import ingest_fixture
 
 
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
-    pay = {"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD", "title": "US"}
-    paid = listing(2, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}], pay_input_ranges=[pay])
-    boards.rows[BOARD] = [listing(1), paid]
+    listed = listing(2, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}])
+    boards.rows[BOARD] = [listing(1), listed]
     crawl()
     assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
-                         {**paid, "pay_input_ranges": [{**pay, "max_cents": 14000000}]}]
+                         {**listed, "metadata": [{"name": "Workplace Type", "value": "Remote"}]}]
     crawl(12)
     versions = index_rows("""SELECT o.title,b.facts AS board_facts,v.embedding_key,v.read_digest,
                                     (v.posting->'raw') ? 'data_compliance' AS compliance,o.published_at

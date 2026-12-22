@@ -77,10 +77,8 @@ FULL = {
     "greenhouse": ({
         "location": {"name": "Toronto, ON; Remote - Canada"},
         "metadata": [{"name": "Workplace Type", "value": "Remote"}, {"name": "Type of contract", "value": "Contractor"}],
-        "pay_input_ranges": [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "CAD", "title": "Canada"}],
     }, {
         "work_options": [("remote", ["CA"], ["Toronto, ON"])], "employment_types": ["contract"],
-        "pay": [(Decimal(100000), Decimal(120000), "CAD", None, ["CA"])],
     }),
     "workable": ({
         "telecommuting": True, "locations": [{"country": "Colombia", "countryCode": "CO", "city": "", "region": ""}],
@@ -669,7 +667,6 @@ def test_an_absent_workplace_field_states_nothing(kind, raw):
     ("rippling", {"payRangeDetails": [{"rangeStart": {"value": 1}, "currency": "USD"}]}, "pay"),
     ("rippling", {"payRangeDetails": [{"rangeStart": 1, "currency": ["USD"]}]}, "pay"),
     ("rippling", {"payRangeDetails": ["USD 1"]}, "pay"),
-    ("greenhouse", {"pay_input_ranges": [{"min_cents": "a lot", "currency_type": "USD"}]}, "pay"),
 ])
 def test_a_field_of_the_wrong_shape_fails_the_fact_it_feeds(kind, raw, fact):
     facts = board_facts(kind, raw, {})
@@ -790,7 +787,7 @@ def test_offices_only_supply_missing_locations():
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "d1c73751d9347b49e8dbf5ea833a3e5c6bd0a2e596df7bc6be456f678b2996f9"
+READER_DIGEST = "6cedbc36a37999c536e48909fd4cc48423f03e40ad31f071cb2e811b5ed5e042"
 
 
 def test_reader_edits_decide_the_board_facts_revision():
