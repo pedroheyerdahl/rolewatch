@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 from html import escape
 from io import BytesIO
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event, Semaphore
+from time import sleep
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -1447,6 +1448,39 @@ def test_jsonld_posting_repeated_in_an_seo_graph_is_one_posting(jsonld_site):
     graph = {"@context": "https://schema.org", "@graph": [{"@type": "WebPage"}, {**job, "url": url}]}
     pages[url] = pages[url].replace("</head>", f'<script type="application/ld+json">{json.dumps(graph)}</script></head>')
     assert jsonld.read_page(None, url)["jobPosting"]["url"] == url
+
+
+def test_only_two_sitemaps_are_parsed_at_once(monkeypatch):
+    free = Semaphore(2)
+
+    def parse(*_):
+        assert free.acquire(blocking=False)
+        sleep(0.05)  # Time for a third parse to start beside this one.
+        free.release()
+        return "urlset", {}
+
+    monkeypatch.setattr(jsonld, "_fetch", lambda url, _accept: (url, b""))
+    monkeypatch.setattr(jsonld, "_parse_sitemap", parse)
+    with ThreadPoolExecutor(3) as pool:
+        assert len(list(pool.map(jsonld._sitemap, "abc"))) == 3
+
+
+def test_a_read_drops_its_listing_before_it_fetches_the_pages(jsonld_site, monkeypatch):
+    adapter, dropped = ADAPTERS["jsonld"], Event()
+
+    class Listing(list):
+        def __del__(self):
+            dropped.set()
+
+    def detail(source, url):
+        assert dropped.wait(timeout=5)
+        return adapter.fetch_detail(source, url)
+
+    monkeypatch.setitem(ADAPTERS, "jsonld", replace(
+        adapter, detail_targets=lambda *args, **options: Listing(adapter.detail_targets(*args, **options)),
+        fetch_detail=detail))
+    board = {"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"}
+    assert len(collector.collect(board, history=DetailHistory({}, lambda _key: False))) == 3
 
 
 @pytest.mark.parametrize(("domain", "sources"), [
