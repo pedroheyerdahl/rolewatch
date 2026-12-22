@@ -898,7 +898,8 @@ def location_claim(item, title, description, board):
                        attendance=item.attendance if in_quote(item.attendance, quote) else None,
                        located_utc_range=zone)
     source, ref = (("description", "description") if passages else ("board_field", "title" if titled else "location"))
-    return Claim(value=value, source=source, ref=ref, quote=PASSAGE_MARK.join(dict.fromkeys(evidence))), unverified if failed else None
+    claim = Claim(value=value, source=source, ref=ref, quote=PASSAGE_MARK.join(dict.fromkeys(evidence)))
+    return claim, unverified if failed else None
 
 
 def requirement(reading: RequirementReading, quote):
@@ -1104,12 +1105,12 @@ def ground(reading: LocationReading | DetailReading, description: str, board=(),
     found, dropped, unverified = {name: [] for name in PostingFacts.model_fields}, Counter(), []
     for name, item in readings(reading):
         if name == "work_options":
-            claim, failed = location_claim(item, title, description, board)
+            claim, unsupported = location_claim(item, title, description, board)
             if claim:
                 found[name].append(claim)
-            if failed:
+            if unsupported:
                 dropped[name] += 1
-                unverified.append(failed)
+                unverified.append(unsupported)
             continue
         if not (quote := matching_posting_quote(item.quote, description)):
             dropped[name] += 1
