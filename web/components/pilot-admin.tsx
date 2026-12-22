@@ -290,7 +290,7 @@ export function PilotAdmin() {
   });
   const change = useMutation({
     mutationFn: ({ row, reason }: { row: Workspace; reason: string }) =>
-      send<{ blocked: boolean }>(`admin/workspaces/${row.id}`, 'PATCH', {
+      send(`admin/workspaces/${row.id}`, 'PATCH', {
         blocked: !row.blocked_at,
         reason,
       }),

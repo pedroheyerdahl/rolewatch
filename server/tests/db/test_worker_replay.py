@@ -1001,7 +1001,7 @@ def test_exa_billing_stop_in_eligibility_keeps_the_match(saves_queue_no_search,
         run, = [run for run in match_runs() if run["kind"] == kind]
         assert (run["state"], run["matches"]) == ("partial", 1)
         assert run["error"] == "Some sources or assessments failed."
-        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": "exa_billing", "error": None}]
+        assert run["issues"] == [{"name": "Screening follow-up", "category": "exa_billing", "error": None}]
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):

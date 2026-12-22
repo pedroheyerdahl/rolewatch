@@ -700,7 +700,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     crawls = pilot_client.get("/api/admin/crawls", headers=alice).json()
     assert crawls["index"]["open_openings"] == 0
     crawl, = crawls["crawls"]
-    assert (crawl["scope"], crawl["state"], crawl["sources"], crawl["read"], crawl["failures"]) == ("boards", "complete", 38, 0, [])
+    assert (crawl["scope"], crawl["state"], crawl["read"], crawl["failures"]) == ("boards", "complete", 0, [])
     passes = pilot_client.get("/api/admin/match-passes", headers=alice).json()["match_runs"]
     run, = [run for run in passes if run["workspace_id"] == str(workspace_id)]
     assert (run["id"], run["state"], run["email"], run["total"]) == (str(queued), "queued", "bob-updated@example.test", 0)

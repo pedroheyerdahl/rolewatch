@@ -4,49 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
 import { adminMessages } from '../lib/admin-messages';
 import { api, send } from '../lib/api-client';
+import type { CrawlHistory, MatchHistory } from '../lib/types';
 import { AdminHeader } from './admin-header';
 import { useLocale, useT } from './locale-provider';
 import { ErrorAlert, RetryAlert } from './workflow-feedback';
 
-type IndexSummary = {
-  active_sources: number;
-  paused_sources: number;
-  open_openings: number;
-  new_on_last_crawl: number;
-};
-type Crawl = {
-  id: number;
-  scope: 'boards' | 'slow' | 'workday';
-  state: 'queued' | 'running' | 'complete' | 'failed';
-  slot: string;
-  started_at: string | null;
-  finished_at: string | null;
-  subset: boolean;
-  sources: number | null;
-  left_unread: number | null;
-  read: number;
-  failed: number;
-  new_openings: number;
-  closed: number;
-  failures: { error: string; sources: number }[];
-};
-type MatchRun = {
-  id: string;
-  workspace_id: string;
-  email: string | null;
-  kind: 'search' | 'rescreen';
-  state: 'queued' | 'running' | 'screening' | 'complete' | 'partial' | 'error' | 'cancelled';
-  error: string | null;
-  created_at: string;
-  finished_at: string | null;
-  total: number;
-  checked: number;
-  matches: number;
-  waiting: number;
-  resumes_at: string | null;
-  wait_reasons: string[];
-  issues: { name: string; error: string | null; category: string; stage?: string }[];
-};
+type MatchRun = MatchHistory['match_runs'][number];
 const SCOPES = { boards: 'Boards', slow: 'Slow sites', workday: 'Workday' } as const;
 const CRAWL_STATES = {
   queued: 'Queued',
@@ -54,7 +17,7 @@ const CRAWL_STATES = {
   complete: 'Complete',
   failed: 'Failed',
 } as const;
-const KINDS = { search: 'Match', live: 'Live update', rescreen: 'Preferences update' } as const;
+const KINDS = { search: 'Match', rescreen: 'Preferences update' } as const;
 const RUN_STATES = {
   queued: 'Queued',
   running: 'Collecting',
@@ -115,10 +78,7 @@ function useAdminList<T>(path: string) {
 /** The Index crawls tab: the latest crawls and why their sources failed, refreshed while open. */
 export function AdminCrawls() {
   const { t, number, open, duration, time, toggle } = usePipelineTable();
-  const { data, error, isLoading, refetch } = useAdminList<{
-    index: IndexSummary;
-    crawls: Crawl[];
-  }>('admin/crawls');
+  const { data, error, isLoading, refetch } = useAdminList<CrawlHistory>('admin/crawls');
   return (
     <section className="pilot-admin" aria-label={t('Index crawls')}>
       <AdminHeader />
@@ -226,9 +186,7 @@ export function AdminCrawls() {
 export function AdminMatchPasses() {
   const { t, dateTime, number, open, duration, time, toggle } = usePipelineTable();
   const client = useQueryClient();
-  const { data, error, isLoading, refetch } = useAdminList<{ match_runs: MatchRun[] }>(
-    'admin/match-passes',
-  );
+  const { data, error, isLoading, refetch } = useAdminList<MatchHistory>('admin/match-passes');
   const cancel = useMutation({
     mutationFn: (run: MatchRun) =>
       send(`admin/workspaces/${run.workspace_id}/runs/${run.id}/cancel`, 'POST', {}),

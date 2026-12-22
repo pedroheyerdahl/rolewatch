@@ -22,12 +22,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, index_text, resume, screening_runs, stops, web_bot_auth
-from .api_responses import (AdminOverview, ApplicationSaved, CompanySettings, GuestPreviewClaim, GuestPreviewOptions,
-                            GuestPreviewResult, GuestPreviewStatus, GuestResume, Invitation, InvitationCanceled,
-                            InviteRequestDeclined, JobBrowse, JobDetail, JobMetadata, JobQueueCounts,
-                            LocationCatalog, MatchingStatus, ParsedResume, ProductFeedbackCount, ProductFeedbackPage,
-                            ResponseSchema, Restored, SavedProfile, ScreenOuts, ScreeningFeedback, SessionAccess,
-                            SessionAdmission, Skipped)
+from .api_responses import (CrawlHistory, MatchHistory, AdminOverview, ApplicationReport, ApplicationSaved,
+                            CompanySettings, GuestPreviewClaim, GuestPreviewOptions, GuestPreviewResult,
+                            GuestPreviewStatus, GuestResume, Invitation, InvitationCanceled, InviteRequestDeclined,
+                            JobBrowse, JobDetail, JobMetadata, JobQueueCounts, LocationCatalog, MatchingStatus,
+                            ParsedResume, ProductFeedbackCount, ProductFeedbackPage, ResponseSchema, Restored,
+                            SavedProfile, ScreenOuts, ScreeningFeedback, SessionAccess, SessionAdmission,
+                            SkillAnalysis, SkillReport, Skipped)
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
@@ -759,19 +760,19 @@ def application(job_id: str, request: ApplicationRequest):
     return {"status": request.status, "event_id": event_id}
 
 
-@app.get("/api/stats/applications")
+@app.get("/api/stats/applications", response_model=ApplicationReport)
 def application_report(days: application_stats.Days = "90"):
     with db() as conn:
         return application_stats.application_report(conn, days)
 
 
-@app.get("/api/stats/skills")
+@app.get("/api/stats/skills", response_model=SkillReport)
 def skill_report(days: application_stats.Days = "90"):
     with db() as conn:
         return application_stats.skill_report(conn, days)
 
 
-@app.post("/api/stats/skills")
+@app.post("/api/stats/skills", response_model=SkillAnalysis)
 def analyze_application_skills(days: application_stats.Days = "90"):
     with application_stats.skill_analysis_lock() as acquired:
         if not acquired:
@@ -804,9 +805,8 @@ def analyze_application_skills(days: application_stats.Days = "90"):
 
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
-    'category', COALESCE(category, 'failed')) ||
-    CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
-    SELECT s.name,s.error,s.category,s.stage
+    'category', COALESCE(category, 'failed'))), '[]') FROM (
+    SELECT s.name,s.error,s.category
     FROM run_steps s
     WHERE s.workspace_id=r.workspace_id AND s.run_id=r.id AND s.state IN ('error','partial')
 ) failures)"""
@@ -1059,10 +1059,9 @@ def admin_workspaces(request: Request):
 # The newest index crawls, with what each read so far. A running crawl has no summary yet. The limit applies
 # before the steps are added up, since a boards crawl has a step per source.
 ADMIN_CRAWLS = """
-    SELECT r.id, r.scope, r.state, r.slot, r.started_at, r.finished_at, r.source_ids IS NOT NULL AS subset,
-           (r.summary->>'sources')::int AS sources, (r.summary->>'failed_sources')::int AS failed_sources,
+    SELECT r.id, r.scope, r.state, r.started_at, r.finished_at, r.source_ids IS NOT NULL AS subset,
            (r.summary->>'left_unread')::int AS left_unread,
-           steps.read, steps.failed, steps.seen, steps.new_openings, steps.closed,
+           steps.read, steps.failed, steps.new_openings, steps.closed,
            (SELECT COALESCE(jsonb_agg(jsonb_build_object('error', error, 'sources', n) ORDER BY n DESC), '[]')
             FROM (SELECT left(split_part(COALESCE(s.error, s.state), E'\n', 1), 160) AS error, count(*) AS n
                   FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id AND s.state<>'complete'
@@ -1070,7 +1069,7 @@ ADMIN_CRAWLS = """
     FROM (SELECT * FROM rolewatch_index.crawl_runs ORDER BY slot DESC, id DESC LIMIT %s) r
     CROSS JOIN LATERAL (
         SELECT count(*) AS read, count(*) FILTER (WHERE s.state<>'complete') AS failed,
-               COALESCE(sum(s.seen),0)::bigint AS seen, COALESCE(sum(s.new_openings),0)::bigint AS new_openings,
+               COALESCE(sum(s.new_openings),0)::bigint AS new_openings,
                COALESCE(sum(s.closed),0)::bigint AS closed
         FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id
     ) steps
@@ -1109,14 +1108,14 @@ ADMIN_ROWS = 100
 ADMIN_CRAWL_ROWS = 20
 
 
-@app.get("/api/admin/crawls", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/crawls", dependencies=[Depends(require_admin)], response_model=CrawlHistory)
 def admin_crawls():
     """The index's size and its latest crawls, so the admin sees how far each got and why sources failed."""
     with db(control=True) as conn:
         return {"index": index_summary(conn), "crawls": conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()}
 
 
-@app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)], response_model=MatchHistory)
 def admin_match_passes():
     """Every account's matching passes, so the admin sees where each one stands and why."""
     with db(control=True) as conn:
