@@ -223,17 +223,18 @@ def next_stage(state, result: Check):
 
 
 def unconfirmed_rules(state):
-    """The rules whose exclusion the description could overturn, when the description failed to read. A read a spending
-    limit deferred is no answer either way, so the other sources' exclusion stands."""
+    """The rules whose exclusion the description could overturn, when the description failed to read, each with the
+    options the read reported but could not verify. A fact with none could state anything. A read a spending limit
+    deferred is no answer either way, so the other sources' exclusion stands."""
     description = state.get("stages", {}).get(FIT_INPUT_STAGE)
     if description is None:
         return {}
     unconfirmed = {}
     for rule, fields in DESCRIPTION_RULES.items():
-        for fact in fields:
-            if (cause := getattr(description, fact).unread_cause) == "read_failed":
-                unconfirmed[rule] = (fact, cause)
-                break
+        failed = [name for name in fields if getattr(description, name).unread_cause == "read_failed"]
+        if failed:
+            name = next((name for name in failed if not getattr(description, name).unverified), failed[0])
+            unconfirmed[rule] = (name, "read_failed", getattr(description, name).unverified)
     return unconfirmed
 
 
@@ -809,8 +810,10 @@ def card(state, work) -> dict:
     stages = state.get("stages", {})
     held = unread_location(result_of_check) if result_of_check.outcome == "continue" else []
     if work is None and held:
-        for claim in {claim.quote[:120] for unknown in held for claim in unknown.claims}:
-            event("location_unread", level="warn", reason=claim)
+        for label in {claim.quote[:120] for unknown in held if unknown.unread_cause == "unplaced" for claim in unknown.claims}:
+            event("location_unread", level="warn", reason=label)
+        if any(unknown.unread_cause == "read_failed" for unknown in held):
+            event("location_unverified", level="warn", reason=posting["url"])
         decision = exclusion_card(UNPLACED_REASON, "residence",
                                   cited([claim for unknown in held for claim in unknown.claims], posting),
                                   screening_stage=SOURCE_STAGES["board_field"])

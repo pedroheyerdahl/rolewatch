@@ -52,7 +52,7 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
         fields = description_facts.READINGS[step].model_fields
         reading = {field: value for field, value in row.reading.items() if field in fields}
         reply = description_facts.saved_reading(step, reading, description)
-        facts, _ = description_facts.ground(reply, description, description_facts.labels(posting))
+        facts, _ = description_facts.ground(reply, description, description_facts.labels(posting), posting["title"])
         return Carried(facts, reading_digest, reading)
 
     for row in saved:

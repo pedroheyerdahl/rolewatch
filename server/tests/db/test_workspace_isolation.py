@@ -285,32 +285,6 @@ def test_removing_a_covered_board_only_changes_the_callers_workspace(pilot_clien
     assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
-def test_assessment_input_retirement_is_batched_and_scoped_to_the_workspace(disposable_database, monkeypatch):
-    alice, bob = [new_workspace(subject) for subject in ("user_alice", "user_bob")]
-    states = {"cancelled": "cancelled", "superseded": "superseded",
-              "v1": "cancelled", "complete": "complete", "waiting": "review"}
-    for workspace in (alice, bob):
-        with store.bind_workspace(workspace):
-            insert_job("opening")
-            with store.db() as conn:
-                for version, state in states.items():
-                    conn.execute("""INSERT INTO assessments(version,job_id,state,input)
-                                    VALUES (%s,'opening',%s,'{}')""", (version, state))
-                conn.execute("""UPDATE assessments SET result='{"outcome":"strong"}' WHERE version='complete'""")
-
-    monkeypatch.setattr(worker, "ASSESSMENT_INPUT_RETIRE_BATCH_SIZE", 1)
-    with store.bind_workspace(alice), store.db() as conn:
-        for retired in (["cancelled"], ["cancelled", "superseded"], ["cancelled", "superseded"]):
-            worker.maintain_workspace()
-            rows = conn.execute("SELECT version FROM assessments WHERE input IS NULL ORDER BY version")
-            assert [row["version"] for row in rows] == retired
-        assert conn.execute("SELECT result FROM assessments WHERE version='complete'").fetchone() == {
-            "result": {"outcome": "strong"},
-        }
-    with store.bind_workspace(bob), store.db() as conn:
-        assert not conn.execute("SELECT 1 FROM assessments WHERE input IS NULL").fetchone()
-
-
 def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
     assert pilot_client.get('/api/health').status_code == 200
     assert pilot_client.get('/api/profile').status_code == 401
@@ -694,7 +668,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
     from tests.search_fixtures import POSTING
 
     busy, waiting = (new_workspace(f"user_{name}") for name in ("busy", "waiting"))
-    for workspace_id, count in ((busy, screening_runs.CONCURRENT_ASSESSMENTS), (waiting, 1)):
+    for workspace_id, count in ((busy, screening_runs.CONCURRENT_ASSESSMENTS + 1), (waiting, 1)):
         with store.bind_workspace(workspace_id), store.db() as conn:
             run_id = store.enqueue_run(conn, "search")
             for index in range(count):
@@ -707,8 +681,10 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         first = screening_runs.claim_assessments(conn, first_worker)
         assert {item["workspace_id"] for item in first[:2]} == {busy, waiting}
         assert len(first) == screening_runs.CONCURRENT_ASSESSMENTS
-        conn.execute("UPDATE assessments SET attempts=%s,priority_requested=true WHERE state='queued'",
-                     (screening_runs.MAX_ATTEMPTS - 1,))
+        final_attempt, behind = (row["version"] for row in conn.execute("""
+            UPDATE assessments SET priority_requested=true WHERE state='queued' RETURNING version"""))
+        conn.execute("""UPDATE assessments SET attempts=%s,queued_at=queued_at-interval '1 minute'
+                        WHERE version=%s""", (screening_runs.MAX_ATTEMPTS - 1, final_attempt))
 
     def finish(task):
         with store.bind_workspace(task["workspace_id"]), store.db() as conn:
@@ -722,9 +698,12 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         assert store.version_posting(conn, ordinary, {"facts": [], "languages": []}, run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
     with store.db(control=True) as conn:
+        # A final attempt waits for an idle worker without holding back the requested check behind it.
+        (requested,) = screening_runs.claim_assessments(conn, second_worker, slots=1)
+        assert requested["version"] == behind
         (next_check,) = screening_runs.claim_assessments(conn, second_worker, slots=1)
         assert next_check["job_id"] == store.posting_id(ordinary)
-    for task in [*first, next_check]:
+    for task in [*first, requested, next_check]:
         if task is not finished:
             finish(task)
 

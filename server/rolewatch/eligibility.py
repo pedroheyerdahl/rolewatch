@@ -5,6 +5,7 @@ order, so the deciding criterion is the first one that applies.
 """
 import json
 from dataclasses import dataclass
+from functools import cache
 from itertools import combinations
 from pathlib import Path
 from typing import Literal
@@ -74,14 +75,24 @@ CLEAR = ((), ())
 
 
 def check(facts: PostingFacts, settings: Settings,
-          unconfirmed: dict[str, tuple[str, UnreadCause]] | None = None) -> Check:
-    """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact and
-    the cause. Such an exclusion stays an unknown, since a failed read is never evidence against a job.
+          unconfirmed: dict[str, tuple[str, UnreadCause, list[Claim]]] | None = None) -> Check:
+    """`unconfirmed` names the rules whose exclusion a source that failed to read could overturn, with that fact, the
+    cause, and any work options the read reported without a quote to verify them. Such an exclusion stays an unknown,
+    since a failed read is never evidence against a job, unless the posting is excluded with those options added too.
 
     Rules read only certain work options. An exclusion that uncertain options fitting the search would overturn is an
     unknown, so they keep the posting visible with a flag but never clear or label it."""
+    unconfirmed = unconfirmed or {}
     facts, fitting = without_uncertain(facts, settings)
     options, _ = described_options(facts)
+
+    @cache
+    def excluded_anyway():
+        unverified = [claim for _, _, claims in unconfirmed.values() for claim in claims]
+        return bool(unverified) and check(
+            with_options(facts, unique([*facts.work_options.claims, *fitting, *unverified])), settings,
+            {name: unread for name, unread in unconfirmed.items() if not unread[2]}).outcome == "excluded"
+
     unknowns, needs = [], {}
     for rule in RULES:
         evidence, unresolved = rule(facts, settings)
@@ -92,7 +103,7 @@ def check(facts: PostingFacts, settings: Settings,
                 # The rule as the uncertain options leave it decides the flag and what a later stage still has to read.
                 evidence, unresolved = [], list(widened) or [
                     inconclusive(rule.__name__, "work_options", facts.work_options, fitting)]
-        if evidence and (unread := (unconfirmed or {}).get(rule.__name__)):
+        if evidence and (unread := unconfirmed.get(rule.__name__)) and not (unread[2] and excluded_anyway()):
             # The unknown keeps the evidence the failed read voided: a location it voids holds the job out unread.
             unknowns.append(Unknown(criterion=rule.__name__, fact=unread[0], state="unread", unread_cause=unread[1],
                                     claims=evidence))

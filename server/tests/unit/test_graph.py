@@ -231,6 +231,24 @@ def test_a_dropped_pay_quote_leaves_the_description_location_in_force(model, rea
     assert (result["outcome"], result["screening_criterion"]) == ("excluded", "work_arrangements")
 
 
+@pytest.mark.parametrize("unverified, held", [
+    ({"mode": "onsite", "worksite_countries": ["US"]}, False),
+    ({"mode": "remote", "hiring_area": ["BR"]}, True),
+    (None, True),
+])
+def test_an_unverified_option_holds_a_board_exclusion_only_when_it_could_fit(model, reads, capsys, unverified, held):
+    """What a failed read reported tells which exclusions it could overturn. With nothing reported, it could be any."""
+    options = [claim(unverified, "A quote the posting lacks.")["claims"][0]] if unverified else []
+    reads["facts"] = PostingFacts.model_validate({"work_options": {"unread_cause": "read_failed", "unverified": options}})
+    posting = opening({"workplaceType": "onsite", "categories": {"location": "Austin, TX"}})
+    result = screen(posting)["result"]
+    assert result["outcome"] == "excluded" and model.calls == []
+    assert (result["reason"] == graph.UNPLACED_REASON) is held
+    # The alert names the posting once, not the board's readable label.
+    alerts = [line for line in capsys.readouterr().out.splitlines() if "location_un" in line]
+    assert len(alerts) == held and all("location_unverified" in line and posting["url"] in line for line in alerts)
+
+
 def test_a_remote_label_stays_unconfirmed_for_a_remote_only_search_when_its_form_fails(model, reads):
     output = screen(opening({"workplaceType": "remote", "categories": {"location": "Remote, Brazil"}}),
                     read_form=lambda _url: Form(state="read_failed"))

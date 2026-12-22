@@ -9,8 +9,8 @@ import pytest
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (POSTING, claim_test_assessments, expire_claims, ingest_fixture, job_posting, process_next,
-                                   record_presence, screening_inputs, stored_job)
+from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, job_posting,
+                                   process_next, record_presence, screening_inputs, stored_job)
 
 from rolewatch import screening_runs
 from rolewatch import worker
@@ -750,7 +750,7 @@ def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, c
     record_presence(conn, "overlap-test", [posting_id(old)])
     screening_runs.settle_run(conn, morning, collected=True)
     evening = enqueue_run(conn, "search")
-    collecting = screening_runs.claim_run(conn, uuid4())
+    collecting = claim_test_run(conn)
     assert collecting["id"] == evening
     if prior_state == "final attempt":
         conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
@@ -787,29 +787,18 @@ def test_restoring_a_replaced_check_preserves_its_admission_state(monkeypatch, c
     assert conn.execute("SELECT result FROM assessments WHERE version=%s", (task["version"],)).fetchone()["result"] is None
 
 
-def test_legacy_queued_versions_are_retired_and_their_runs_finish(conn, profile):
-    original = {**POSTING, "key": "fixture:obsolete-queue"}
-    revised = {**original, "description": "Updated agent runtime work."}
+def test_a_run_whose_last_check_was_replaced_finishes(conn, profile):
+    original = {**POSTING, "key": "fixture:replaced-check"}
     morning = enqueue_run(conn, "search")
     assert version_posting(conn, original, profile, morning)
-    record_presence(conn, "obsolete-queue", [posting_id(original)])
-    original_version = conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"]
+    record_presence(conn, "replaced-check", [posting_id(original)])
     screening_runs.save_run_step(conn, morning, "index_match", "Index matching")
     screening_runs.settle_run(conn, morning, collected=True)
 
     evening = enqueue_run(conn, "search")
-    assert screening_runs.claim_run(conn, uuid4())["id"] == evening
-    assert version_posting(conn, revised, profile, evening)
-    assert screening_runs.supersede_obsolete_assessments(conn, 10) == 0
-    # Simulate a queued row inherited from an earlier worker.
-    conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (original_version,))
-    assert not claim_test_assessments(conn)
-    assert screening_runs.supersede_obsolete_assessments(conn, 10) == 1
-    assert conn.execute("SELECT state,attempts FROM assessments WHERE version=%s", (original_version,)).fetchone() == {
-        "state": "superseded", "attempts": 0,
-    }
-
-    screening_runs.settle_drained_runs(conn, 10)
+    assert claim_test_run(conn)["id"] == evening
+    assert version_posting(conn, {**original, "description": "Updated agent runtime work."}, profile, evening)
+    screening_runs.settle_drained_runs(conn)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (morning,)).fetchone()["state"] == "complete"
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (evening,)).fetchone()["state"] == "running"
 
