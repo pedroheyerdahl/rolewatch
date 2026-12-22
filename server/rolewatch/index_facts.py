@@ -53,7 +53,6 @@ def settle_silent(backlog):
     location, _ = index_match.fact_steps()
     settled = 0
     for keys in batched(list(backlog), CARRY_PAGE):
-        store.check_worker_stopping()
         with db(control=True) as conn:
             postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
             settled_keys = [key for key in keys if (posting := postings.get(backlog[key])) is not None
@@ -81,7 +80,6 @@ def settle_locations():
         with db(control=True) as conn:
             index_store.queue_all_on_change(conn, "locations", step_digest)
         for _ in range(CHECK_PAGES):
-            store.check_worker_stopping()
             with db(control=True) as conn:
                 work = index_store.opening_work(conn, "locations", CHECK_PAGE, before)
                 rows = index_store.unchecked_versions(conn, step_digest, [entry["opening_id"] for entry in work])
@@ -175,8 +173,6 @@ def catch_up_location_keys():
             if (keys := refresh_location_keys(reads_before=reads_before)) is not None and keys.reads_before:
                 return
         event("index_location_keys_failed", level="warn", reason="not_caught_up")
-    except CancelledError:
-        return  # The worker is stopping. The next selection resumes.
     except Exception as exc:
         event("index_location_keys_failed", level="warn", reason=failure_reason(exc), error=type(exc).__name__)
 
