@@ -21,7 +21,7 @@ def model_key(monkeypatch):
 
 
 def current_versions():
-    return index_rows("""SELECT o.id,v.version,b.location_digest,b.location_checked
+    return index_rows("""SELECT o.id,v.version,b.location_digest
                          FROM rolewatch_index.openings o
                          JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                          JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
@@ -30,7 +30,7 @@ def current_versions():
 
 def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, monkeypatch):
     """A clear location settles, an earlier read the reader still holds carries, and a version that needs the model
-    is marked checked and left for the first screening that reaches it."""
+    is left for the first screening that reaches it."""
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(description_facts, "extract", lambda *_: pytest.fail("Bought an index read"))
@@ -52,11 +52,10 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
         "SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", location)} == settled
     assert {row["opening_id"] for row in index_rows("SELECT opening_id FROM rolewatch_index.location_keys")} == {
         clear["id"], carried["id"]}
-    assert [row["location_checked"] for row in current_versions()] == [location, None, None]
     report, = index_rows("SELECT summary->'description_facts' AS facts FROM rolewatch_index.crawl_runs")
     assert (report["facts"]["open"], report["facts"]["unread"]) == (3, 1)
 
-    # The next check loads nothing: every version is settled or already checked at this step.
+    # The next check loads nothing: every version was checked and none changed.
     with monkeypatch.context() as checked:
         checked.setattr(index_store, "postings_for_facts", lambda *_, **__: pytest.fail("Checked a version again"))
         assert not index_facts.poll_index_facts(select=True)
@@ -67,7 +66,7 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
                      (paid["id"],))
     index_store.activate_board_facts_reader()
     assert index_store.refresh_board_facts() == 1
-    assert current_versions()[0]["location_checked"] is None
+    assert index_rows("SELECT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": paid["id"]}]
 
 
 def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
@@ -132,7 +131,8 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
     boards.rows[BOARD] = [listing(number, content="Remote position building data pipelines.") for number in (1, 2)]
     crawl()
     page = index_store.unchecked_versions
-
+    entries = "SELECT id FROM rolewatch_index.opening_work WHERE job='locations' ORDER BY id"
+    queued = index_rows(entries)
     stopped = []
 
     def stop_after_first(conn, step, opening_ids):
@@ -147,12 +147,12 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
         else:
             stopping.setattr(index_facts, "CHECK_PAGES", 1)
         assert index_facts.poll_index_facts(select=True)  # The next poll selects again.
-    assert [bool(row["location_checked"]) for row in current_versions()] == [False, True]
+    assert index_rows(entries) == queued[:-1]
     if cut == "selection_limit":
         # The rest of the selection still ran: the first crawl has its coverage report.
         assert index_rows("SELECT 1 FROM rolewatch_index.crawl_runs WHERE summary ? 'description_facts'")
     assert not index_facts.poll_index_facts(select=True)
-    assert all(row["location_checked"] for row in current_versions())
+    assert not index_rows(entries)
 
 
 @pytest.mark.parametrize("superseded", [1, 2])

@@ -122,8 +122,7 @@ least $1 and over twice its median settled spend for the prior seven UTC days.
 The index buys no location read ahead of a screening. Every hour, independent
 of crawls, the worker checks each new or changed open version that has no location read with
 code alone: it carries an earlier read the reader still holds or saves a clear
-location, and marks the rest in `version_board_facts.location_checked`, so the
-next pass skips them until their read key or the location step changes. The
+location, and leaves the rest until their read key or the location step changes. The
 pass needs no budget or model key and resumes where a restart cut it. It logs
 `index_locations_checked` with the versions carried, settled and left waiting.
 A waiting version is read by the first screening that reaches it, charged to

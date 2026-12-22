@@ -1656,15 +1656,17 @@ def finish_opening_work(conn, job, work):
 
 
 def unchecked_versions(conn, step_digest, opening_ids):
-    """The open ones of these openings whose current version has no saved location read at the step and that code has
-    not checked at it. A version waiting for its Workday page has no read key yet and is left out."""
+    """The open ones of these openings whose current version has no saved location read at the step. A version waiting
+    for its Workday page has no read key yet and is left out."""
     return conn.execute("""
         SELECT o.id AS opening_id,b.version,b.location_digest
         FROM rolewatch_index.openings o
         CROSS JOIN LATERAL (
             SELECT b.version,b.location_digest FROM rolewatch_index.version_board_facts b
             WHERE (b.version,b.opening_id)=(o.current_version,o.id) AND b.revision=%(board_revision)s
-              AND b.location_digest IS NOT NULL AND b.location_checked IS DISTINCT FROM %(step)s
+              AND b.location_digest IS NOT NULL
+              -- Checks made before the queue, which nothing marks any more: they spare its first pass a day of rechecks.
+              AND b.location_checked IS DISTINCT FROM %(step)s
               AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
                               WHERE f.step_digest=%(step)s AND f.read_digest=b.location_digest)
             LIMIT 1  -- Keeps a lookup per opening: unlimited, the planner hashes the whole facts table.
@@ -1673,17 +1675,6 @@ def unchecked_versions(conn, step_digest, opening_ids):
         ORDER BY o.id
     """, {"step": step_digest, "ids": opening_ids,
           "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
-
-
-def mark_location_checked(conn, step_digest, rows):
-    """Record that code checked these versions at the step and could not settle them, so the next check skips them
-    until their read key or the step changes."""
-    conn.execute("""
-        UPDATE rolewatch_index.version_board_facts b SET location_checked=%(step)s
-        FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) checked(opening_id,version)
-        WHERE (b.version,b.opening_id)=(checked.version,checked.opening_id)
-    """, {"step": step_digest, "ids": [row["opening_id"] for row in rows],
-          "versions": [row["version"] for row in rows]})
 
 
 def demand_detail_reads(conn, versions):

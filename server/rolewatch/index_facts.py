@@ -69,9 +69,8 @@ def settle_silent(backlog):
 
 def settle_locations():
     """Check every queued open version that has no location read with code alone: carry an earlier read the reader still
-    holds, or save a clear location. Both are free, so they never wait on a budget. A version neither settles is marked
-    checked and waits for the first screening that reaches it, whose read is saved for everyone. Returns True when it
-    stopped at CHECK_PAGES with versions left, which the next selection checks."""
+    holds, or save a clear location. Both are free, so they never wait on a budget. A version neither settles waits for
+    the first screening that reaches it, whose read is saved for everyone. Returns True when it stopped at CHECK_PAGES with versions left, which the next selection checks."""
     step = description_facts.LOCATION_STEP
     step_digest, _ = index_match.fact_steps()
     counts = Counter()
@@ -92,11 +91,9 @@ def settle_locations():
                 backlog.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
             counts["carried"] += carry_reads(step, backlog)
             counts["settled"] += settle_silent(backlog)
-            waiting = [row for row in rows if row["location_digest"] in backlog]
             with db(control=True) as conn:
-                index_store.mark_location_checked(conn, step_digest, waiting)
                 index_store.finish_opening_work(conn, "locations", work)
-            counts["waiting"] += len(waiting)
+            counts["waiting"] += sum(row["location_digest"] in backlog for row in rows)
         return True
     finally:
         if counts:
