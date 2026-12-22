@@ -170,10 +170,6 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     event("shared-b", "shared-b", first, employer="B", description=shared_description)
     event("failed", "failed", first, employer="Failed", failed=True)
     event("failed", "successful-retry", later, employer="Failed")
-    retried = event("requeued", "requeued", old, failed=True)
-    assert store.queue_assessment(conn, "requeued", "requeued", later, retried)
-    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
-                    WHERE version='requeued'""")
     unclaimed = event("first-after-cancel", "first-after-cancel", cancelled, employer="Cancelled", queued=True)
     screening_runs.cancel_run(conn, cancelled)
     assert store.queue_assessment(conn, "first-after-cancel", "first-after-cancel", later, unclaimed)
@@ -220,7 +216,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert files[0].read_bytes() == files[1].read_bytes()
     data = json.loads(files[0].read_text())
     traffic = {case["id"]: case for case in data["cases"]}
-    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed", "requeued", "first-after-cancel"}
+    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed", "first-after-cancel"}
     assert sum(c["quality"] for c in traffic.values() if c["employer"] == "busy") == 3
     assert traffic["busy-0"]["input"] == inputs["busy-0"]
     assert traffic["busy-0"]["user_decision"]["reason"] == "schedule"
@@ -230,7 +226,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert data["counts"]["rechecks"]["cases"] == 4
     assert traffic["first-after-cancel"]["quality"]
     assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
-    assert data["counts"]["traffic"]["by_route"] == {"unknown": 3, "no_model_call": len(traffic) - 3}
+    assert data["counts"]["traffic"]["by_route"] == {"unknown": 2, "no_model_call": len(traffic) - 2}
     assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]
 
 

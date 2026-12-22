@@ -212,10 +212,10 @@ def match_search(boards, monkeypatch):
                         SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "strong"}}))
     profile = {"facts": [], "criteria": {"titles": ["Engineer"], "skills": ["Build pipelines"], "residence": "BR"}}
 
-    def run(kind="search", *, scheduled_for=None):
+    def run(scheduled_for=None):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-            run_id = (store.enqueue_run(conn, kind) if scheduled_for is None else
+            run_id = (store.enqueue_run(conn, "search") if scheduled_for is None else
                       screening_runs.queue_match(conn, refreshed_at=scheduled_for))
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
@@ -241,7 +241,7 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
     profile["criteria"]["skills"] = ["Design event pipelines", "Build dashboards"]
     screen_inline = Mock(side_effect=AssertionError("Matching must hand rechecks to the assessment queue"))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=screen_inline))
-    refresh = run("search", scheduled_for=SLOT)
+    refresh = run(SLOT)
     screen_inline.assert_not_called()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT state,worker_id FROM runs WHERE id=%s", (refresh,)).fetchone() == {
@@ -278,7 +278,7 @@ def test_billing_defers_only_the_check_that_needs_a_provider(match_search, monke
     run()
     assert len(screen()) == 3
     profile["criteria"]["skills"] = ["Design event pipelines"]
-    refresh = run("search", scheduled_for=SLOT)
+    refresh = run(SLOT)
     with store.db(control=True) as conn:
         (paid,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
 
