@@ -174,14 +174,12 @@ test(
   },
 );
 
-test('a first search that ran out of time says when it tries again', async ({ page }) => {
+test('a delayed first search says when it tries again', async ({ page }) => {
   let status: MatchingStatus = matchingStatus(false);
-  const nextRefresh = '2026-11-24T17:00:00Z';
   await mockMatching(page, () => ({
     ...status,
     index: {
       refreshed_at: '2026-11-24T05:00:00Z',
-      next_refresh_after: nextRefresh,
       open_jobs: 1,
       sources: 1,
     },
@@ -193,11 +191,7 @@ test('a first search that ran out of time says when it tries again', async ({ pa
   await expect(
     checklist.getByRole('heading', { name: 'Your first matches are taking longer' }),
   ).toBeVisible();
-  const time = await page.evaluate(
-    (at) => new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(new Date(at)),
-    nextRefresh,
-  );
-  await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
+  await expect(checklist.getByText('Rolewatch tries again at the next check.')).toBeVisible();
   await expect(page.locator('.matching-status')).toHaveCount(0);
 
   // A first pass that billing holds has not finished, and still waits for the next refresh.
@@ -207,7 +201,7 @@ test('a first search that ran out of time says when it tries again', async ({ pa
     latest_pass: { ...matchingStatus(false).latest_pass, finished_at: null },
   };
   await page.reload();
-  await expect(checklist.getByText(`Rolewatch tries again after ${time}.`)).toBeVisible();
+  await expect(checklist.getByText('Rolewatch tries again at the next check.')).toBeVisible();
   await expect(checklist.getByText(/Checking stopped for a moment on our side/)).toBeVisible();
   // A spent monthly allowance waits until the 1st, so the guide names the day.
   const monthStart = '2027-01-01T00:00:00Z';

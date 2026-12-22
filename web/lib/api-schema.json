@@ -761,9 +761,17 @@
       "IndexRefresh": {
         "properties": {
           "next_refresh_after": {
-            "format": "date-time",
-            "title": "Next Refresh After",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Refresh After"
           },
           "open_jobs": {
             "anyOf": [

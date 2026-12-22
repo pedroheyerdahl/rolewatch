@@ -94,7 +94,7 @@ export function NoMatches({ screenOuts }: { screenOuts: ScreenOuts }) {
       <h2 id="no-matches-title">{t('No matches yet')}</h2>
       <p>
         {t(
-          'Rolewatch checked the {count} open jobs that best fit your preferences and none passed. It checks new jobs twice a day.',
+          'Rolewatch checked the {count} open jobs that best fit your preferences and none passed. It checks new jobs every day.',
           { count: number.format(checked) },
         )}
       </p>

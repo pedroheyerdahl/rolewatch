@@ -324,6 +324,31 @@ def test_five_failed_reads_pause_a_source(boards):
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
 
 
+def test_boards_keep_being_read_while_their_whole_platform_is_down(boards):
+    urls = [f"https://boards-api.greenhouse.io/v1/boards/employer{number}/jobs"
+            for number in range(index_store.PLATFORM_DOWN_BOARDS + 1)]
+    limit = index_store.SOURCE_FAILURE_LIMIT
+    with store.db(control=True) as conn:
+        for url in urls:
+            index_store.register_source(conn, "greenhouse", url, "Acme", "workspace")
+            boards.rows[url] = OSError("Platform unavailable")
+        # Every board is one failure from its pause, and the last one paused earlier and is due its weekly retry.
+        conn.execute("UPDATE rolewatch_index.sources SET consecutive_failures=%s,updated_at=now()-interval '8 days'",
+                     (limit - 1,))
+        conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s WHERE url=%s",
+                     (limit + 1, urls[-1]))
+    crawl()
+    states = "SELECT DISTINCT state,consecutive_failures FROM rolewatch_index.sources WHERE url=ANY(%s)"
+    assert index_rows(states, urls) == [{"state": "active", "consecutive_failures": limit - 1}]
+    # The first crawl after the platform recovers reads them all, and the one still broken after it pauses.
+    for number, url in enumerate(urls[1:]):
+        boards.rows[url] = [listing(number)]
+    crawl(12)
+    crawl(24)
+    assert index_rows(states, urls[1:]) == [{"state": "active", "consecutive_failures": 0}]
+    assert index_rows(states, urls[:1]) == [{"state": "paused", "consecutive_failures": limit}]
+
+
 def test_a_board_gone_for_over_a_week_retires_and_closes_its_postings(boards):
     boards.rows[BOARD] = [listing(1)]
     crawl()

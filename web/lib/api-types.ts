@@ -313,9 +313,9 @@ export interface components {
     IndexRefresh: {
       /**
        * Next Refresh After
-       * Format: date-time
+       * @default null
        */
-      next_refresh_after: string;
+      next_refresh_after: string | null;
       /** Open Jobs */
       open_jobs: number | null;
       /**

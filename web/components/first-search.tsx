@@ -21,13 +21,12 @@ export function FirstSearch({
   const t = useT(settingsMessages);
   const locale = useLocale();
   const number = new Intl.NumberFormat(locale);
-  const { onboarding, latest_pass: pass, index } = status;
+  const { onboarding, latest_pass: pass } = status;
   const step = !onboarding.has_evidence ? 0 : !onboarding.brief_saved ? 1 : 2;
   // A first pass that ended early, or that waits on a limit or billing, carries on later.
   const delayed = !matchingBusy(status) && (!!pass?.finished_at || !!status.checking.delay);
   const { delay: hold, resumes_at: resumesAt } = status.checking;
-  const retryAt =
-    (hold === 'limit' || hold === 'monthly') && resumesAt ? resumesAt : index?.next_refresh_after;
+  const retryAt = hold === 'limit' || hold === 'monthly' ? resumesAt : null;
   // A monthly allowance resets on the 1st, so that wait names the day; the others are within a day.
   const retryFormat = new Intl.DateTimeFormat(
     locale,
@@ -111,7 +110,7 @@ export function FirstSearch({
                 })}
               </p>
             )}
-            <p>{t('After that, Rolewatch checks new openings twice a day.')}</p>
+            <p>{t('After that, Rolewatch checks new openings every day.')}</p>
           </>
         )}
       </div>
