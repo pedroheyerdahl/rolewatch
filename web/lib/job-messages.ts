@@ -160,7 +160,6 @@ export const jobMessages = {
     'Sua resposta atualiza seu perfil.',
     'Tu respuesta actualiza tu perfil.',
   ],
-  'Before applying': ['Antes de se candidatar', 'Antes de postularte'],
   'Things to confirm': ['Pontos a confirmar', 'Puntos por confirmar'],
   'the employer': ['a empresa', 'la empresa'],
   'the posting language': ['o idioma da vaga', 'el idioma de la oferta'],
@@ -267,7 +266,6 @@ export const jobMessages = {
   'Edit closing stage': ['Editar etapa de encerramento', 'Editar etapa de cierre'],
   Yes: ['Sim', 'Sí'],
   No: ['Não', 'No'],
-  'Keep job': ['Manter vaga', 'Conservar empleo'],
   'Application stage': ['Etapa da candidatura', 'Etapa de postulación'],
   'Job status': ['Status da vaga', 'Estado del empleo'],
   'Skip this role?': ['Pular esta vaga?', '¿Omitir este empleo?'],
@@ -352,7 +350,6 @@ export const jobMessages = {
   Stage: ['Etapa', 'Etapa'],
   Activity: ['Atividade', 'Actividad'],
   'Profile updated': ['Perfil atualizado', 'Perfil actualizado'],
-  'Job kept': ['Vaga mantida', 'Empleo conservado'],
   'Application marked submitted': [
     'Candidatura marcada como enviada',
     'Postulación marcada como enviada',

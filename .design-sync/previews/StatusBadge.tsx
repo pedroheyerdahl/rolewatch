@@ -13,7 +13,6 @@ const base = {
   posting_status: null,
   fit: { role: 'target', requirements: 'met', location: 'eligible', pay: 'at_or_above_minimum' },
   closed_at_stage: null,
-  review_pending: false,
   status_changed_at: null,
   screened_out: false,
   restored: false,
@@ -28,7 +27,7 @@ const row = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' } 
 export function Inbox() {
   return (
     <div style={row}>
-      <StatusBadge job={{ ...base, review_pending: true }} />
+      <StatusBadge job={{ ...base, outcome: 'needs_review' }} />
       <StatusBadge job={{ ...base, restored: true }} />
       <StatusBadge job={{ ...base, screened_out: true }} />
       <StatusBadge job={{ ...base, status: 'Decided not to apply' }} />

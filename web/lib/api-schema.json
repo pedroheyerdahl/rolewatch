@@ -294,6 +294,58 @@
         "title": "AlternatePosting",
         "type": "object"
       },
+      "ApplicationReport": {
+        "properties": {
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "flow": {
+            "items": {
+              "$ref": "#/components/schemas/StageFlow"
+            },
+            "title": "Flow",
+            "type": "array"
+          },
+          "interview_or_later": {
+            "title": "Interview Or Later",
+            "type": "integer"
+          },
+          "offers": {
+            "title": "Offers",
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeCount"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "undated": {
+            "title": "Undated",
+            "type": "integer"
+          },
+          "volume": {
+            "items": {
+              "$ref": "#/components/schemas/DayCount"
+            },
+            "title": "Volume",
+            "type": "array"
+          }
+        },
+        "required": [
+          "applications",
+          "undated",
+          "interview_or_later",
+          "offers",
+          "outcomes",
+          "flow",
+          "volume"
+        ],
+        "title": "ApplicationReport",
+        "type": "object"
+      },
       "ApplicationSaved": {
         "properties": {
           "event_id": {
@@ -385,6 +437,55 @@
         "title": "CompanySettings",
         "type": "object"
       },
+      "ComparedSkill": {
+        "properties": {
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/SkillExample"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "fit": {
+            "enum": ["documented", "partial", "missing"],
+            "title": "Fit",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "postings": {
+            "title": "Postings",
+            "type": "integer"
+          },
+          "profile_evidence": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Profile Evidence",
+            "type": "array"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          }
+        },
+        "required": ["id", "name", "fit", "postings", "suggestion", "profile_evidence", "examples"],
+        "title": "ComparedSkill",
+        "type": "object"
+      },
       "CoveredCompany": {
         "properties": {
           "inbox_jobs": {
@@ -411,6 +512,150 @@
         },
         "required": ["key", "name", "state", "open_jobs", "inbox_jobs"],
         "title": "CoveredCompany",
+        "type": "object"
+      },
+      "Crawl": {
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/CrawlFailure"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "left_unread": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Unread"
+          },
+          "new_openings": {
+            "title": "New Openings",
+            "type": "integer"
+          },
+          "read": {
+            "title": "Read",
+            "type": "integer"
+          },
+          "scope": {
+            "enum": ["boards", "slow", "workday"],
+            "title": "Scope",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": ["queued", "running", "complete", "failed"],
+            "title": "State",
+            "type": "string"
+          },
+          "subset": {
+            "title": "Subset",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "state",
+          "started_at",
+          "finished_at",
+          "subset",
+          "left_unread",
+          "read",
+          "failed",
+          "new_openings",
+          "closed",
+          "failures"
+        ],
+        "title": "Crawl",
+        "type": "object"
+      },
+      "CrawlFailure": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "sources": {
+            "title": "Sources",
+            "type": "integer"
+          }
+        },
+        "required": ["error", "sources"],
+        "title": "CrawlFailure",
+        "type": "object"
+      },
+      "CrawlHistory": {
+        "properties": {
+          "crawls": {
+            "items": {
+              "$ref": "#/components/schemas/Crawl"
+            },
+            "title": "Crawls",
+            "type": "array"
+          },
+          "index": {
+            "$ref": "#/components/schemas/IndexSummary"
+          }
+        },
+        "required": ["index", "crawls"],
+        "title": "CrawlHistory",
+        "type": "object"
+      },
+      "DayCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          }
+        },
+        "required": ["date", "count"],
+        "title": "DayCount",
         "type": "object"
       },
       "Evidence": {
@@ -760,19 +1005,6 @@
       },
       "IndexRefresh": {
         "properties": {
-          "next_refresh_after": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Next Refresh After"
-          },
           "open_jobs": {
             "anyOf": [
               {
@@ -801,8 +1033,31 @@
             "title": "Sources"
           }
         },
-        "required": ["refreshed_at", "next_refresh_after", "open_jobs", "sources"],
+        "required": ["refreshed_at", "open_jobs", "sources"],
         "title": "IndexRefresh",
+        "type": "object"
+      },
+      "IndexSummary": {
+        "properties": {
+          "active_sources": {
+            "title": "Active Sources",
+            "type": "integer"
+          },
+          "new_on_last_crawl": {
+            "title": "New On Last Crawl",
+            "type": "integer"
+          },
+          "open_openings": {
+            "title": "Open Openings",
+            "type": "integer"
+          },
+          "paused_sources": {
+            "title": "Paused Sources",
+            "type": "integer"
+          }
+        },
+        "required": ["active_sources", "paused_sources", "open_openings", "new_on_last_crawl"],
+        "title": "IndexSummary",
         "type": "object"
       },
       "Invitation": {
@@ -1211,21 +1466,6 @@
               }
             ]
           },
-          "review_pending": {
-            "title": "Review Pending",
-            "type": "boolean"
-          },
-          "review_question": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review Question"
-          },
           "role_level": {
             "anyOf": [
               {
@@ -1356,7 +1596,6 @@
           "screening_criterion",
           "avoided_duty",
           "reason",
-          "review_pending",
           "screened_out",
           "restored",
           "version",
@@ -1383,7 +1622,6 @@
           "profile_facts",
           "uncertainties",
           "unknowns",
-          "review_question",
           "profile_question",
           "role_level",
           "restored_screening"
@@ -1673,10 +1911,6 @@
             "title": "Restored",
             "type": "boolean"
           },
-          "review_pending": {
-            "title": "Review Pending",
-            "type": "boolean"
-          },
           "salary": {
             "anyOf": [
               {
@@ -1783,7 +2017,6 @@
           "screening_criterion",
           "avoided_duty",
           "reason",
-          "review_pending",
           "screened_out",
           "restored",
           "version",
@@ -1825,6 +2058,20 @@
         "title": "LocationCatalog",
         "type": "object"
       },
+      "MatchHistory": {
+        "properties": {
+          "match_runs": {
+            "items": {
+              "$ref": "#/components/schemas/MatchRun"
+            },
+            "title": "Match Runs",
+            "type": "array"
+          }
+        },
+        "required": ["match_runs"],
+        "title": "MatchHistory",
+        "type": "object"
+      },
       "MatchPass": {
         "properties": {
           "checked": {
@@ -1859,6 +2106,156 @@
         },
         "required": ["started_at", "finished_at", "total", "checked", "matches"],
         "title": "MatchPass",
+        "type": "object"
+      },
+      "MatchRun": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/MatchRunIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "kind": {
+            "enum": ["search", "rescreen"],
+            "title": "Kind",
+            "type": "string"
+          },
+          "matches": {
+            "title": "Matches",
+            "type": "integer"
+          },
+          "resumes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumes At"
+          },
+          "state": {
+            "enum": ["queued", "running", "screening", "complete", "partial", "error", "cancelled"],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "wait_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Wait Reasons",
+            "type": "array"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "email",
+          "kind",
+          "state",
+          "error",
+          "created_at",
+          "finished_at",
+          "total",
+          "checked",
+          "matches",
+          "waiting",
+          "resumes_at",
+          "wait_reasons",
+          "issues"
+        ],
+        "title": "MatchRun",
+        "type": "object"
+      },
+      "MatchRunIssue": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": ["name", "error", "category"],
+        "title": "MatchRunIssue",
         "type": "object"
       },
       "MatchingStatus": {
@@ -1948,6 +2345,22 @@
         },
         "required": ["brief_saved", "has_evidence", "search_completed", "hidden"],
         "title": "OnboardingStatus",
+        "type": "object"
+      },
+      "OutcomeCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "enum": ["Active", "Rejected", "Declined", "Unknown"],
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": ["label", "count"],
+        "title": "OutcomeCount",
         "type": "object"
       },
       "ParsedResume": {
@@ -2259,6 +2672,40 @@
           "screening_stage"
         ],
         "title": "RestoredScreening",
+        "type": "object"
+      },
+      "RoleSkills": {
+        "properties": {
+          "analyzed": {
+            "title": "Analyzed",
+            "type": "integer"
+          },
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "available": {
+            "title": "Available",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ComparedSkill"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": ["applications", "available", "analyzed", "skills", "id", "title"],
+        "title": "RoleSkills",
         "type": "object"
       },
       "SavedCredential": {
@@ -2725,6 +3172,107 @@
         "title": "SessionAdmission",
         "type": "object"
       },
+      "SkillAnalysis": {
+        "properties": {
+          "analysis_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Analysis Error"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "integer"
+          }
+        },
+        "required": ["saved", "more", "analysis_error"],
+        "title": "SkillAnalysis",
+        "type": "object"
+      },
+      "SkillExample": {
+        "properties": {
+          "company": {
+            "title": "Company",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": ["id", "title", "company", "quote"],
+        "title": "SkillExample",
+        "type": "object"
+      },
+      "SkillGroup": {
+        "properties": {
+          "analyzed": {
+            "title": "Analyzed",
+            "type": "integer"
+          },
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "available": {
+            "title": "Available",
+            "type": "integer"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ComparedSkill"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "required": ["applications", "available", "analyzed", "skills"],
+        "title": "SkillGroup",
+        "type": "object"
+      },
+      "SkillReport": {
+        "properties": {
+          "all": {
+            "$ref": "#/components/schemas/SkillGroup"
+          },
+          "has_profile": {
+            "title": "Has Profile",
+            "type": "boolean"
+          },
+          "model_available": {
+            "title": "Model Available",
+            "type": "boolean"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleSkills"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": ["has_profile", "model_available", "all", "roles"],
+        "title": "SkillReport",
+        "type": "object"
+      },
       "Skipped": {
         "properties": {
           "decision_id": {
@@ -2738,6 +3286,25 @@
         },
         "required": ["skipped", "decision_id"],
         "title": "Skipped",
+        "type": "object"
+      },
+      "StageFlow": {
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "stage": {
+            "enum": ["Submitted", "Recruiter screen", "Interview", "Offer", "Stage unknown"],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": ["stage", "counts"],
+        "title": "StageFlow",
         "type": "object"
       },
       "Unknown": {

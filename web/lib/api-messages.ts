@@ -21,9 +21,9 @@ export const apiMessages = {
     'Esta vaga já não está excluída pela triagem. Atualize os dados da vaga.',
     'Esta oferta ya no está descartada. Actualiza los datos de la oferta.',
   ],
-  'This version no longer needs a review. Refresh the job.': [
-    'Esta versão já não precisa de revisão. Atualize os dados da vaga.',
-    'Esta versión ya no requiere revisión. Actualiza los datos de la oferta.',
+  'This question no longer applies. Refresh the job.': [
+    'Esta pergunta não se aplica mais. Atualize a vaga.',
+    'Esta pregunta ya no aplica. Actualiza el empleo.',
   ],
   'A closing stage requires a rejected or declined application.': [
     'Você só pode registrar a etapa de encerramento de uma candidatura rejeitada ou recusada.',

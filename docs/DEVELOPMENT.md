@@ -347,7 +347,7 @@ environment the same across captures.
 ### Worker and matching checks
 
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
-that verifies assessment restart, review acceptance, and application history.
+that verifies assessment restart, policy rechecks, and application history.
 
 For matching changes, run `tests/db/test_index_matching.py` and try a representative
 search in a disposable workspace. For embedding and ranking changes, run

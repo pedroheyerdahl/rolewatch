@@ -11,9 +11,8 @@ from .boards import workday
 from .boards.application import form_target
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
-from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE,
-                     INBOX_OUTCOMES, JOBS, LINKED_WORKDAY_KEY, NOT_BLOCKED, OPEN, POSTING_UNVERIFIED,
-                     QUESTION_FACT_ID, SCREENING_INPUT, SCREENING_TEXT, TO_REVIEW)
+from .queues import (AUTOMATED, CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_OUTCOMES, JOBS, LINKED_WORKDAY_KEY,
+                     NOT_BLOCKED, OPEN, POSTING_UNVERIFIED, QUESTION_FACT_ID, SCREENING_INPUT, SCREENING_TEXT, TO_REVIEW)
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
@@ -60,33 +59,6 @@ def cancel_run(conn, run_id):
                                 WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
     if cancelled.rowcount:
         mark_inbox_changed(conn)
-
-
-def accept_review(conn, job_id, version, note):
-    task = conn.execute("SELECT run_id FROM assessments WHERE version=%s AND job_id=%s AND state='review'",
-                        (version, job_id)).fetchone()
-    if not task:
-        return False
-    _lock_assessment_run(conn, task)
-    result = {"outcome": "plausible", "reason": note or "User chose to accept this assessment.",
-              "reviewed_by_user": True}
-    changed = conn.execute(
-        f"""WITH current_job AS (
-                SELECT j.current_version FROM jobs j
-                WHERE j.id=%(id)s AND j.current_version=%(version)s
-                  AND {INBOX_CANDIDATE} AND {NOT_BLOCKED} AND {CANONICAL_JOB}
-                FOR UPDATE
-            )
-            UPDATE assessments a SET state='complete',error=NULL,retry_at=NULL,budget_deferred=false,
-                review=%(review)s,result=(COALESCE(a.result,'{{}}'::jsonb) - 'review_question') || %(result)s
-            FROM current_job j WHERE a.version=j.current_version AND a.state='review'""",
-        {"review": Jsonb({"decision": "accept", "note": note}), "result": Jsonb(result), "id": job_id, "version": version},
-    ).rowcount
-    if changed:
-        if task["run_id"]:
-            settle_run(conn, task["run_id"])
-        mark_inbox_changed(conn)
-    return bool(changed)
 
 
 def answer_profile_question(conn, job_id, version, decision):
@@ -433,7 +405,7 @@ def queue_policy_recheck(conn):
     wait in the queue. A check still queued under an earlier policy moves to the current one when it is claimed."""
     # Take the lock that preference saves hold, so two starting workers queue one rescreen between them.
     conn.execute("SELECT FROM profile FOR UPDATE")
-    if conn.execute(f"""SELECT 1 {CURRENT_OPEN_ASSESSMENTS} AND {AUTOMATED} AND a.state IN ('complete','review')
+    if conn.execute(f"""SELECT 1 {CURRENT_OPEN_ASSESSMENTS} AND {AUTOMATED} AND a.state='complete'
                           AND a.input->>'policy' IS DISTINCT FROM %s
                           AND NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
                         LIMIT 1""", (store.POLICY,)).fetchone():
@@ -649,8 +621,8 @@ def _screening_checkpoint(conn, task, previous_version):
     if form_target(posting.get("application_url") or posting["url"]) or criteria.get("employer_locations"):
         return None
     previous = conn.execute(f"""SELECT a.result,{SCREENING_INPUT} AS input FROM assessments a
-        WHERE a.version=%s AND a.job_id=%s AND a.state='complete' AND a.input IS NOT NULL AND a.review IS NULL
-          AND a.result->>'reviewed_by_user' IS DISTINCT FROM 'true'""", (previous_version, task["job_id"])).fetchone()
+        WHERE a.version=%s AND a.job_id=%s AND a.state='complete' AND a.input IS NOT NULL""",
+                            (previous_version, task["job_id"])).fetchone()
     if not previous or not (result := previous["result"]):
         return None
     if any(key in result for key in ("detail_pending", "screening_issues", "profile_question")):
