@@ -304,13 +304,11 @@ def ordered_candidates(conn, vectors, settings, excluded=()):
         offset, depth = offset + depth, depth * DEEPEN
 
 
-# Indexes on the index's big tables: the lookups from an embedded text and from a read text to the versions that carry
-# them, and dedup's lookups by employer, role and places. Each builds CONCURRENTLY outside the migrations, since a
-# build over millions of rows can outlast their statement timeout and a plain build would block the crawl's writes.
+# Indexes on the index's big tables: the lookups from a read text to the versions that carry it, and dedup's lookups by
+# employer, role and places. Each builds CONCURRENTLY outside the migrations, since a build over millions of rows can
+# outlast their statement timeout and a plain build would block the crawl's writes.
 def search_indexes():
     return {
-        "posting_versions_embedding_key": sql.SQL(
-            "CREATE INDEX CONCURRENTLY posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key)"),
         "openings_role": sql.SQL("CREATE INDEX CONCURRENTLY openings_role ON rolewatch_index.openings "
                                  "(employer_key, role_key, id) WHERE state<>'merged'"),
         # Keyed on each side's first place, not the whole lists: one posting can name hundreds of stores, more than
@@ -334,7 +332,7 @@ def search_indexes():
 
 # Search indexes a later definition replaced. openings_role_places held whole place lists, and a posting naming
 # hundreds of stores made its row too big to save, which failed every dedup signing pass.
-RETIRED_SEARCH_INDEXES = ("openings_role_places", "embeddings_ann_2c3e65913803")
+RETIRED_SEARCH_INDEXES = ("openings_role_places", "embeddings_ann_2c3e65913803", "posting_versions_embedding_key")
 
 
 def ensure_search_indexes():
@@ -344,9 +342,8 @@ def ensure_search_indexes():
     with connect(current_conninfo(), autocommit=True) as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(hashtext('index_match.search_indexes'))").fetchone()[0]:
             return built
-        # A serial build keeps the graph in this session's memory: parallel builds need the host's small /dev/shm.
+        # Parallel builds need the host's small /dev/shm.
         conn.execute("SET statement_timeout = 0")
-        conn.execute("SET maintenance_work_mem = '2GB'")
         conn.execute("SET max_parallel_maintenance_workers = 0")
         for name in RETIRED_SEARCH_INDEXES:
             conn.execute(sql.SQL("DROP INDEX CONCURRENTLY IF EXISTS rolewatch_index.{}").format(sql.Identifier(name)))

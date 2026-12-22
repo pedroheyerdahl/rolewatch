@@ -64,7 +64,7 @@ def saves_queue_no_search(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_search_index_build(monkeypatch):
-    """Test embeddings have two dimensions, so a test that wants the HNSW index builds it with that many."""
+    """The indexes build on a connection of their own, so only tests with a disposable database build them."""
     monkeypatch.setattr(index_match, "ensure_search_indexes", lambda: [])
 
 

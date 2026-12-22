@@ -231,9 +231,9 @@ def _location_key_lists(conn, _version):
 
 
 def _open_postings(conn, _version):
-    # Matching reads every open opening's current text. A deferred trigger keeps this copy, since a save adds an
-    # opening before the version it shows. It runs at commit, by when the transaction may have taken the workspace role
-    # again, so it writes as the owner.
+    # Matching reads every open opening's current text, and retention drops the embeddings none of them shows. A deferred
+    # trigger keeps this copy, since a save adds an opening before the version it shows. It runs at commit, by when the
+    # transaction may have taken the workspace role again, so it writes as the owner.
     conn.execute("SET LOCAL statement_timeout = '10min'")
     conn.execute("""CREATE TABLE rolewatch_index.open_postings (
                         opening_id bigint PRIMARY KEY,
@@ -262,6 +262,7 @@ def _open_postings(conn, _version):
                     SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
                     JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                     WHERE o.state='open';
+                    CREATE INDEX open_postings_embedding_key ON rolewatch_index.open_postings (embedding_key);
                     GRANT SELECT ON rolewatch_index.open_postings TO rolewatch_workspace;
                     ANALYZE rolewatch_index.open_postings""")
 
