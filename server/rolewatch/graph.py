@@ -770,7 +770,7 @@ def rank(state: State, runtime: Runtime[ScreeningAttempt]):
     except (PaidUsageLimit, *READ_ERRORS) as error:
         if attempt.rank_deadline is None and not goes_without(error, attempt):
             raise
-        # The score only orders the inbox, so an opening that can't be scored shows as fit left it, unscored and last.
+        # The score only orders the inbox, so an opening that can't be scored shows as fit left it, placed by its title.
         event("preference_rank_unavailable", level="warn",
               reason=error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error))
         return {}
