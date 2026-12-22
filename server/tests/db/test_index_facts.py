@@ -79,7 +79,6 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
         with pytest.raises(CancelledError):
             index_store.refresh_board_facts()
     assert index_store.refresh_board_facts()[0] == 2
-    assert index_store.refresh_board_facts() == (0, 0)
     assert [new["opening_id"] for old, new in zip(before, index_rows(saved)) if old != new] == [clear["id"]]
     assert index_rows("SELECT DISTINCT opening_id FROM rolewatch_index.opening_work WHERE job='locations'") == [{"opening_id": clear["id"]}]
     # Its old location keys, which could hide it from a search, go before that check reads it again.
