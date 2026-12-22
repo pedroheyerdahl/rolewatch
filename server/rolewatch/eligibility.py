@@ -4,6 +4,7 @@ Each rule checks one setting from the table in AI_WORKFLOWS.md section 2.2. `che
 order, so the deciding criterion is the first one that applies.
 """
 import json
+import re
 from dataclasses import dataclass
 from functools import cache
 from itertools import combinations
@@ -189,6 +190,39 @@ def applying_pay(facts, settings):
             if claim.value.currency == settings.pay_currency and claim.value.maximum
             and claim.value.period in PERIODS_PER_YEAR]
     return applying, caps
+
+
+# How a quote words a pay period, in the site's languages. Display only: `check` trusts just the periods code verified.
+SHOWN_PERIODS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|por|al)\s+|/\s*)(?:{nouns})\b", re.I)
+                 for period, adverbs, nouns in (
+                     ("annual", "annual(?:ly|i[sz]ed)?|yearly|anua(?:l|is|les)", "annum|year|yr|ano|año"),
+                     ("monthly", "monthly|mensa(?:l|is)|mensual(?:es)?", "month|mo|m[eê]s"),
+                     ("weekly", "weekly|semana(?:l|is|les)", "week|wk|semana"),
+                     ("daily", "daily|diári[ao]s?|diari[ao]s?", "day|d[ií]a"),
+                     ("hourly", "hourly", "hours?|hrs?|h|hora"))}
+
+
+def shown_period(claim):
+    named = [period for period, words in SHOWN_PERIODS.items() if words.search(claim.quote)]
+    return claim.value.period or (named[0] if len(named) == 1 else None)
+
+
+def shown_pay(facts, settings):
+    """The range the inbox shows: the span of the ranges that apply to the candidate, or of every range when none does,
+    among those in the first one's currency and period. None when a range has an end the reader could not read."""
+    claims = applying_pay(facts, settings)[0] or facts.pay.claims
+    if not claims:
+        return None
+    currency, period = claims[0].value.currency, shown_period(claims[0])
+    same = [claim for claim in claims if (claim.value.currency, shown_period(claim)) == (currency, period)]
+    # Another number beside a lone amount may be the end that was not read, as in `$150–220K`.
+    if any(not (claim.value.minimum and claim.value.maximum) and len(re.findall(r"\d[\d.,]*", claim.quote)) != 1
+           for claim in same):
+        return None
+    low, high = ([getattr(claim.value, end) for claim in same] for end in ("minimum", "maximum"))
+    # An open range leaves that end of the span open.
+    span = {"minimum": float(min(low)) if all(low) else None, "maximum": float(max(high)) if all(high) else None}
+    return {**span, "currency": currency, "period": period} if any(span.values()) else None
 
 
 def salary_minimum(facts, settings):

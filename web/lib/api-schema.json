@@ -1103,6 +1103,16 @@
             "title": "Outcome",
             "type": "string"
           },
+          "pay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobPay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "posted_at": {
             "anyOf": [
               {
@@ -1336,6 +1346,7 @@
           "company",
           "work_location",
           "salary",
+          "pay",
           "status",
           "next_action",
           "closed_at_stage",
@@ -1464,6 +1475,51 @@
         "title": "JobMetadata",
         "type": "object"
       },
+      "JobPay": {
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": ["annual", "monthly", "weekly", "daily", "hourly"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          }
+        },
+        "required": ["minimum", "maximum", "currency", "period"],
+        "title": "JobPay",
+        "type": "object"
+      },
       "JobQueueCounts": {
         "properties": {
           "totals": {
@@ -1570,6 +1626,16 @@
           "outcome": {
             "title": "Outcome",
             "type": "string"
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobPay"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "posted_at": {
             "anyOf": [
@@ -1707,6 +1773,7 @@
           "company",
           "work_location",
           "salary",
+          "pay",
           "status",
           "next_action",
           "closed_at_stage",
