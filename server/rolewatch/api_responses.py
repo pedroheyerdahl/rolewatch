@@ -30,12 +30,22 @@ class WorkLocation(BaseModel):
     posted: bool
 
 
+class JobPay(BaseModel):
+    minimum: float | None
+    maximum: float | None
+    currency: str
+    period: Literal["annual", "monthly", "weekly", "daily", "hourly"] | None
+
+
 class JobRow(BaseModel):
     id: str
     title: str
     company: str
     work_location: WorkLocation
+    # The published pay as text, for the details.
     salary: str | None
+    # The range screening read from it, for the list. None for pay without one.
+    pay: JobPay | None
     status: Literal[STATUSES]
     next_action: str | None
     closed_at_stage: Literal[APPLICATION_STAGES] | None

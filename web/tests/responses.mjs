@@ -9,6 +9,7 @@ export const pollingJob = {
   company: 'Example',
   work_location: { arrangement: 'remote', places: ['Brazil'], posted: false },
   salary: null,
+  pay: null,
   status: 'Not applied yet',
   next_action: null,
   closed_at_stage: null,

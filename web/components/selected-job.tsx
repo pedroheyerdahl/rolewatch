@@ -325,6 +325,8 @@ function JobPanel({
     inInbox && job.location_source === job.posting_url ? null : job.location_source;
   const locationSummarized = job.work_location.places.length > 2;
   const showFullLocation = !inInbox || locationSummarized;
+  // The inbox shows pay as text at the top unless it has a short form.
+  const showFullPay = !inInbox || !!job.pay;
   const reason = screenOutReason(job, t);
   const closingOutcome = isClosedApplication(job.status) ? job.status : null;
   const statuses = STATUSES.filter(
@@ -625,9 +627,9 @@ function JobPanel({
           ))}
         </details>
       )}
-      {(showFullLocation || locationSource || job.hq_evidence) && (
+      {(showFullLocation || showFullPay || locationSource || job.hq_evidence) && (
         <details className="posting" open={!inInbox && !locationSummarized}>
-          <summary>{inInbox ? t('Location evidence') : t('Location and compensation')}</summary>
+          <summary>{showFullPay ? t('Location and compensation') : t('Location evidence')}</summary>
           <dl className="posting-facts">
             {(showFullLocation || locationSource) && (
               <>
@@ -648,7 +650,7 @@ function JobPanel({
                 </dd>
               </>
             )}
-            {!inInbox && (
+            {showFullPay && (
               <>
                 <dt>{applicationView ? t('Published pay') : t('Published compensation')}</dt>
                 <dd>{job.salary ?? t('Not disclosed')}</dd>

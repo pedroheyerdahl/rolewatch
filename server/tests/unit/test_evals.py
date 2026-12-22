@@ -119,6 +119,13 @@ def test_a_flag_case_is_handled_right_when_visible_and_asking_or_hidden_by_a_set
     assert screening.flagged({**case, "result": {"outcome": current, **card}}) is right
 
 
+def test_ranking_orders_as_the_inbox_does():
+    rows = [{"current": "strong", "label": label, "title_closeness": closeness, **({"preference_score": score} if score else {})}
+            for label, score, closeness in (("skip", 90, .2), ("consider", 88, 1.0), ("skip", 80, .3), ("consider", None, .9))]
+    ranking = screening.ranking_summary(rows)
+    assert (ranking["pairwise"], ranking["unscored"]) == (.75, 1)
+
+
 def test_a_baseline_flag_case_is_scored_by_the_current_rule():
     # A report saved under an earlier rule stored its own verdict; both sides are judged from the saved card.
     row = {"label": "flag", "reason": "country-restriction", "original_queue": "inbox", "current": "excluded",

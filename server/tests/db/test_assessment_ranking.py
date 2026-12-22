@@ -3,6 +3,8 @@ from tests.search_fixtures import ingest_fixture, record_presence
 import pytest
 from psycopg.types.json import Jsonb
 
+from rolewatch.api import TITLE_CLOSENESS
+from rolewatch.evals.targets.screening import title_closeness
 from rolewatch.store import profile_data, save_profile
 
 
@@ -56,6 +58,23 @@ def test_recommended_orders_by_preference_score_before_paginating(api_client, ra
     assert "preference_score" not in first["jobs"][0]
     assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][1]["fit"]
     assert api_client.get("/api/jobs/above-target").json()["fit"]["pay"] == third["jobs"][0]["fit"]["pay"] == "preferred_currency"
+
+
+def test_recommended_fuses_the_score_with_title_closeness(api_client, conn, ranked_jobs):
+    titles = {"legacy-plausible": "Analytics Engineer", "above-minimum": "Staff Data Engineer",
+              "role-unknown": "Senior Data Platform Engineer"}
+    for job_id, title in titles.items():
+        conn.execute("UPDATE jobs SET title=%s WHERE id=%s", (title, job_id))
+    targets = ["Staff Data Engineer", "Data Platform Engineer"]
+    save_profile(conn, {**profile_data(conn), "criteria": {"residence": "BR", "titles": targets}})
+    closeness = conn.execute(f"SELECT j.title,{TITLE_CLOSENESS} AS closeness FROM jobs j").fetchall()
+    assert {row["title"]: row["closeness"] for row in closeness} == {
+        row["title"]: pytest.approx(title_closeness(row["title"], targets)) for row in closeness}
+
+    jobs = api_client.get("/api/jobs/browse", params={"queue": "review", "q": "Assessment ranking fixture"}).json()["jobs"]
+    # The exact title passes a higher score, and a job still waiting for its score is placed by its title.
+    assert [job["id"] for job in jobs] == ["above-minimum", "legacy-plausible", "pay-unknown", "location-unknown",
+                                           "role-unknown", "above-target", "requirements-gap"]
 
 
 def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, ranked_jobs):

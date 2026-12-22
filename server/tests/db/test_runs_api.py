@@ -372,20 +372,22 @@ def preset_jobs(conn, profile):
 
 def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, profile):
     pay = "USD 150,000 per year"
+    short = {"minimum": None, "maximum": 150000, "currency": "USD", "period": "annual"}
     posting = {**POSTING, "description": f"Build production systems. Salary: {pay}.", "salary": "Not disclosed"}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
     job_id = store.posting_id(posting)
     record_status(conn, job_id, "Submitted")
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
-                 (Jsonb({"outcome": "plausible", "published_pay_quote": pay}), job_id))
+                 (Jsonb({"outcome": "plausible", "published_pay_quote": pay, "published_pay": short}), job_id))
 
     def published():
         return api_client.get("/api/jobs/browse", params={"queue": "applications", "pay": "published"}).json()["jobs"]
 
-    assert [job["salary"] for job in published()] == [pay]
+    assert [(job["salary"], job["pay"]) for job in published()] == [(pay, short)]
     assert not version_posting(conn, {**posting, "description": "Build production systems. Ask about pay."}, profile, run)
-    assert api_client.get(f"/api/jobs/{job_id}").json()["salary"] is None
+    stale = api_client.get(f"/api/jobs/{job_id}").json()
+    assert (stale["salary"], stale["pay"]) == (None, None)
     assert published() == []
 
 

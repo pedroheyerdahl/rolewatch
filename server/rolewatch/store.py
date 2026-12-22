@@ -99,6 +99,10 @@ def _drop_unused(conn, _version):
                     WHERE state='complete' AND result ? 'detail_pending'""")
 
 
+def _title_similarity(conn, _version):
+    conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+
+
 def _drop_review_state(conn, _version):
     # Nothing asks a person to accept a result since December 5. The jobs that waited on one keep their result, and a job
     # someone declined keeps its own status. The next release drops the empty review column.
@@ -109,7 +113,7 @@ def _drop_review_state(conn, _version):
 
 
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
-              (82, _drop_review_state))
+              (82, _title_similarity), (83, _drop_review_state))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
