@@ -230,9 +230,9 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
                             (id,auth_subject,email,first_matches_email_due_at,first_matches_email_retry_at)
                         VALUES (gen_random_uuid(),'user_bob','bob@example.test',now()-interval '2 hours',
                                 now()+interval '5 minutes')""")
-        # A crawl finished hours ago with its coverage report. Today's discovery ran.
+        # A crawl finished hours ago and was marked settled. Today's discovery ran.
         conn.execute("""INSERT INTO rolewatch_index.crawl_runs (slot,state,finished_at,summary)
-                        VALUES (now(),'complete',now()-interval '4 hours','{"description_facts":{"unread":3}}')""")
+                        VALUES (now(),'complete',now()-interval '4 hours','{"description_facts":{"open":3}}')""")
         conn.execute("INSERT INTO rolewatch_index.harvests (crawl) VALUES (%s)",
                      (f"discovery-{datetime.now(UTC).date().isoformat()}",))
         # A Workday site the daily dataset leaves out has gone two days without a complete read.

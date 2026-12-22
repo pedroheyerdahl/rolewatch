@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_crawl, index_facts, index_match, index_store, index_text, index_version,
+from rolewatch import (api, description_facts, index_crawl, index_match, index_store, index_text, index_version,
                        screening_runs, store, workday_feed, worker)
 from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
@@ -96,7 +96,6 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     store.save_posting_facts(location, key, facts)
     with store.db(control=True) as conn:
         assert not index_store.unchecked_versions(conn, location, [match["id"]])
-        assert index_facts.coverage_counts(conn, location)["workday"]["on_demand"] == 1
     assert not index_match.match(None, {}, settings)
     assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))
     with store.db(control=True) as conn:

@@ -408,7 +408,7 @@ def _audit_ranking(conn, vectors, settings, steps, labels):
     def observed_openings():
         nonlocal pool_size, embedded
         # Count the whole fetched page, even when the cut fills partway through checking it.
-        for opening, score in index_match.ordered_candidates(conn, vectors, settings, limit):
+        for opening, score in index_match.ordered_candidates(conn, vectors, settings):
             pool_size += 1
             embedded += score is not None
             if pool_size <= report_depth:
@@ -485,8 +485,8 @@ def backtest(hand_labels, decision_set=None, query_replies=None):
         workspaces = {str(row["workspace_id"]) for row in conn.execute(f"""
             SELECT DISTINCT j.workspace_id FROM jobs j WHERE {DECIDED} OR j.restore_override IS NOT NULL
         """)}
-        has_embeddings = conn.execute(f"""SELECT EXISTS (
-            SELECT FROM ({index_match.OPEN_POSTINGS}) p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
+        has_embeddings = conn.execute("""SELECT EXISTS (
+            SELECT FROM rolewatch_index.open_postings p JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key
             WHERE e.model=%s
         ) AS found""", (index_match.embedding_model(),)).fetchone()["found"]
     recorder = Recorder("replay", query_replies, shared_replies=True, private=True) if query_replies else None

@@ -109,9 +109,7 @@ def _drop_embeddings(conn, apply, totals, _bench):
             WITH batch AS (SELECT text_digest,model,embedding FROM rolewatch_index.embeddings
                            WHERE text_digest>%(after)s ORDER BY text_digest LIMIT {EMBEDDING_BATCH}),
             unused AS (SELECT * FROM batch b WHERE NOT EXISTS (
-                SELECT FROM rolewatch_index.posting_versions v
-                JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='open'
-                WHERE v.embedding_key=b.text_digest))
+                SELECT FROM rolewatch_index.open_postings p WHERE p.embedding_key=b.text_digest))
             SELECT (SELECT max(text_digest) FROM batch) AS last,count(*) AS rows,
                    coalesce(sum(pg_column_size(embedding)),0) AS bytes,array_agg(text_digest) AS digests
             FROM unused""", {"after": after}).fetchone()

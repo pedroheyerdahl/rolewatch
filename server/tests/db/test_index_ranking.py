@@ -5,12 +5,12 @@ from base64 import b64encode
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openai import OpenAIError
-from psycopg import sql
 
 from rolewatch import (api, index_crawl, index_facts, index_match, index_store, index_version,
                        paid_usage, store)
@@ -18,7 +18,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
 from rolewatch.index_match import ensure_search_indexes
-from rolewatch.posting_facts import Claim, Fact, PostingFacts
+from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from tests.search_fixtures import new_workspace
 from tests.index_fixtures import BOARD, SLOT, crawl, index_rows, listing, openings, ranked_scores
 
@@ -252,7 +252,7 @@ def test_crawls_share_the_daily_background_ceiling_and_pick_up_older_open_postin
     ]
 
 
-def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, monkeypatch):
+def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
     boards.rows[BOARD] = [listing(number) for number in range(1, 121)]
     crawl()
     model = index_match.embedding_model()
@@ -264,8 +264,8 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
                      (model,))
     with store.db(control=True) as conn:
         conn.execute("CREATE INDEX openings_role_places ON rolewatch_index.openings (city_keys)")
-    assert sorted(ensure_search_indexes(dimensions=2)) == sorted(index_match.search_indexes(2))
-    assert ensure_search_indexes(dimensions=2) == []
+    assert sorted(ensure_search_indexes()) == sorted(index_match.search_indexes())
+    assert ensure_search_indexes() == []
     # The retired index is gone, and a posting naming hundreds of stores still fits the dedup indexes.
     with store.db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',role_key='advisor',
@@ -279,38 +279,25 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
-        # A first pass settles the cut; reading the whole pool takes deeper passes and keeps the same order.
-        assert ranked_scores(conn, vectors, Settings(), limit=10) == exact[:10]
-        assert ranked_scores(conn, vectors, Settings(), limit=1) == exact[:1]
-        conn.execute("SET LOCAL enable_seqscan = off")
-        plan = conn.execute(sql.SQL("EXPLAIN {}").format(index_match.nearest_query(2)),
-            index_match._pool_params(conn, Settings()) | {"vector": "[1,0]", "depth": 5}).fetchall()
-        assert index_match.ann_index_name(model) in str(plan)
-        assert "SubPlan" in str(plan)
-    with store.db(control=True) as conn:
-        assert ranked_scores(conn, vectors, Settings()) == exact
-    # A five-job preview should start screening after the first pass when the top five all qualify.
+        # Reading the whole pool takes more pages and keeps the same order.
+        with monkeypatch.context() as paged:
+            paged.setattr(index_match, "FIRST_DEPTH", 10)
+            assert ranked_scores(conn, vectors, Settings()) == exact
+    # A five-job preview ranks once: every page compares the whole index again.
     with monkeypatch.context() as preview:
-        nearest = Mock(wraps=index_match.nearest)
-        preview.setattr(index_match, "nearest", nearest)
+        bounded = Mock(wraps=index_match.bounded)
+        preview.setattr(index_match, "bounded", bounded)
         preview.setattr(index_match, "query_vectors", lambda _: vectors)
         matches = index_match.match(None, {}, Settings(), limit=5)
         assert [row["id"] for row in matches] == [opening for opening, _ in exact[:5]]
-        assert nearest.call_count == len(vectors)
-    # A graph scan that pgvector's memory budget ends early returns short; ranking still reads the whole pool.
-    scan = index_match.nearest
-    monkeypatch.setattr(index_match, "nearest", lambda conn, vector, params, depth, exact=False: (
-        scan(conn, vector, params, depth, exact=exact) if exact else scan(conn, vector, params, depth)[:3]))
-    with store.db(control=True) as conn:
-        assert ranked_scores(conn, vectors, Settings()) == exact
-    monkeypatch.setattr(index_match, "nearest", scan)
+        assert [call.args[2]["depth"] for call in bounded.call_args_list if "depth" in call.args[2]] == [index_match.FIRST_DEPTH]
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
-        conn.execute("""INSERT INTO rolewatch_index.location_keys
-                            (opening_id,version,revision,read_digests,reads_saved,keys,confirmed)
-                        SELECT o.id,o.current_version,%s,'{}','{}',NULL,%s
-                        FROM rolewatch_index.openings o
+        conn.execute("""WITH list AS (INSERT INTO rolewatch_index.location_key_lists (id,revision,confirmed)
+                                      VALUES (gen_random_uuid(),%s,%s) RETURNING id)
+                        INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
+                        SELECT o.id,o.current_version,'{}',(SELECT id FROM list),'0' FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                         WHERE o.id=ANY(%s)""",
                      (index_match.location_keys_revision(), search_keys(Settings()), list(confirmed)))
@@ -320,57 +307,67 @@ def test_ranking_reads_the_hnsw_index_in_the_exact_order(boards, operator_url, m
         assert ranked_scores(conn, vectors, Settings()) == boosted
     with psycopg.connect(operator_url()) as conn:
         conn.execute("UPDATE pg_index SET indisvalid=false WHERE indexrelid=%s::regclass",
-                     (f"rolewatch_index.{index_match.ann_index_name(model)}",))
-    assert ensure_search_indexes(dimensions=2) == [index_match.ann_index_name(model)]
+                     ("rolewatch_index.openings_role",))
+    assert ensure_search_indexes() == ["openings_role"]
 
 
 def test_stale_key_lookup_starts_from_the_smaller_side_of_the_scan(disposable_database):
     with store.db(control=True) as conn:
         steps = list(index_match.fact_steps())
-        revision = index_match.location_keys_revision()
+        current = uuid4()
 
         def plan(horizon):
             return str(conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
-                                    {"steps": steps, "revision": revision, "horizon": horizon}).fetchall())
+                                    {"steps": steps, "current_lists": [current], "horizon": horizon}).fetchall())
 
         # A new revision has few keys but a backlog of saved reads.
+        conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP CONSTRAINT version_board_facts_opening_id_version_fkey")
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_xid)
                         SELECT %s,md5(n::text),'{}',n::text::xid8 FROM generate_series(1,50000) n""", (steps[0],))
-        conn.execute("ANALYZE rolewatch_index.saved_facts")
-        conn.execute("ANALYZE rolewatch_index.location_keys")
+        conn.execute("""INSERT INTO rolewatch_index.version_board_facts (opening_id,version,revision,facts,location_digest)
+                        SELECT n,'v','','{}',md5(n::text) FROM generate_series(1,50000) n""")
+        conn.execute("CREATE INDEX board_location_digest ON rolewatch_index.version_board_facts (location_digest)")
+        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
+                        SELECT n,'v','{}',CASE WHEN n<=10 THEN %s ELSE %s END,'0' FROM generate_series(1,50000) n""",
+                     (current, uuid4()))
+        conn.execute("ANALYZE rolewatch_index.saved_facts,rolewatch_index.version_board_facts,"
+                     "rolewatch_index.location_keys")
         assert "saved_facts_pkey" in plan("0")
 
         # After a complete scan, only the newest reads need a lookup against the keys.
-        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,revision,read_digests,reads_saved)
-                        SELECT n,'v',%s,ARRAY[md5(n::text)],'{}' FROM generate_series(1,5000) n""", (revision,))
+        conn.execute("UPDATE rolewatch_index.location_keys SET list_id=%s", (current,))
         conn.execute("ANALYZE rolewatch_index.location_keys")
-        assert "location_keys_read_digests" in plan("49990")
+        assert "saved_facts_saved_xid" in plan("49990")
 
 
 def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monkeypatch, caplog):
-    boards.rows[BOARD] = [listing(1), listing(2)]
+    text = "Applicants must live in the United States."
+    boards.rows[BOARD] = [listing(1), listing(2, content=text), listing(3)]
     crawl()
-    first, _ = index_rows("""SELECT o.id,v.embedding_key FROM rolewatch_index.openings o JOIN
-        rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version) ORDER BY o.id""")
-    vector = [1.0, *([0.0] * (index_match.EMBEDDING_DIMENSIONS - 1))]
+    first, second, _ = index_rows("SELECT opening_id AS id,location_digest FROM rolewatch_index.version_board_facts ORDER BY 1")
+    in_us = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description", quote=text)
     with store.db(control=True) as conn:
-        conn.execute("INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding) VALUES (%s,%s,%s::halfvec)",
-                     (first["embedding_key"], index_match.embedding_model(), index_match.vector_text(vector)))
-    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [vector])
+        store.save_posting_facts(index_match.fact_steps()[0], second["location_digest"],
+                                 PostingFacts(work_options=Fact(claims=[in_us])), conn=conn)
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     monkeypatch.setattr(index_match, "MATCH_SECONDS", 1)
-    # The unembedded tail outlasts the deadline: its statement is cancelled, and the snapshot still checks and returns
-    # the embedded candidate ranked before it, from the page that was still filling.
-    monkeypatch.setattr(index_match, "UNEMBEDDED", "SELECT %(model)s::text AS model, pg_sleep(30) AS id")
+    # The check drops the second opening, so the match needs another page. That one outlasts the deadline: its statement
+    # is cancelled, and the match returns the candidate from the first.
+    monkeypatch.setattr(index_match, "FIRST_DEPTH", 2)
+    monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2)
+    monkeypatch.setattr(index_match, "RANKED", index_match.RANKED.replace(
+        "WHERE p.", "WHERE (%(offset)s = 0 OR pg_sleep(30) IS NOT NULL) AND p."))
     caplog.clear()
+    settings = Settings(work_arrangements=["remote"], residence="BR")
     started = datetime.now()
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, Settings())] == [first["id"]]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [first["id"]]
     assert datetime.now() - started < timedelta(seconds=10)
     cut, = [record for record in caplog.records if record.message == "index_match_cut"]
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))
 
 
-def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards, monkeypatch):
+def test_location_keys_catch_up_on_every_selection_before_the_slow_steps(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
     step = index_match.fact_steps()[0]
@@ -378,17 +375,18 @@ def test_location_keys_catch_up_on_every_selection_before_the_paid_reads(boards,
         for row in conn.execute("SELECT location_digest FROM rolewatch_index.version_board_facts").fetchall():
             store.save_posting_facts(step, row["location_digest"], PostingFacts(), conn=conn)
 
-    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys WHERE revision=%s"
+    current = "SELECT count(*) AS n FROM rolewatch_index.location_keys k JOIN rolewatch_index.location_key_lists l ON l.id=k.list_id WHERE l.revision=%s"
 
     def refused(**_):
-        # Paid reads can run for an hour or be cut short by a deploy, so the keys are already current.
+        # The code check and the paid reads can run for an hour or be cut short by a deploy, so the keys are already
+        # current.
         assert index_rows(current, index_match.location_keys_revision()) == [{"n": 3}]
-        raise RuntimeError("The batch upload was refused")
+        raise RuntimeError("The code check failed")
 
-    monkeypatch.setattr(index_facts, "run_index_facts", refused)
+    monkeypatch.setattr(index_facts, "settle_locations", refused)
     monkeypatch.setattr(index_facts, "KEYS_PER_SCAN", 1)
-    # A selection publishes every key due, one scan page after another, before the paid step.
-    with pytest.raises(RuntimeError, match="batch upload was refused"):
+    # A selection publishes every key due, one scan page after another, before those steps.
+    with pytest.raises(RuntimeError, match="code check failed"):
         index_facts.poll_index_facts(select=True)
 
 

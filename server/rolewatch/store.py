@@ -215,6 +215,75 @@ def _drop_invitations(conn, _version):
                     ALTER TABLE rolewatch_control.workspaces DROP COLUMN invite_source""")
 
 
+def _location_key_lists(conn, _version):
+    # The keys change place, not value, so matching keeps its location filter from the first query after the deploy.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""CREATE TABLE rolewatch_index.location_key_lists (
+                        id uuid PRIMARY KEY,
+                        revision text NOT NULL,
+                        keys text[],
+                        confirmed text[] NOT NULL
+                    );
+                    ALTER TABLE rolewatch_index.location_keys RENAME TO location_keys_old;
+                    ALTER INDEX rolewatch_index.location_keys_pkey RENAME TO location_keys_old_pkey;
+                    CREATE TABLE rolewatch_index.location_keys (
+                        opening_id bigint NOT NULL,
+                        snapshot_xmin xid8 NOT NULL,
+                        list_id uuid NOT NULL,
+                        version text NOT NULL,
+                        reads_saved timestamptz[] NOT NULL
+                    );
+                    INSERT INTO rolewatch_index.location_keys (opening_id,snapshot_xmin,list_id,version,reads_saved)
+                    SELECT k.opening_id,k.snapshot_xmin,md5(ROW(k.revision,k.keys,k.confirmed)::text)::uuid,k.version,k.reads_saved
+                    FROM rolewatch_index.location_keys_old k
+                    JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(k.opening_id,k.version);
+                    INSERT INTO rolewatch_index.location_key_lists (id,revision,keys,confirmed)
+                    SELECT DISTINCT md5(ROW(revision,keys,confirmed)::text)::uuid,revision,keys,confirmed
+                    FROM rolewatch_index.location_keys_old;
+                    DROP TABLE rolewatch_index.location_keys_old;
+                    ALTER TABLE rolewatch_index.location_keys ADD PRIMARY KEY (opening_id);
+                    CREATE INDEX location_keys_list ON rolewatch_index.location_keys (list_id);
+                    GRANT SELECT ON rolewatch_index.location_keys,rolewatch_index.location_key_lists TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.location_keys,rolewatch_index.location_key_lists""")
+
+
+def _open_postings(conn, _version):
+    # Matching reads every open opening's current text, and retention drops the embeddings none of them shows. A deferred
+    # trigger keeps this copy, since a save adds an opening before the version it shows. It runs at commit, by when the
+    # transaction may have taken the workspace role again, so it writes as the owner.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""CREATE TABLE rolewatch_index.open_postings (
+                        opening_id bigint PRIMARY KEY,
+                        version text NOT NULL,
+                        embedding_key text NOT NULL
+                    );
+                    CREATE FUNCTION rolewatch_index.show_open_posting() RETURNS trigger LANGUAGE plpgsql
+                        SECURITY DEFINER SET search_path = pg_catalog AS $$
+                        BEGIN
+                            DELETE FROM rolewatch_index.open_postings p WHERE p.opening_id=COALESCE(NEW.id,OLD.id)
+                                AND NOT EXISTS (SELECT FROM rolewatch_index.openings o WHERE o.id=p.opening_id AND o.state='open');
+                            INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key)
+                            SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+                            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                            WHERE o.id=NEW.id AND o.state='open'
+                            ON CONFLICT (opening_id) DO UPDATE SET version=EXCLUDED.version,embedding_key=EXCLUDED.embedding_key;
+                            RETURN NULL;
+                        END $$;
+                    CREATE CONSTRAINT TRIGGER openings_added_posting AFTER INSERT OR DELETE ON rolewatch_index.openings
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rolewatch_index.show_open_posting();
+                    CREATE CONSTRAINT TRIGGER openings_changed_posting AFTER UPDATE ON rolewatch_index.openings
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                        WHEN ((OLD.state,OLD.current_version) IS DISTINCT FROM (NEW.state,NEW.current_version))
+                        EXECUTE FUNCTION rolewatch_index.show_open_posting();
+                    INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key)
+                    SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                    WHERE o.state='open';
+                    CREATE INDEX open_postings_embedding_key ON rolewatch_index.open_postings (embedding_key);
+                    GRANT SELECT ON rolewatch_index.open_postings TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.open_postings""")
+
+
 def _one_job_per_opening(conn, _version):
     # Each job names the one opening it is: of those it links to, one still open, then the one that holds its own
     # posting. A decided job saved without a link gets the only opening that shares its keys.
@@ -264,7 +333,7 @@ def _one_job_per_opening(conn, _version):
 
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
-              (86, _drop_invitations), (89, _one_job_per_opening))
+              (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 FACT_READ_LOCK = 111931
