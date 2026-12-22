@@ -7,7 +7,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from contextvars import copy_context
 from dataclasses import dataclass
@@ -92,7 +92,7 @@ def process_rescreen(run):
                 return
 
 
-def process_run(run, submit_watch=None):
+def process_run(run):
     if run["kind"] == "rescreen":
         process_rescreen(run)
         return
@@ -101,24 +101,8 @@ def process_run(run, submit_watch=None):
                                (run["id"],)).fetchone()
     try:
         if not matched:  # A resumed run keeps the matching it already committed.
-            with stage("collection"):
-                if submit_watch is None:
-                    failed = index_crawl.refresh_watched(run)
-                else:
-                    with db() as conn:
-                        due, failed = index_store.watched_refresh_state(conn, run["collection_started_at"])
-                    if due:
-                        refresh = submit_watch(run)
-                        while not wait((refresh,), timeout=1).done:
-                            with db() as conn:
-                                check_run_cancelled(conn, run["id"])
-                        failed = refresh.result()
-                with db() as conn:
-                    check_run_cancelled(conn, run["id"])
-                if failed:
-                    event("watched_refresh_incomplete", level="warn")
             with stage("index_match"):
-                index_cascade.live_run(run, collection_failed=failed)
+                index_cascade.live_run(run)
     except (APIError, PaidUsageLimit, TimeoutError, index_cascade.ProfileChanged) as error:
         with db() as conn:
             check_run_cancelled(conn, run["id"], lock=True)
@@ -301,7 +285,7 @@ def maintenance_tick():
         event("stop_alert_publish_failed", level="warn", reason="database_error")
 
 
-def run_claimed(run, submit_watch=None):
+def run_claimed(run):
     with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),
           bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
           background_work(run["background"]),
@@ -317,7 +301,7 @@ def run_claimed(run, submit_watch=None):
             with db() as conn:
                 check_run_cancelled(conn, run["id"])
             with stage("run", kind=run["kind"]):
-                process_run(run, submit_watch)
+                process_run(run)
         except CancelledError:
             pass
         except WorkspaceBlocked:
@@ -474,7 +458,7 @@ def worker_pool_size(jobs):
     matches holding the index's openings and its workspace at once, and each assessment holds its fact-read claim's
     session while a cold read borrows a second, so both count twice. Add the boards and slow sites crawls' writers and
     known-posting reads (index_crawl), the Workday file's writers and the board facts refresh, and the pages the
-    embedding pass saves at once. The watch lock sessions reserve one each within this budget."""
+    embedding pass saves at once."""
     return (2 * CONCURRENT_RUNS + len(jobs) + 1 + 2 * index_crawl.INDEX_WRITERS
             + 2 * screening_runs.CONCURRENT_ASSESSMENTS + index_match.EMBEDDING_CONCURRENCY)
 
@@ -502,12 +486,12 @@ def start_due(jobs, runs, now, hour):
             job.started, job.hour = now, hour
 
 
-def drain(claimed, crawls, watched_refreshes, stop_work):
+def drain(claimed, crawls, stop_work):
     """Start nothing new. Crawls end their reads in flight, save them and stop, and the next worker resumes."""
     draining_since = monotonic()
     while monotonic() - draining_since < DRAIN_SECONDS:
         crawl_futures = {job.future for job in crawls if job.future is not None}
-        if not watched_refreshes and all(crawl.done() for crawl in crawl_futures):
+        if all(crawl.done() for crawl in crawl_futures):
             stop_work()
             if all(future.done() for future in claimed):
                 try:
@@ -530,22 +514,13 @@ def check_owner_alive(worker_id):
             raise RuntimeError("The worker lost its database session")
 
 
-def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_work):
+def worker_loop(worker_id, jobs, runs, assessments, *, stop_work):
     active_runs = set()
     active_assessments = set()
-    watched_refreshes = set()
-
-    def submit_watch(run):
-        future = watch_pool.submit(copy_context().run, index_crawl.refresh_watched, run)
-        watched_refreshes.add(future)
-        future.add_done_callback(watched_refreshes.discard)
-        return future
-
     final_attempt = last_tick = None
     while True:
         if worker_draining():
-            drain(active_runs | active_assessments, [job for job in jobs if job.name.startswith("crawl_")],
-                  watched_refreshes, stop_work)
+            drain(active_runs | active_assessments, [job for job in jobs if job.name.startswith("crawl_")], stop_work)
             return
         # A claimed run or assessment that fails to save its own outcome stays claimed by this live worker, so the
         # failure ends the worker and the next one recovers the claim.
@@ -566,7 +541,7 @@ def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_wor
                 run = screening_runs.claim_run(conn, worker_id)
             if not run:
                 break
-            active_runs.add(runs.submit(copy_context().run, run_claimed, run, submit_watch if watch_pool else None))
+            active_runs.add(runs.submit(copy_context().run, run_claimed, run))
 
         # Refill free slots as calls finish, except while isolating a final attempt.
         slots = screening_runs.CONCURRENT_ASSESSMENTS - len(active_assessments)
@@ -662,14 +637,13 @@ def main():
                 if worker_id is None:
                     return
                 jobs = background_jobs(worker_id, admin_subject(), send_emails)
-                with (connection_pool(max_size=worker_pool_size(jobs) - CONCURRENT_RUNS) as connections,
+                with (connection_pool(max_size=worker_pool_size(jobs)) as connections,
                       bind_connection_pool(connections),
                       ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
                       ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + len(jobs)) as runs,
-                      ThreadPoolExecutor(max_workers=CONCURRENT_RUNS) as watch_pool,
                       stop_worker_work_on_exit() as stop_work):
                     queue_policy_rechecks()
-                    worker_loop(worker_id, jobs, runs, assessments, watch_pool, stop_work=stop_work)
+                    worker_loop(worker_id, jobs, runs, assessments, stop_work=stop_work)
         except Exception as exc:
             event("worker_pass_failed", level="error", reason=failure_reason(exc))
             raise

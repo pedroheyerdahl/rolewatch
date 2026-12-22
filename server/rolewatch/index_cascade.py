@@ -85,15 +85,12 @@ def _rank_candidates(run, criteria, settings):
         return [], reason
 
 
-def live_run(run, *, collection_failed=False):
+def live_run(run):
     profile, settings = workspace_settings()
     criteria = store.criteria_from(profile)
     candidates, rank_error = _rank_candidates(run, criteria, settings)
-    ranked = {row["id"] for row in candidates}
-    with store.db() as conn:
-        subscribed, watched, reposts = index_store.watched_ads(conn)
+    ranked = {row["id"] for row in candidates if row["ranked"]}
     with store.db(control=True) as conn:
-        candidates.extend(index_store.match_postings(conn, [(id, version) for id, version in watched.items() if id not in ranked]))
         # Prioritize closure checks on candidates missing from the daily Workday file. Screening never waits for them.
         index_store.request_closure_checks(conn, [row["id"] for row in candidates])
     snapshot = store.screening_profile(profile)
@@ -115,10 +112,6 @@ def live_run(run, *, collection_failed=False):
             repaired = index_store.repair_split_links(
                 conn, [row["id"] for row in batch], [store.posting_id(row["posting"]) for row in batch],
             )
-            subscribed_ids = [row["id"] for row in batch if row["id"] in watched]
-            watches = index_store.lock_watched_openings(conn, subscribed_ids) if subscribed_ids else []
-            current_watches = {ad["opening_id"] for ad in watches}
-            complete_reads = {(ad["opening_id"], ad["source_id"], ad["complete_read"]) for ad in watches}
             profile = store.profile_data(conn, lock=True)
             if (store.screening_profile(profile) != snapshot
                     or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
@@ -126,8 +119,6 @@ def live_run(run, *, collection_failed=False):
             links, matched_jobs, queued = [], [], 0
             for row in batch:
                 opening_id = row["id"]
-                if opening_id not in ranked and opening_id not in current_watches:
-                    continue
                 known = reusable.get(opening_id)
                 # A previously linked identity can be counted as seen without refreshing the job.
                 if (known and known["job_id"] not in repaired and known["linked"]
@@ -136,15 +127,9 @@ def live_run(run, *, collection_failed=False):
                         links.append((known["job_id"], opening_id, True))
                     matched_jobs.append(known["job_id"])
                     continue
-                allow_new = known is not None or row["posting"]["title"] not in skipped
-                if not allow_new and opening_id not in current_watches:
+                if known is None and row["posting"]["title"] in skipped:
                     continue
-                current_reposts = [(ad, urls) for ad, urls, source, read in reposts.get(opening_id, ())
-                                   if (opening_id, source, read) in complete_reads]
-                job_id, inserted = store.ingest_posting(
-                    conn, row, profile, run["id"], reposts=current_reposts, claimed=matched_jobs,
-                    allow_new=allow_new,
-                )
+                job_id, inserted = store.ingest_posting(conn, row, profile, run["id"])
                 if job_id:
                     links.append((job_id, opening_id, opening_id in ranked))
                     matched_jobs.append(job_id)
@@ -160,13 +145,9 @@ def live_run(run, *, collection_failed=False):
                 screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
                                                    inbox_changed=bool(links or repaired))
 
-    issue = ((triage.issue if triage else None) or ("posting_changed" if saved != len(candidates) else None)
-             or ("watched_board_unread" if collection_failed else None))
+    issue = (triage.issue if triage else None) or ("posting_changed" if saved != len(candidates) else None)
     state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
-        # Cancellation locks the run before changing the inbox revision.
-        if subscribed and index_store.retire_watched_sightings(conn):
-            screening_runs.mark_inbox_changed(conn)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
                                      seen=saved, category=issue, error=rank_error)

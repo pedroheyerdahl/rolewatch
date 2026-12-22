@@ -300,7 +300,8 @@ def mark_run_failed(conn, run_id):
         conn.execute("UPDATE run_steps SET state='error' WHERE run_id=%s AND state='running'", (run_id,))
 
 
-RECHECKABLE = f"{CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}"
+# A job from before the index keeps its verdict: no saved version says what its board stated.
+RECHECKABLE = f"{CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED} AND j.posting ? '{index_version.INDEX_BOARD_VERSION}'"
 # Look up one current assessment by its key. A flat join can scan the workspace once per job.
 CURRENT_OPEN_ASSESSMENTS = f"""
     FROM jobs j JOIN LATERAL (
@@ -612,10 +613,7 @@ def prepare_assessment(conn, task):
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
         snapshot = task["input"]
         same_policy = snapshot.get("policy") == store.POLICY
-        # Only a posting the index does not hold reads its board facts from its job, which keeps that payload.
-        source = None if same_policy else conn.execute("SELECT posting FROM jobs WHERE id=%s",
-                                                      (task["job_id"],)).fetchone()["posting"]
-        posting = store.with_board_facts(snapshot["posting"], source, reread=not same_policy, conn=conn)
+        posting = store.with_board_facts(snapshot["posting"], conn=conn)
         profile = snapshot["profile"] if same_policy else store.screening_profile(snapshot["profile"])
         version = (task["version"] if same_policy and posting is snapshot["posting"] else
                    store.assessment_version(posting, profile, store.POLICY))

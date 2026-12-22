@@ -20,7 +20,7 @@ from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening, source_discovery
 from rolewatch.evals.targets.screening import replay_summary
 from rolewatch.posting_facts import ApplicationRequirement, Claim, Fact, PostingFacts, WorkOption
-from rolewatch.store import posting_board_facts
+from rolewatch.evals.posting_facts_sample import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 

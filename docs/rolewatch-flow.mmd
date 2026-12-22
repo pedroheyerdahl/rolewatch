@@ -39,7 +39,7 @@ config:
 ---
 flowchart TB
     accTitle: Rolewatch services and integrations
-    accDescr: Source discovery uses Exa to find boards and careers sites for the shared job index. The worker checks watched boards and matches indexed openings against workspace preferences. Both paths feed evidence-based screening. PostgreSQL stores the index, assessments, and saved decisions.
+    accDescr: Source discovery uses Exa to find boards and careers sites for the shared job index. The worker matches indexed openings against workspace preferences, and evidence-based screening checks each match. PostgreSQL stores the index, assessments, and saved decisions.
 
     subgraph rolewatch[Rolewatch]
         web("Next.js<br/>Job search workspace") --> api("FastAPI<br/>Workspace API")
@@ -47,8 +47,7 @@ flowchart TB
 
         subgraph worker[Python worker]
             discovery("Source discovery"):::workflow -->|Registers sources| crawl("Index crawl"):::workflow
-            watched("Refresh watched boards"):::workflow --> screening("LangGraph screening<br/>Posting evidence and profile"):::workflow
-            match("Match workspace preferences"):::workflow --> screening
+            match("Match workspace preferences"):::workflow --> screening("LangGraph screening<br/>Posting evidence and profile"):::workflow
         end
 
         crawl --> index("PostgreSQL<br/>Shared job index")

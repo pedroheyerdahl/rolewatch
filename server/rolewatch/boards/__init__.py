@@ -194,13 +194,6 @@ def _board_index(url):
     raise ValueError("Use a supported company board or a job link from that board, such as Greenhouse, Lever, or Ashby.")
 
 
-def with_greenhouse_pay(posting, ranges, *, salary=None):
-    raw = {**(posting.get("raw") or {}), "pay_input_ranges": ranges}
-    if salary is None:
-        salary, _ = ADAPTERS["greenhouse"].salary(raw)
-    return {**posting, "raw": raw, "salary": salary}
-
-
 def posting_employment(raw):
     """Read employment types from structured board metadata."""
     candidates = [raw.get(key) for key in ("employmentType", "typeOfEmployment", "timeType")]

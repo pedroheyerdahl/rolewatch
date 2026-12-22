@@ -5,20 +5,20 @@ from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecut
 from contextlib import nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
-from heapq import nsmallest
 from itertools import takewhile
 from queue import Full, Queue
 from threading import BoundedSemaphore, Event
-from time import monotonic, sleep
+from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 import psycopg
 
-from . import content_hash, index_coverage, index_match, index_store, paid_usage, source_http, store
+from . import index_coverage, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS, FEEDS, ats_lead, feeds, workday
+from .boards.facts import board_facts
 from .boards.common import opening_path, url_parts
-from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
+from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, normalize_board_rows
 from .config import model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
@@ -78,23 +78,6 @@ def read_source(source, *, outcomes):
             else:
                 postings.extend(normalize_board_rows(source, [raw]))
         return postings
-    if source["kind"] == "greenhouse" and source.get("watched"):
-        postings = collect(source)
-        with _known_reads, db(control=True) as conn:
-            known = index_store.greenhouse_pay_revisions(conn, source["id"])
-        unchecked = [i for i, posting in enumerate(postings) if "pay_input_ranges" not in posting["raw"]
-                     and (revision := posting["raw"].get("updated_at"))
-                     and revision != known.get(posting["key"], (None, None))[0]]
-        attempt = outcomes["started"].isoformat()
-        for i in nsmallest(5, unchecked, key=lambda i: content_hash.digest([attempt, postings[i]["key"]])):
-            try:
-                postings[i] = enrich_greenhouse_pay(source, postings[i])
-            except (OSError, ValueError) as error:
-                reason = failure_reason(error)
-                event("greenhouse_pay_unavailable", level="warn", reason=reason)
-                if reason == "rate_limited":
-                    break
-        return postings
     # A board read from its feed fetches no details, so it has nothing to reuse.
     if source["kind"] not in DETAIL_BOARDS or ADAPTERS[source["kind"]].read_board:
         return collect(source)
@@ -102,12 +85,11 @@ def read_source(source, *, outcomes):
         known = index_store.known_postings(conn, source)
         pages = index_store.pages_without_posting(conn, source["id"])
         due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
-        saved = index_store.watched_applications(conn, source) if source["kind"] == "workday" else []
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
     try:
-        postings = collect(source, history=DetailHistory(known, refresh, pages, saved), outcomes=outcomes)
+        postings = collect(source, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
     except PartialBoardRead as failure:
         outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
         raise
@@ -346,7 +328,8 @@ def collect_workday_details(check_cancelled, stop_when):
             pages = context.run(collect, lead[0], exact_urls=[listing["url"]])
             if len(pages) != 1 or pages[0]["key"] != listing["key"]:
                 raise ValueError("Workday could not verify this requisition")
-            detail = store.screening_posting(store.normalize_screening_posting(pages[0]))
+            page = store.normalize_screening_posting(pages[0])
+            detail = {**page, "board_facts": board_facts("workday", page["raw"], page).model_dump(mode="json")}
         except source_http.ReadStopped:
             return
         except workday.WorkdayRateLimited as exc:
@@ -486,31 +469,6 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None, owner=None):
         if run is None:
             return None, None
         return run, finish(run)
-
-
-def refresh_watched(run):
-    """Use the shared crawl, coalescing concurrent workspace requests for the same sources."""
-    started = run["collection_started_at"]
-    while True:
-        with db() as workspace:
-            store.check_run_cancelled(workspace, run["id"])
-            sources, failed = index_store.watched_refresh_state(workspace, started)
-            if not sources:
-                return failed
-        # The dedicated session releases its locks when it closes, including on cancellation.
-        with store.connect(store.current_conninfo(), autocommit=True) as conn:
-            locks = conn.execute("""SELECT pg_try_advisory_lock(hashtextextended('watch:' || id, 0))
-                                    FROM unnest(%s::bigint[]) AS source(id) ORDER BY id""", (sources,))
-            if all(locked for locked, in locks):
-                with db() as workspace:
-                    store.check_run_cancelled(workspace, run["id"])
-                    due, failed = index_store.watched_refresh_state(workspace, started)
-                due = set(sources).intersection(due)
-                if not due:
-                    return failed
-                _, totals = crawl_subset(source_ids=due, owner=run["worker_id"])
-                return failed or totals is None or bool(totals.get("failed_sources"))
-        sleep(1)
 
 
 def main(argv=None):

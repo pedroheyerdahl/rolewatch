@@ -1,4 +1,4 @@
-"""Replay watched-board title triage and review a random sample of dropped openings."""
+"""Replay title triage on frozen boards and review a random sample of dropped openings."""
 import argparse
 import json
 import random

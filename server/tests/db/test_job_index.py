@@ -57,8 +57,6 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert all(not row["compliance"] and row["published_at"] == datetime(2026, 11, 1, tzinfo=UTC)
                for row in (before, after))
 
-    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines."),
-                         {key: value for key, value in paid.items() if key != "pay_input_ranges"}]
     reads = boards.reads.count(BOARD)
     sighting = """SELECT p.last_seen FROM rolewatch_index.posting_presence p
                   JOIN rolewatch_index.openings o ON o.id=p.opening_id WHERE o.title='Engineer 2'"""
@@ -66,11 +64,6 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     crawl(24)
     assert boards.reads.count(BOARD) == reads + 1
     assert index_rows(sighting)[0]["last_seen"] > before
-    assert index_rows("""SELECT v.posting->'raw'->'pay_input_ranges' AS pay
-                         FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                         ON (v.opening_id,v.version)=(o.id,o.current_version) WHERE o.title='Engineer 2'""") == [
-        {"pay": [{**pay, "max_cents": 14000000}]},
-    ]
 
     boards.rows[BOARD] = OSError("Board unavailable")
     crawl(36)
@@ -483,20 +476,20 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
 
 
 @pytest.mark.parametrize("kind", ["personio", "recruitee"])
-def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(disposable_database, monkeypatch, profile, kind):
+def test_index_posting_matches_a_board_read_for_workspace_ingestion(disposable_database, monkeypatch, profile, kind):
     case = next(case for case in ATS_FEEDS if case["kind"] == kind)
-    watched = saved_feed(monkeypatch, case)[0]
+    read = saved_feed(monkeypatch, case)[0]
     with store.db(control=True) as conn:
-        index_store.register_source(conn, kind, case["board"], watched["company"], "workspace")
+        index_store.register_source(conn, kind, case["board"], read["company"], "workspace")
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     crawl()
     indexed, = index_postings("""SELECT v.posting,v.description_digest,v.version,b.facts AS board_facts
                              FROM rolewatch_index.posting_versions v
                              JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
-                             WHERE v.posting->>'key'=%s""", watched["key"])
-    assert indexed["posting"] == json.loads(json.dumps(watched))
-    assert indexed["version"] == index_version.posting_version(kind, watched)
-    assert indexed["board_facts"] == index_version.read_board_facts(kind, watched)
+                             WHERE v.posting->>'key'=%s""", read["key"])
+    assert indexed["posting"] == json.loads(json.dumps(read))
+    assert indexed["version"] == index_version.posting_version(kind, read)
+    assert indexed["board_facts"] == index_version.read_board_facts(kind, read)
 
     def ingest(posting):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
@@ -510,7 +503,7 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(disp
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
-    assert ingest(indexed["posting"]) == ingest(watched)
+    assert ingest(indexed["posting"]) == ingest(read)
 
 
 def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
@@ -1708,7 +1701,8 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
     def match(_workspace, brief, _settings, **_options):
         title, = brief["titles"]
         matching.wait()
-        return [{"id": number, "posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}")}
+        return [{"id": number, "posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}",
+                                                        index_board_version="fixture", board_facts={})}
                 for number in (1, 2)]
 
     @contextmanager

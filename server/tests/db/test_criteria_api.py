@@ -8,9 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.search_fixtures import (claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, process_next,
-                                   record_presence)
+                                   record_presence, version_posting)
 
-from rolewatch import api, description_facts, graph, screening_runs, worker
+from rolewatch import api, description_facts, graph, screening_runs, store, worker
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.criteria import SearchCriteria
@@ -64,7 +64,6 @@ def test_retired_employer_exclusion_is_rejected(api_client):
 
 
 def test_unblocking_a_name_keeps_another_block_the_registry_names_the_same(conn, api_client):
-    from rolewatch import store
 
     with store.db(control=True) as control:
         control.execute("INSERT INTO rolewatch_index.employers(key,name,quality) VALUES ('acmeholdings','Acme',2)")
@@ -77,7 +76,6 @@ def test_unblocking_a_name_keeps_another_block_the_registry_names_the_same(conn,
 
 @pytest.mark.parametrize("supported_board", [True, False], ids=["board", "name"])
 def test_cover_company_from_job(conn, api_client, supported_board):
-    from rolewatch import store
     from tests.search_fixtures import POSTING
 
     assert api_client.put("/api/criteria", json={"residence": "BR", "salary_minimum": 90000,
@@ -85,7 +83,7 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.put("/api/companies/cover", json={"name": " Existing ", "covered": True}).status_code == 200
     url = POSTING["url"] if supported_board else "https://fixture.example/jobs/engineer"
     posting = {**POSTING, "url": url}
-    assert store.version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "search"))
+    assert version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "search"))
     job_id = store.posting_id(posting)
     store.record_status(conn, job_id, "Decided not to apply")
     path = f"/api/jobs/{job_id}/cover-company"
@@ -103,17 +101,17 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     # The registry signed the job under a key its display name does not derive, and a named company keeps that key.
     conn.execute("UPDATE jobs SET employer_key='fixturegroup' WHERE id=%s", (job_id,))
     if supported_board:
-        # A company typed earlier by this name gives its slot back once the job's board covers it.
+        # A company typed earlier by this name gives way to the key the job's posting carries.
         assert api_client.put("/api/companies/cover", json={**company, "covered": True}).status_code == 200
     for _ in range(2):
         response = api_client.post(path)
         assert response.status_code == 200, response.text
-    indexed = conn.execute("SELECT url FROM rolewatch_index.sources").fetchall()
-    assert conn.execute("SELECT key FROM covered_companies WHERE key<>'existing'").fetchall() == (
-        [] if supported_board else [{"key": "fixturegroup"}])
+    assert conn.execute("SELECT key,source_id IS NOT NULL AS board FROM covered_companies WHERE key<>'existing'"
+                        ).fetchall() == [{"key": "fixturegroup", "board": supported_board}]
+    indexed = conn.execute("SELECT url FROM rolewatch_index.sources WHERE url NOT LIKE '%fixture.example%'").fetchall()
     assert conn.execute("SELECT current_user AS role").fetchone()["role"] == "rolewatch_workspace"
     # A board the index registered covers the company at once. A name waits for source discovery to find one.
-    fixture = {"key": "fixture" if supported_board else "fixturegroup", "name": "Fixture", "state": "covered" if supported_board else "looking", "open_jobs": 0, "inbox_jobs": 0}
+    fixture = {"key": "fixturegroup", "name": "Fixture", "state": "covered" if supported_board else "looking", "open_jobs": 0, "inbox_jobs": 0}
     assert api_client.get("/api/companies").json()["cover"] == [existing, fixture]
     assert indexed == ([{"url": "https://api.ashbyhq.com/posting-api/job-board/fixture"}] if supported_board else [])
     assert api_client.get("/api/criteria").json()["skills"] == ["Build data platforms"]
@@ -185,12 +183,13 @@ def test_named_companies_are_limited_but_boards_and_removal_are_not(api_client, 
     assert api_client.put("/api/companies/cover", json=cased).status_code == 200
     assert {company["name"]: company["state"] for company in api_client.get("/api/companies").json()["cover"]}[
         "Company 0"] == "covered"
-    assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 24
+    named_rows = "SELECT count(*) AS named FROM covered_companies WHERE source_id IS NULL"
+    assert conn.execute(named_rows).fetchone()["named"] == 24
 
     assert api_client.put("/api/companies/cover", json={"name": "COMPANY 0", "covered": False}).status_code == 200
-    assert conn.execute("SELECT name FROM sources WHERE watched").fetchall() == [{"name": "Company 26"}]
+    assert conn.execute("SELECT name FROM covered_companies WHERE source_id IS NOT NULL").fetchall() == [{"name": "Company 26"}]
     assert api_client.put("/api/companies/cover", json={"name": "Company 1", "covered": False}).status_code == 200
-    assert conn.execute("SELECT count(*) AS named FROM covered_companies").fetchone()["named"] == 23
+    assert conn.execute(named_rows).fetchone()["named"] == 23
 
 
 def test_pay_settings_save_the_monthly_minimum(api_client):
@@ -216,7 +215,6 @@ def test_oversized_profile_is_rejected(api_client):
 
 
 def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn, api_client, resume_model):
-    from rolewatch import store
     from tests.search_fixtures import POSTING
 
     manual_languages = ["chinese – cantonese", "english - fluent"]
@@ -228,8 +226,8 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
                     residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     previous_run = store.enqueue_run(conn, "search")
-    assert store.version_posting(conn, POSTING, store.profile_data(conn), previous_run)
-    record_presence(conn, "profile-fixture", [store.posting_id(POSTING)])
+    assert version_posting(conn, POSTING, store.profile_data(conn), previous_run)
+    record_presence(conn, [store.posting_id(POSTING)])
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (previous_run,))
     response = api_client.post("/api/profile/resume/preview", content=TEXT,
@@ -280,7 +278,6 @@ def test_resume_txt_and_docx_preview_uploads(api_client, resume_model):
 
 
 def test_correcting_work_history_does_not_restore_an_older_duplicate(conn, api_client):
-    from rolewatch import store
 
     skill = {"id": "skill-snowflake", "text": "Skill: Snowflake"}
     duty = {"id": "resume-old", "text": "Built Snowflake pipelines."}
@@ -337,7 +334,7 @@ def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
 
 
 def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
-    from rolewatch.store import enqueue_run, posting_id, version_posting
+    from rolewatch.store import enqueue_run, posting_id
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
@@ -347,7 +344,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run,))
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
-    record_presence(conn, 'criteria-fixture', [job_id])
+    record_presence(conn, [job_id])
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'""")
     conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))
     before = conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version']
@@ -366,7 +363,8 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
                           (job['current_version'],)).fetchone()
     assert queued['state'] == 'queued'
     assert queued['input']['profile']['criteria']['employment_types'] == ['full-time']
-    employment, = PostingFacts.model_validate(queued['input']['posting']['board_facts']).employment_types.claims
+    employment, = PostingFacts.model_validate(
+        store.with_board_facts(queued['input']['posting'], conn=conn)['board_facts']).employment_types.claims
     assert employment.quote == 'PART_TIME'
 
     # Each later settings change re-screens from the saved facts, so each description group is read only once.
@@ -397,7 +395,6 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
 
 
 def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(saves_queue_no_search, workspace_database, monkeypatch):
-    from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
@@ -407,14 +404,14 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
         run_id = store.enqueue_run(conn, "search")
         postings = (POSTING, {**POSTING, "key": "fixture:second", "url": "https://example.test/second"})
         for posting in postings:
-            assert store.version_posting(conn, posting, profile, run_id)
-        record_presence(conn, "criteria-fixture", [store.posting_id(posting) for posting in postings])
+            assert version_posting(conn, posting, profile, run_id)
+        record_presence(conn, [store.posting_id(posting) for posting in postings])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE run_id=%s""", (run_id,))
 
     preparing, resume = Event(), Event()
-    version_posting = store.version_posting
+    save_posting = store.version_posting
     preparing_jobs = []
 
     def hold_preparation(conn, posting, profile, run_id, **options):
@@ -422,7 +419,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
         if len(preparing_jobs) == 2:
             preparing.set()
             assert resume.wait(10)
-        return version_posting(conn, posting, profile, run_id, **options)
+        return save_posting(conn, posting, profile, run_id, **options)
 
     monkeypatch.setattr(screening_runs, "version_posting", hold_preparation)
     monkeypatch.setattr(worker, "RESCREEN_BATCH_SIZE", 1)
@@ -468,16 +465,15 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
     ({"pay_currency": None, "salary_minimum": None}, True),
 ])
 def test_screening_refreshes_when_search_preferences_change(saves_queue_no_search, conn, api_client, monkeypatch, state, preference, rescreen):
-    from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
     run_id = store.enqueue_run(conn, "search")
-    assert store.version_posting(conn, POSTING, profile, run_id)
+    assert version_posting(conn, POSTING, profile, run_id)
     job_id = store.posting_id(POSTING)
-    record_presence(conn, "criteria-fixture", [job_id])
+    record_presence(conn, [job_id])
     conn.execute("UPDATE assessments SET state=%s,result=%s::jsonb WHERE job_id=%s",
                  (state, '{"outcome":"strong"}' if state == "complete" else None, job_id))
 
@@ -504,15 +500,14 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
 
 @pytest.mark.parametrize("status", ["Submitted", "Decided not to apply"])
 def test_screening_settings_change_preserves_saved_decision(conn, api_client, status):
-    from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "search"))
+    assert version_posting(conn, POSTING, profile, store.enqueue_run(conn, "search"))
     job_id = store.posting_id(POSTING)
-    record_presence(conn, "criteria-fixture", [job_id])
+    record_presence(conn, [job_id])
     store.record_status(conn, job_id, status)
     before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
@@ -523,7 +518,6 @@ def test_screening_settings_change_preserves_saved_decision(conn, api_client, st
 
 
 def test_returning_posting_reuses_its_completed_version(conn, api_client):
-    from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
@@ -531,7 +525,7 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     store.save_profile(conn, profile)
     job_id, queued = ingest_fixture(conn, POSTING, profile, store.enqueue_run(conn, "search"))
     assert queued
-    record_presence(conn, "criteria-fixture", [job_id])
+    record_presence(conn, [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
     path = f"/api/jobs/{job_id}"
     assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
@@ -549,7 +543,6 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
 
 
 def test_workspace_startup_preserves_saved_search_preferences(workspace_database, profile):
-    from rolewatch import store
 
     criteria = {"titles": ["Senior Data Scientist"], "avoid": [],
                 "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",

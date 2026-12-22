@@ -13,11 +13,11 @@ from psycopg.errors import (ForeignKeyViolation, InsufficientPrivilege, InvalidT
                             LockNotAvailable)
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (ingest_fixture, new_workspace, record_absences, record_presence,
-                                   refresh_index)
+from tests.search_fixtures import (ingest_fixture, list_in_index, new_workspace, record_absences, record_presence,
+                                   refresh_index, version_posting)
 
 from rolewatch import screening_runs
-from rolewatch import api, index_crawl, index_text, pilot, store, worker
+from rolewatch import api, index_crawl, pilot, store, worker
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.employer_names import employer_key
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
@@ -118,15 +118,17 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
     # The description both workspaces name is one shared text, stored already as an index posting's is. Two workspaces
     # saving the same new text at once is the one case where the second waits for the first.
     with store.db(control=True) as conn:
-        index_text.save(conn, [posting['description']])
+        first_opening, other_opening = [
+            {'id': opening_id, 'posting': listed, 'identity_keys': store.identity_keys(listed)}
+            for listed, opening_id in (list_in_index(conn, posting), list_in_index(conn, other))]
 
     with store.bind_workspace(alice), store.db() as first:
-        assert ingest_fixture(first, posting, profile, store.enqueue_run(first, 'search'))[1]
+        assert store.ingest_posting(first, first_opening, profile, store.enqueue_run(first, 'search'))[1]
         with store.bind_workspace(bob), store.db() as second:
-            assert ingest_fixture(second, posting, profile, store.enqueue_run(second, 'search'))[1]
+            assert store.ingest_posting(second, first_opening, profile, store.enqueue_run(second, 'search'))[1]
         assert reserve_call('openai', Decimal('0.01'))[0] == alice
         with pytest.raises(LockNotAvailable), store.db() as competing:
-            ingest_fixture(competing, other, profile, store.enqueue_run(competing, 'search'))
+            store.ingest_posting(competing, other_opening, profile, store.enqueue_run(competing, 'search'))
 
 
 def test_every_account_and_the_index_share_the_daily_inference_ceiling(disposable_database, monkeypatch):
@@ -228,8 +230,8 @@ def test_worker_claims_across_workspaces_on_reused_connections(disposable_databa
     bob = new_workspace('user_bob')
     with store.bind_workspace(bob), store.db() as conn:
         run_id = store.enqueue_run(conn, 'search')
-        assert store.version_posting(conn, POSTING, profile, run_id)
-        record_presence(conn, 'fixture', [store.posting_id(POSTING)])
+        assert version_posting(conn, POSTING, profile, run_id)
+        record_presence(conn, [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
     with store.connection_pool() as pool, store.bind_connection_pool(pool):
@@ -264,19 +266,24 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     assert store.provision_workspace(*invite) == (first, False)
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
-        assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0
+        assert conn.execute('SELECT count(*) FROM covered_companies').fetchone()['count'] == 0
 
 
-def test_removing_a_covered_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
-    board_url = 'https://api.lever.co/v0/postings/shared'
+def test_uncovering_a_company_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
     for subject in ('user_alice', 'user_bob'):
         with workspace_scope(subject):
             insert_job('shared-job')
             with store.db() as conn:
-                board = store.add_source(conn, 'Shared board', 'lever', board_url)
-                record_presence(conn, board['id'], ['shared-job'])
+                record_presence(conn, ['shared-job'])
+                # The opening ranks below the cut of both searches, so only covering its company keeps the job.
+                conn.execute("UPDATE index_job_openings SET ranked=false")
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET employer_key='sharedboard'")
 
     alice, bob = pilot_accounts
+    for account in pilot_accounts:
+        assert pilot_client.put('/api/companies/cover', headers=account,
+                                json={'name': 'Shared board', 'covered': True}).status_code == 200
     assert pilot_client.put('/api/companies/cover', headers=alice,
                             json={'name': 'Shared board', 'covered': False}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['cover'] == []
@@ -378,7 +385,7 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
                      (version, Jsonb({'outcome': 'needs_review', 'profile_question': {
                          'experience': 'maintaining APIs', 'fact_id': 'experience-api', 'quote': 'API maintenance required.',
                      }})))
-        record_presence(conn, 'alice-source', ['alice-only'])
+        record_presence(conn, ['alice-only'])
     assert pilot_client.post('/api/jobs/alice-only/review', headers=bob,
                              json={'decision': 'yes', 'version': version}).status_code == 409
     assert pilot_client.get('/api/jobs/alice-only', headers=alice).json()['profile_question']
@@ -387,9 +394,9 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         assert pilot_client.patch('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
-            record_presence(conn, 'shared-source', ['same-opening'])
+            record_presence(conn, ['same-opening'])
             if subject == 'user_alice':
-                record_absences(conn, 'shared-source')
+                record_absences(conn, ['same-opening'])
     detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
     assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None
@@ -547,7 +554,7 @@ def test_a_run_failure_the_worker_cannot_save_exits_it_after_settling_in_flight_
     started = {workspace_id: Event() for workspace_id in workspaces}
     settled = set()
 
-    def collect(run, _watch_pool):
+    def collect(run):
         workspace_id = store.current_workspace_id()
         if workspace_id == failing:
             assert all(ready.wait(5) for ready in started.values())
@@ -611,7 +618,7 @@ def test_fifty_workspaces_matched_after_a_refresh_wait_for_worker_capacity(dispo
     completed = set()
     lock = Lock()
 
-    def collect(run, _watch_pool):
+    def collect(run):
         with lock:
             active.add(run["workspace_id"])
             assert len(active) <= worker.CONCURRENT_RUNS
@@ -675,7 +682,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 job_id, _ = ingest_fixture(conn, posting, {"facts": [], "languages": []}, run_id)
                 conn.execute("UPDATE assessments SET run_id=NULL WHERE job_id=%s", (job_id,))
-                record_presence(conn, "fixture", [store.posting_id(posting)])
+                record_presence(conn, [store.posting_id(posting)])
     first_worker, second_worker = uuid4(), uuid4()
     with store.db(control=True) as conn:
         first = screening_runs.claim_assessments(conn, first_worker)
@@ -695,7 +702,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
     with store.bind_workspace(waiting), store.db() as conn:
         run_id = store.enqueue_run(conn, "rescreen")
         ordinary = {**POSTING, "key": "fixture:ordinary", "url": "https://example.test/jobs/ordinary"}
-        assert store.version_posting(conn, ordinary, {"facts": [], "languages": []}, run_id)
+        assert version_posting(conn, ordinary, {"facts": [], "languages": []}, run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
     with store.db(control=True) as conn:
         # A final attempt waits for an idle worker without holding back the requested check behind it.
@@ -728,8 +735,8 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
             run_id = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(minutes=age))
             for index in range(2):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
-                assert store.version_posting(conn, posting, profile, run_id)
-                record_presence(conn, "fixture", [store.posting_id(posting)])
+                assert version_posting(conn, posting, profile, run_id)
+                record_presence(conn, [store.posting_id(posting)])
             screening_runs.settle_run(conn, run_id, collected=True)
 
     with store.db(control=True) as conn:

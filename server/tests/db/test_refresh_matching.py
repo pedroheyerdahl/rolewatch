@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import POSTING, claim_test_assessments, claim_test_run, process_next, refresh_index
+from tests.search_fixtures import POSTING, claim_test_assessments, claim_test_run, process_next, refresh_index, version_posting
 
 from rolewatch import api, screening_runs, stops, store, worker
 
@@ -99,7 +99,7 @@ def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys
     finish_searches()
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "rescreen")
-        assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
+        assert version_posting(conn, POSTING, store.profile_data(conn), run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
         waiting = store.enqueue_run(conn, "rescreen")
     if already_queued:
@@ -143,7 +143,7 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
     screening_runs.settle_run(conn, first["id"], collected=True)
     later = claim_test_run(conn)
     assert later["requested"] and later["background"]
-    assert store.version_posting(conn, POSTING, {"facts": []}, later["id"])
+    assert version_posting(conn, POSTING, {"facts": []}, later["id"])
     screening_runs.settle_run(conn, later["id"], collected=True)
     (task,) = claim_test_assessments(conn)
     assert task["priority_requested"] and task["background"]

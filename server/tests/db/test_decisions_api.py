@@ -1,3 +1,6 @@
+from tests.search_fixtures import record_presence
+
+
 def test_skip_rejects_a_stale_version(conn, api_client):
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                     VALUES ('example','Role','Example','https://example.test',%s,'{}')""", ("b" * 64,))
@@ -47,7 +50,7 @@ def test_restoring_skipped_history_surfaces_it_without_a_live_source_or_assessme
         conn.execute('INSERT INTO jobs(id,title,company,url,current_version,posting,status) VALUES (%s,%s,%s,%s,%s,%s,%s)',
                      (job_id, 'Historical role', 'Company', 'https://example.test', version, Jsonb({'raw': {}}), 'Decided not to apply'))
         if live:
-            conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,'test-source',true)", (job_id,))
+            record_presence(conn, [job_id])
         if assessed:
             conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,%s,'complete','{}',%s)",
                          (version, job_id, Jsonb({'outcome': 'strong'})))

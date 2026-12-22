@@ -20,7 +20,7 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 ## Architecture at a glance
 
-![Source discovery finds boards and careers sites for the shared index. The worker checks watched boards and matches indexed openings to each workspace. Both paths feed evidence-based screening.](docs/rolewatch-flow.svg)
+![Source discovery finds boards and careers sites for the shared index. The worker matches indexed openings to each workspace, and evidence-based screening checks each match.](docs/rolewatch-flow.svg)
 
 Source discovery uses Exa to find places that publish jobs, including careers sites for the companies users ask to cover. The worker reads those sources into the shared index, so a board discovered for one employer can supply openings to any workspace.
 
