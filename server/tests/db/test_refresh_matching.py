@@ -177,8 +177,7 @@ def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys, monke
     with store.db() as conn:
         conn.execute("""INSERT INTO runs(id,kind,state,finished_at) VALUES
             (gen_random_uuid(),'search','complete','2026-11-19 10:00:00+00'),
-            (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00'),
-            (gen_random_uuid(),'live','complete','2026-11-19 12:00:00+00')""")
+            (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00')""")
     retire = Mock(return_value=3)
     monkeypatch.setattr(worker, "retire_assessment_inputs", retire)
     with ThreadPoolExecutor(max_workers=2) as workers:

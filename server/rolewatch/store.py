@@ -29,15 +29,13 @@ from . import content_hash, index_version
 from . import index_text
 from .index_text import MAX_DESCRIPTION_CHARS
 from .posting_facts import PostingFacts
-from .queues import LINKED_WORKDAY_KEY, PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT, WORKDAY_HOLD_RESULT
+from .queues import LINKED_WORKDAY_KEY, PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT
 from .employer_names import employer_key
 from .text import text_key
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
-# Bump when the completed assessment needs to change. A ranking-only policy can
-# reuse decisions made under the same screening rules.
+# Bump when the completed assessment needs to change.
 POLICY = "2026-12-preference-rank"
-RANK_ONLY_PREDECESSORS = {"2026-12-preference-rank": "2026-12-failed-read-holds"}
 # The squash replaced migrations 8 to 78 with one baseline. A database from before it upgrades with the last release
 # that still had them (commit 5d5975b) first.
 BASELINE = 78
@@ -72,7 +70,20 @@ def _discovery_cycles(conn, _version):
                     CREATE INDEX IF NOT EXISTS discovery_exact_search ON rolewatch_index.discovery_exact_postings(search_id)""")
 
 
-MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles))
+def _drop_unused(conn, _version):
+    conn.execute("""ALTER TABLE public.runs DROP COLUMN IF EXISTS lease_expires_at;
+                    ALTER TABLE public.assessments DROP COLUMN IF EXISTS lease_expires_at;
+                    ALTER TABLE rolewatch_index.crawl_runs DROP COLUMN IF EXISTS lease_expires_at;
+                    DROP TABLE IF EXISTS public.run_postings, rolewatch_index.extractors;
+                    UPDATE public.runs SET kind='search' WHERE kind IN ('live','links');
+                    DROP INDEX IF EXISTS public.runs_recent;
+                    CREATE INDEX runs_recent ON public.runs (workspace_id, created_at DESC, id DESC);
+                    DROP INDEX IF EXISTS public.assessments_workday_hold;
+                    CREATE INDEX assessments_workday_hold ON public.assessments (workspace_id)
+                    WHERE state='complete' AND result ? 'detail_pending'""")
+
+
+MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _drop_unused))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -1004,16 +1015,6 @@ def screening_profile(profile: dict) -> dict:
     return {**saved, "criteria": criteria}
 
 
-def record_run_posting(conn, run_id, job_id: str, disposition: str):
-    """Record the first queueing decision for a job in a run."""
-    conn.execute(
-        """INSERT INTO run_postings (run_id, job_id, disposition) VALUES (%s, %s, %s)
-           ON CONFLICT (workspace_id, run_id, job_id) DO UPDATE SET disposition = excluded.disposition
-           WHERE run_postings.disposition = 'reused'""",
-        (run_id, job_id, disposition),
-    )
-
-
 def assessment_version(posting, profile, policy):
     material = {key: value for key, value in posting.items() if key not in assessment_posting_metadata(posting)}
     return content_hash.digest([material, profile, policy, "model", RESULT_SALT])
@@ -1150,8 +1151,8 @@ def screening_posting(posting, *, conn=None):
 
 # An unverified Workday listing starts pending. Its verified page contributes a digest when available.
 WORKDAY_PAGE = "workday_page"
-WORKDAY_READY_RETRY = f"""%(page_ready)s AND assessments.state='complete'
-    AND {WORKDAY_HOLD_RESULT.format(row="assessments.")} AND assessments.review IS NULL
+WORKDAY_READY_RETRY = """%(page_ready)s AND assessments.state='complete'
+    AND assessments.result ? 'detail_pending' AND assessments.review IS NULL
     AND assessments.result->>'reviewed_by_user' IS DISTINCT FROM 'true'"""
 
 
@@ -1248,11 +1249,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
             FROM assessments WHERE version=%(version)s""",
             {"version": version, "page_ready": workday_page_ready(material)}).fetchone()
         if existing:
-            retry = ((existing["detail_retry"] or existing["state"] in RETRYABLE_ASSESSMENT_STATES)
-                     and queue_assessment(conn, version, job_id, run_id, envelope))
-            if retry:
-                record_run_posting(conn, run_id, job_id, "updated")
-            return retry
+            return ((existing["detail_retry"] or existing["state"] in RETRYABLE_ASSESSMENT_STATES)
+                    and queue_assessment(conn, version, job_id, run_id, envelope))
     if current:
         current_version = current["current_version"]
         previous_version = current["previous_assessment_version"]
@@ -1311,8 +1309,6 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
     if previous != version:
         replace_assessment(conn, job_id, previous, version)
-    if inserted:
-        record_run_posting(conn, run_id, job_id, "updated" if current else "new")
     return inserted
 
 

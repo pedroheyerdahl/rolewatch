@@ -85,7 +85,7 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.put("/api/companies/cover", json={"name": " Existing ", "covered": True}).status_code == 200
     url = POSTING["url"] if supported_board else "https://fixture.example/jobs/engineer"
     posting = {**POSTING, "url": url}
-    assert store.version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "search"))
     job_id = store.posting_id(posting)
     store.record_status(conn, job_id, "Decided not to apply")
     path = f"/api/jobs/{job_id}/cover-company"
@@ -227,7 +227,7 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
                     residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
-    previous_run = store.enqueue_run(conn, "live")
+    previous_run = store.enqueue_run(conn, "search")
     assert store.version_posting(conn, POSTING, store.profile_data(conn), previous_run)
     record_presence(conn, "profile-fixture", [store.posting_id(POSTING)])
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
@@ -343,7 +343,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
                'salary_cap': None, 'raw': {'employmentType': 'PART_TIME'}}
-    run = enqueue_run(conn, 'live')
+    run = enqueue_run(conn, 'search')
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run,))
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
@@ -474,7 +474,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    run_id = store.enqueue_run(conn, "live")
+    run_id = store.enqueue_run(conn, "search")
     assert store.version_posting(conn, POSTING, profile, run_id)
     job_id = store.posting_id(POSTING)
     record_presence(conn, "criteria-fixture", [job_id])
@@ -510,7 +510,7 @@ def test_screening_settings_change_preserves_saved_decision(conn, api_client, st
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "search"))
     job_id = store.posting_id(POSTING)
     record_presence(conn, "criteria-fixture", [job_id])
     store.record_status(conn, job_id, status)
@@ -529,7 +529,7 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    job_id, queued = ingest_fixture(conn, POSTING, profile, store.enqueue_run(conn, "live"))
+    job_id, queued = ingest_fixture(conn, POSTING, profile, store.enqueue_run(conn, "search"))
     assert queued
     record_presence(conn, "criteria-fixture", [job_id])
     version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
@@ -537,11 +537,11 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
     for description in ("Build a new data platform.", "Lead the analytics team."):
         changed = {**POSTING, "description": description}
-        assert ingest_fixture(conn, changed, profile, store.enqueue_run(conn, "live")) == (job_id, True)
+        assert ingest_fixture(conn, changed, profile, store.enqueue_run(conn, "search")) == (job_id, True)
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE state='queued'""")
 
-    refresh = store.enqueue_run(conn, "live")
+    refresh = store.enqueue_run(conn, "search")
     assert ingest_fixture(conn, POSTING, profile, refresh) == (job_id, False)
     detail = api_client.get(path).json()
     assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)

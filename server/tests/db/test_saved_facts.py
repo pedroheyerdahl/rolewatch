@@ -69,10 +69,11 @@ def test_saved_employer_pages_are_shared_until_they_are_older_than_the_limit(dis
     assert store.saved_employer_pages("fresh", since) == ()
 
 
-def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(disposable_database):
+def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(disposable_database, monkeypatch):
     step = description_facts.STEP
+    monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept("f" * 64),))
     current = digests([step])[step]
-    store.save_posting_facts(read_reuse.KEPT[step][0].step_digest, "k" * 64, facts())
+    store.save_posting_facts("f" * 64, "k" * 64, facts())
     store.save_posting_facts("9" * 64, "n" * 64, facts())
     posting = {"title": "A", "description": "Remote role, candidates in Brazil."}
     postings = {"k" * 64: posting, "n" * 64: posting}
@@ -88,12 +89,13 @@ def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(d
 
 
 @pytest.mark.parametrize("legacy_row", [False, True])
-def test_concurrent_screening_shares_an_empty_read(disposable_database, legacy_row):
+def test_concurrent_screening_shares_an_empty_read(disposable_database, monkeypatch, legacy_row):
     step = description_facts.STEP if legacy_row else description_facts.LOCATION_STEP
     empty = PostingFacts()
     posting = {"title": "Engineer", "description": "Build data pipelines."}
     if legacy_row:
-        earlier = read_reuse.KEPT[step][0].step_digest
+        earlier = "f" * 64
+        monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept(earlier),))
         with store.db(control=True) as conn:
             conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
                          (earlier, READ, Jsonb(empty.model_dump(mode="json"))))

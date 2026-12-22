@@ -985,7 +985,7 @@ def test_job_identity_matching_does_not_block_paid_reservations(disposable_datab
     monkeypatch.setenv("DATABASE_URL", make_conninfo(store.database_url(), options="-clock_timeout=500ms"))
 
     with store.bind_workspace(workspace), store.db() as conn:
-        run = store.enqueue_run(conn, "live")
+        run = store.enqueue_run(conn, "search")
         assert ingest_fixture(conn, POSTING, profile, run)[1]
         assert reserve_call("openai", Decimal("0.01"))
 
@@ -1018,7 +1018,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
 
     for workspace_id in (alice_id, bob_id):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            store.enqueue_run(conn, "live")
+            store.enqueue_run(conn, "search")
     with store.db(control=True) as conn:
         assert screening_runs.claim_run(conn, uuid4())["workspace_id"] == alice_id
         assert screening_runs.claim_run(conn, uuid4()) is None

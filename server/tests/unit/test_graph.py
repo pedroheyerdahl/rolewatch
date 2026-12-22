@@ -1,5 +1,6 @@
 import json
 from contextlib import contextmanager
+from contextlib import nullcontext
 from datetime import date
 
 import pytest
@@ -634,6 +635,7 @@ def test_an_earlier_fit_reply_is_found_and_saved_again_under_its_key(monkeypatch
     context, data = {"profile_facts": []}, {"title": "Engineer", "company": "BTG Pactual"}
     key_data = {**context, **data, "company": "btgpactual"}
     saved = {(saved_step, digest({**context, **data})): fit_reply()}
+    monkeypatch.setattr(graph, "EARLIER_REPLIES_UNTIL", date.max)
     monkeypatch.setattr(graph, "current_workspace_id", lambda: uuid4())
     monkeypatch.setattr(graph, "saved_reply", lambda *key: saved.get(key))
     monkeypatch.setattr(graph, "save_reply", lambda *key_and_reply: saved.setdefault(key_and_reply[:2], key_and_reply[2]))
@@ -642,4 +644,11 @@ def test_an_earlier_fit_reply_is_found_and_saved_again_under_its_key(monkeypatch
     reply = graph.invoke_screening(graph.FitAssessment, "", data, step="screening_fit", model=None, key_data=key_data,
                                    context=context)
     assert reply == {"parsed": fit_reply(), "raw": None, "parsing_error": None, "saved": True}
-    assert saved[(step, digest(key_data))] == fit_reply()
+    assert saved.pop((step, digest(key_data))) == fit_reply()
+
+    monkeypatch.setattr(graph, "EARLIER_REPLIES_UNTIL", date.min)
+    monkeypatch.setattr(graph, "claim_screening_reply", lambda *_key: nullcontext())
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_args, **_kwargs: {"parsed": None, "raw": "asked again"})
+    assert graph.invoke_screening(graph.FitAssessment, "", data, step="screening_fit", model=None, key_data=key_data,
+                                  context=context)["raw"] == "asked again"

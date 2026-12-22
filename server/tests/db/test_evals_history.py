@@ -8,10 +8,10 @@ def test_replay_selects_the_latest_retained_screening_before_each_decision(conn)
     from psycopg.types.json import Jsonb
     from rolewatch.evals.targets.screening import REPLAY_ROWS
 
-    old_run, new_run, link_run = uuid4(), uuid4(), uuid4()
+    old_run, new_run = uuid4(), uuid4()
     conn.execute("""INSERT INTO runs(id,kind,created_at)
-                    VALUES (%s,'search','2025-01-01'),(%s,'search','2025-03-01'),(%s,'links','2025-01-15')""",
-                 (old_run, new_run, link_run))
+                    VALUES (%s,'search','2025-01-01'),(%s,'search','2025-03-01')""",
+                 (old_run, new_run))
     posting = {'description': 'Real evidence', 'location_scope': 'unknown', 'url': 'https://example.com/job', 'company': 'Acme'}
     suffix = uuid4().hex
     jobs = [(f'consider-{suffix}', 'Rejected'), (f'skip-{suffix}', 'Decided not to apply'),
@@ -22,7 +22,7 @@ def test_replay_selects_the_latest_retained_screening_before_each_decision(conn)
     for job, outcome in [(jobs[0][0], 'excluded'), (jobs[1][0], 'strong')]:
         conn.execute("INSERT INTO application_events(job_id,status,recorded_at) VALUES (%s,%s,'2025-02-01')",
                      (job, 'Submitted' if job == jobs[0][0] else 'Decided not to apply'))
-        for run, version, current_outcome in [(old_run, f'{job}-old', outcome), (new_run, f'{job}-new', 'plausible'), (link_run, f'{job}-link', 'plausible')]:
+        for run, version, current_outcome in [(old_run, f'{job}-old', outcome), (new_run, f'{job}-new', 'plausible')]:
             conn.execute("""INSERT INTO assessments(version,job_id,run_id,input,description_digest,state,result)
                             VALUES (%s,%s,%s,%s,%s,'complete',%s)""",
                          (version, job, run, *stored_input(conn, {'posting': posting, 'profile': {}, 'mode': 'model'}),
@@ -56,14 +56,14 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     raw = {**POSTING["raw"], "title": POSTING["title"], "jobUrl": POSTING["url"],
            "descriptionPlain": POSTING["description"]}
     posting = _normalize(board, raw)
-    assert store.version_posting(conn, posting, profile, store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, posting, profile, store.enqueue_run(conn, "search"))
     job_id = store.posting_id(posting)
     saved = {"outcome": "strong", "evidence": [{"quote": POSTING["description"], "fact_ids": ["agents"]}]}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({**saved, "profile_facts": profile["facts"]}), job_id))
     store.record_status(conn, job_id, "Submitted")
     changed = _normalize(board, {**raw, "descriptionPlain": "Build a different platform."})
-    assert not store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
+    assert not store.version_posting(conn, changed, profile, store.enqueue_run(conn, "search"))
     assert job_posting(conn, job_id)["description"] == "Build a different platform."
 
     seen = []
@@ -92,7 +92,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     assert item["current"] == "needs_review"
 
     added = {**posting, "key": "fixture:new-decision", "url": "https://example.test/new-decision"}
-    assert store.version_posting(conn, added, profile, store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, added, profile, store.enqueue_run(conn, "search"))
     added_id = store.posting_id(added)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(saved), added_id))
     store.record_status(conn, added_id, "Submitted")
@@ -128,7 +128,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     old, first, later, rescreen, cancelled = [uuid4() for _ in range(5)]
     conn.execute("""INSERT INTO runs(id,kind,created_at,state)
                  VALUES (%s,'search','2025-01-01','partial'),(%s,'search','2025-02-01','complete'),
-                        (%s,'live','2025-02-02','complete'),(%s,'rescreen','2025-02-02','complete'),
+                        (%s,'search','2025-02-02','complete'),(%s,'rescreen','2025-02-02','complete'),
                         (%s,'search','2025-01-01','running')""",
                  (old, first, later, rescreen, cancelled))
 
@@ -171,19 +171,14 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     event("failed", "failed", first, employer="Failed", failed=True)
     event("failed", "successful-retry", later, employer="Failed")
     retried = event("requeued", "requeued", old, failed=True)
-    store.record_run_posting(conn, old, "requeued", "new")
     assert store.queue_assessment(conn, "requeued", "requeued", later, retried)
-    store.record_run_posting(conn, later, "requeued", "updated")
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
                     WHERE version='requeued'""")
     unclaimed = event("first-after-cancel", "first-after-cancel", cancelled, employer="Cancelled", queued=True)
-    store.record_run_posting(conn, cancelled, "first-after-cancel", "new")
     screening_runs.cancel_run(conn, cancelled)
     assert store.queue_assessment(conn, "first-after-cancel", "first-after-cancel", later, unclaimed)
-    store.record_run_posting(conn, later, "first-after-cancel", "updated")
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded","model_calls":0}'
                     WHERE version='first-after-cancel'""")
-    store.record_run_posting(conn, first, "shared-a", "new")
     reviewed = event("reviewed", "reviewed", first, url="https://example.com/jobs?gh_jid=101")
     event("unreviewed", "unreviewed", first, url="https://example.com/jobs?gh_jid=102")
     reviewed_file = tmp_path / "reviewed.json"
@@ -225,7 +220,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert files[0].read_bytes() == files[1].read_bytes()
     data = json.loads(files[0].read_text())
     traffic = {case["id"]: case for case in data["cases"]}
-    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed", "first-after-cancel"}
+    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed", "requeued", "first-after-cancel"}
     assert sum(c["quality"] for c in traffic.values() if c["employer"] == "busy") == 3
     assert traffic["busy-0"]["input"] == inputs["busy-0"]
     assert traffic["busy-0"]["user_decision"]["reason"] == "schedule"
@@ -233,10 +228,9 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert data["counts"]["traffic"]["missing_inputs"] == 1
     assert data["counts"]["reviewed_families"]["cases"] == 1
     assert data["counts"]["rechecks"]["cases"] == 4
-    assert data["counts"]["earlier_queue"]["cases"] == 1
     assert traffic["first-after-cancel"]["quality"]
     assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
-    assert data["counts"]["traffic"]["by_route"] == {"unknown": 2, "no_model_call": len(traffic) - 2}
+    assert data["counts"]["traffic"]["by_route"] == {"unknown": 3, "no_model_call": len(traffic) - 3}
     assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]
 
 

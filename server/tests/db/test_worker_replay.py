@@ -37,7 +37,7 @@ from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_database):
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
     with store.own_work() as owner:
         with store.db(control=True) as conn:
             claim = screening_runs.claim_run(conn, owner)
@@ -57,7 +57,7 @@ def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_da
 
 def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
     with store.db(control=True) as conn:
         claim = screening_runs.claim_run(conn, uuid4())  # An owner no session holds, as after its worker died.
     with store.bind_run_claim(claim["claim_id"]), store.db() as writing:
@@ -121,7 +121,7 @@ def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_
     for workspace in workspaces:
         with store.bind_workspace(workspace), store.db() as conn:
             store.add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
-            run_id = store.enqueue_run(conn, "live")
+            run_id = store.enqueue_run(conn, "search")
             assert store.version_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
             record_presence(conn, "fixture", [store.posting_id(POSTING)])
 
@@ -187,7 +187,7 @@ worker.main()
 def test_worker_process_death_resumes_after_a_shared_board_read(workspace_database, tmp_path, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
         for name in ("finished", "interrupted"):
             url = f"https://api.lever.co/v0/postings/{name}"
             index_store.watch_board(conn, name, "lever", url, url)
@@ -246,7 +246,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
 
     def queue(workspace):
         with store.bind_workspace(workspace), store.db() as conn:
-            run_id = store.enqueue_run(conn, "live")
+            run_id = store.enqueue_run(conn, "search")
             assert store.version_posting(conn, POSTING, profile, run_id)
             record_presence(conn, "fixture", [store.posting_id(POSTING)])
             screening_runs.settle_run(conn, run_id, collected=True)
@@ -287,7 +287,7 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
 
     workspace = new_workspace("user_drained")
     with store.bind_workspace(workspace), store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
         assert store.version_posting(conn, POSTING, profile, run_id)
         record_presence(conn, "fixture", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
@@ -495,7 +495,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     from tests.search_fixtures import POSTING
 
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
         assert store.version_posting(conn, POSTING, profile, run_id)
         record_presence(conn, "fixture", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
@@ -733,19 +733,16 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT state FROM assessments WHERE version=%s",
                                 (queued["version"],)).fetchone()["state"] == "complete"
             assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
-            refresh = store.enqueue_run(conn, "live")
+            refresh = store.enqueue_run(conn, "search")
             assert ingest_fixture(conn, POSTING, DEMO_PROFILE, refresh) == (job_id, False)
             assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
                 "current_version": queued["version"]}
             assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 2
 
 
-@pytest.mark.parametrize(("outcome", "change"), [("plausible", "policy"), ("excluded", "policy"),
-                                                ("plausible", "target_levels"), ("plausible", "description")])
+@pytest.mark.parametrize(("outcome", "change"), [("plausible", "target_levels"), ("excluded", "target_levels"),
+                                                ("plausible", "description")])
 def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch, outcome, change):
-    profile = store.screening_profile(DEMO_PROFILE)
-    legacy_profile = {**profile, "criteria": {key: value for key, value in profile["criteria"].items()
-                                              if key != "target_levels"}}
     job_id = store.posting_id(POSTING)
     decision = {"outcome": outcome, "reason": "Existing screening result", "location_scope": "eligible",
                 "requirements_fit": "gaps", "evidence": [], "model_calls": 2}
@@ -755,11 +752,7 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     monkeypatch.setattr(graph, "board_stage", read_board)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     previous_run = store.enqueue_run(conn, "rescreen")
-    with monkeypatch.context() as old:
-        if change == "policy":
-            old.setattr(store, "POLICY", store.RANK_ONLY_PREDECESSORS[store.POLICY])
-            old.setattr(store, "screening_profile", lambda _: legacy_profile)
-        assert store.version_posting(conn, POSTING, DEMO_PROFILE, previous_run)
+    assert store.version_posting(conn, POSTING, DEMO_PROFILE, previous_run)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(decision), job_id))
     record_presence(conn, "fixture", [job_id])
     screening_runs.settle_run(conn, previous_run, collected=True)
@@ -1060,7 +1053,7 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
             posting = job_posting(conn, old["job_id"])
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
-            new_run = store.enqueue_run(conn, "live")
+            new_run = store.enqueue_run(conn, "search")
             changed = {**posting, "description": f"{posting['description']} Revised requirements."}
             assert store.version_posting(conn, changed, store.profile_data(conn), new_run)
 
@@ -1169,12 +1162,7 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
                                                      "source": "application_form", "ref": "office", "quote": proof}]}}))
     with screening_replay(monkeypatch, []) as (client, pool):
         with store.db() as conn, monkeypatch.context() as old:
-            prior_policy = store.RANK_ONLY_PREDECESSORS[store.POLICY] if changed_form else "previous-policy"
-            if changed_form:
-                snapshot = store.screening_profile(profile)
-                del snapshot["criteria"]["target_levels"]
-                old.setattr(store, "screening_profile", lambda _: snapshot)
-            old.setattr(store, "POLICY", prior_policy)
+            old.setattr(store, "POLICY", "previous-policy")
             store.save_profile(conn, profile)
             run_id = store.enqueue_run(conn, "search")
             assert store.version_posting(conn, posting, profile, run_id)
@@ -1266,8 +1254,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
             assert saved["profile"] == snapshot
             assert isinstance(saved["posting"]["salary_cap"]["annual_maximum"], int)
             # Only the automatic result is decided again under the new policy. The accepted review stays.
-            assert conn.execute("""SELECT p.disposition FROM run_postings p JOIN runs r ON r.id=p.run_id
-                                   WHERE r.kind='rescreen'""").fetchall() == [{"disposition": "updated"}]
+            assert conn.execute("SELECT sum(new_versions) AS n FROM runs WHERE kind='rescreen'").fetchone() == {"n": 1}
         rechecked = client.get(f"/api/jobs/{legacy_id}").json()
         assert rechecked["version"] != old_version and rechecked["work_location"]["places"] == [legacy["location"]]
         assert detail("ambiguous")["version"] == accepted["version"]

@@ -504,12 +504,10 @@ def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_r
                      listing | {"id": job_id, "posting": Jsonb(workspace_posting)})
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id,ranked) VALUES (%s,%s,true),('saved',%s,true)",
                      (job_id, opening, opening))
-        legacy = {"outcome": "needs_review", "location_scope": "unknown", "uncertainties": [
-            "We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location.",
-        ]}
+        held = {"outcome": "needs_review", "location_scope": "unread", "detail_pending": True}
         conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
                         SELECT id,id,'complete',%s,%s FROM jobs""",
-                     (Jsonb({"posting": {index_version.INDEX_BOARD_VERSION: old}}), Jsonb(legacy)))
+                     (Jsonb({"posting": {index_version.INDEX_BOARD_VERSION: old}}), Jsonb(held)))
         # A legacy workspace can keep a different, still-live ATS key for the same job.
         for source_version in (None, old, version):
             material = store.screening_posting(

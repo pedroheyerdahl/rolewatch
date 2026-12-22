@@ -9,7 +9,7 @@ from rolewatch.store import profile_data, save_profile
 @pytest.fixture
 def ranked_jobs(conn):
     versions = [
-        ("above-target", "strong", "target", "met", "eligible", "at_or_above_target", 40),
+        ("above-target", "strong", "target", "met", "eligible", "preferred_currency", 40),
         ("above-minimum", "strong", "target", "met", "eligible", "at_or_above_minimum", 90),
         ("pay-unknown", "strong", "target", "met", "eligible", None, 70),
         ("location-unknown", "strong", "target", "met", "unknown", None, 70),

@@ -45,8 +45,7 @@ class RunControlError(Exception):
 
 
 def _lock_search_run_state(conn, run_id):
-    row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live','rescreen') FOR UPDATE",
-                       (run_id,)).fetchone()
+    row = conn.execute("SELECT state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     if not row:
         raise RunControlError("not_found", "Run not found")
     return row["state"]
@@ -670,19 +669,14 @@ def _screening_checkpoint(conn, task, previous_version):
     if any(key in result for key in ("detail_pending", "screening_issues", "profile_question")):
         return None
     old = previous["input"]
-    policy = old.get("policy")
-    predecessor = store.RANK_ONLY_PREDECESSORS.get(store.POLICY)
-    if not policy or policy not in (predecessor, store.POLICY) or not old["profile"]:
+    if old.get("policy") != store.POLICY or not old["profile"]:
         return None
-    profile = {**current["profile"], "criteria": dict(criteria)}
-    if policy == predecessor:
-        profile["criteria"].pop("target_levels", None)
-    else:
-        profile["criteria"]["target_levels"] = old["profile"]["criteria"].get("target_levels", [])
+    profile = {**current["profile"], "criteria": {
+        **criteria, "target_levels": old["profile"]["criteria"].get("target_levels", [])}}
     if (profile != old["profile"] or old.get("employer_key") != current.get("employer_key")
             or old.get("review_fingerprint") != current.get("review_fingerprint")
             or old["posting"].get(index_version.INDEX_BOARD_VERSION) != posting.get(index_version.INDEX_BOARD_VERSION)
-            or store.assessment_version(posting, profile, policy) != previous_version):
+            or store.assessment_version(posting, profile, store.POLICY) != previous_version):
         return None
     return {**{key: value for key, value in result.items() if key != "preference_score"}, "model_calls": 0}
 
