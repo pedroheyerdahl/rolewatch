@@ -1119,35 +1119,34 @@ def board_kind(posting, lead):
 
 
 def with_board_facts(posting, *, conn=None):
-    """Load an index posting's facts. A posting saved before the index is plain history, with no version to read."""
-    if index_version.INDEX_BOARD_VERSION in posting:
-        board = posting.get("board_facts")
-        if board is None:
-            columns = f"{index_version.BOARD_FACTS_COLUMNS},v.posting->>'key' AS source_key"
-            lookup = index_version.workspace_version(columns, "%(version)s", "%(key)s")
-            params = {"version": posting[index_version.INDEX_BOARD_VERSION], "key": workday.native_key(posting),
-                      "board_revision": index_version.BOARD_FACTS_REVISION}
-            row = conn.execute(lookup, params).fetchone()
-            if ((row is None or row["board_version"] is None)
-                    and (lead := ats_lead(posting.get("url", ""))) and lead[0]["kind"] == "workday"):
-                # The old index version can disappear before a legacy job records its native Workday key.
-                linked = conn.execute(f"SELECT {LINKED_WORKDAY_KEY} AS key FROM jobs j WHERE j.id=%s",
-                                      (posting_id(posting),)).fetchone()
-                if linked and linked["key"] and linked["key"] != params["key"]:
-                    row = conn.execute(lookup, {**params, "key": linked["key"]}).fetchone()
-            if row is None:
-                raise BoardFactsUnavailable(
-                    f"Index version {posting[index_version.INDEX_BOARD_VERSION]} of {posting['key']} not found")
-            source_key = row["source_key"]
-            if source_key and source_key.startswith("workday:") and source_key != posting["key"]:
-                posting = {**posting, workday.SOURCE_POSTING_KEY: source_key}
-            if row["board_version"] is None and workday.native_key(posting).startswith("workday:"):
-                # Keep this snapshot identifiable as obsolete. Maintenance will rescreen the full current listing.
-                return {**posting, "board_facts": PostingFacts().model_dump(mode="json")}
-            board = index_version.board_facts_of(row)
-            posting = {**posting, index_version.INDEX_BOARD_VERSION: row["board_version"]}
-        return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
-    return posting
+    """A posting with the facts its board states in the index: at the version it names, or at the one listed now for a job
+    saved before the index and reopened. Raises LookupError when the index holds neither."""
+    board = posting.get("board_facts")
+    if board is None:
+        columns = f"{index_version.BOARD_FACTS_COLUMNS},v.posting->>'key' AS source_key"
+        lookup = index_version.workspace_version(columns, "%(version)s", "%(key)s")
+        params = {"version": posting.get(index_version.INDEX_BOARD_VERSION), "key": workday.native_key(posting),
+                  "board_revision": index_version.BOARD_FACTS_REVISION}
+        row = conn.execute(lookup, params).fetchone()
+        if ((row is None or row["board_version"] is None)
+                and (lead := ats_lead(posting.get("url", ""))) and lead[0]["kind"] == "workday"):
+            # The old index version can disappear before a legacy job records its native Workday key.
+            linked = conn.execute(f"SELECT {LINKED_WORKDAY_KEY} AS key FROM jobs j WHERE j.id=%s",
+                                  (posting_id(posting),)).fetchone()
+            if linked and linked["key"] and linked["key"] != params["key"]:
+                row = conn.execute(lookup, {**params, "key": linked["key"]}).fetchone()
+        if row is None:
+            raise BoardFactsUnavailable(
+                f"Index version {params['version']} of {posting['key']} not found")
+        source_key = row["source_key"]
+        if source_key and source_key.startswith("workday:") and source_key != posting["key"]:
+            posting = {**posting, workday.SOURCE_POSTING_KEY: source_key}
+        if row["board_version"] is None and workday.native_key(posting).startswith("workday:"):
+            # Keep this snapshot identifiable as obsolete. Maintenance will rescreen the full current listing.
+            return {**posting, "board_facts": PostingFacts().model_dump(mode="json")}
+        board = index_version.board_facts_of(row)
+        posting = {**posting, index_version.INDEX_BOARD_VERSION: row["board_version"]}
+    return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
 
 
 def normalize_screening_posting(posting):
@@ -1164,8 +1163,8 @@ def screening_posting(posting, *, conn=None):
     # employer, which its company already names.
     material = with_board_facts({key: value for key, value in posting.items()
                                  if key not in ("raw", "employer_key", WORKDAY_PAGE)}, conn=conn)
-    version = material.get(index_version.INDEX_BOARD_VERSION)
-    if conn is None or index_version.INDEX_BOARD_VERSION not in material or not workday.needs_detail(material, material["board_facts"]):
+    version = material[index_version.INDEX_BOARD_VERSION]
+    if conn is None or not workday.needs_detail(material, material["board_facts"]):
         return material
     row = conn.execute("""SELECT page->>'detail_digest' AS digest FROM rolewatch_index.workday_details
                            WHERE version=%s AND expires_at>now()""", (version,)).fetchone()
@@ -1354,7 +1353,7 @@ def ingest_posting(conn, opening, profile, run_id):
         remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet":
             return job_id, False
-        if index_version.INDEX_BOARD_VERSION in posting and workday.native_key(posting).startswith("workday:"):
+        if workday.native_key(posting).startswith("workday:"):
             posting = {**posting, workday.SOURCE_POSTING_KEY: workday.native_key(posting)}
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, run_id)
         return job_id, queued

@@ -101,7 +101,8 @@ evidence and lets the user choose which posting to act on. Failed reads and
 drops in search ranking preserve the last known state.
 
 A job saved before the index existed has no index version. Only the ones a person
-decided on remain, as history: nothing refreshes, matches or screens them again.
+decided on remain, as history. One a person reopens reads the version the index lists
+for its posting now.
 
 ### Evidence-based screening
 

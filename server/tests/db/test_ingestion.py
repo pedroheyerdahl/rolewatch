@@ -256,6 +256,8 @@ def test_a_rescreen_counts_a_posting_whose_board_facts_are_unreadable_and_queues
 
     unread = {**POSTING, "key": "greenhouse:fixture:unread", "url": "https://example.test/unread",
               index_version.INDEX_BOARD_VERSION: "gone"}
+    # A job saved before the index names no version, and reads the one its key shows now.
+    list_in_index(conn, POSTING)
     jobs = [{"posting": posting, "description_body": None, "index_raw": None} for posting in (unread, POSTING)]
     assert screening_runs.rescreen_postings(conn, profile, jobs) == 1
     deferred, = (record for record in caplog.records if record.message == "rescreen_deferred")

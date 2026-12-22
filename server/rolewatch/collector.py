@@ -110,7 +110,7 @@ def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None
     if not adapter.fetch_detail:
         raise ValueError(f"{kind} boards are read through their change feed")
 
-    routes = exact_routes(source, adapter, exact_urls, strict=bool(exact_urls))
+    routes = exact_routes(source, adapter, exact_urls, strict=True)
     exact = tuple(routes) if kind == "workday" else dict(routes)
     options = {}
     if kind == "workday" and not exact_urls:

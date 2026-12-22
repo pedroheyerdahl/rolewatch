@@ -2,7 +2,6 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
-from contextlib import nullcontext
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 from itertools import takewhile
@@ -459,12 +458,12 @@ def finish(run):
     return totals
 
 
-def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None, owner=None):
+def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
     """Crawl the chosen active sources now, in this process, as a run of their own. Returns the run and its totals.
 
-    The run reads and saves like a scheduled crawl, under `owner` or else an owner of its own for its duration, and a
-    worker resumes it if this process stops."""
-    with nullcontext(owner) if owner else store.own_work() as owner:
+    The run reads and saves like a scheduled crawl, under an owner of its own for its duration, and a worker
+    resumes it if this process stops."""
+    with store.own_work() as owner:
         with db(control=True) as conn:
             run = index_store.start_crawl(conn, owner, kinds=kinds, hosts=hosts, source_ids=source_ids, limit=limit)
         if run is None:
