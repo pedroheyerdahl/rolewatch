@@ -31,10 +31,10 @@ from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_u
 from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
-from .store import (PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
-                    check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
-                    require_database_schema, refresh_due_workspaces, stop_worker_work_on_exit, worker_slot,
-                    worker_draining, worker_stopping)
+from .store import (ACTIVE_WORKSPACE, PENDING_INVITE_REQUEST, WorkspaceBlocked, bind_connection_pool, bind_run_claim,
+                    bind_workspace, check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
+                    refresh_due_workspaces, require_database_schema, stop_worker_work_on_exit, worker_draining,
+                    worker_slot, worker_stopping)
 from .telemetry import context, event, failure_reason, stage
 
 
@@ -50,7 +50,6 @@ FAILED_JOB_WAIT_SECONDS = 60
 # On Railway the worker starts beside the API's pre-deploy migration, which waits for the old worker to drain and has
 # 1,200 seconds (preDeployTimeoutSeconds) to finish.
 SCHEMA_WAIT_SECONDS = 1200
-ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 RESCREEN_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
 
@@ -185,23 +184,8 @@ def assess(task, graph, *, replay=False):
                 screening_runs.requeue_claimed_assessment(conn, task, attempts=None if replay else task["attempt"] - 1)
 
 
-def retire_assessment_inputs(conn):
-    # A later request for this exact version reconstructs its input in queue_assessment.
-    return conn.execute("""
-        WITH obsolete AS (
-            SELECT a.version FROM assessments a JOIN jobs j ON j.id=a.job_id
-            WHERE a.input IS NOT NULL AND a.state IN ('cancelled','superseded') AND a.review IS NULL
-              AND a.version<>j.current_version AND a.version IS DISTINCT FROM j.previous_assessment_version
-              AND NOT COALESCE(a.result ? 'review_question',false)
-            ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
-        )
-        UPDATE assessments a SET input=NULL,description_digest=NULL FROM obsolete o WHERE a.version=o.version
-    """, (ASSESSMENT_INPUT_RETIRE_BATCH_SIZE,)).rowcount
-
-
 def maintain_workspace():
-    # A recheck waits for the profile lock, so it holds no lock retirement took. A held profile leaves the
-    # rechecks due for a later tick instead of delaying the next accounts' maintenance.
+    # A held profile leaves the rechecks due for a later tick instead of delaying the next accounts' maintenance.
     try:
         with db() as conn:
             conn.execute("SET LOCAL lock_timeout = '100ms'")
@@ -210,10 +194,7 @@ def maintain_workspace():
         workday_page_rechecks = 0
     # Release the job and assessment locks before settling their runs, which cancellation locks first.
     with db() as conn:
-        screening_runs.supersede_obsolete_assessments(conn, ASSESSMENT_INPUT_RETIRE_BATCH_SIZE)
-    with db() as conn:
-        screening_runs.settle_drained_runs(conn, ASSESSMENT_INPUT_RETIRE_BATCH_SIZE)
-        assessment_inputs_retired = retire_assessment_inputs(conn)
+        screening_runs.settle_drained_runs(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
@@ -224,7 +205,7 @@ def maintain_workspace():
     event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
-          assessment_inputs_retired=assessment_inputs_retired, workday_page_rechecks=workday_page_rechecks)
+          workday_page_rechecks=workday_page_rechecks)
 
 
 def queue_policy_rechecks():
@@ -253,12 +234,13 @@ def maintenance_tick_period() -> int:
     return int(datetime.now(UTC).timestamp()) // SCHEDULE_CHECK_SECONDS
 
 
-def queue_refresh_match(refreshed_at) -> bool:
-    """Queue this account's search for the index refresh at `refreshed_at`."""
+def queue_refresh_match(refreshed_at, visited=False) -> bool:
+    """Queue this account's search for the index refresh at `refreshed_at`. A person who `visited` since the refresh may
+    be waiting for it, so theirs goes first, as a search they asked for."""
     with db() as conn:
         # One locked workspace must not delay the other accounts' searches.
         conn.execute("SET LOCAL lock_timeout = '100ms'")
-        run_id = screening_runs.queue_match(conn, refreshed_at=refreshed_at)
+        run_id = screening_runs.queue_match(conn, refreshed_at=None if visited else refreshed_at)
         if run_id is None:
             return False
         screening_runs.retry_failed_rescreen(conn)
@@ -274,15 +256,15 @@ def maintenance_tick():
                                        WHERE {screening_runs.ABANDONED_ASSESSMENT}""").fetchall()
         # Every index refresh matches each active account once, as soon as the refresh ends.
         refresh = index_store.latest_crawl(conn)
-        due = refresh_due_workspaces(conn, refresh["finished_at"]) if refresh else []
+        due = refresh_due_workspaces(conn, refresh["finished_at"]) if refresh else {}
 
     for run in recovered:
         event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
 
-    for workspace_id in due:
+    for workspace_id, visited in due.items():
         try:
             with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-                queue_refresh_match(refresh["finished_at"])
+                queue_refresh_match(refresh["finished_at"], visited)
         except LockNotAvailable:
             continue
 
@@ -295,15 +277,15 @@ def maintenance_tick():
                 event("worker_recovered", recovered_assessments=count)
 
     with db(control=True) as conn:
-        # A reply no re-screen used for a month belongs to a profile or posting that has moved on. Blocked workspaces
+        # A reply no re-screen used for a month belongs to a profile or posting that has moved on. Inactive workspaces
         # get no maintenance, so expiry runs for every workspace here.
         conn.execute("DELETE FROM screening_replies WHERE used_at < now() - interval '30 days'")
         conn.execute("""DELETE FROM rolewatch_control.guest_previews
                         WHERE created_at < now() - interval '1 day'
                           AND (match_lease_expires_at IS NULL OR match_lease_expires_at <= now())""")
-        heartbeats = conn.execute("""
+        heartbeats = conn.execute(f"""
             WITH due AS (
-                SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s
+                SELECT id FROM rolewatch_control.workspaces w WHERE {ACTIVE_WORKSPACE} AND id<>%s
                 AND (last_worker_heartbeat_at IS NULL OR last_worker_heartbeat_at<=now()-interval '30 seconds')
                 FOR NO KEY UPDATE SKIP LOCKED
             )

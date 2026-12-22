@@ -4,13 +4,12 @@ from contextlib import nullcontext
 from concurrent.futures import CancelledError
 from decimal import Decimal
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import claim_test_assessments, expire_claims, process_next
+from tests.search_fixtures import claim_test_assessments, claim_test_run, expire_claims, process_next
 
 from rolewatch import api, paid_usage, screening_runs, store, worker
 from rolewatch.paid_usage import INFERENCE_CEILING
@@ -104,7 +103,7 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
     for _ in range(2):
         screening_runs.cancel_run(conn, run_id)
     expire_claims(conn)
-    assert screening_runs.claim_run(conn, uuid4()) is None
+    assert claim_test_run(conn) is None
     assert conn.execute("SELECT state,finished_at IS NOT NULL AS finished FROM runs").fetchone() == {
         "state": "cancelled", "finished": True,
     }

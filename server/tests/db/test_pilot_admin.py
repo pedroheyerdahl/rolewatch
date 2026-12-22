@@ -678,6 +678,9 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     refresh_index()
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("UPDATE runs SET created_at='2026-01-02' WHERE id=%s", (queued,))
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '4 days' WHERE id=%s",
+                     (workspace_id,))
     monkeypatch.setattr(api, "ADMIN_ROWS", 0)
     crawls = pilot_client.get("/api/admin/crawls", headers=alice).json()
     assert crawls["index"]["open_openings"] == 0
@@ -686,6 +689,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     passes = pilot_client.get("/api/admin/match-passes", headers=alice).json()["match_runs"]
     run, = [run for run in passes if run["workspace_id"] == str(workspace_id)]
     assert (run["id"], run["state"], run["email"], run["total"]) == (str(queued), "queued", "bob-updated@example.test", 0)
+    assert run["wait_reasons"] == ["account_inactive"]
     cancel = f"/api/admin/workspaces/{workspace_id}/runs/{queued}/cancel"
     for listing in ("/api/admin/crawls", "/api/admin/match-passes"):
         assert pilot_client.get(listing, headers=bob).status_code == 403

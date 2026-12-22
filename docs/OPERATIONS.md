@@ -95,7 +95,7 @@ Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
 on the same host as the configured callback. Rolewatch creates the workspace
 after WorkOS returns the verified invited address.
 
-Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for 14 days wait.
+Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for three days (`store.ACTIVE_DAYS`) wait: nothing matches or screens for them until the person returns, and their search then goes first.
 
 #### Daily inference ceiling
 
@@ -258,7 +258,8 @@ Evaluations use Standard and saved-answer replays use cached replies. Every mode
 `openai_input_usage` and every Exa search logs `exa_usage`, each with
 its step and cost.
 
-Admin shows workspace activity and matching pass outcomes. Last active updates
+Admin shows workspace activity and matching pass outcomes. A pass waiting because
+its account went quiet shows `account_inactive`. Last active updates
 on sign-in or a successful write. Workspace totals start when metering began.
 Evaluation reports track their own spend.
 
@@ -975,9 +976,8 @@ name. Each table's total includes its indexes, TOAST, and auxiliary storage.
 The report also includes estimated live and dead rows and recorded autovacuum
 activity.
 
-Use [worker heartbeats](OBSERVABILITY.md) to track retirement of obsolete
-assessment input. Autovacuum usually makes freed space reusable inside
-PostgreSQL. Filesystem usage can stay flat after rows are removed and vacuumed.
+Autovacuum usually makes freed space reusable inside PostgreSQL. Filesystem
+usage can stay flat after rows are removed and vacuumed.
 
 ## Workspaces
 
