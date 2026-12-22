@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, store
+from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, stops, store
 from rolewatch import index_facts
 from rolewatch.index_facts import _check_apart as check_apart
 from rolewatch.ai_steps import digests, reading_digests
@@ -154,6 +154,7 @@ def test_the_check_runs_in_a_process_of_its_own(boards, monkeypatch):
     assert len(index_rows("SELECT 1 FROM rolewatch_index.location_keys")) == 1
     # Its failures reach the admin as the worker's own do.
     with monkeypatch.context() as failing:
+        failing.setattr(stops, "_seen", set())
         failing.setattr(index_facts, "refresh_location_keys", Mock(side_effect=RuntimeError))
         with pytest.raises(SystemExit):
             index_facts.main()
