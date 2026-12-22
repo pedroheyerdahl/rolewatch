@@ -45,7 +45,6 @@ class JobRow(BaseModel):
     # The duty the person ruled out, when that is the criterion.
     avoided_duty: str | None
     reason: str
-    review_pending: bool
     screened_out: bool
     restored: bool
     version: str
@@ -159,7 +158,6 @@ class JobDetail(JobRow):
     profile_facts: list[SavedFact]
     uncertainties: list[str]
     unknowns: list[Unknown]
-    review_question: str | None
     profile_question: ProfileQuestion | None
     role_level: JobRoleLevel | None
     restored_screening: RestoredScreening | None

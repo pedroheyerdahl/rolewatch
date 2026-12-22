@@ -390,10 +390,10 @@ test('a saved inbox link drops retired status filters and keeps current ones', a
     statuses.push(new URL(route.request().url()).searchParams.getAll('status'));
     return route.fulfill({ json: browseResponse([pollingJob]) });
   });
-  await page.goto('/inbox?status=Assessment+unavailable&status=Needs+review&status=');
+  await page.goto('/inbox?status=Needs+review&status=Ready+to+review&status=');
   await expect(page.getByRole('button', { name: /Data Engineer.*Example/ })).toBeVisible();
   expect(statuses.length).toBeGreaterThan(0);
-  expect(statuses.every((status) => status.join() === 'Needs review')).toBe(true);
+  expect(statuses.every((status) => status.join() === 'Ready to review')).toBe(true);
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
@@ -609,7 +609,7 @@ test('switching jobs locks the previous details and leaves a failed load for Ret
 });
 
 test('asks about reusable experience only in the job details', async ({ page }) => {
-  const job = { ...pollingJob, outcome: 'needs_review', review_pending: false };
+  const job = { ...pollingJob, outcome: 'needs_review' };
   const question = {
     experience: 'maintaining production APIs',
     quote: 'Production APIs are required.',
@@ -639,27 +639,15 @@ test('asks about reusable experience only in the job details', async ({ page }) 
   await expect(prompt).toHaveCount(0);
 });
 
-test('a previous screening question stays visible without a Keep job action', async ({ page }) => {
-  const job = {
-    ...pollingJob,
-    outcome: 'needs_review',
-    previous_assessment: true,
-    review_pending: false,
-    review_question: 'Did you lead this work?',
-  };
+test('a job being checked again says its result is the previous one', async ({ page }) => {
+  const job = { ...pollingJob, previous_assessment: true };
   await mockMatching(page, () => matchingStatus(true));
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   await page.goto('/inbox');
-  const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(
-    page.getByRole('button', { name: /Data Engineer.*Example/ }).getByText('Previous assessment'),
-  ).toHaveCount(0);
-  await expect(
-    detail.getByText('This is the previous screening result.', { exact: false }),
+    page.getByText('This is the previous screening result.', { exact: false }),
   ).toBeVisible();
-  await expect(detail.getByText('Did you lead this work?', { exact: true })).toBeVisible();
-  await expect(detail.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
 });
 
 test('the inbox popover describes coverage of the shared index', async ({ page }) => {
@@ -902,57 +890,6 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   await expect(page.getByText('0 roles', { exact: true })).toBeHidden();
 });
-
-for (const stale of [false, true]) {
-  test(
-    stale ? 'a stale keep decision reloads the job' : 'keeping a job shows the saved result',
-    async ({ page }) => {
-      const question = 'Confirm the fit?';
-      const waiting = { ...pollingJob, review_pending: true, review_question: question };
-      const updated = {
-        ...pollingJob,
-        outcome: stale ? 'unassessed' : 'plausible',
-        reason: stale ? '' : 'User chose to accept this assessment.',
-        review_pending: false,
-        review_question: null,
-      };
-      let current: typeof waiting | typeof updated = waiting;
-      await mockMatching(page);
-      await mockBrowse(page, () => [current]);
-      await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: current }));
-      await page.route(`**/api/jobs/${pollingJob.id}/review`, (route) => {
-        expect(route.request().postDataJSON()).toMatchObject({
-          decision: 'accept',
-          version: waiting.version,
-        });
-        current = updated;
-        if (stale) {
-          return route.fulfill({
-            status: 409,
-            json: { detail: 'This version no longer needs a review. Refresh the job.' },
-          });
-        }
-        return route.fulfill({ json: { accepted: true } });
-      });
-
-      await page.goto('/inbox');
-      const card = page.getByRole('button', { name: /Data Engineer/ });
-      const detail = page.getByRole('complementary', { name: 'Job details' });
-      await expect(card).toContainText('Needs review');
-      await expect(detail.getByText(question)).toBeVisible();
-      await detail.getByRole('button', { name: 'Keep job' }).click();
-      await expect(detail.getByText(question)).toHaveCount(0);
-      await expect(detail.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
-      if (stale) {
-        await expect(card).toBeVisible();
-        await expect(card).not.toContainText(/Needs review|Ready to review/);
-      } else {
-        await expect(detail.getByText('Job kept')).toBeVisible();
-        await expect(detail.getByText(updated.reason)).toBeVisible();
-      }
-    },
-  );
-}
 
 test('Escape closes the innermost filter menu and restores focus', async ({ page }) => {
   await mockJobWithVerdicts(page);

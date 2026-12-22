@@ -317,7 +317,6 @@ function JobPanel({
     ...unknownSentences,
   ];
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
-  const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
   const restored = job.restored_screening;
   const original = restored?.outcome ? restored : null;
@@ -555,27 +554,23 @@ function JobPanel({
         </p>
       )}
       {!applicationView && assessment}
-      {inReview &&
-        original?.version !== job.version &&
-        (roleLevel || (!needsReview && job.reason)) && (
-          <section className="job-outcome">
-            <h3>
-              {job.outcome === 'needs_review' ? t('Screening notes') : t('Why this role matched')}
-            </h3>
-            {!needsReview && job.reason && <p>{job.reason}</p>}
-            {roleLevel && (
-              <>
-                <p>
-                  {t(ROLE_LEVEL_LABELS[roleLevel.level])} ·{' '}
-                  {roleLevel.matches_target
-                    ? t('Matches target level')
-                    : t('Outside target levels')}
-                </p>
-                <blockquote>{roleLevel.quote}</blockquote>
-              </>
-            )}
-          </section>
-        )}
+      {inReview && original?.version !== job.version && (roleLevel || job.reason) && (
+        <section className="job-outcome">
+          <h3>
+            {job.outcome === 'needs_review' ? t('Screening notes') : t('Why this role matched')}
+          </h3>
+          {job.reason && <p>{job.reason}</p>}
+          {roleLevel && (
+            <>
+              <p>
+                {t(ROLE_LEVEL_LABELS[roleLevel.level])} ·{' '}
+                {roleLevel.matches_target ? t('Matches target level') : t('Outside target levels')}
+              </p>
+              <blockquote>{roleLevel.quote}</blockquote>
+            </>
+          )}
+        </section>
+      )}
       {inReview && job.profile_question && (
         <div className="posting" role="group" aria-labelledby="profile-question">
           <strong id="profile-question">
@@ -604,22 +599,6 @@ function JobPanel({
               {t('No')}
             </button>
           </div>
-        </div>
-      )}
-      {unacted && job.review_question && (needsReview || job.previous_assessment) && (
-        <div className="uncertain">
-          <b>{t('Before applying')}</b>
-          <p>{job.review_question}</p>
-          {needsReview && (
-            <button
-              className="quiet"
-              disabled={busy}
-              aria-busy={pendingAction === 'accept' || undefined}
-              onClick={() => onReview(job, 'accept')}
-            >
-              {t('Keep job')}
-            </button>
-          )}
         </div>
       )}
       {unacted && thingsToConfirm.length > 0 && (

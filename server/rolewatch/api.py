@@ -39,9 +39,9 @@ from .criteria import SearchCriteria, Term, search_setup_error
 from .index_store import EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl, watch_board
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit, spend_today
-from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, REVIEW_PENDING,
+from .queues import (APPLICATIONS, CANONICAL_JOB, DECIDED,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH,
+                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES,
                     UNDONE_DECISION_EVENTS, ProfileTooLarge, WorkspaceBlocked,
@@ -145,9 +145,8 @@ INBOX_VISIT_GAP = "interval '30 minutes'"
 
 
 class ReviewRequest(BaseModel):
-    decision: Literal["accept", "yes", "no"]
+    decision: Literal["yes", "no"]
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
-    note: str = Field(default="", max_length=650)
 
 
 class DecisionRequest(BaseModel):
@@ -265,7 +264,7 @@ SALARY = """COALESCE(CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'no
               -- A quote is the pay of the text its result read.
               CASE WHEN a.description_digest=j.description_digest
                    THEN NULLIF(a.result->>'published_pay_quote', '') END)"""
-ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
+ASSESSED_RESULT = "(CASE WHEN a.state='complete' THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 # A location screening could not read shows as unknown; the card's reason says why it was held back.
@@ -377,11 +376,10 @@ JOB_CARD_COLUMNS = f"""
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT},
-            'pay', CASE WHEN {ASSESSED} THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
+            'pay', CASE WHEN a.state='complete' THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
        {SCREENING_CRITERION} AS screening_criterion,
        {ASSESSED_RESULT}#>>'{{preference_conflict,preference}}' AS avoided_duty,
        COALESCE({ASSESSED_RESULT}->>'reason', '') AS reason,
-       COALESCE({REVIEW_PENDING}, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
        COALESCE(a.version<>j.current_version,false) AS previous_assessment,
@@ -396,7 +394,7 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
+    if any(value not in (*STATUSES, "Ready to review", "Restored", "Screened out",
                          "Closed") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
@@ -421,7 +419,6 @@ def job_choices(params, *, ordered: bool = False):
                 j.posting->>'application_url' IS NOT NULL AS can_apply,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
-                     WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN j.status='Submitted' THEN COALESCE(({POSTING_STATUS}), j.status)
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
@@ -560,8 +557,6 @@ def job_detail(conn, job_id):
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
                    {TARGET_LEVEL_MATCH} AS matches_target_level,
-                   CASE WHEN {REVIEW_PENDING} THEN current_assessment.result->>'review_question'
-                        ELSE a.result->>'review_question' END AS review_question,
                    CASE WHEN {CURRENT_PROFILE_QUESTION} AND NOT EXISTS (
                        SELECT FROM profile WHERE data->'facts' @> jsonb_build_array(jsonb_build_object('id', {QUESTION_FACT_ID}))
                    ) THEN a.result->'profile_question' END AS profile_question,
@@ -717,12 +712,8 @@ def undo(job_id: str, request: UndoRequest):
 @app.post("/api/jobs/{job_id}/review")
 def review(job_id: str, request: ReviewRequest):
     with db() as conn:
-        if request.decision == "accept":
-            if screening_runs.accept_review(conn, job_id, request.version, request.note):
-                return {"accepted": True}
-        else:
-            if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
-                return {"queued": True}
+        if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
+            return {"queued": True}
     raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
 
 

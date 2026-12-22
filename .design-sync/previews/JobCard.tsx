@@ -8,7 +8,6 @@ const base = {
   posting_status: null,
   fit: { role: 'target', requirements: 'met', location: 'eligible', pay: 'at_or_above_minimum' },
   closed_at_stage: null,
-  review_pending: false,
   status_changed_at: null,
   screened_out: false,
   restored: false,
@@ -20,7 +19,7 @@ const base = {
 
 const jobs = [
   { ...base, id: 'j1', title: 'Senior Product Designer, Growth', company: 'Northwind Health', location: 'Remote · Brazil', salary: 'R$ 22,000–28,000 / month' },
-  { ...base, id: 'j2', title: 'Staff Frontend Engineer', company: 'Lumen Freight', location: 'Hybrid · Lisbon, Portugal', salary: null, review_pending: true },
+  { ...base, id: 'j2', title: 'Staff Frontend Engineer', company: 'Lumen Freight', location: 'Hybrid · Lisbon, Portugal', salary: null, outcome: 'needs_review' },
   { ...base, id: 'j3', title: 'Engineering Manager, Payments', company: 'Tidewater Bank', location: 'Remote · Americas / Europe / Africa', salary: 'US$ 180,000–210,000 / year' },
 ];
 

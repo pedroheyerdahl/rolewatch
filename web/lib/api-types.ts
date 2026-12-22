@@ -459,10 +459,6 @@ export interface components {
       /** Restored */
       restored: boolean;
       restored_screening: components['schemas']['RestoredScreening'] | null;
-      /** Review Pending */
-      review_pending: boolean;
-      /** Review Question */
-      review_question: string | null;
       role_level: components['schemas']['JobRoleLevel'] | null;
       /** Salary */
       salary: string | null;
@@ -602,8 +598,6 @@ export interface components {
       reason: string;
       /** Restored */
       restored: boolean;
-      /** Review Pending */
-      review_pending: boolean;
       /** Salary */
       salary: string | null;
       /** Screened Out */

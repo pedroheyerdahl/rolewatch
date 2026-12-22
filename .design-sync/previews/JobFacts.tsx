@@ -10,7 +10,6 @@ const base = {
   posting_status: null,
   fit: { role: 'target', requirements: 'met', location: 'eligible', pay: 'at_or_above_minimum' },
   closed_at_stage: null,
-  review_pending: false,
   status_changed_at: null,
   screened_out: false,
   restored: false,

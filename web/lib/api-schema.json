@@ -1201,21 +1201,6 @@
               }
             ]
           },
-          "review_pending": {
-            "title": "Review Pending",
-            "type": "boolean"
-          },
-          "review_question": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review Question"
-          },
           "role_level": {
             "anyOf": [
               {
@@ -1345,7 +1330,6 @@
           "screening_criterion",
           "avoided_duty",
           "reason",
-          "review_pending",
           "screened_out",
           "restored",
           "version",
@@ -1372,7 +1356,6 @@
           "profile_facts",
           "uncertainties",
           "unknowns",
-          "review_question",
           "profile_question",
           "role_level",
           "restored_screening"
@@ -1607,10 +1590,6 @@
             "title": "Restored",
             "type": "boolean"
           },
-          "review_pending": {
-            "title": "Review Pending",
-            "type": "boolean"
-          },
           "salary": {
             "anyOf": [
               {
@@ -1716,7 +1695,6 @@
           "screening_criterion",
           "avoided_duty",
           "reason",
-          "review_pending",
           "screened_out",
           "restored",
           "version",
