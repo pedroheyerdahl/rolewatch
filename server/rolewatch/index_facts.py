@@ -10,7 +10,7 @@ from itertools import batched
 from . import ai_steps, description_facts, index_match, index_store, paid_usage, read_reuse, store
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
-from .store import db
+from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event, failure_reason
 
 # Queued openings one location keys scan covers. A rules change queues them all, over several scans.
@@ -21,9 +21,11 @@ DEMAND_PER_POLL = 500
 CARRY_PAGE = 500
 # Queued openings one page of the code check, or of the search for keys due, loads.
 CHECK_PAGE = 1000
-# Pages one selection checks, about an hour. The first check of the whole index takes over a day, and the location
-# keys and demanded details of the same selection must not wait behind it.
+# Pages one selection checks. The first check of the whole index takes many, and the location keys and
+# demanded details of the same selection must not wait behind it.
 CHECK_PAGES = 120
+# The exit code of a check in its own process that has versions left.
+UNCHECKED = 75
 
 
 def carry_reads(step, backlog):
@@ -218,18 +220,32 @@ def run_index_facts(*, select=False):
             index_store.record_crawl_facts(conn, crawl["id"])
 
 
+def check_open_postings():
+    """Bring the free work on open postings up to date. The location keys go first, since matching filters by location
+    only through current keys and a rules change makes them all stale. Then code checks the unread locations, and the
+    keys of those it settled catch up. Returns True when versions are left to check."""
+    catch_up_location_keys()
+    unchecked = settle_locations()
+    catch_up_location_keys()
+    return unchecked
+
+
+def _check_apart():
+    """Check the open postings in a process of its own: beside a crawl, 50,000 location keys took an hour in the
+    worker, against two minutes alone."""
+    if (code := store.run_apart(__name__)) not in (0, UNCHECKED):
+        raise RuntimeError(f"Open postings check exited with {code}")
+    return code == UNCHECKED
+
+
 def poll_index_facts(*, select):
     """Run one facts poll. Returns True when the worker stopping cut a step short or the code check has versions
     left, so the next poll selects again instead of leaving the work until the next scheduled selection. A failure
-    waits for that selection. A selection first catches up the location keys, since matching filters by location only
-    through current keys and a rules change makes them all stale. It checks the unread locations with code, then catches
-    up the keys of those it settled."""
+    waits for that selection."""
     unchecked = False
     try:
         if select:
-            catch_up_location_keys()
-            unchecked = settle_locations()
-            catch_up_location_keys()
+            unchecked = _check_apart()
         run_index_facts(select=select)
     except CancelledError:
         # The worker is stopping. The traceback's last frame names where.
@@ -238,3 +254,12 @@ def poll_index_facts(*, select):
               stopping=store.worker_stopping(), at=f"{frame.filename.rsplit('/', 1)[-1]}:{frame.name}:{frame.lineno}")
         return True
     return unchecked
+
+
+def main():
+    with connection_pool(max_size=2) as pool, bind_connection_pool(pool):
+        sys.exit(UNCHECKED if check_open_postings() else 0)
+
+
+if __name__ == "__main__":
+    main()
