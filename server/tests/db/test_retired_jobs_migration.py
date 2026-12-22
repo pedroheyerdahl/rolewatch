@@ -43,7 +43,7 @@ def test_the_upgrade_keeps_decided_jobs_converts_listed_ones_and_deletes_the_res
         inputs = "SELECT * FROM assessments WHERE job_id IN ('applied','skipped','reopened','current') ORDER BY job_id"
         frozen = conn.execute(kept).fetchall(), conn.execute(inputs).fetchall()
 
-    store.migrate()
+    store.migrate(provision_local=True)
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert (conn.execute(kept).fetchall(), conn.execute(inputs).fetchall()) == frozen

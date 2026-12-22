@@ -27,11 +27,11 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import INDEX_LOCATION_CRITERIA, LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit
+from .eligibility import INDEX_LOCATION_CRITERIA, LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit, shown_pay
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
-                            unread_facts)
+                            unread_facts, with_location_read)
 from .resume import experience_fact_id, profile_facts
 from .store import claim_screening_reply, current_workspace_id, save_reply, saved_reply
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
@@ -192,7 +192,9 @@ def unread(name, cause: UnreadCause) -> PostingFacts:
 def facts_of(state) -> PostingFacts:
     """Every claim read so far. A field a stage that has not run could supply stays unread with not_run."""
     stages = state.get("stages", {})
-    return merge(*(stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER))
+    records = {name: stages.get(name) or unread(name, "not_run") for name in STAGE_ORDER}
+    records["board_facts"] = with_location_read(records["board_facts"], stages.get(FIT_INPUT_STAGE))
+    return merge(*records.values())
 
 
 def unread_location(result: Check):
@@ -775,7 +777,7 @@ def rank(state: State, runtime: Runtime[ScreeningAttempt]):
     except (PaidUsageLimit, *READ_ERRORS) as error:
         if attempt.rank_deadline is None and not goes_without(error, attempt):
             raise
-        # The score only orders the inbox, so an opening that can't be scored shows as fit left it, unscored and last.
+        # The score only orders the inbox, so an opening that can't be scored shows as fit left it, placed by its title.
         event("preference_rank_unavailable", level="warn",
               reason=error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error))
         return {}
@@ -850,6 +852,8 @@ def card(state, work) -> dict:
         decision["role_level"] = {"level": level[0].value, "quote": level[0].quote}
     if quote := next((claim.quote for claim in facts.pay.claims if claim.source == "description"), None):
         decision["published_pay_quote"] = quote
+    if pay := shown_pay(facts, rules):
+        decision["published_pay"] = pay
     decision["pay_fit"] = pay_fit(facts, rules, criterion)
     decision["unknowns"] = [unknown.model_dump(exclude={"claims"}) for unknown in result_of_check.unknowns]
     return decision

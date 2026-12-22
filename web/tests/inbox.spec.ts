@@ -668,7 +668,6 @@ test('the inbox popover describes coverage of the shared index', async ({ page }
     ...matchingStatus(false),
     index: {
       refreshed_at: '2026-11-24T12:00:00Z',
-      next_refresh_after: '2026-11-25T00:00:00Z',
       open_jobs: 2_100_000,
       sources: 10_000,
     },
@@ -681,6 +680,7 @@ test('the inbox popover describes coverage of the shared index', async ({ page }
       'The shared job index has 2,100,000 open jobs. The last crawl attempted 10,000 sources.',
     ),
   ).toBeVisible();
+  await expect(page.getByText(/Job boards last read Nov 24, 2026/)).toBeVisible();
 });
 
 test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {
@@ -734,7 +734,13 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
 test('inbox pages load independently of counts and details during polling', async ({ page }) => {
   await page.clock.install();
   const cards = Promise.withResolvers<void>();
-  const lastJob = { ...pollingJob, id: 'last-inbox-job', title: 'Analytics Engineer' };
+  const lastJob: typeof pollingJob = {
+    ...pollingJob,
+    id: 'last-inbox-job',
+    title: 'Analytics Engineer',
+    salary: 'The base salary range for this position is $120K-$150K/yr; base pay may vary.',
+    pay: { minimum: 120000, maximum: 150000, currency: 'USD', period: 'annual' },
+  };
   const jobs = [
     pollingJob,
     ...Array.from({ length: 9 }, (_, index) => ({
@@ -752,11 +758,10 @@ test('inbox pages load independently of counts and details during polling', asyn
   await page.route('**/api/jobs/browse?*', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     const offset = Number(params.get('offset'));
+    const end = offset + Number(params.get('limit'));
     browseRequests++;
     await cards.promise;
-    await route.fulfill({
-      json: browseResponse(jobs.slice(offset, offset + 10), offset + 10 < jobs.length),
-    });
+    await route.fulfill({ json: browseResponse(jobs.slice(offset, end), end < jobs.length) });
   });
   await mockMetadata(page, async (params) => {
     const scope = params.get('scope') ?? '';
@@ -804,6 +809,18 @@ test('inbox pages load independently of counts and details during polling', asyn
     await expect(page.getByRole('button', { name: /Analytics Engineer/ })).toBeVisible();
     await expect(page.getByText('Page 2 of 2', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+    const lastCard = page.getByRole('button', { name: /Analytics Engineer/ });
+    await expect(lastCard.getByText('$120–150K/yr', { exact: true })).toBeVisible();
+    const detail = page.getByRole('complementary', { name: 'Job details' });
+    await detail.getByText('Location and compensation', { exact: true }).click();
+    await expect(detail.getByText(lastJob.salary!)).toBeVisible();
+
+    await page.getByRole('combobox', { name: 'Per page' }).click();
+    await page.getByRole('option', { name: '25', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Engineer/ })).toHaveCount(11);
+    await expect(page.getByRole('navigation', { name: 'Job pages' })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('button', { name: /Engineer/ })).toHaveCount(11);
   } finally {
     cards.resolve();
     extras.resolve();

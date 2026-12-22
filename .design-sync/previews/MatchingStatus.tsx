@@ -6,7 +6,7 @@ type Status = Parameters<typeof MatchingStatus>[0]['status'];
 const status: Status = {
   matching: false,
   onboarding: { has_evidence: true, brief_saved: true, search_completed: true, hidden: true },
-  index: { refreshed_at: '2026-12-11T17:40:00Z', next_refresh_after: '2026-12-12T05:00:00Z', open_jobs: 1_123_456, sources: 9876 },
+  index: { refreshed_at: '2026-12-11T17:40:00Z', open_jobs: 1_123_456, sources: 9876 },
   checking: { count: 0, delay: null, resumes_at: null },
   latest_pass: { started_at: '2026-12-11T17:45:00Z', finished_at: '2026-12-11T18:05:00Z', total: 2000, checked: 2000, matches: 14 },
   updated_at: '2026-12-11T18:05:00Z',

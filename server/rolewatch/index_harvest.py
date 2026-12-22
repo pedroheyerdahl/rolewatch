@@ -20,7 +20,7 @@ from .boards import ADAPTERS, ats_lead, board_identity, board_name, jsonld, vali
 from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .collector import collect
-from .store import check_worker_stopping, db
+from .store import check_worker_stopping, db, worker_stopping
 from .telemetry import event
 
 CRAWL_LIST = "https://index.commoncrawl.org/collinfo.json"
@@ -275,7 +275,9 @@ def register_boards(label, boards, listed, origin):
     event("index_harvest_validating", crawl=label, candidates=len(boards), reads=len(pending))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
     pools = {}
-    slots = source_http.request_slot.set(_validation_slots)  # Pool threads copy it as they start a read.
+    # Pool threads copy both as they start a read. A stopped read is never recorded, so the next run reads it.
+    slots = source_http.request_slot.set(_validation_slots)
+    stop = source_http.stop_reads.set(worker_stopping)
 
     def pool(kind):
         if kind not in pools:
@@ -302,6 +304,7 @@ def register_boards(label, boards, listed, origin):
             executor.shutdown(wait=False, cancel_futures=True)
         for executor in pools.values():
             executor.shutdown()
+        source_http.stop_reads.reset(stop)
         source_http.request_slot.reset(slots)
     return {kind: dict(counts) for kind, counts in sorted(report.items())}, retryable
 

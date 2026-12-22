@@ -95,3 +95,5 @@ TO_REVIEW = f"""{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"
+# Recommended order fuses two orders by rank: a job at place p of one adds 1/(RECOMMENDED_K + p). 60 is the usual constant.
+RECOMMENDED_K = 60

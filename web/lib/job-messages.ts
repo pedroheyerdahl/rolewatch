@@ -3,10 +3,10 @@ import type { Messages } from './locale';
 
 export const jobMessages = {
   'No matches yet': ['Nenhuma vaga compatível ainda', 'Aún no hay coincidencias'],
-  'Rolewatch checked the {count} open jobs that best fit your preferences and none passed. It checks new jobs twice a day.':
+  'Rolewatch checked the {count} open jobs that best fit your preferences and none passed. It checks new jobs every day.':
     [
-      'O Rolewatch verificou as {count} vagas abertas que mais combinam com suas preferências e nenhuma passou. Ele verifica vagas novas duas vezes por dia.',
-      'Rolewatch revisó las {count} ofertas abiertas que mejor encajan con tus preferencias y ninguna pasó. Revisa ofertas nuevas dos veces al día.',
+      'O Rolewatch verificou as {count} vagas abertas que mais combinam com suas preferências e nenhuma passou. Ele verifica vagas novas todos os dias.',
+      'Rolewatch revisó las {count} ofertas abiertas que mejor encajan con tus preferencias y ninguna pasó. Revisa ofertas nuevas todos los días.',
     ],
   'Most jobs hire only in countries where you aren’t authorized to work ({count} of {total}). Add more countries if you’re authorized to work in them.':
     [
@@ -296,6 +296,13 @@ export const jobMessages = {
   'Needs review': ['Precisa de revisão', 'Necesita revisión'],
   'Ready to review': ['Pronta para revisão', 'Lista para revisar'],
   'Pay not disclosed': ['Remuneração não informada', 'Remuneración no informada'],
+  'Up to {amount}': ['Até {amount}', 'Hasta {amount}'],
+  'From {amount}': ['A partir de {amount}', 'Desde {amount}'],
+  yr: ['ano', 'año'],
+  mo: ['mês', 'mes'],
+  wk: ['sem.', 'sem.'],
+  day: ['dia', 'día'],
+  hr: ['h', 'h'],
   'No reason given': ['Nenhum motivo informado', 'Sin motivo indicado'],
   'Not applied yet': ['Ainda não se candidatou', 'Aún no postulado'],
   Interviewing: ['Entrevistas', 'Entrevistas'],
@@ -410,6 +417,7 @@ export const jobMessages = {
   '{count} roles': ['{count} vagas', '{count} empleos'],
   'Page {page}': ['Página {page}', 'Página {page}'],
   'of {count}': ['de {count}', 'de {count}'],
+  'Per page': ['Por página', 'Por página'],
   'Loading {title}…': ['Carregando {title}…', 'Cargando {title}…'],
   'job details': ['detalhes da vaga', 'detalles del empleo'],
   'Company actions for {company}': ['Ações para {company}', 'Acciones para {company}'],
@@ -463,9 +471,9 @@ export const jobMessages = {
   'alternate {number}': ['alternativa {number}', 'alternativa {number}'],
   '1 new': ['1 nova', '1 nueva'],
   '{count} new': ['{count} novas', '{count} nuevas'],
-  'After this, new jobs are checked twice a day.': [
-    'Depois disso, novas vagas são verificadas duas vezes por dia.',
-    'Después de esto, las vacantes nuevas se revisan dos veces al día.',
+  'After this, new jobs are checked every day.': [
+    'Depois disso, novas vagas são verificadas todos os dias.',
+    'Después de esto, las vacantes nuevas se revisan todos los días.',
   ],
   'Checking new jobs': ['Verificando novas vagas', 'Revisando vacantes nuevas'],
   'Checking stopped for a moment on our side. We’re on it, and no jobs are lost.': [
@@ -481,9 +489,9 @@ export const jobMessages = {
     'Encontrando suas primeiras vagas',
     'Buscando tus primeras vacantes',
   ],
-  'Next check after {time}.': [
-    'Próxima verificação depois de {time}.',
-    'Próxima revisión después de {time}.',
+  'Job boards last read {time}.': [
+    'Última leitura das páginas de vagas: {time}.',
+    'Última lectura de las páginas de empleo: {time}.',
   ],
   'The shared job index has {jobs} open jobs. The last crawl attempted {sources} sources.': [
     'O índice compartilhado tem {jobs} vagas abertas. A última coleta tentou consultar {sources} fontes.',

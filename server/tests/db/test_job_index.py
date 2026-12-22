@@ -317,6 +317,31 @@ def test_five_failed_reads_pause_a_source(boards):
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
 
 
+def test_boards_keep_being_read_while_their_whole_platform_is_down(boards):
+    urls = [f"https://boards-api.greenhouse.io/v1/boards/employer{number}/jobs"
+            for number in range(index_store.PLATFORM_DOWN_BOARDS + 1)]
+    limit = index_store.SOURCE_FAILURE_LIMIT
+    with store.db(control=True) as conn:
+        for url in urls:
+            index_store.register_source(conn, "greenhouse", url, "Acme", "workspace")
+            boards.rows[url] = OSError("Platform unavailable")
+        # Every board is one failure from its pause, and the last one paused earlier and is due its weekly retry.
+        conn.execute("UPDATE rolewatch_index.sources SET consecutive_failures=%s,updated_at=now()-interval '8 days'",
+                     (limit - 1,))
+        conn.execute("UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s WHERE url=%s",
+                     (limit + 1, urls[-1]))
+    crawl()
+    states = "SELECT DISTINCT state,consecutive_failures FROM rolewatch_index.sources WHERE url=ANY(%s)"
+    assert index_rows(states, urls) == [{"state": "active", "consecutive_failures": limit - 1}]
+    # The first crawl after the platform recovers reads them all, and the one still broken after it pauses.
+    for number, url in enumerate(urls[1:]):
+        boards.rows[url] = [listing(number)]
+    crawl(12)
+    crawl(24)
+    assert index_rows(states, urls[1:]) == [{"state": "active", "consecutive_failures": 0}]
+    assert index_rows(states, urls[:1]) == [{"state": "paused", "consecutive_failures": limit}]
+
+
 def test_a_board_gone_for_over_a_week_retires_and_closes_its_postings(boards):
     boards.rows[BOARD] = [listing(1)]
     crawl()
@@ -370,32 +395,40 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
 ICIMS_BOARD = "https://americas-cookmedical.icims.com/jobs"
 
 
-def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads_them(boards, monkeypatch):
+@pytest.mark.parametrize("ending", ["deploy", "failure"])
+def test_an_ending_worker_stops_its_reads_in_flight_and_the_next_worker_rereads_them(boards, monkeypatch, ending):
     boards.rows[OTHER_BOARD] = [listing(2, absolute_url="https://job-boards.greenhouse.io/globex/jobs/2")]
     boards.rows[BOARD] = [listing(1)]
     fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
     monkeypatch.setattr(store, "_worker_draining", Event())
-    read_source = index_crawl.read_source
+    read_source, read_on = index_crawl.read_source, []
 
-    def drain_during_read(source, **options):
+    def end_during_read(source, **options):
         if source["url"] != BOARD:
             return read_source(source, **options)
         options["outcomes"].setdefault("started", datetime.now(UTC))
-        store.drain_worker()  # A deploy stops the worker while it reads Acme, which keeps what it fetched.
-        raise PartialBoardRead(fetched, source_http.ReadStopped(BOARD))
+        (store.drain_worker if ending == "deploy" else fail)()  # The worker ends while it reads Acme.
+        try:
+            source_http.check_stopped(BOARD)
+        except source_http.ReadStopped as stopped:
+            raise PartialBoardRead(fetched, stopped) from stopped
+        read_on.append(source)
 
-    monkeypatch.setattr(index_crawl, "read_source", drain_during_read)
-    crawl()
+    monkeypatch.setattr(index_crawl, "read_source", end_during_read)
+    with store.stop_worker_work_on_exit() as fail:
+        crawl()
     run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
-    assert run["state"] == "running" and openings() == {"Engineer 1": "open", "Engineer 2": "open"}
-    assert [step["url"] for step in index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
-                                                 JOIN rolewatch_index.sources s ON s.id=c.source_id""")] == [OTHER_BOARD]
+    assert run["state"] == "running" and read_on == []
+    if ending == "deploy":  # The read keeps what it fetched.
+        assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
+        assert [step["url"] for step in index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
+                                                     JOIN rolewatch_index.sources s ON s.id=c.source_id""")] == [OTHER_BOARD]
     # The next worker takes the run over and reads Acme again, then ends the run.
     store._worker_draining.clear()
     monkeypatch.setattr(index_crawl, "read_source", read_source)
     boards.reads.clear()
     crawl()
-    assert boards.reads == [BOARD]
+    assert BOARD in boards.reads and (ending == "failure" or len(boards.reads) == 1)
     run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
     assert run["state"] == "complete"
 

@@ -313,9 +313,9 @@ export interface components {
     IndexRefresh: {
       /**
        * Next Refresh After
-       * Format: date-time
+       * @default null
        */
-      next_refresh_after: string;
+      next_refresh_after: string | null;
       /** Open Jobs */
       open_jobs: number | null;
       /**
@@ -439,6 +439,7 @@ export interface components {
       next_action: string | null;
       /** Outcome */
       outcome: string;
+      pay: components['schemas']['JobPay'] | null;
       /** Posted At */
       posted_at: string | null;
       /** Posting Clicked At */
@@ -550,6 +551,17 @@ export interface components {
       /** Total */
       total: number;
     };
+    /** JobPay */
+    JobPay: {
+      /** Currency */
+      currency: string;
+      /** Maximum */
+      maximum: number | null;
+      /** Minimum */
+      minimum: number | null;
+      /** Period */
+      period: ('annual' | 'monthly' | 'weekly' | 'daily' | 'hourly') | null;
+    };
     /** JobQueueCounts */
     JobQueueCounts: {
       totals: components['schemas']['JobCounts'];
@@ -592,6 +604,7 @@ export interface components {
       next_action: string | null;
       /** Outcome */
       outcome: string;
+      pay: components['schemas']['JobPay'] | null;
       /** Posted At */
       posted_at: string | null;
       /** Posting Status */

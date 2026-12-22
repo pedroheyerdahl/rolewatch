@@ -431,7 +431,8 @@ still use them.
 
 The hosted Postgres image must provide pgvector, and the database administrator
 must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
-before its first migration, since the application login cannot.
+before its first migration, since the application login cannot. The image must also
+provide `pg_trgm`, which a migration installs.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
 embedding for their current version. It checks every hour, independent of
@@ -701,7 +702,9 @@ detail pages all fail, at least five, fails as a whole, and its pages are retrie
 page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
 A source paused after five failed reads is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
-that whole read completes; a change feed's windows move its cursor on the way. A board whose provider still answers
+that whole read completes; a change feed's windows move its cursor on the way. While half of a platform's active
+boards fail, and at least ten, the platform counts as down: its boards stay active, and one paused earlier resumes when
+its retry fails, so each crawl tries them and the first one after it recovers reads them. A board whose provider still answers
 404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
 again, and the daily digest counts it (`index_source_retired`). The urgent watchdog
 `platform_failing <kind>: <error>` fires when a tenth of a platform's boards, and at least ten, last failed on one
@@ -730,6 +733,10 @@ so the next worker can pick them up immediately. Within 90 seconds the worker lo
 `saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
 needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
+
+A failure that ends the worker (`worker_pass_failed`) stops crawl and harvest reads before their next request too, but
+saves nothing from the reads in flight, so the process exits soon and the platform restarts it. A worker that waits
+over 5 seconds for a database connection doesn't end: it logs `worker_pass_retried` and tries again.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one

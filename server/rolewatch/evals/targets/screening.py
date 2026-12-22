@@ -12,11 +12,12 @@ from ... import application_facts, description_facts, eligibility, employer, gra
 from ...boards.application import Form
 from ...config import INDEX_WORKSPACE_ID, exa_configured
 from ...content_hash import digest
+from ...criteria import criteria_from
 from ...eligibility import RULES
 from ...paid_usage import PaidUsageLimit
 from ...index_version import INDEX_BOARD_VERSION
 from ...posting_facts import Fact, PostingFacts
-from ...queues import APPLICATIONS, CANONICAL_JOB, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
+from ...queues import APPLICATIONS, CANONICAL_JOB, RECOMMENDED_K, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
 from ...text import text_key
 from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, profile_data, screening_inputs,
                       with_board_facts)
@@ -119,25 +120,45 @@ def pairwise(positives, negatives):
     return round(wins / (len(positives) * len(negatives)), 3)
 
 
+def title_closeness(title, targets):
+    """pg_trgm's similarity() between the title and the nearest target title, as the inbox reads it (api.TITLE_CLOSENESS)."""
+    def trigrams(text):
+        return {f"  {word} "[at:at + 3] for word in re.findall(r"[^\W_]+", text.lower()) for at in range(len(word) + 1)}
+    found = trigrams(title)
+    return max((len(found & wanted) / (len(found | wanted) or 1) for wanted in map(trigrams, targets)), default=None)
+
+
+def fuse_order(rows):
+    """Set each row's place in Recommended among the ones given, higher first, as api.RECOMMENDED does."""
+    for row in rows:
+        row["recommended"] = 0
+    for signal in ("preference_score", "title_closeness"):
+        values = [-1 if row.get(signal) is None else row[signal] for row in rows]
+        first = {}
+        for place, value in enumerate(sorted(values, reverse=True), 1):
+            first.setdefault(value, place)
+        for row, value in zip(rows, values, strict=True):
+            row["recommended"] += 1 / (RECOMMENDED_K + first[value])
+
+
 def ranking_summary(rows):
     """Recommended order over the decided openings screening keeps visible: applied and restored ones against
     declined ones. Hard negatives are declined openings screening still rated strong or plausible."""
-    visible = [row for row in rows if row["current"] in VISIBLE_OUTCOMES and not row.get("index_location_excluded")]
-    # An opening the rank step could not score goes last, as in the inbox.
-    def score(row):
-        return row.get("preference_score", -1)
-    good = [score(row) for row in visible if row["label"] == GOOD]
-    declined = [row for row in visible if row["label"] in (BAD, FLAG)]
-    hard = [score(row) for row in declined if row["current"] in ("strong", "plausible")]
+    visible = [{**row} for row in rows if row["current"] in VISIBLE_OUTCOMES and not row.get("index_location_excluded")]
     # A repeated run ranks each draw on its own, so a repeated opening fills one slot.
     # A draw with no visible opening counts as one with no good opening on top.
     draws = {row.get("repeat", 1): [] for row in rows}
     for row in visible:
         draws[row.get("repeat", 1)].append(row)
-    ordered = [sorted(draw, key=lambda row: -score(row)) for draw in draws.values()]
+    for draw in draws.values():
+        fuse_order(draw)
+    ordered = [sorted(draw, key=lambda row: -row["recommended"]) for draw in draws.values()]
+    good = [row["recommended"] for row in visible if row["label"] == GOOD]
+    declined = [row for row in visible if row["label"] in (BAD, FLAG)]
+    hard = [row["recommended"] for row in declined if row["current"] in ("strong", "plausible")]
     return {"good": len(good), "declined": len(declined), "hard_declined": len(hard),
-            "unscored": sum(score(row) < 0 for row in visible),
-            "pairwise": pairwise(good, [score(row) for row in declined]), "pairwise_hard": pairwise(good, hard),
+            "unscored": sum("preference_score" not in row for row in visible),
+            "pairwise": pairwise(good, [row["recommended"] for row in declined]), "pairwise_hard": pairwise(good, hard),
             "top": {str(k): round(sum(row["label"] == GOOD for draw in ordered for row in draw[:k]) / len(ordered), 1)
                     if ordered else 0 for k in RANKING_TOP}}
 
@@ -467,6 +488,9 @@ def score(case, output):
         card = output["result"]
         if "preference_score" in card:
             item["preference_score"] = card["preference_score"]
+        if case.get("stratum"):  # Only openings a person decided are ranked, not fixtures.
+            envelope = case["input"]
+            item["title_closeness"] = title_closeness(envelope["posting"]["title"], criteria_from(envelope["profile"])["titles"])
         item["screening_features"] = {
             "recommended": (card["outcome"] in ("strong", "plausible") and card.get("location_scope") != "excluded"
                             and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),

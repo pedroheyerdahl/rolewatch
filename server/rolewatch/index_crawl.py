@@ -232,7 +232,8 @@ def run_crawl(run):  # noqa: C901
     A scheduled run of slow sites or of Workday reads the sites least recently read in full first, until the next
     slot comes. It then ends with what it saved, and the next run starts with the sites it left.
     When the worker drains for a deploy, reads in flight end and save what they fetched, and the run stops without
-    ending, so the next worker resumes it and rereads those sites, reusing the details they saved."""
+    ending, so the next worker resumes it and rereads those sites, reusing the details they saved. When a failure ends
+    the worker, reads in flight end the same way but save nothing."""
     full = run["source_ids"] is None
     rolling = full and run["scope"] != "boards"
     checked = [0.0]
@@ -300,7 +301,7 @@ def run_crawl(run):  # noqa: C901
                 for field, count in feed_closures.result().items():
                     totals[field] += count
         if store.worker_draining():
-            raise CancelledError  # Its reads are saved, and the next worker resumes the run.
+            raise CancelledError  # The next worker resumes the run.
         for source in feeds:
             check_cancelled()
             _add_step(totals, read_changes(run, source))

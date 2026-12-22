@@ -62,17 +62,16 @@ export function MatchingStatus({ status }: { status: Status }) {
             },
           )
         : '';
-  const next =
-    index &&
-    t('Next check after {time}.', { time: clock.format(new Date(index.next_refresh_after)) });
+  const read =
+    index && t('Job boards last read {time}.', { time: at.format(new Date(index.refreshed_at)) });
   const when = first
-    ? t('After this, new jobs are checked twice a day.')
+    ? t('After this, new jobs are checked every day.')
     : [
         updatedAt && t('Updated {time}.', { time: at.format(new Date(updatedAt)) }),
         busy &&
           checking.count > 0 &&
           t('Checking {count} more now.', { count: number.format(checking.count) }),
-        next,
+        read,
       ]
         .filter(Boolean)
         .join(' ');

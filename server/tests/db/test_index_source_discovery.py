@@ -17,7 +17,7 @@ from tests.index_fixtures import ACME_JOB, BOARD, OTHER_BOARD, crawl, index_rows
 
 
 def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_crawl(boards, monkeypatch):
-    from rolewatch import index_harvest
+    from rolewatch import index_harvest, source_http
 
     board = "https://boards-api.greenhouse.io/v1/boards/{}/jobs".format
     boards.rows |= {board("newco"): [listing(1)], board("gone"): HTTPError(board("gone"), 404, "Not Found", {}, None),
@@ -26,6 +26,18 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     captured += ["https://job-boards.greenhouse.io/flaky", "https://job-boards.greenhouse.io/newco/jobs/2"]
 
     monkeypatch.setattr(index_harvest, "captured_urls", lambda *_: iter(captured))
+    # A failing worker stops the reads in flight and records none of them, so the next worker reads every board.
+    read_on = []
+
+    def fail_during_read(board):
+        fail()
+        source_http.check_stopped(board["url"])
+        read_on.append(board)
+
+    with store.stop_worker_work_on_exit() as fail, monkeypatch.context() as failing, pytest.raises(CancelledError):
+        failing.setattr(index_harvest, "_validate", fail_during_read)
+        index_harvest.harvest("CC-MAIN-2026-47")
+    assert read_on == []
     assert index_harvest.run_harvest("CC-MAIN-2026-47") == {"greenhouse": {
         "candidates": 5, "known": 1, "validated": 1, "new": 1, "not_found": 1, "invalid": 1, "failed": 1}}
     assert index_rows("SELECT url,origin FROM rolewatch_index.sources WHERE origin='harvest'") == [

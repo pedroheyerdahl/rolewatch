@@ -406,7 +406,8 @@ def location_silent(posting):
 
 def open_remote_hiring_area(board: PostingFacts, location: PostingFacts | None) -> bool:
     """A reader that only repeats the remote mode leaves its hiring area unresolved."""
-    remote = [claim.value for source in (board, location) if source is not None
+    sources = (posting_facts.with_location_read(board, location), location)
+    remote = [claim.value for source in sources if source is not None
               for claim in source.work_options.claims if claim.value.mode == "remote"]
     return bool(remote) and not any(option.hiring_area for option in remote)
 

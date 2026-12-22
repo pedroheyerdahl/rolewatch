@@ -99,6 +99,10 @@ def _drop_unused(conn, _version):
                     WHERE state='complete' AND result ? 'detail_pending'""")
 
 
+def _title_similarity(conn, _version):
+    conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+
+
 # Jobs saved before the shared index carry their board payload instead of an index version. The ones the index knows get
 # the version they were read from, the ones a person decided on stay as they are, and the rest are deleted.
 _OLD_JOB = "NOT j.posting ? 'index_board_version'"
@@ -111,7 +115,10 @@ _UNTOUCHED = """j.status='Not applied yet' AND j.next_action IS NULL AND j.resto
 
 
 def _retire_old_jobs(conn, _version):
-    conn.execute("ALTER TABLE covered_companies ADD COLUMN source_id bigint REFERENCES rolewatch_index.sources(id)")
+    # The jobs' own reference looks each deleted job up among the copies that name it. Built before any job changes: an
+    # index built after them stays unused until the transaction ends.
+    conn.execute("""CREATE INDEX jobs_duplicate_of ON jobs(workspace_id,duplicate_of) WHERE duplicate_of IS NOT NULL;
+                    ALTER TABLE covered_companies ADD COLUMN source_id bigint REFERENCES rolewatch_index.sources(id)""")
     for board in conn.execute("""SELECT w.workspace_id,w.name,i.id FROM sources w JOIN rolewatch_index.sources i
                                  ON i.kind=w.kind AND lower(i.url)=lower(w.url) AND i.state<>'retired'
                                  WHERE w.watched""").fetchall():
@@ -134,11 +141,9 @@ def _retire_old_jobs(conn, _version):
             ((a.input->'posting') - 'board_facts') || jsonb_build_object('index_board_version',c.version))
         FROM converted_jobs c WHERE (a.workspace_id,a.job_id)=(c.workspace_id,c.id) AND c.version IS NOT NULL
           AND a.input ? 'posting' AND NOT a.input->'posting' ? 'index_board_version'""")
-    # The jobs' own reference looks each deleted job up among the copies that name it.
     conn.execute(f"""
         CREATE TEMP TABLE deleted_jobs ON COMMIT DROP AS
         SELECT j.workspace_id,j.id FROM jobs j WHERE {_OLD_JOB} AND {_UNTOUCHED} AND NOT {INDEX_TRACKED};
-        CREATE INDEX jobs_duplicate_of ON jobs(workspace_id,duplicate_of) WHERE duplicate_of IS NOT NULL;
         UPDATE jobs j SET duplicate_of=NULL FROM deleted_jobs d WHERE (j.workspace_id,j.duplicate_of)=(d.workspace_id,d.id);
         DROP TABLE job_sources,sources;
         DELETE FROM assessments a USING deleted_jobs d WHERE (a.workspace_id,a.job_id)=(d.workspace_id,d.id);
@@ -148,7 +153,7 @@ def _retire_old_jobs(conn, _version):
 
 
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
-              (82, _retire_old_jobs))
+              (82, _title_similarity), (83, _retire_old_jobs))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -344,7 +349,8 @@ def drain_worker(*_):
 
 
 def worker_draining():
-    return _worker_draining.is_set()
+    """Whether the worker is ending: a deploy asked it to stop, or a failure is stopping its work."""
+    return _worker_draining.is_set() or worker_stopping()
 
 
 def worker_stopping():
