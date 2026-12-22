@@ -80,7 +80,7 @@ KEY_LISTS = """
 # one with no current keys is always kept. One is confirmed when its current confirmed keys (eligibility.confirmed_keys)
 # hold one of the search's keys; a confirmed posting is always a kept one. Openings waiting for an embedding come last,
 # so a backlog does not hide them.
-# It compares every text, in one pass for all the query vectors. Over two million texts that takes about six seconds,
+# It compares every text, in one pass for all the query vectors. Over two million texts that takes about nine seconds,
 # where an HNSW index filtered to a search's openings took ten per vector and held as much memory as the vectors.
 RANKED = """
     SELECT p.opening_id AS id,
@@ -90,6 +90,7 @@ RANKED = """
         AND k.opening_id <> ALL(%(stale)s::bigint[])
     LEFT JOIN (
         SELECT text_digest, {distance} AS distance FROM rolewatch_index.embeddings WHERE model = {model}
+        OFFSET 0  -- Keeps PostgreSQL from looking up each opening's text by index: 90 seconds in production, against 9.
     ) e ON e.text_digest = p.embedding_key
     WHERE p.opening_id <> ALL(%(excluded)s::bigint[])
       AND (k.list_id = ANY(%(excluded_lists)s::uuid[])) IS NOT TRUE {unscored}
@@ -107,8 +108,9 @@ CONFIRMED_BOOST = .14
 FIRST_DEPTH = 2 * MATCH_CANDIDATES
 DEEPEN = 4
 # A search's key lists run to thousands. PostgreSQL hashes them only in a plan made for their values. Over two million
-# openings this memory keeps a search near 120 MB, where 256 MB took 430 MB and was no faster.
-RANKING_SETTINGS = {"work_mem": "64MB", "plan_cache_mode": "force_custom_plan"}
+# openings this memory keeps a search near 240 MB, where more was no faster. A parallel plan would hash the whole index
+# in the shared memory its workers use, and the hosted container's 64 MB cannot hold it, which fails the search.
+RANKING_SETTINGS = {"work_mem": "64MB", "plan_cache_mode": "force_custom_plan", "max_parallel_workers_per_gather": "0"}
 
 
 def embedding_model():
