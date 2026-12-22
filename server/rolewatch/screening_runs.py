@@ -348,8 +348,7 @@ def prepare_search_rechecks(conn, run, ids):
     # Decisions and settings can change between selection and each batch.
     check_run_cancelled(conn, run["id"], lock=True)
     profile = profile_data(conn, lock=True)
-    jobs = conn.execute(f"""SELECT j.opening_id {CURRENT_OPEN_ASSESSMENTS}
-                            AND j.id=ANY(%s) AND a.state='cancelled' ORDER BY j.id""", (ids,)).fetchall()
+    jobs = conn.execute(f"SELECT j.id {CURRENT_OPEN_ASSESSMENTS} AND j.id=ANY(%s) AND a.state='cancelled'", (ids,)).fetchall()
     queued = queue_jobs(conn, jobs, profile, run["id"])
     if queued:
         record_run_progress(conn, run["id"], new_versions=queued)
@@ -373,7 +372,7 @@ def recheck_workday_pages(conn):
     # Lock in matching's order, the profile before its jobs. Locked jobs can't move between this read and their new
     # version, and one another writer holds waits for the next pass.
     profile = profile_data(conn, lock=True)
-    jobs = conn.execute(f"SELECT j.opening_id {held} AND {due} ORDER BY j.id FOR UPDATE OF j SKIP LOCKED").fetchall()
+    jobs = conn.execute(f"SELECT j.id {held} AND {due} ORDER BY j.id FOR UPDATE OF j SKIP LOCKED").fetchall()
     if jobs:
         rescreen_jobs(conn, profile, jobs)
         # A recheck can switch to a version already decided, which no worker completion announces.
@@ -397,7 +396,7 @@ def queue_policy_recheck(conn):
 
 def prepare_rescreen_batch(conn, run_id, profile, after, limit):
     check_run_cancelled(conn, run_id, lock=True)
-    jobs = conn.execute(f"""SELECT j.id,j.opening_id FROM jobs j WHERE {RECHECKABLE} AND j.id>%s
+    jobs = conn.execute(f"""SELECT j.id FROM jobs j WHERE {RECHECKABLE} AND j.id>%s
                             ORDER BY j.id LIMIT %s""", (after, limit)).fetchall()
     queue_jobs(conn, jobs, profile, run_id)
     if jobs:
@@ -440,9 +439,12 @@ def finish_rescreen(conn, run_id, seen):
 
 def queue_jobs(conn, jobs, profile, run_id):
     """Queue the checks these jobs' openings need in this run, as they are now, and return how many it queued."""
+    # A merge moves a job to another opening. Its lock keeps the opening read here the job's own.
+    openings = [row["opening_id"] for row in conn.execute(
+        "SELECT opening_id FROM jobs WHERE id=ANY(%s) ORDER BY id FOR UPDATE", ([job["id"] for job in jobs],))]
     current = [(row["id"], row["current_version"]) for row in conn.execute("""
         SELECT o.id,o.current_version FROM unnest(%s::bigint[]) WITH ORDINALITY wanted(id,position)
-        JOIN rolewatch_index.openings o USING (id) ORDER BY position""", ([job["opening_id"] for job in jobs],))]
+        JOIN rolewatch_index.openings o USING (id) ORDER BY position""", (openings,))]
     return sum(store.ingest_posting(conn, opening, profile, run_id)[1]
                for opening in index_store.match_postings(conn, current))
 
@@ -475,7 +477,7 @@ def retry_failed_rescreen(conn):
 
 
 def _rescreen_question_jobs(conn, profile, fact_id):
-    jobs = conn.execute(f"""SELECT j.opening_id
+    jobs = conn.execute(f"""SELECT j.id
         FROM jobs j JOIN assessments a ON a.version=j.current_version
         WHERE {CURRENT_PROFILE_QUESTION} AND {QUESTION_FACT_ID}=%s
         ORDER BY j.id""", (fact_id,)).fetchall()

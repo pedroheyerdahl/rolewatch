@@ -15,7 +15,8 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
-# A job is one opening of the shared index. Only one decided before the index held its opening names none.
+# A job is one opening of the shared index. One decided before the index held its opening names none, and so does a
+# touched copy of a job that already has the opening.
 INDEX_TRACKED = "j.opening_id IS NOT NULL"
 # A company the workspace covers, `c`, holds an opening by its registry key or by the board the workspace gave for it.
 COVERS = """(c.key={employer_key} OR EXISTS (SELECT FROM rolewatch_index.posting_presence p
