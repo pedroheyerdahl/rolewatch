@@ -17,7 +17,6 @@ WITH history AS (
     SELECT a.version AS id, a.job_id, COALESCE(j.duplicate_of,j.id) AS family, r.created_at, r.kind,
            CASE WHEN a.state='error' THEN 'failed' ELSE a.result->>'outcome' END AS outcome,
            CASE WHEN a.state<>'error' THEN (a.result->>'model_calls')::int>0 END AS used_model,
-           COALESCE(a.review IS NOT NULL OR a.result->>'reviewed_by_user'='true',false) AS reviewed,
            (jsonb_typeof(a.input->'posting')='object' AND jsonb_typeof({SCREENING_INPUT}->'profile')='object'
             AND a.description_digest<>sha256('')) IS TRUE AS replayable,
            COALESCE(NULLIF(a.input#>>'{{posting,company}}',''),j.company) AS employer,
@@ -27,7 +26,7 @@ WITH history AS (
     FROM assessments a JOIN runs r ON r.id=a.run_id JOIN jobs j ON j.id=a.job_id
     WHERE r.created_at <= %(end)s
       AND ((a.state='error' AND a.attempts>0) OR
-           (a.state IN ('complete','review','superseded')
+           (a.state IN ('complete','superseded')
             AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded','tracked')))
 )
 SELECT *, (kind='rescreen' OR count(*) FILTER (WHERE kind<>'rescreen') OVER (
@@ -59,7 +58,7 @@ def reviewed_families(rows, prior_cases):
             fingerprints.add(fingerprint)
     families = set()
     for row in rows:
-        if (row["reviewed"] or row["id"] in ids or row["review_fingerprint"] in fingerprints
+        if (row["id"] in ids or row["review_fingerprint"] in fingerprints
                 or row["saved_fingerprint"] in fingerprints):
             families.add(row["family"])
         elif aliases:

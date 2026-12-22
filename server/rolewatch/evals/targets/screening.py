@@ -26,7 +26,7 @@ from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
-                   "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
+                   "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit",
                    "primary_work", "screening_criterion", "screening_stage", "unknowns"}
 EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence",
                    "missing_skills"}
@@ -61,9 +61,8 @@ JOIN LATERAL (
    FROM assessments a JOIN runs r ON r.id=a.run_id
    WHERE a.job_id=d.id
      AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
-     AND a.state IN ('complete','review','superseded') AND a.review IS NULL
+     AND a.state IN ('complete','superseded')
      AND a.input IS NOT NULL
-     AND COALESCE(a.result->>'reviewed_by_user','false') <> 'true'
      AND (d.decided_at IS NULL OR r.created_at <= d.decided_at)
    ORDER BY r.created_at DESC, a.version LIMIT 1
 ) screening ON true

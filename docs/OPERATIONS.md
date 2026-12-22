@@ -488,29 +488,12 @@ The report counts strong positives with ranking evidence, recall and dismissed
 exclusions at 1,000, 2,000, and 5,000, and every positive dropped by a saved fact.
 Keep reports and input files under `data/evals/`.
 
-### Employer registry and dedup recheck
+### Employer registry and dedup
 
 The worker builds the dedup indexes (`openings_role`, `openings_role_first_places`, `openings_unsigned`,
 `opening_merges_into`) concurrently, with the search indexes, and its dedup passes sign every opening (employer key,
 role, places) in batches, then compare every opening never compared before. Until a version is signed, workspaces
 see the posting's own company name and coverage lookups don't find it by employer and role.
-
-To report which past merges today's rules would not make:
-
-```sh
-python -m rolewatch.pilot recheck-merges
-```
-
-It compares only the merges into survivors that hold a merge made before this
-dedup (one without a `same` decision), and prints how many of those stay and
-how many would be reversed, with examples. It changes nothing in the index, but a pair that only its titles or
-text tell apart is reversed only when the dedup model also calls it different, so each run makes one model call
-per such pair (a few hundred, cents). Each reversal is its own short transaction, rolled back at once without
-`--apply`, so the run never holds an opening locked through a model call and can run while the crawl does. The
-report leaves out merges only an earlier reversal would bring up again. With the owner's approval, run it again
-with `--apply`: reversals commit one by one, so a run the model interrupts keeps the ones it made and a rerun
-continues. Each reversal is saved as a `different` dedup decision.
-Rolling the release back does not merge the openings again.
 
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
 `employer_names.employer_key`), openings signed under the old rule keep their old keys until
@@ -732,6 +715,10 @@ so the next worker can pick them up immediately. Within 90 seconds the worker lo
 `saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
 needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
 killed at once and long site reads start over on every deploy.
+
+A failure that ends the worker (`worker_pass_failed`) stops crawl and harvest reads before their next request too, but
+saves nothing from the reads in flight, so the process exits soon and the platform restarts it. A worker that waits
+over 5 seconds for a database connection doesn't end: it logs `worker_pass_retried` and tries again.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one

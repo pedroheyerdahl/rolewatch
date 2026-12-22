@@ -22,6 +22,7 @@ from time import monotonic, sleep
 from openai import APIError
 from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
+from psycopg_pool import PoolTimeout
 
 from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
                index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
@@ -555,31 +556,35 @@ def worker_loop(worker_id, jobs, runs, assessments, watch_pool=None, *, stop_wor
                     future.result()
                     active.remove(future)
 
-        period = maintenance_tick_period()
-        if period != last_tick:
-            check_owner_alive(worker_id)
-            start_due(jobs, runs, monotonic(), period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR)
-            last_tick = period
+        try:
+            period = maintenance_tick_period()
+            if period != last_tick:
+                check_owner_alive(worker_id)
+                start_due(jobs, runs, monotonic(), period * SCHEDULE_CHECK_SECONDS // SECONDS_PER_HOUR)
+                last_tick = period
 
-        for _ in range(CONCURRENT_RUNS - len(active_runs)):
-            with db(control=True) as conn:
-                run = screening_runs.claim_run(conn, worker_id)
-            if not run:
-                break
-            active_runs.add(runs.submit(copy_context().run, run_claimed, run, submit_watch if watch_pool else None))
+            for _ in range(CONCURRENT_RUNS - len(active_runs)):
+                with db(control=True) as conn:
+                    run = screening_runs.claim_run(conn, worker_id)
+                if not run:
+                    break
+                active_runs.add(runs.submit(copy_context().run, run_claimed, run, submit_watch if watch_pool else None))
 
-        # Refill free slots as calls finish, except while isolating a final attempt.
-        slots = screening_runs.CONCURRENT_ASSESSMENTS - len(active_assessments)
-        if slots and final_attempt not in active_assessments:
-            with db(control=True) as conn:
-                tasks = screening_runs.claim_assessments(conn, worker_id, slots)
-            for task in tasks:
-                with (bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])),
-                      background_work(task["background"])):
-                    future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
-                active_assessments.add(future)
-                if task["attempt"] == screening_runs.MAX_ATTEMPTS:
-                    final_attempt = future
+            # Refill free slots as calls finish, except while isolating a final attempt.
+            slots = screening_runs.CONCURRENT_ASSESSMENTS - len(active_assessments)
+            if slots and final_attempt not in active_assessments:
+                with db(control=True) as conn:
+                    tasks = screening_runs.claim_assessments(conn, worker_id, slots)
+                for task in tasks:
+                    with (bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])),
+                          background_work(task["background"])):
+                        future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
+                    active_assessments.add(future)
+                    if task["attempt"] == screening_runs.MAX_ATTEMPTS:
+                        final_attempt = future
+        except PoolTimeout as exc:
+            # A paused process or a busy pool. The slot session still owns the worker's claims, so the next pass retries.
+            event("worker_pass_retried", level="warn", reason=failure_reason(exc))
         sleep(1)
 
 

@@ -100,6 +100,23 @@ export interface components {
       /** Title */
       title: string;
     };
+    /** ApplicationReport */
+    ApplicationReport: {
+      /** Applications */
+      applications: number;
+      /** Flow */
+      flow: components['schemas']['StageFlow'][];
+      /** Interview Or Later */
+      interview_or_later: number;
+      /** Offers */
+      offers: number;
+      /** Outcomes */
+      outcomes: components['schemas']['OutcomeCount'][];
+      /** Undated */
+      undated: number;
+      /** Volume */
+      volume: components['schemas']['DayCount'][];
+    };
     /** ApplicationSaved */
     ApplicationSaved: {
       /** Event Id */
@@ -137,6 +154,26 @@ export interface components {
       /** Cover */
       cover: components['schemas']['CoveredCompany'][];
     };
+    /** ComparedSkill */
+    ComparedSkill: {
+      /** Examples */
+      examples: components['schemas']['SkillExample'][];
+      /**
+       * Fit
+       * @enum {string}
+       */
+      fit: 'documented' | 'partial' | 'missing';
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Postings */
+      postings: number;
+      /** Profile Evidence */
+      profile_evidence: string[];
+      /** Suggestion */
+      suggestion: string | null;
+    };
     /** CoveredCompany */
     CoveredCompany: {
       /** Inbox Jobs */
@@ -152,6 +189,62 @@ export interface components {
        * @enum {string}
        */
       state: 'covered' | 'looking' | 'not_found';
+    };
+    /** Crawl */
+    Crawl: {
+      /** Closed */
+      closed: number;
+      /** Failed */
+      failed: number;
+      /** Failures */
+      failures: components['schemas']['CrawlFailure'][];
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: number;
+      /** Left Unread */
+      left_unread: number | null;
+      /** New Openings */
+      new_openings: number;
+      /** Read */
+      read: number;
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: 'boards' | 'slow' | 'workday';
+      /** Started At */
+      started_at: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'queued' | 'running' | 'complete' | 'failed';
+      /** Subset */
+      subset: boolean;
+    };
+    /** CrawlFailure */
+    CrawlFailure: {
+      /** Error */
+      error: string;
+      /** Sources */
+      sources: number;
+    };
+    /** CrawlHistory */
+    CrawlHistory: {
+      /** Crawls */
+      crawls: components['schemas']['Crawl'][];
+      index: components['schemas']['IndexSummary'];
+    };
+    /** DayCount */
+    DayCount: {
+      /** Count */
+      count: number;
+      /**
+       * Date
+       * Format: date
+       */
+      date: string;
     };
     /** Evidence */
     Evidence: {
@@ -311,11 +404,6 @@ export interface components {
     };
     /** IndexRefresh */
     IndexRefresh: {
-      /**
-       * Next Refresh After
-       * @default null
-       */
-      next_refresh_after: string | null;
       /** Open Jobs */
       open_jobs: number | null;
       /**
@@ -325,6 +413,17 @@ export interface components {
       refreshed_at: string;
       /** Sources */
       sources: number | null;
+    };
+    /** IndexSummary */
+    IndexSummary: {
+      /** Active Sources */
+      active_sources: number;
+      /** New On Last Crawl */
+      new_on_last_crawl: number;
+      /** Open Openings */
+      open_openings: number;
+      /** Paused Sources */
+      paused_sources: number;
     };
     /** Invitation */
     Invitation: {
@@ -459,10 +558,6 @@ export interface components {
       /** Restored */
       restored: boolean;
       restored_screening: components['schemas']['RestoredScreening'] | null;
-      /** Review Pending */
-      review_pending: boolean;
-      /** Review Question */
-      review_question: string | null;
       role_level: components['schemas']['JobRoleLevel'] | null;
       /** Salary */
       salary: string | null;
@@ -602,8 +697,6 @@ export interface components {
       reason: string;
       /** Restored */
       restored: boolean;
-      /** Review Pending */
-      review_pending: boolean;
       /** Salary */
       salary: string | null;
       /** Screened Out */
@@ -656,6 +749,11 @@ export interface components {
         [key: string]: string;
       };
     };
+    /** MatchHistory */
+    MatchHistory: {
+      /** Match Runs */
+      match_runs: components['schemas']['MatchRun'][];
+    };
     /** MatchPass */
     MatchPass: {
       /** Checked */
@@ -671,6 +769,63 @@ export interface components {
       started_at: string;
       /** Total */
       total: number;
+    };
+    /** MatchRun */
+    MatchRun: {
+      /** Checked */
+      checked: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Email */
+      email: string | null;
+      /** Error */
+      error: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Issues */
+      issues: components['schemas']['MatchRunIssue'][];
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'search' | 'rescreen';
+      /** Matches */
+      matches: number;
+      /** Resumes At */
+      resumes_at: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'queued' | 'running' | 'screening' | 'complete' | 'partial' | 'error' | 'cancelled';
+      /** Total */
+      total: number;
+      /** Wait Reasons */
+      wait_reasons: string[];
+      /** Waiting */
+      waiting: number;
+      /**
+       * Workspace Id
+       * Format: uuid
+       */
+      workspace_id: string;
+    };
+    /** MatchRunIssue */
+    MatchRunIssue: {
+      /** Category */
+      category: string;
+      /** Error */
+      error: string | null;
+      /** Name */
+      name: string;
     };
     /** MatchingStatus */
     MatchingStatus: {
@@ -697,6 +852,16 @@ export interface components {
       hidden: boolean;
       /** Search Completed */
       search_completed: boolean;
+    };
+    /** OutcomeCount */
+    OutcomeCount: {
+      /** Count */
+      count: number;
+      /**
+       * Label
+       * @enum {string}
+       */
+      label: 'Active' | 'Rejected' | 'Declined' | 'Unknown';
     };
     /** ParsedResume */
     ParsedResume: {
@@ -816,6 +981,21 @@ export interface components {
        * @default null
        */
       version: string | null;
+    };
+    /** RoleSkills */
+    RoleSkills: {
+      /** Analyzed */
+      analyzed: number;
+      /** Applications */
+      applications: number;
+      /** Available */
+      available: number;
+      /** Id */
+      id: string;
+      /** Skills */
+      skills: components['schemas']['ComparedSkill'][];
+      /** Title */
+      title: string;
     };
     /** SavedCredential */
     SavedCredential: {
@@ -999,12 +1179,66 @@ export interface components {
       /** Open Signup Completed */
       open_signup_completed: boolean;
     };
+    /** SkillAnalysis */
+    SkillAnalysis: {
+      /**
+       * Analysis Error
+       * @default null
+       */
+      analysis_error: string | null;
+      /** More */
+      more: boolean;
+      /** Saved */
+      saved: number;
+    };
+    /** SkillExample */
+    SkillExample: {
+      /** Company */
+      company: string;
+      /** Id */
+      id: string;
+      /** Quote */
+      quote: string;
+      /** Title */
+      title: string;
+    };
+    /** SkillGroup */
+    SkillGroup: {
+      /** Analyzed */
+      analyzed: number;
+      /** Applications */
+      applications: number;
+      /** Available */
+      available: number;
+      /** Skills */
+      skills: components['schemas']['ComparedSkill'][];
+    };
+    /** SkillReport */
+    SkillReport: {
+      all: components['schemas']['SkillGroup'];
+      /** Has Profile */
+      has_profile: boolean;
+      /** Model Available */
+      model_available: boolean;
+      /** Roles */
+      roles: components['schemas']['RoleSkills'][];
+    };
     /** Skipped */
     Skipped: {
       /** Decision Id */
       decision_id: number;
       /** Skipped */
       skipped: boolean;
+    };
+    /** StageFlow */
+    StageFlow: {
+      /** Counts */
+      counts: number[];
+      /**
+       * Stage
+       * @enum {string}
+       */
+      stage: 'Submitted' | 'Recruiter screen' | 'Interview' | 'Offer' | 'Stage unknown';
     };
     /**
      * Unknown

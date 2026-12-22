@@ -1,12 +1,14 @@
 """What the workspace, sign-in, admin and preview routes return. The web's types are generated from these (web/lib/api-types.ts), so a shape
 changes here first. Text a person reads is sent as codes and data, and the web words it in their language."""
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema
 
+from .application_stats import OUTCOMES, STAGE_GROUPS
+from .index_store import CRAWL_SCOPES
 from .store import APPLICATION_STAGES, STATUSES
 
 Arrangement = Literal["remote", "hybrid", "onsite"]
@@ -45,7 +47,6 @@ class JobRow(BaseModel):
     # The duty the person ruled out, when that is the criterion.
     avoided_duty: str | None
     reason: str
-    review_pending: bool
     screened_out: bool
     restored: bool
     version: str
@@ -159,7 +160,6 @@ class JobDetail(JobRow):
     profile_facts: list[SavedFact]
     uncertainties: list[str]
     unknowns: list[Unknown]
-    review_question: str | None
     profile_question: ProfileQuestion | None
     role_level: JobRoleLevel | None
     restored_screening: RestoredScreening | None
@@ -212,8 +212,6 @@ class OnboardingStatus(BaseModel):
 
 class IndexRefresh(BaseModel):
     refreshed_at: datetime
-    # shortcut: a tab opened before this release crashes without a date here, drop it in the next release
-    next_refresh_after: datetime | None = None
     open_jobs: int | None
     sources: int | None
 
@@ -399,6 +397,68 @@ class AdminOverview(BaseModel):
     spend: AdminSpend
 
 
+class IndexSummary(BaseModel):
+    active_sources: int
+    paused_sources: int
+    open_openings: int
+    new_on_last_crawl: int
+
+
+class CrawlFailure(BaseModel):
+    error: str
+    sources: int
+
+
+class Crawl(BaseModel):
+    id: int
+    scope: Literal[CRAWL_SCOPES]
+    state: Literal["queued", "running", "complete", "failed"]
+    started_at: datetime | None
+    finished_at: datetime | None
+    # Whether the crawl was asked to read only some sources.
+    subset: bool
+    left_unread: int | None
+    read: int
+    failed: int
+    new_openings: int
+    closed: int
+    failures: list[CrawlFailure]
+
+
+class CrawlHistory(BaseModel):
+    index: IndexSummary
+    crawls: list[Crawl]
+
+
+class MatchRunIssue(BaseModel):
+    name: str
+    error: str | None
+    category: str
+
+
+class MatchRun(BaseModel):
+    id: UUID
+    workspace_id: UUID
+    email: str | None
+    kind: Literal["search", "rescreen"]
+    state: Literal["queued", "running", "screening", "complete", "partial", "error", "cancelled"]
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+    total: int
+    checked: int
+    matches: int
+    # Checks a budget holds back, when they resume and why.
+    waiting: int
+    resumes_at: datetime | None
+    wait_reasons: list[str]
+    issues: list[MatchRunIssue]
+
+
+class MatchHistory(BaseModel):
+    match_runs: list[MatchRun]
+
+
 class Invitation(BaseModel):
     email: str
     status: Literal["ready", "waiting_for_capacity", "blocked", "already_joined", "already_used"]
@@ -414,6 +474,74 @@ class InvitationCanceled(BaseModel):
 
 class InviteRequestDeclined(BaseModel):
     declined: bool
+
+
+class OutcomeCount(BaseModel):
+    label: Literal[OUTCOMES]
+    count: int
+
+
+class StageFlow(BaseModel):
+    stage: Literal[STAGE_GROUPS]
+    # One count per outcome, in the order of `outcomes`.
+    counts: list[int]
+
+
+class DayCount(BaseModel):
+    date: date
+    count: int
+
+
+class ApplicationReport(BaseModel):
+    applications: int
+    undated: int
+    interview_or_later: int
+    offers: int
+    outcomes: list[OutcomeCount]
+    flow: list[StageFlow]
+    volume: list[DayCount]
+
+
+class SkillExample(BaseModel):
+    id: str
+    title: str
+    company: str
+    quote: str
+
+
+class ComparedSkill(BaseModel):
+    id: str
+    name: str
+    fit: Literal["documented", "partial", "missing"]
+    postings: int
+    suggestion: str | None
+    profile_evidence: list[str]
+    examples: list[SkillExample]
+
+
+class SkillGroup(BaseModel):
+    applications: int
+    available: int
+    analyzed: int
+    skills: list[ComparedSkill]
+
+
+class RoleSkills(SkillGroup):
+    id: str
+    title: str
+
+
+class SkillReport(BaseModel):
+    has_profile: bool
+    model_available: bool
+    all: SkillGroup
+    roles: list[RoleSkills]
+
+
+class SkillAnalysis(BaseModel):
+    saved: int
+    more: bool
+    analysis_error: str | None = None
 
 
 class GuestPreviewOptions(BaseModel):

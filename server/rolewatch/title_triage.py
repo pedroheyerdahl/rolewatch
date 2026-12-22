@@ -1,5 +1,4 @@
 """Select titles worth reading against a workspace's Search Brief."""
-from itertools import batched
 from typing import NamedTuple
 
 from langchain_core.exceptions import ModelRefusalError
@@ -13,7 +12,6 @@ from .paid_usage import PaidUsageLimit, completion_usage
 from .content_hash import digest
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
 
-TITLE_TRIAGE_BATCH = 0
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
 TITLE_TRIAGE_PROMPT = (
     "Look for plausible matches to the work described in the Search Brief. "
@@ -31,7 +29,7 @@ def ordered_brief(brief):
     return {field: sorted(values, key=str.casefold) for field, values in brief.items()}
 
 
-def read_batch(titles, brief):
+def read_titles(titles, brief):
     """The titles the step excludes, or None when it gives no usable reply, so every title passes."""
     titles_by_id = dict(enumerate(titles))
     parsed = None
@@ -66,40 +64,33 @@ class TriageResult(NamedTuple):
 
 def select_titles(titles, brief, cache=None):
     """Triage one pass and keep decisions for its current titles."""
-    if type(TITLE_TRIAGE_BATCH) is not int or TITLE_TRIAGE_BATCH < 0:
-        raise ValueError("TITLE_TRIAGE_BATCH must be a nonnegative integer")
     titles = set(filter(None, titles))
     context = digest([RESULT_SALT, TITLE_TRIAGE_PROMPT, brief])
     saved = cache["titles"] if cache and cache.get("context") == context else {}
     decisions = {title: saved[title] for title in titles & saved.keys()}
-    pending = sorted(titles - decisions.keys())
-    usage = dict.fromkeys(("model_calls", "input_tokens", "output_tokens", "failed_batches"), 0) if pending else {}
-    issue = None
     skipped = {title for title, excluded in decisions.items() if excluded}
-    size = TITLE_TRIAGE_BATCH or len(pending) or 1
-    for batch_index, batch in enumerate(batched(pending, size)):
+    usage, issue, failure = {}, None, None
+    if pending := sorted(titles - decisions.keys()):
+        usage = dict.fromkeys(("model_calls", "input_tokens", "output_tokens", "failed_batches"), 0)
         try:
-            excluded, batch_usage = read_batch(batch, brief)
+            excluded, reply_usage = read_titles(pending, brief)
         except PaidUsageLimit as error:
             issue = error.reason
             if issue != OPENAI_QUOTA_ERROR:
-                skipped.update(pending[batch_index * size:])
-            break
+                skipped.update(pending)
         except (APIError, ValueError, TimeoutError) as error:
-            if isinstance(error, (APIError, TimeoutError)):
-                usage["model_calls"] += 1
-            reason = failure_reason(error)
+            usage["model_calls"] = int(isinstance(error, (APIError, TimeoutError)))
+            failure = failure_reason(error)
         else:
-            for field, amount in batch_usage.items():
-                usage[field] += amount
-            if excluded is not None:
-                decisions.update({title: title in excluded for title in batch})
-                skipped.update(excluded)
-                continue
-            reason = "validation_error"
-        usage["failed_batches"] += 1
-        event("title_triage_unavailable", level="warn", reason=reason)
-        if reason == OPENAI_QUOTA_ERROR:
-            issue = reason
-            break
+            usage |= reply_usage
+            if excluded is None:
+                failure = "validation_error"
+            else:
+                decisions.update({title: title in excluded for title in pending})
+                skipped |= excluded
+    if failure:
+        usage["failed_batches"] = 1
+        event("title_triage_unavailable", level="warn", reason=failure)
+        if failure == OPENAI_QUOTA_ERROR:
+            issue = failure
     return TriageResult(skipped, {"context": context, "titles": decisions} if decisions else None, usage, issue)

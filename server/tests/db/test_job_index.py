@@ -18,8 +18,7 @@ from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
 from rolewatch import (ai_steps, api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
-                       index_dedup, index_match, index_retention, index_store, index_text, index_version, paid_usage, pilot,
-                       read_reuse, screening_runs, source_http, stops, store)
+                       index_dedup, index_match, index_retention, index_store, index_text, index_version, paid_usage, read_reuse, screening_runs, source_http, stops, store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -402,32 +401,40 @@ def test_an_interrupted_crawl_resumes_without_reading_finished_sources(boards, m
 ICIMS_BOARD = "https://americas-cookmedical.icims.com/jobs"
 
 
-def test_a_draining_worker_saves_its_reads_in_flight_and_the_next_worker_rereads_them(boards, monkeypatch):
+@pytest.mark.parametrize("ending", ["deploy", "failure"])
+def test_an_ending_worker_stops_its_reads_in_flight_and_the_next_worker_rereads_them(boards, monkeypatch, ending):
     boards.rows[OTHER_BOARD] = [listing(2, absolute_url="https://job-boards.greenhouse.io/globex/jobs/2")]
     boards.rows[BOARD] = [listing(1)]
     fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
     monkeypatch.setattr(store, "_worker_draining", Event())
-    read_source = index_crawl.read_source
+    read_source, read_on = index_crawl.read_source, []
 
-    def drain_during_read(source, **options):
+    def end_during_read(source, **options):
         if source["url"] != BOARD:
             return read_source(source, **options)
         options["outcomes"].setdefault("started", datetime.now(UTC))
-        store.drain_worker()  # A deploy stops the worker while it reads Acme, which keeps what it fetched.
-        raise PartialBoardRead(fetched, source_http.ReadStopped(BOARD))
+        (store.drain_worker if ending == "deploy" else fail)()  # The worker ends while it reads Acme.
+        try:
+            source_http.check_stopped(BOARD)
+        except source_http.ReadStopped as stopped:
+            raise PartialBoardRead(fetched, stopped) from stopped
+        read_on.append(source)
 
-    monkeypatch.setattr(index_crawl, "read_source", drain_during_read)
-    crawl()
+    monkeypatch.setattr(index_crawl, "read_source", end_during_read)
+    with store.stop_worker_work_on_exit() as fail:
+        crawl()
     run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
-    assert run["state"] == "running" and openings() == {"Engineer 1": "open", "Engineer 2": "open"}
-    assert [step["url"] for step in index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
-                                                 JOIN rolewatch_index.sources s ON s.id=c.source_id""")] == [OTHER_BOARD]
+    assert run["state"] == "running" and read_on == []
+    if ending == "deploy":  # The read keeps what it fetched.
+        assert openings() == {"Engineer 1": "open", "Engineer 2": "open"}
+        assert [step["url"] for step in index_rows("""SELECT s.url FROM rolewatch_index.crawl_steps c
+                                                     JOIN rolewatch_index.sources s ON s.id=c.source_id""")] == [OTHER_BOARD]
     # The next worker takes the run over and reads Acme again, then ends the run.
     store._worker_draining.clear()
     monkeypatch.setattr(index_crawl, "read_source", read_source)
     boards.reads.clear()
     crawl()
-    assert boards.reads == [BOARD]
+    assert BOARD in boards.reads and (ending == "failure" or len(boards.reads) == 1)
     run, = index_rows("SELECT state FROM rolewatch_index.crawl_runs")
     assert run["state"] == "complete"
 
@@ -1017,97 +1024,6 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
         posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
             "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
     assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("acmehealth", None)
-
-
-def test_recheck_reverses_past_merges_todays_rules_would_not_make(boards, capsys, monkeypatch):
-    others = [f"https://boards-api.greenhouse.io/v1/boards/acme{name}/jobs" for name in ("de", "jobs")]
-    with store.db(control=True) as conn:
-        for board in others:
-            index_store.register_source(conn, "greenhouse", board, "Acme", "workspace")
-    boards.rows[BOARD] = [listing(1, title="Data Engineer"), listing(2, title="Product Manager"),
-                          listing(5, title="Analyst", location={"name": "Berlin, Germany"}),
-                          listing(6, title="Analyst", location={"name": "Munich, Germany"})]
-    boards.rows[others[0]] = [listing(3, title="Nurse"), listing(7, title="Data Analyst")]
-    boards.rows[others[1]] = [listing(4, title="Nurse"), listing(8, title="Data Scientist")]
-    crawl()
-    ids = {row["title"]: row["id"] for row in index_rows("SELECT id,title FROM rolewatch_index.openings")}
-    nurses, analysts = (sorted(row["id"] for row in index_rows(
-        "SELECT id FROM rolewatch_index.openings WHERE title=%s", title)) for title in ("Nurse", "Analyst"))
-    # Merges run newer into older.
-    titles = {opening: title for title, opening in ids.items()}
-    data = sorted((ids["Data Analyst"], ids["Data Scientist"]))
-    with store.db(control=True) as conn:
-        assert index_store.merge_openings(conn, ids["Product Manager"], ids["Data Engineer"], "model", {})
-        assert index_store.merge_openings(conn, data[1], data[0], "model", {})
-        assert index_store.merge_openings(conn, nurses[1], nurses[0], "model", {})
-        assert index_store.merge_openings(conn, analysts[1], analysts[0], "similarity", {})
-        # Versions saved before board facts existed are placed by the board reader from their payload.
-        conn.execute("DELETE FROM rolewatch_index.version_board_facts")
-        conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
-                     (LOCAL_WORKSPACE_ID,))
-        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
-        munich_key, = (row["posting_key"] for row in conn.execute(
-            "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s AND posting_key LIKE '%%:6'",
-            (analysts[0],)))
-    # A job found from the Munich posting while it sat in the Berlin opening is linked to that opening.
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                        VALUES ('munich','Analyst','Acme','https://example.test/job','v1',%s)""",
-                     (Jsonb({"key": munich_key, "raw": {}}),))
-        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('munich',%s)", (analysts[0],))
-    # Two roles' titles are reversed only when the model agrees. Munich and Berlin disagree as places alone, and two
-    # roles one board lists at once are two openings without asking.
-    verdicts, asked = iter(["same", "different", "different"]), []
-    monkeypatch.setattr(index_dedup, "model_verdict", lambda first, second: asked.append(first["title"]) or next(verdicts))
-    pilot.recheck_merges(apply=False)
-    assert "{'kept': 2, 'reversed': 2}" in capsys.readouterr().out
-    pilot.recheck_merges(apply=False)
-    assert "{'kept': 1, 'reversed': 3}" in capsys.readouterr().out
-    assert asked == [titles[data[1]]] * 2
-    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 4}]
-    pilot.recheck_merges(apply=True)
-    assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
-        {"id": nurses[1], "merged_into": nurses[0]}]
-    assert index_rows("""SELECT opening_id,other_id,verdict,method FROM rolewatch_index.dedup_decisions
-                         ORDER BY opening_id""") == sorted((
-        {"opening_id": opening, "other_id": other, "verdict": "different", "method": "recheck_candidate"}
-        for opening, other in ((ids["Product Manager"], ids["Data Engineer"]), (analysts[1], analysts[0]),
-                               (data[1], data[0]))), key=lambda row: row["opening_id"])
-    assert index_rows("SELECT opening_id FROM index_job_openings WHERE job_id='munich'") == [{"opening_id": analysts[1]}]
-
-
-def test_recheck_compares_a_survivor_again_after_a_reversal_takes_a_posting_back(boards, capsys):
-    others = [f"https://boards-api.greenhouse.io/v1/boards/acme{name}/jobs" for name in ("de", "jobs")]
-    with store.db(control=True) as conn:
-        for board in others:
-            index_store.register_source(conn, "greenhouse", board, "Acme", "workspace")
-    boards.rows[BOARD] = [listing(1, title="Analyst", location={"name": "Berlin, Germany"})]
-    boards.rows[others[0]] = [listing(2, title="Analyst", location={"name": "Berlin, Germany"})]
-    boards.rows[others[1]] = []
-    crawl()
-    boards.rows[others[1]] = [listing(3, title="Analyst", location={"name": "Munich, Germany"})]
-    crawl(12)
-    index_dedup.dedup_tick()
-    # Dedup merges the two Berlin copies; a past rule merged Munich into them too.
-    (berlin, survivor), = ((row["id"], row["merged_into"]) for row in index_rows(
-        "SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'"))
-    munich, = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings WHERE id NOT IN (%s,%s)",
-                                                berlin, survivor))
-    # Today's dedup decided every merge into the survivor, so there is nothing to compare again.
-    pilot.recheck_merges(apply=False)
-    assert "{'kept': 0, 'reversed': 0}" in capsys.readouterr().out
-    with store.db(control=True) as conn:
-        assert index_store.merge_openings(conn, munich, survivor, "similarity", {})
-        # Munich's posting is the survivor's newest, so Berlin's merge first meets it as the survivor's posting.
-        conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
-                        WHERE posting->>'key' LIKE '%%:' || %s""", (3, "3"))
-        conn.execute("""UPDATE rolewatch_index.posting_versions SET seen_at=now() + make_interval(secs => %s)
-                        WHERE posting->>'key' LIKE '%%:' || %s""", (2, "1"))
-    # The past rule's merge brings every merge into the survivor back, the decided Berlin one included.
-    pilot.recheck_merges(apply=True)
-    assert "{'kept': 1, 'reversed': 1}" in capsys.readouterr().out
-    assert index_rows("SELECT id,merged_into FROM rolewatch_index.openings WHERE state='merged'") == [
-        {"id": berlin, "merged_into": survivor}]
 
 
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):
