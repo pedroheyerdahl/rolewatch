@@ -243,6 +243,7 @@ def test_a_selection_carries_old_detail_replies(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1, title="Platform Engineer", content=restricted)]
     step = description_facts.STEP
     detail = digests([step])[step]
+    monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept("f" * 64),))
     # Older replies kept long evidence as spans and included a primary-work group.
     old_reading = {"application_requirements": [{"kind": "work_authorization", "country": "United States",
                                                 "cadence": None,
@@ -254,7 +255,7 @@ def test_a_selection_carries_old_detail_replies(boards, monkeypatch):
     crawl()
     key = description_facts.read_key({"title": "Platform Engineer", "description": restricted})
     with store.db(control=True) as conn:
-        store.save_posting_facts(read_reuse.KEPT[step][-1].step_digest, key, PostingFacts(), ("old", old_reading),
+        store.save_posting_facts("f" * 64, key, PostingFacts(), ("old", old_reading),
                                  conn=conn)
     assert not index_facts.poll_index_facts(select=True)
     evidence, = store.saved_posting_facts(detail, key).application_requirements.claims

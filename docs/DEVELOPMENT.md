@@ -136,7 +136,7 @@ Check coverage first, then review the individual changes and the gate verdict.
 
 `description_facts` also runs the location benchmark: 259 production and enriched
 postings with corrected work-option labels, read by the location step alone. The
-labels are committed (`tests/fixtures/location_bench_labels.json`). Use
+labels are committed (`rolewatch/location_bench_labels.json`). Use
 `quote_span` character offsets into the pinned description to cite private
 posting evidence. The text digest covers both the title and the description.
 Build the panel from the index into `data/evals/`

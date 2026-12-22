@@ -25,9 +25,8 @@ from psycopg.errors import LockNotAvailable
 
 from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
                index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
-from .config import (INDEX_WORKSPACE_ID, admin_subject, extractor_writer_daily_usd,
-                     model_configured, pilot_enabled, source_discovery_daily_usd, validate_pilot_limits,
-                     workday_feed_enabled)
+from .config import (INDEX_WORKSPACE_ID, admin_subject, model_configured, pilot_enabled, source_discovery_daily_usd,
+                     validate_pilot_limits, workday_feed_enabled)
 from .graph import ScreeningAttempt, build_graph
 from .invitation_email import email_configured, send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
@@ -642,7 +641,6 @@ def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     source_discovery_daily_usd()
-    extractor_writer_daily_usd()
     workday_feed_enabled()
     web_bot_auth.signing_key()
     index_cascade.candidate_limit()

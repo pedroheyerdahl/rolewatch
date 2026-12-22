@@ -32,23 +32,8 @@ class Carried(NamedTuple):
     reading: dict | None
 
 
-# Only detail replies predate the joint location reader. The Swedish terms changed which
-# postings the detail step could recognize as requiring attendance.
-SWEDISH_MODES = re.compile(
-    r"\b(?:distans|distansarbete|fj[äa]rrarbete|arbeta hemifr[åa]n|jobba hemifr[åa]n|"
-    r"hybridarbete|hybridmodell|p[åa] plats|p[åa] kontoret|p[åa] arbetsplatsen)\b", re.I)
-KEPT = {
-    description_facts.STEP: (
-        Kept("407c99d631bcc8c9ed4db58a1349c84d1dcbcd181ae0e771051b4b35c2144db3", text=SWEDISH_MODES),
-        Kept("ebc5e53fd31497de5a8cbd05e4029aee46f706eaf223d0d026736efb263246e3"),
-        # The slim detail read (PR 554) dropped the duty, skill, language and primary-work groups and kept the other
-        # questions. Its paired benchmark read the kept fields the same, so every earlier reading carries, cut to them.
-        Kept("a1b4ac71257ce4aa9267f99a44bc65b4406306d7e91352d3662bdd5c62682450"),
-        # Low reasoning effort (2026-12-13) read the same facts as the default within run-to-run spread, so every
-        # earlier reading carries.
-        Kept("49a88d5f4be630f9a39ac2556745b502877b59d9e540f96e7da0820eab2e3cf5"),
-    ),
-}
+# Delete an entry once no open posting has a read left to carry (`uncarried`): the index facts pass carries them all.
+KEPT: dict[str, tuple[Kept, ...]] = {}
 
 
 def lookup(step):

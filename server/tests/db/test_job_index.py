@@ -247,10 +247,11 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
             plain: "Written before any dictionary.", **dict(zip(digests, texts[:50], strict=True))}
 
 
-def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards):
+def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards, monkeypatch):
     ensure_search_indexes()
     current = ai_steps.digests()["description_facts"]
-    kept = next(iter(read_reuse.KEPT.values()))[0].step_digest
+    kept = "kept-earlier"
+    monkeypatch.setitem(read_reuse.KEPT, "description_facts", (read_reuse.Kept(kept),))
     reading = ai_steps.reading_digests(["description_facts"])["description_facts"]
     # The grace counts from the change, which the newest read under a retired digest dates, so a rollback finds the
     # old read "g" of a step that changed yesterday.
@@ -525,7 +526,7 @@ def test_index_posting_matches_a_watched_board_read_for_workspace_ingestion(disp
     def ingest(posting):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             with conn.transaction(force_rollback=True):
-                run_id = store.enqueue_run(conn, "live")
+                run_id = store.enqueue_run(conn, "search")
                 job_id, _ = ingest_fixture(conn, posting, profile, run_id)
                 return conn.execute("""SELECT id,current_version,review_fingerprint,posting-'raw' AS posting
                                        FROM jobs WHERE id=%s""", (job_id,)).fetchone()

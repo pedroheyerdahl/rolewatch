@@ -34,7 +34,7 @@ type MatchRun = {
   id: string;
   workspace_id: string;
   email: string | null;
-  kind: 'search' | 'live' | 'rescreen';
+  kind: 'search' | 'rescreen';
   state: 'queued' | 'running' | 'screening' | 'complete' | 'partial' | 'error' | 'cancelled';
   error: string | null;
   created_at: string;

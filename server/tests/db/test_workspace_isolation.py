@@ -121,12 +121,12 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
         index_text.save(conn, [posting['description']])
 
     with store.bind_workspace(alice), store.db() as first:
-        assert ingest_fixture(first, posting, profile, store.enqueue_run(first, 'live'))[1]
+        assert ingest_fixture(first, posting, profile, store.enqueue_run(first, 'search'))[1]
         with store.bind_workspace(bob), store.db() as second:
-            assert ingest_fixture(second, posting, profile, store.enqueue_run(second, 'live'))[1]
+            assert ingest_fixture(second, posting, profile, store.enqueue_run(second, 'search'))[1]
         assert reserve_call('openai', Decimal('0.01'))[0] == alice
         with pytest.raises(LockNotAvailable), store.db() as competing:
-            ingest_fixture(competing, other, profile, store.enqueue_run(competing, 'live'))
+            ingest_fixture(competing, other, profile, store.enqueue_run(competing, 'search'))
 
 
 def test_every_account_and_the_index_share_the_daily_inference_ceiling(disposable_database, monkeypatch):
@@ -206,7 +206,7 @@ def test_workspace_role_blocks_private_registry_reads_and_cross_workspace_writes
     with store.bind_workspace(alice):
         insert_job('alice-job')
         with store.db() as conn:
-            run_id = store.enqueue_run(conn, 'live')
+            run_id = store.enqueue_run(conn, 'search')
     with store.bind_workspace(bob):
         insert_job('bob-job')
         with store.db() as conn:
@@ -227,7 +227,7 @@ def test_worker_claims_across_workspaces_on_reused_connections(disposable_databa
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
     with store.bind_workspace(bob), store.db() as conn:
-        run_id = store.enqueue_run(conn, 'live')
+        run_id = store.enqueue_run(conn, 'search')
         assert store.version_posting(conn, POSTING, profile, run_id)
         record_presence(conn, 'fixture', [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
@@ -463,9 +463,9 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
     def overview():
         return api.matching_status()
 
-    def add_run(kind, state, steps=()):
+    def add_run(state, steps=()):
         with store.db() as conn:
-            run_id = store.enqueue_run(conn, kind)
+            run_id = store.enqueue_run(conn, 'search')
             conn.execute("""
                 UPDATE runs SET state=%s,
                     finished_at=CASE WHEN %s IN ('complete','partial','error') THEN now() END
@@ -481,19 +481,14 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
         checked = {'step_id': 'index_match'}
         failed = {'step_id': 'index_match', 'state': 'error'}
         for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed])]:
-            add_run('search', state, steps)
+            add_run(state, steps)
             summary = overview()
             assert not summary['onboarding']['search_completed']
             assert summary['updated_at'] is None
-        add_run('live', 'complete', [checked])
-        summary = overview()
-        assert not summary['onboarding']['search_completed']
-        live_updated_at = summary['updated_at']
-        assert live_updated_at is not None
-        add_run('search', finished_state, [checked])
+        add_run(finished_state, [checked])
         search_updated_at = overview()['updated_at']
-        assert search_updated_at > live_updated_at
-        add_run('search', 'error')
+        assert search_updated_at is not None
+        add_run('error')
         summary = overview()
         assert summary['updated_at'] == search_updated_at
         assert summary['onboarding']['search_completed']
@@ -542,7 +537,7 @@ def test_a_run_failure_the_worker_cannot_save_exits_it_after_settling_in_flight_
     expected = set()
     for workspace_id in (*workspaces, failing):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            expected.add(store.enqueue_run(conn, "live"))
+            expected.add(store.enqueue_run(conn, "search"))
     scheduler = new_workspace("user_scheduler")
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
@@ -675,7 +670,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
     busy, waiting = (new_workspace(f"user_{name}") for name in ("busy", "waiting"))
     for workspace_id, count in ((busy, screening_runs.CONCURRENT_ASSESSMENTS + 1), (waiting, 1)):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            run_id = store.enqueue_run(conn, "live")
+            run_id = store.enqueue_run(conn, "search")
             for index in range(count):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 job_id, _ = ingest_fixture(conn, posting, {"facts": [], "languages": []}, run_id)
@@ -730,7 +725,7 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
     workspaces = [new_workspace(f"user_fair_{i}") for i in range(count + 1)]
     for age, workspace_id in enumerate(reversed(workspaces)):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            run_id = store.enqueue_run(conn, "live", created_at=datetime.now(UTC) - timedelta(minutes=age))
+            run_id = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(minutes=age))
             for index in range(2):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 assert store.version_posting(conn, posting, profile, run_id)

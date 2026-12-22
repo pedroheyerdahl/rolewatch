@@ -99,7 +99,7 @@ def check(rows, check_cancelled):
         first = rows_of[0]
         adapter = ADAPTERS.get(first["kind"])
         if adapter is None or adapter.read_changes:
-            continue  # An extractor site or a change feed has no listing to read again, so its postings stay unknown.
+            continue  # A change feed has no listing to read again, so its postings stay unknown.
         source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"],
                   "aggregator": first["aggregator"]}
         options = {"outcomes": outcomes.setdefault(source["id"], {})}

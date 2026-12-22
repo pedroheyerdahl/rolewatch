@@ -98,7 +98,7 @@ def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
     finish_searches()
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "rescreen")
         assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
         waiting = store.enqueue_run(conn, "rescreen")
@@ -192,8 +192,7 @@ def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys):
     with store.db() as conn:
         conn.execute("""INSERT INTO runs(id,kind,state,finished_at) VALUES
             (gen_random_uuid(),'search','complete','2026-11-19 10:00:00+00'),
-            (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00'),
-            (gen_random_uuid(),'live','complete','2026-11-19 12:00:00+00')""")
+            (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00')""")
     with ThreadPoolExecutor(max_workers=2) as workers:
         for task in [workers.submit(worker.maintenance_tick) for _ in range(2)]:
             task.result(timeout=5)
