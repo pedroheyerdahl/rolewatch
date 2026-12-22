@@ -22,7 +22,7 @@ from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID, OPENAI_MODE
 from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, background_work, bind_provider_claim_check, daily_budget,
                                   invoke_openai, record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
-from tests.search_fixtures import POSTING, ingest_fixture, refresh_index
+from tests.search_fixtures import POSTING, ingest_fixture, record_presence, refresh_index
 
 
 def test_public_beta_feedback_is_saved_and_only_admins_can_read_it(pilot_client, token, monkeypatch):
@@ -152,7 +152,7 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
                 job_id = f"job-{run_id}"
                 conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                     VALUES (%s,'Engineer','Example','https://example.test/job',%s,'{}')""", (job_id, job_id))
-                conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'web')", (job_id,))
+                record_presence(conn, [job_id])
                 conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
                     VALUES (%s,%s,%s,'complete','{}','{"outcome":"strong"}')""", (job_id, job_id, run_id))
             screening_runs.settle_run(conn, run_id, collected=True)

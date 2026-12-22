@@ -3,6 +3,9 @@ from hashlib import sha256
 import pytest
 from psycopg.types.json import Jsonb
 
+from tests.search_fixtures import record_absences, record_presence
+
+
 def test_screened_out_is_a_supported_browse_queue(api_client):
     response = api_client.get("/api/jobs/browse?queue=screened_out")
     assert response.status_code == 200
@@ -21,7 +24,8 @@ def screened_jobs(conn):
                      (job_id, version_for(job_id), Jsonb(posting)))
         conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,%s,%s,'{}',%s)",
                      (version_for(job_id), job_id, state, Jsonb(result) if result else None))
-        conn.execute("INSERT INTO job_sources(job_id,source_id,on_board) VALUES (%s,'test',%s)", (job_id, on_board))
+        if on_board:
+            record_presence(conn, [job_id])
 
     evidence = {"quote": "Must live in the US", "fact_ids": [], "source_url": "https://example.test"}
     add("geo", result={"outcome": "excluded", "reason": "The posting rules out work from your country of residence.",
@@ -69,7 +73,7 @@ def test_restore_undo_and_later_screening_preserve_the_original_evidence(conn, a
     assert api_client.get("/api/jobs/geo").json()["restored_screening"] == snapshot
     assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "uncertain"}
     assert api_client.post("/api/jobs/geo/restore", json=body).status_code == 409
-    conn.execute("UPDATE job_sources SET on_board=false WHERE job_id='geo'")
+    record_absences(conn, ["geo"])
     assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"uncertain"}
 
 

@@ -192,6 +192,8 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
     assert index_crawl.embed_tick() == 1
     assert len(openings()) == 2
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
+    queued = "SELECT 1 FROM rolewatch_index.opening_work WHERE job='embeddings'"
+    assert index_rows(queued)
     assert index_rows("SELECT state FROM rolewatch_index.crawl_runs") == [{"state": "complete"}]
 
     fail = False
@@ -199,6 +201,7 @@ def test_embedding_error_preserves_saved_batches_and_the_crawl_scorecard(boards,
     index_crawl.embed_tick()
     assert sorted(embedded) == ["Engineer 1\nBuild data pipelines.", "Engineer 2\nBuild data pipelines."]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
+    assert not index_rows(queued)
 
 
 def test_crawls_share_the_daily_background_ceiling_and_pick_up_older_open_postings(boards, monkeypatch):

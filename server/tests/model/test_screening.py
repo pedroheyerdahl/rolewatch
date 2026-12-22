@@ -4,7 +4,7 @@ import os
 import pytest
 
 from rolewatch.graph import build_graph
-from rolewatch.store import posting_board_facts
+from rolewatch.evals.posting_facts_sample import posting_board_facts
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
