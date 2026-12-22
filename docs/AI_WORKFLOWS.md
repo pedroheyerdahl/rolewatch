@@ -131,7 +131,7 @@ crawl ──► index (openings + facts) ──► match ──► funnel ──
 
 | Stage | Job | Varies by source |
 |---|---|---|
-| Crawl | Read every registered source and watched board, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, schema.org markup and accepted extractor specs read employer sites, and feed readers read employment services. | Yes |
+| Crawl | Read every registered source and watched board, map each record to the standard posting and its board facts, and keep one opening per job. ATS adapters read boards, schema.org markup reads employer sites, and feed readers read employment services. | Yes |
 | Index facts | Save board facts, a description location read, and an embedding once per posting version for every workspace | No |
 | Match | Rank the open index against the brief, check saved facts against the settings, and cut to the screening budget | No |
 | Funnel | Fill in the facts a setting needs, cheapest first, and decide after each stage whether the opening stays | No |
@@ -215,7 +215,7 @@ These conventions make each step separately callable, attributable, and tunable.
 10. **Fact steps are about the posting and are stored with it.** A step that reads facts takes the posting alone and returns claims with quotes. Its result is saved under the relevant posting inputs and the step digest, so a recheck after a settings change makes no model call, and two users never pay for the same read.
    - A step's digest covers what its model receives and how code grounds the reply. A setting that only routes or carries the request stays out of it: the stage order is gated on its own as `screening_route`. When such a ref leaves a step, `ai_steps.SAVED_AS` keeps the digest the step's saved reads carry, so the cleanup buys nothing. The location step's word lists stay in its digest, because they choose the passages the model reads.
    - A description step also saves the model's reading under its reading digest, the step digest without the refs in `ai_steps.GROUNDING_REFS`. A change to those refs alone, such as a new country name, grounds the saved readings again in code and buys no read.
-   - A change to what the model replies appends the digest it replaces to `read_reuse.KEPT`, with a `text` pattern naming the postings it reads differently, or none when it reads every posting the same, such as a change that only drops reply fields. A carried reading keeps only the fields the current reply asks for. Every other posting keeps its earlier read, and only the matches are read again. A change that every posting must face empties its step's entries. Only compatible detail reads can carry saved facts without a raw reply. The joint location reader requires the same title, board labels and description.
+   - A change to what the model replies appends the digest it replaces to `read_reuse.KEPT`, with a `text` pattern naming the postings it reads differently, or none when it reads every posting the same, such as a change that only drops reply fields. A carried reading keeps only the fields the current reply asks for. Every other posting keeps its earlier read, and only the matches are read again. A change that every posting must face empties its step's entries. An entry is deleted once no open posting has a read left to carry (`read_reuse.uncarried`). Only compatible detail reads can carry saved facts without a raw reply. The joint location reader requires the same title, board labels and description.
    - The index carries earlier location reads in its hourly code check, and earlier detail reads of open postings in the same pass, since matching reads detail facts at the current digest. Screening carries one before it reads.
 11. **The same input gives the same decision.** Decisions are made by `check` in code. A benchmark runs each case three times, and a case whose decision differs between runs fails.
 
@@ -237,7 +237,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Contract.** One crawl reads every registered source into `rolewatch_index` for all workspaces. Boards are read in the two daily slots; slow sites and Workday read in rolling runs that stop at the next slot and continue with the sites they left unread. A posting becomes an opening keyed by its identity keys, and a content change becomes a new version. An opening closes only after a complete read of every source that listed it leaves it out. A failed or partial read closes nothing by absence. A board that loses most of its openings keeps its last known state until a later complete read confirms the same omissions. A change feed reporting a mass removal pauses for review. A detail page the source confirms gone can close its posting. A partial Workday read can do this for a saved page when the listing was complete and it found no live or unread alternate for the requisition. An application a workspace tracks through the index shows as closed when its opening closes.
 
-**Structure.** Code only, except dedup (5.10), the description location read (3.3), embeddings (5.11), and the extractor writer (5.13). Workday reads in a rolling run of its own. Each source has its adapter, and every adapter emits the same posting and board facts.
+**Structure.** Code only, except dedup (5.10), the description location read (3.3), and embeddings (5.11). Workday reads in a rolling run of its own. Each source has its adapter, and every adapter emits the same posting and board facts.
 
 **Benchmark.** The weekly `index_coverage` audit samples fresh postings from an outside search engine by country and job family and reports the share the index holds, by source kind. `index_coverage --build licensed` scores a licensed job-data sample the same way. The weekly audit's misses feed source discovery (5.12).
 
@@ -455,19 +455,6 @@ references fixed for the live comparison.
 
 **Parameters to tune first.** Verified openings per dollar at each search
 depth, and the number of distinct yielding employers that warrants widening.
-
-### 5.13 Long-tail extractor writer
-
-`extractor_writer` reads one public listing and one detail page from the employer's site. It writes a typed CSS or
-JSON Pointer spec, or declines to write one. The crawler validates the spec against the public pages and verifies each
-opening's headline and description. The interpreter checks whether the page names the employer using the page title,
-site metadata, or literal page content. A direct HTTPS application link is optional. The worker calls the model
-during onboarding and after drift, within a separate daily budget on the index workspace. Ordinary crawls run the
-accepted spec against static HTML or JSON and report observed JavaScript shells.
-
-The evaluation target runs the same interpreter over saved sites. Missing live openings are primary errors. Extracted
-non-openings are secondary errors. The checked-in recording contains scripted replies for offline regression coverage.
-The live panel and private real-site sample measure model quality and spend.
 
 ## 6. Tooling
 

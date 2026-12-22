@@ -14,7 +14,6 @@ Run hosted application commands inside the Railway environment.
 | Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, SuccessFactors, and Rippling go through them, because those hosts throttle or refuse Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). When a vendor gives the worker no address for a host, as iCIMS has since 2026-12-20, the proxy looks it up. |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on employer lookups and planning and running demand-driven web searches. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
-| Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
 | Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more, and every 10 minutes logs `worker_memory`: resident memory (`rss_mb`) beside what the C allocator has in use (`malloc_used_mb`), holds free (`malloc_free_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large free figure means the allocator is keeping freed memory, and a large used one means live objects. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview) where signup is open. Without them, Railway hides the preview and the landing button goes to signup. |
@@ -110,7 +109,7 @@ Admin shows background spend against its reservation ceiling, 75% of the
 base limit plus any backlog allowance. Shared reads and guest previews count
 as foreground.
 `rolewatch_control.daily_budgets` breaks down named charges by activity.
-Discovery, extractor generation and guest previews also have their own caps.
+Discovery and guest previews also have their own caps.
 
 Set `INFERENCE_BACKLOG_USD` and `INFERENCE_BACKLOG_UNTIL` on both services to
 add the same amount to both ceilings through the specified UTC date. Remove
@@ -289,26 +288,6 @@ with that stage's facts marked unread, and the card lists them under Things to
 confirm. If every provider route refuses for billing, restore credit. Checks
 that need the provider retry after its cooldown. Checks that can finish from
 saved answers keep running.
-
-### Long-tail index sources
-
-Run `python -m rolewatch.pilot migrate` before starting the new API and worker. Keep
-`EXTRACTOR_WRITER_DAILY_USD=0` until the private-site evaluation clears its acceptance gate and all workers from
-before the extractor release have stopped. A positive budget lets the next scheduled crawl queue eligible discovery
-misses. Existing specs continue to read static HTML and JSON with the budget off.
-
-Crawl summaries include `extractor_reads`, `extractor_drifted`, `extractor_specs_accepted` and
-`extractor_empty_shells`. The last field counts sites whose static read found an empty page with a script.
-Those sources pause and keep their last saved openings. To get the cumulative number of distinct sites,
-count distinct `source_id` in `rolewatch_index.crawl_steps` where `error LIKE 'NeedsRendering:%'`.
-
-A drifted read preserves indexed openings. A later read checks any missing opening at its last known detail URL.
-The worker can try a replacement spec within the budget. Robots exclusions and a sampled JobPosting page pause the
-source immediately. Five consecutive failed reads pause it as well. Skipped generation and exhausted budget do
-not consume those attempts.
-
-To roll back, set `EXTRACTOR_WRITER_DAILY_USD=0`, pause sources with kind `extracted`, and drain active crawls
-before starting a worker version that predates extractors.
 
 ## Schema upgrades and backfills
 
@@ -712,7 +691,7 @@ The worker crawls every active index source at 05:00 and 17:00 UTC, in three run
 often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
 Breezy). The boards run reads every other source, ends in a few hours, then deduplicates, embeds and stores the
 coverage scorecard. It reads in lanes: each platform host (a host with at least 20 active
-sources, such as Greenhouse's API, read eight requests at a time), employer sites with extractors, and one shared
+sources, such as Greenhouse's API, read eight requests at a time) and one shared
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
@@ -721,7 +700,7 @@ an ad with an empty body, leaves the read complete, since the listing still name
 read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
 detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
 page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
-A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
+A source paused after five failed reads is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
 that whole read completes; a change feed's windows move its cursor on the way. A board whose provider still answers
 404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
@@ -942,8 +921,7 @@ uv run --directory server python -m rolewatch.evals workday_feed --dataset data/
 ```
 
 To try a crawl change quickly, crawl a chosen subset now. It runs as its own
-run beside any scheduled crawl, saves into the index like one, skips the
-extractor coverage step a full crawl starts with, and prints read and
+run beside any scheduled crawl, saves into the index like one, and prints read and
 save time by kind:
 
 ```sh

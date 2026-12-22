@@ -15,11 +15,11 @@ from urllib.parse import urlsplit
 
 import psycopg
 
-from . import content_hash, extracted, index_coverage, index_match, index_store, paid_usage, source_http, store
+from . import content_hash, index_coverage, index_match, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS, FEEDS, ats_lead, feeds, workday
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, enrich_greenhouse_pay, normalize_board_rows
-from .config import INDEX_WORKSPACE_ID, extractor_writer_daily_usd, model_configured
+from .config import model_configured
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -37,8 +37,6 @@ WORKDAY_LANE_CONCURRENCY = 1
 DETAILS_PER_PASS = 8
 ASHBY_EXACT_PER_READ = 8
 DETAIL_POLL_SECONDS = 60
-# Employer site reads and generation have their own bounded lane.
-EXTRACTOR_LANE_CONCURRENCY = 4
 CLOSURE_CHECKS_PER_RUN = 2000
 # Each crawl reads the details of new requisitions, and rereads a known one once its details are this old.
 KNOWN_DETAIL_REFRESH_AGE = timedelta(days=5)
@@ -56,44 +54,6 @@ def _record_fetched(outcomes, postings, known):
     return len(fetched)
 
 
-def read_extractor(source, outcomes):
-    # A crawl can wait behind another run that just changed this source and its known postings.
-    with _known_reads, db(control=True) as conn:
-        source = source | index_store.extractor_state(conn, source["id"])
-        known = index_store.known_postings(conn, source)
-        due = index_store.details_due(conn, source, KNOWN_DETAIL_REFRESH_AGE)
-    outcomes["extractor_revision"] = source["read_started_at"]
-    site = extracted.PublicSite(source["url"])
-    if source["spec"]:
-        spec = extracted.ExtractorSpec.model_validate(source["spec"])
-
-        try:
-            postings = extracted.crawl(spec, source["name"], source["url"], site.read,
-                                       known=known, refresh=due.__contains__, outcomes=outcomes)
-            _record_fetched(outcomes, postings, known)
-            return postings
-        except (extracted.Drift, HTTPError) as error:
-            if isinstance(error, HTTPError) and error.code not in (404, 410):
-                raise
-            if not source["needs_generation"]:
-                if isinstance(error, HTTPError):
-                    raise extracted.Drift("An extractor listing no longer exists.") from error
-                raise
-    budget = extractor_writer_daily_usd()
-    if not budget or not model_configured():
-        raise extracted.GenerationDeferred("Extractor generation is disabled.")
-    with db(control=True) as conn:
-        if not index_store.claim_extractor_generation(conn, source["id"], source["read_started_at"]):
-            raise extracted.GenerationDeferred("Extractor generation is already claimed or the source changed.")
-    outcomes["generation_attempt"] = True
-    with (store.bind_workspace(INDEX_WORKSPACE_ID),
-          paid_usage.daily_budget(extracted.WRITER_BUDGET, budget)):
-        spec, postings = extracted.generate(site, source, known, outcomes)
-    outcomes["extractor_spec"] = spec.model_dump(mode="json")
-    _record_fetched(outcomes, postings, known)
-    return postings
-
-
 def read_source(source, *, outcomes):
     """Read one board completely, through the crawl's per-host request slots.
 
@@ -101,8 +61,6 @@ def read_source(source, *, outcomes):
     collects when the read began, the pages it found without a posting and the detail reads it made."""
     # A throttled board is read again later, and keeps the start of its first read.
     outcomes.setdefault("started", datetime.now(UTC))
-    if source["kind"] == "extracted":
-        return read_extractor(source, outcomes)
     if source.get("discovery_exact"):
         postings = collect(source)
         with _known_reads, db(control=True) as conn:
@@ -161,14 +119,11 @@ def lanes(sources):
     """Group a crawl's board sources by what paces their reads, with the reads each group runs at once.
 
     Workday throttles per egress IP and per tenant, and a read can take minutes, so each proxy IP reads its tenants in
-    a lane of its own. A platform host reads its tenants in a lane as wide as its request cap. Extractor sites take a
-    separate lane so employer reads and generation leave other boards free to read."""
+    a lane of its own. A platform host reads its tenants in a lane as wide as its request cap."""
     groups = defaultdict(list)
     for source in sources:
         if source["kind"] == "workday":
             lane = "workday", source_http.egress_lane(source["url"]), WORKDAY_LANE_CONCURRENCY
-        elif source["kind"] == "extracted":
-            lane = "extracted", None, EXTRACTOR_LANE_CONCURRENCY
         elif source["platform"]:
             lane = "host", urlsplit(source["url"]).hostname, PLATFORM_HOST_CONCURRENCY
         else:
@@ -233,10 +188,8 @@ def save_read(run, source, duration_ms, postings, failure, pages):
     error = _error_detail(failure) if failure is not None else None
     if failure is not None and not partial:
         postings = ()
-    drift = isinstance(failure, extracted.Drift) and not pages.get("generation_attempt")
     # A read the run's stop cut short keeps what it fetched, and is no failure of its source.
     stopped = partial and isinstance(failure.__cause__, source_http.ReadStopped)
-    revision = pages.get("extractor_revision")
     gone = pages.get("gone", ()) if failure is None else ()
     if partial and source["kind"] == "workday":
         gone = failure.closed_keys
@@ -251,11 +204,6 @@ def save_read(run, source, duration_ms, postings, failure, pages):
                                               without_posting=pages.get("without_posting", ()),
                                               retry=pages.get("retry", ()),
                                               fetched=fetched_details.keys() if fetched_details is not None else None,
-                                              extractor_spec=pages.get("extractor_spec"), extractor_drift=drift,
-                                              extractor_revision=revision,
-                                              generation_deferred=isinstance(
-                                                  failure, (extracted.GenerationDeferred, paid_usage.PaidUsageLimit)),
-                                              extractor_terminal=isinstance(failure, extracted.Unsupported),
                                               stopped=stopped,
                                               # A feed answering gone means our URL is stale, not that its ads are.
                                               board_gone=(source["kind"] not in FEEDS and isinstance(failure, HTTPError)
@@ -264,15 +212,12 @@ def save_read(run, source, duration_ms, postings, failure, pages):
         raise
     except Exception as exc:
         step = index_store.record_source_read(run, source, (), complete=False, error=_error_detail(exc),
-                                              duration_ms=duration_ms, started=pages["started"],
-                                              extractor_revision=revision)
+                                              duration_ms=duration_ms, started=pages["started"])
         failure, stopped = exc, False  # A failed save is a failure, whatever ended the read.
     if failure is not None and not stopped:
         event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
     # Details read for postings this crawl saved, which is every detail request but the failed ones.
-    return {**step, "stopped": stopped, "detail_reads": pages.get("detail_reads", 0),
-            "extractor_reads": source["kind"] == "extracted", "extractor_drifted": drift,
-            "extractor_empty_shells": isinstance(failure, extracted.NeedsRendering)}
+    return {**step, "stopped": stopped, "detail_reads": pages.get("detail_reads", 0)}
 
 
 def read_changes(run, source):
@@ -323,19 +268,15 @@ def run_crawl(run):  # noqa: C901
                 index_store.check_crawl_claim(conn, run)
             checked[0] = monotonic()
 
-    generate = bool(extractor_writer_daily_usd() and model_configured()) and run["scope"] == "boards"
     closure_checks = rolling and run["scope"] == "workday"
 
     with db(control=True) as conn:
         if run["scope"] == "boards":
             index_store.register_feeds(conn)
-        if generate and full:
-            index_store.check_crawl_claim(conn, run, lock=True)
-            index_store.queue_extractors(conn, index_store.coverage_misses(conn, ("audit",)))
         if closure_checks:
             conn.execute("DELETE FROM rolewatch_index.workday_details WHERE expires_at<=now()")
             index_store.request_closure_checks(conn)
-        sources = index_store.crawl_sources(conn, run, generate_extractors=generate)
+        sources = index_store.crawl_sources(conn, run)
     if closure_checks:
         collect_workday_details(check_cancelled, stopped)
         next_details = monotonic() + DETAIL_POLL_SECONDS
@@ -491,8 +432,7 @@ def _add_step(totals, step):
     totals["sources"] += 1
     totals["failed_sources"] += step["state"] != "complete" and not step.get("stopped")
     for field in ("seen", "new_openings", "new_versions", "closed", "held_for_review", "feed_leads", "new_sources",
-                  "write_ms", "detail_reads", "extractor_reads", "extractor_drifted", "extractor_specs_accepted",
-                  "extractor_empty_shells"):
+                  "write_ms", "detail_reads"):
         totals[field] += step.get(field, 0)
 
 

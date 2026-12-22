@@ -64,10 +64,7 @@ INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
 AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
 LOCATION_SCOPE = "a.result->>'location_scope'"
-# Older workers saved exhausted page checks as a normal review card with this notice.
-WORKDAY_HOLD_RESULT = """({row}result ? 'detail_pending' OR {row}result->'uncertainties'
-    ? 'We couldn’t verify the employer’s posting. Confirm the job is still open and accepts your location.')"""
-POSTING_UNVERIFIED = WORKDAY_HOLD_RESULT.format(row="a.")
+POSTING_UNVERIFIED = "(a.result ? 'detail_pending')"
 WORKDAY_REPLACEMENT_PENDING = """(current_assessment.state IN ('queued','running','error')
     AND current_assessment.input #>> '{posting,workday_page}' IS NOT NULL)"""
 # An assessment saves its profile once per workspace, by digest, instead of a copy in every input.

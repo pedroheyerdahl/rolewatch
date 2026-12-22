@@ -86,10 +86,6 @@ def guest_preview_daily_usd() -> Decimal:
     return _dollars("GUEST_PREVIEW_DAILY_USD", "5")
 
 
-def extractor_writer_daily_usd() -> Decimal:
-    return _dollars("EXTRACTOR_WRITER_DAILY_USD", "0")
-
-
 def workday_feed_enabled() -> bool:
     """Whether the worker imports the daily Workday dataset (idx-4g). Off until the owner turns it on."""
     value = os.getenv("ROLEWATCH_WORKDAY_FEED", "off")

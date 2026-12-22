@@ -63,9 +63,9 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     }
     location, detail = index_match.fact_steps()
     key = description_facts.read_key(posting)
-    previous = ("f" * 64, reading_digests([step])[step]) if compatible_reading else (
-        read_reuse.KEPT[step][-1].step_digest, "old"
-    )
+    previous = "f" * 64, reading_digests([step])[step] if compatible_reading else "old"
+    if not compatible_reading:
+        monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept("f" * 64),))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.db(control=True) as conn:
         list_posting(conn, BOARD, posting)
@@ -212,10 +212,10 @@ def match_search(boards, monkeypatch):
                         SimpleNamespace(invoke=lambda *_args, **_kw: {"result": {"outcome": "strong"}}))
     profile = {"facts": [], "criteria": {"titles": ["Engineer"], "skills": ["Build pipelines"], "residence": "BR"}}
 
-    def run(kind="live", *, scheduled_for=None):
+    def run(scheduled_for=None):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-            run_id = (store.enqueue_run(conn, kind) if scheduled_for is None else
+            run_id = (store.enqueue_run(conn, "search") if scheduled_for is None else
                       screening_runs.queue_match(conn, refreshed_at=scheduled_for))
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
@@ -241,7 +241,7 @@ def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(m
     profile["criteria"]["skills"] = ["Design event pipelines", "Build dashboards"]
     screen_inline = Mock(side_effect=AssertionError("Matching must hand rechecks to the assessment queue"))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=screen_inline))
-    refresh = run("search", scheduled_for=SLOT)
+    refresh = run(SLOT)
     screen_inline.assert_not_called()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert conn.execute("SELECT state,worker_id FROM runs WHERE id=%s", (refresh,)).fetchone() == {
@@ -278,7 +278,7 @@ def test_a_billing_refusal_holds_the_accounts_queued_checks(match_search, monkey
     run()
     assert len(screen()) == 3
     profile["criteria"]["skills"] = ["Design event pipelines"]
-    refresh = run("search", scheduled_for=SLOT)
+    refresh = run(SLOT)
     with store.db(control=True) as conn:
         (paid,) = screening_runs.claim_assessments(conn, uuid4(), slots=1)
 
@@ -392,7 +392,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
                               JOIN rolewatch_index.version_board_facts b USING (opening_id,version) ORDER BY o.id""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-        found = store.enqueue_run(conn, "live")
+        found = store.enqueue_run(conn, "search")
         applied, restored, weak = [ingest_fixture(conn, row["posting"], profile, found)[0] for row in postings]
         store.record_status(conn, applied, "Submitted")
         conn.execute("""UPDATE jobs SET restore_override='{"restored_from":"screened"}' WHERE id=%s""", (restored,))
@@ -491,7 +491,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     posting, = index_postings("""SELECT posting,description_digest FROM rolewatch_index.posting_versions
                                   WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        board_run = store.enqueue_run(conn, "live")
+        board_run = store.enqueue_run(conn, "search")
         job_id, queued = ingest_fixture(conn, posting["posting"], profile, board_run)
         assert queued
         board = store.add_source(conn, "Acme", "greenhouse", BOARD)
@@ -786,7 +786,7 @@ def test_cancelled_search_leaves_the_shared_refresh_wait(boards, monkeypatch):
     store.migrate(provision_local=True)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
-        store.enqueue_run(conn, "live")
+        store.enqueue_run(conn, "search")
     waiting, resume = Event(), Event()
 
     def wait(_seconds):
@@ -830,7 +830,7 @@ def test_watched_repost_uses_current_board_evidence_and_respects_distinct_openin
                                  WHERE posting->>'url'=%s""", ACME_JOB + "2")
     previous = indexed["posting"] | {"key": posting_key("greenhouse", BOARD, "1"), "url": ACME_JOB + "1", "company": saved_company}
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
         job, _ = ingest_fixture(conn, previous, {}, run_id)
         store.record_status(conn, job, "Submitted")
         store.add_source(conn, "Acme", "greenhouse", BOARD)
@@ -881,7 +881,7 @@ def test_cancelling_a_search_does_not_hold_its_slot_or_stop_an_admitted_crawl(bo
     monkeypatch.setattr(index_crawl, "collect", collect)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         index_store.watch_board(conn, "Acme", "greenhouse", BOARD, BOARD)
-        store.enqueue_run(conn, "live")
+        store.enqueue_run(conn, "search")
     with store.db(control=True) as conn:
         run = screening_runs.claim_run(conn, uuid4())
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -900,7 +900,7 @@ def test_cancelling_a_search_does_not_hold_its_slot_or_stop_an_admitted_crawl(bo
     assert index_rows("SELECT url FROM rolewatch_index.sources WHERE url=%s AND last_watched_read IS NOT NULL", BOARD)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE sources SET watched=false")
-        store.enqueue_run(conn, "live")
+        store.enqueue_run(conn, "search")
     with store.db(control=True) as conn:
         without_watches = screening_runs.claim_run(conn, uuid4())
     worker.run_claimed(without_watches, lambda _: pytest.fail("Search without watches joined the refresh pool"))
@@ -942,7 +942,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         index_store.watch_board(conn, "Private label", kind, board_url, board_url)
         board = conn.execute("SELECT id FROM sources WHERE url=%s", (board_url,)).fetchone()
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
         job, _ = ingest_fixture(conn, posting, {}, run_id)
         record_presence(conn, board["id"], [job])
         if not legacy_open:
@@ -977,7 +977,7 @@ def test_an_unlinked_watched_application_relists_under_its_saved_job(boards, mon
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             if attempt == 1 and alternate:
                 conn.execute("UPDATE jobs SET identity_keys=array_remove(identity_keys,%s) WHERE id=%s", (alternate, job))
-            store.enqueue_run(conn, "live")
+            store.enqueue_run(conn, "search")
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
         worker.run_claimed(claimed)
@@ -999,7 +999,7 @@ def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch
     _, profile, _ = match_search
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-        run_id = store.enqueue_run(conn, "live")
+        run_id = store.enqueue_run(conn, "search")
         screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     monkeypatch.setattr(index_cascade, "live_run", matching := Mock())
     with store.db(control=True) as conn:

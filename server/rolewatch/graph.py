@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from http.client import HTTPException
 from time import monotonic
 from typing import Literal, NamedTuple, TypedDict
@@ -52,6 +53,7 @@ READ_ERRORS = (APIError, ValueError, ModelRefusalError, LengthFinishReasonError,
 # after a rule, board-fact or unrelated profile change reuses them.
 SAVED_REPLY_STEPS = frozenset({"screening_fit", "preference_confirmation", "requirement_confirmation",
                                "qualification_confirmation", "preference_rank"})
+EARLIER_REPLIES_UNTIL = date(2027, 1, 14)
 # Earlier step digests whose saved replies still stand: the fit step before it ran at low effort.
 KEPT_REPLIES = {"screening_fit": ("47aeef83311ac80b802a3c79397808a51a5e20dd6f403530590a0e9d5002491d",)}
 
@@ -80,10 +82,12 @@ def invoke_screening(schema, prompt, data, *, step, model, key_data=None, contex
         return request()
     # Replies saved before 2026-12-14 are keyed by the input the model read, and those saved before 2026-12-15 by
     # the fit step at default effort, whose replies are kept. Each is saved again under the current key when first
-    # used. Unused replies expire after 30 days, and these lookups can go with them, after 2027-01-14.
-    earlier = [(step_digest, input_digest) for step_digest in (key[0], *KEPT_REPLIES.get(step, ()))
-               for input_digest in dict.fromkeys((key[1], digest(read)))]
-    for found in earlier:
+    # used. Unused replies expire after 30 days, so on EARLIER_REPLIES_UNTIL these lookups end and can be deleted.
+    lookups = [key]
+    if datetime.now(UTC).date() < EARLIER_REPLIES_UNTIL:
+        lookups = [(step_digest, input_digest) for step_digest in (key[0], *KEPT_REPLIES.get(step, ()))
+                   for input_digest in dict.fromkeys((key[1], digest(read)))]
+    for found in lookups:
         if (saved := saved_reply(*found)) is not None:
             if found != key:
                 save_reply(*key, saved)

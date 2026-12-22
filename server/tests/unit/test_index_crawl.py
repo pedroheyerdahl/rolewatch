@@ -55,10 +55,9 @@ def test_watched_greenhouse_pay_rotates_failed_details_and_reuses_success(monkey
     assert attempted.count("posting-5") == 1
 
 
-@pytest.mark.parametrize("kind", ["workday", "extracted"])
-def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch, kind):
+def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch):
     monkeypatch.setattr(index_crawl, "CRAWL_CONCURRENCY", 2)
-    sources = tenants(8, kind) + tenants(6, "greenhouse")
+    sources = tenants(8, "workday") + tenants(6, "greenhouse")
     stalled = sources[0]
 
     def lane_of(source):
