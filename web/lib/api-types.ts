@@ -311,6 +311,11 @@ export interface components {
     };
     /** IndexRefresh */
     IndexRefresh: {
+      /**
+       * Next Refresh After
+       * @default null
+       */
+      next_refresh_after: string | null;
       /** Open Jobs */
       open_jobs: number | null;
       /**

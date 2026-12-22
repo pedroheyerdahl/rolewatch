@@ -720,8 +720,8 @@ page fails the read, since its saved requisition can differ from the page's key.
 A source paused after five failed reads (other than an extractor site, which its own generation retries) is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
 that whole read completes; a change feed's windows move its cursor on the way. While half of a platform's active
-boards fail, and at least ten, the platform counts as down: its boards stay active, so each crawl tries them all and
-the first one after it recovers reads them. A board whose provider still answers
+boards fail, and at least ten, the platform counts as down: its boards stay active, and one paused earlier resumes when
+its retry fails, so each crawl tries them and the first one after it recovers reads them. A board whose provider still answers
 404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
 again, and the daily digest counts it (`index_source_retired`). A feed never retires. To bring a board back, set its `state` to `active`,
 `consecutive_failures` to zero and `read_started_at` to NULL. A board read that would close more
