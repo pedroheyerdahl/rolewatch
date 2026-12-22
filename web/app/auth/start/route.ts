@@ -6,7 +6,6 @@ import {
   enabledSocialProviders,
   pilotCallback,
   pilotEnabled,
-  signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
 import {
@@ -18,19 +17,16 @@ import {
 export async function GET(request: NextRequest) {
   if (!pilotEnabled()) notFound();
   const params = request.nextUrl.searchParams;
-  const mode = params.get('mode');
-  // Keep the emailed URL stable for existing invites and safe send retries.
-  if (mode === 'sign-up') redirect(signupPath('invite'));
   const provider = params.get('provider');
   const social = enabledSocialProviders().find(({ id }) => id === provider);
   if (provider !== null && !social) notFound();
-  const signup = signupMode(mode);
+  const signup = params.get('mode') === 'register';
   const revision = previewRevision(params.get(previewRevisionParam));
-  if (signup && !social) redirect(withPreviewRevision(signupPath(signup), revision));
+  if (signup && !social) redirect(withPreviewRevision(signupPath, revision));
 
   const callback = pilotCallback();
   const workos = getWorkOS();
-  const state = `rolewatch.${social ? 'social' : 'hosted'}.${signup ?? 'sign-in'}.${crypto.randomUUID()}`;
+  const state = `rolewatch.${social ? 'social' : 'hosted'}.${signup ? 'register' : 'sign-in'}.${crypto.randomUUID()}`;
   const { codeVerifier, codeChallenge, codeChallengeMethod } = await workos.pkce.generate();
   const url = workos.userManagement.getAuthorizationUrl({
     provider: social?.provider ?? 'authkit',

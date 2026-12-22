@@ -62,18 +62,3 @@ export async function captureUmami(
     });
   });
 }
-
-export async function submitInviteRequest(page: Page, email: string) {
-  await page.getByRole('textbox', { name: 'Email address' }).fill(email);
-  await page.getByRole('button', { name: 'Submit request' }).click();
-  await expect(page.getByRole('status')).toContainText('Request received.');
-}
-
-export async function holdAdminAction(page: Page, path: string) {
-  const { promise: pending, resolve: release } = Promise.withResolvers<void>();
-  await page.route(`**/api/admin/${path}`, async (route) => {
-    await pending;
-    await route.continue();
-  });
-  return release;
-}

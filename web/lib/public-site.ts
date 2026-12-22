@@ -4,7 +4,6 @@ export const guidesPath = '/guides';
 export const signupEntryParam = 'signup_entry';
 export const previewRevisionParam = 'preview_revision';
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
-export const inviteRequestPath = '/sign-in?request=invite';
 export const signupCompletedCookie = 'rolewatch-signup-completed';
 export const analyticsOptOutKey = 'umami.disabled';
 
@@ -48,8 +47,4 @@ export function withPreviewRevision(path: string, revision?: string) {
 
 export function encodeJsonLd(value: unknown) {
   return JSON.stringify(value).replace(/</g, '\\u003c');
-}
-
-export function inviteSource(value: string | string[] | undefined) {
-  return typeof value === 'string' && value.length <= 32 && value ? value : undefined;
 }

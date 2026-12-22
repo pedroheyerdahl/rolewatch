@@ -11,9 +11,9 @@ import {
 } from './google-ads';
 import { signupCompletedCookie } from './public-site';
 
-export type SignInProblem = 'invite' | 'full' | 'blocked' | 'session' | 'password-confirmation';
+export type SignInProblem = 'email' | 'full' | 'blocked' | 'session' | 'password-confirmation';
 const admissionProblems: Record<number, SignInProblem> = {
-  403: 'invite',
+  403: 'email',
   409: 'full',
   423: 'blocked',
 };

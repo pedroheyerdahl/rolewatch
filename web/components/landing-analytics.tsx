@@ -12,7 +12,7 @@ import {
   signupEntryParam,
 } from '../lib/public-site';
 
-type LandingClick = 'invite-cta-clicked' | 'preview-cta-clicked' | 'signup-cta-clicked';
+type LandingClick = 'preview-cta-clicked' | 'signup-cta-clicked';
 type GuideVisit = NonNullable<ReturnType<typeof parseGuideSignupEntry>>;
 type GuideStep = 'view' | 'preview' | 'click';
 const signupCampaignKey = 'rolewatch-signup-campaign';
@@ -26,7 +26,7 @@ declare global {
   }
 }
 
-export function trackLandingEvent(event: LandingClick | 'invite-request-submitted') {
+function trackLandingEvent(event: LandingClick) {
   window.umami?.track(event);
 }
 
@@ -260,9 +260,7 @@ export function LandingAnalytics({
 
           const url = new URL(payload.url, location.origin);
           const landing = ${JSON.stringify(Object.values(landingPaths))}.includes(url.pathname);
-          const inviteRequest = url.pathname === '/sign-in' &&
-            payload.name === 'invite-request-submitted';
-          if (!landing && !inviteRequest) return null;
+          if (!landing) return null;
 
           const campaign = new URLSearchParams();
           for (const key of ${JSON.stringify(campaignKeys)}) {

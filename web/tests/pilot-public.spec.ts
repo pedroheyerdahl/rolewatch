@@ -34,8 +34,8 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(html).toMatch(/hreflang="pt-BR" href="https:\/\/rolewatch\.app\/pt-br"/i);
 
   for (const [path, label] of [
-    ['/pt-br', 'Pedir um convite'],
-    ['/es', 'Solicitar una invitación'],
+    ['/pt-br', 'Criar conta'],
+    ['/es', 'Crear cuenta'],
   ]) {
     const localizedLanding = await request.get(`${path}?utm_source=linkedin`, options);
     expect(localizedLanding.status()).toBe(200);
@@ -43,7 +43,7 @@ test('search crawlers can read the public pages and sitemap without a session', 
     expect(localizedHtml).toMatch(/hreflang="en" href="https:\/\/rolewatch\.app\/?"/i);
     expect(localizedHtml).toContain(`rel="canonical" href="${origin}${path}"`);
     expect(localizedHtml).toContain(label);
-    expect(localizedHtml).toContain('/sign-in?request=invite&amp;utm_source=linkedin');
+    expect(localizedHtml).toContain('/sign-in?mode=register&amp;utm_source=linkedin');
   }
 
   const index = await request.get('/guides', options);
@@ -73,15 +73,12 @@ test('search crawlers can read the public pages and sitemap without a session', 
     }
   }
   expect((await request.get('/guides/unknown-guide', options)).status()).toBe(404);
-  expect(await (await request.get(guidePaths['pt-BR'], options)).text()).toContain(
-    'href="/pt-br?utm_source=guide"',
-  );
   const crawler = await request.get('/crawler', options);
   expect(await crawler.text()).toContain('rolewatch (+https://rolewatch.app/crawler)');
   // Bot verifiers read the key directory without a session; tests run with signing off.
   const keys = await request.get('/.well-known/http-message-signatures-directory', options);
   expect(keys.status()).toBe(404);
-  const entry = await request.get('/sign-in?request=invite', options);
+  const entry = await request.get('/sign-in?mode=register', options);
   expect(await entry.text()).toContain('name="robots" content="noindex');
 });
 
@@ -111,7 +108,6 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
     'href',
     '/sign-in',
   );
-  await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(
@@ -127,7 +123,6 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
     ).toBeVisible();
   }
   await expect(page.getByText('or', { exact: true })).toBeVisible();
-  await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Beta', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'About Rolewatch' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -137,20 +132,15 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
     return Math.abs((top + bottom) / 2 - (headerBottom + innerHeight) / 2);
   });
   expect(centerOffset, 'sign-in content is centered below the header').toBeLessThanOrEqual(2);
-  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Sign up', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute(
     'href',
     '/privacy',
   );
-  const email = await page.getByRole('textbox', { name: 'Email address' }).boundingBox();
-  const submit = await page.getByRole('button', { name: 'Submit request' }).boundingBox();
-  expect(submit!.y - (email!.y + email!.height)).toBeGreaterThanOrEqual(12);
   await page.goto('/auth/callback?code=untrusted&state=untrusted');
   await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
-  await page.goto('/sign-in?problem=invite');
-  await expect(page.getByRole('main').getByRole('alert')).toContainText(
-    'Use the email address that received your Rolewatch invitation.',
-  );
+  await page.goto('/sign-in?problem=full');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('The pilot is full.');
 
   await page.setViewportSize({ width: 1280, height: 360 });
   await expect(
@@ -163,7 +153,7 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
 test('desktop signup radar reveals seven jobs and respects reduced motion', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/sign-in?mode=invite');
+  await page.goto('/sign-in?mode=register');
   await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
 
   const preview = page.getByRole('complementary', {

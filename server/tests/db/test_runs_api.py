@@ -110,7 +110,6 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
 
 
 def test_billing_status_stays_in_its_workspace(pilot_client, token):
-    store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = enqueue_run(conn, "search")
@@ -119,7 +118,6 @@ def test_billing_status_stays_in_its_workspace(pilot_client, token):
         conn.execute("""UPDATE assessments SET error='openai_billing',budget_deferred=true,
                      retry_at=now()+interval '10 minutes' WHERE run_id=%s""", (run_id,))
 
-    store.allow_workspace_email("bob@example.test")
     store.provision_workspace("user_bob", "bob@example.test")
     alice, bob = token(), token("user_bob", "bob@example.test")
     assert pilot_client.get("/api/matching", headers=alice).json()["checking"]["delay"] == "billing"

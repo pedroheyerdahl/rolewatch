@@ -9,9 +9,9 @@ from fastapi.concurrency import run_in_threadpool
 from psycopg import Error as DatabaseError
 
 from .config import LOCAL_WORKSPACE_ID, admin_subject, pilot_enabled
-from .invitation_email import FIRST_MATCHES
+from .emails import FIRST_MATCHES
 from .store import (
-    SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, bind_workspace, provision_workspace,
+    SignupCapacityReached, WorkspaceBlocked, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
 )
 from .telemetry import context, event
@@ -76,7 +76,7 @@ def _resolve_token(header: str, *, existing_only: bool = False):
         if existing_only:
             raise HTTPException(412, "Finish signing up on Rolewatch")
         if not email:
-            raise WorkspaceNotFound("A verified email address is required")
+            raise HTTPException(403, "A verified email address is required to use Rolewatch")
         workspace_id, workspace_created = provision_workspace(subject, email)
     return workspace_id, subject, email, workspace_created
 
@@ -89,7 +89,6 @@ async def authenticated_workspace(request: Request):
         return
     if (request.method, request.url.path) in {
         ("GET", "/api/health"), ("GET", "/api/countries"), ("GET", "/api/web-bot-auth/directory"),
-        ("POST", "/internal/invite-requests"),
         ("POST", "/internal/product-feedback"),
         ("GET", "/internal/guest-preview"),
         ("GET", "/internal/guest-preview/status"),
@@ -102,8 +101,6 @@ async def authenticated_workspace(request: Request):
             _resolve_token, request.headers.get("authorization", ""),
             existing_only=request.url.path == EXISTING_SESSION_PATH,
         )
-    except WorkspaceNotFound:
-        raise HTTPException(403, "An invitation is required to use Rolewatch") from None
     except WorkspaceBlocked as exc:
         raise HTTPException(423, str(exc)) from None
     except SignupCapacityReached:
