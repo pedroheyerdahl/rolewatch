@@ -260,11 +260,16 @@ SKIP_REASON = f"""(
     )
     ORDER BY e.id DESC LIMIT 1
 )"""
-SALARY = """COALESCE(CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
-              THEN j.posting->>'salary' END,
+BOARD_SALARY = """CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
+              THEN j.posting->>'salary' END"""
+SALARY = f"""COALESCE({BOARD_SALARY},
               -- A quote is the pay of the text its result read.
               CASE WHEN a.description_digest=j.description_digest
                    THEN NULLIF(a.result->>'published_pay_quote', '') END)"""
+# The range screening read from the pay the card shows, for the list to show in short form. An earlier version's
+# result can hold a range the board has since changed.
+PAY_RANGE = f"""CASE WHEN {SALARY} IS NOT NULL AND (a.version=j.current_version OR ({BOARD_SALARY}) IS NULL)
+                 THEN a.result->'published_pay' END"""
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
@@ -371,7 +376,7 @@ END"""
 
 JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.card AS work_location,
-       {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
+       {SALARY} AS salary, {PAY_RANGE} AS pay, j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        {POSTING_STATUS} AS posting_status,
        j.posting->>'application_url' AS application_url,
        CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error') THEN a.state

@@ -4,7 +4,14 @@ import { useT, useTranslateText } from './locale-provider';
 import { jobMessages } from '../lib/job-messages';
 import { workspaceMessages } from '../lib/workspace-messages';
 
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiQuery, jobMetadataQuery } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
@@ -12,6 +19,7 @@ import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
 import { InboxFeedback } from './product-feedback';
 import type { JobBrowse, JobFacetName, ScreenOuts } from '../lib/types';
+import { jobsPerPageKey } from '../lib/browser-preferences';
 import { jobStatusLabel } from '../lib/job-status';
 import { matchingBusy, MatchingStatusContext } from '../lib/matching';
 import { JobCard } from './job-card';
@@ -31,7 +39,23 @@ import {
   type JobSelection,
 } from './use-job-workspace';
 
-const JOBS_PER_PAGE = 10;
+const PAGE_SIZES = ['10', '25', '50'] as const;
+type PageSize = (typeof PAGE_SIZES)[number];
+
+function savedPageSize(): PageSize {
+  try {
+    const saved = localStorage.getItem(jobsPerPageKey);
+    return PAGE_SIZES.find((size) => size === saved) ?? PAGE_SIZES[0];
+  } catch {
+    return PAGE_SIZES[0];
+  }
+}
+
+function watchPageSize(onChange: () => void) {
+  window.addEventListener('storage', onChange);
+  return () => window.removeEventListener('storage', onChange);
+}
+
 const NOTICE_DURATION = 8_000;
 
 function WorkspaceNotice({
@@ -89,6 +113,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const applicationView = queue === 'applications';
   const { searchParams, filters, q, sort, pay, days, eligibility, filtersQuery, jobsQuery } =
     useJobFilters(queue);
+  const pageSize = useSyncExternalStore(watchPageSize, savedPageSize, () => PAGE_SIZES[0]);
+  const jobsPerPage = Number(pageSize);
   const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
@@ -111,10 +137,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const statusQuery = useContext(MatchingStatusContext);
   const matching = followsMatching ? statusQuery?.data : undefined;
   const inboxRevision = matching?.inbox_revision;
-  const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
+  const browseQueryKey = ['jobs', 'browse', jobsQuery, pageSize, String(page)];
   const browseQuery = useQuery(
     apiQuery<JobBrowse>(
-      `jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
+      `jobs/browse?${jobsQuery}&limit=${jobsPerPage}&offset=${page * jobsPerPage}`,
       browseQueryKey,
     ),
   );
@@ -127,7 +153,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const jobs = listing?.jobs ?? null;
   const total = metadataQuery.isPlaceholderData ? undefined : metadata?.total;
   const hasMore = listing?.has_more;
-  const pageCount = total === undefined ? undefined : Math.ceil(total / JOBS_PER_PAGE);
+  const pageCount = total === undefined ? undefined : Math.ceil(total / jobsPerPage);
   const firstId = jobs?.[0]?.id;
 
   useEffect(() => {
@@ -201,6 +227,15 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     setPagination({ viewKey, index });
     jobList.current?.scrollTo(0, 0);
     jobList.current?.scrollIntoView({ block: 'start' });
+  }
+
+  function changePageSize(size: PageSize) {
+    try {
+      localStorage.setItem(jobsPerPageKey, size);
+    } catch {
+      return; // Without storage the list keeps its default length.
+    }
+    changePage(0); // Its render reads the saved size.
   }
 
   function changeFilter(
@@ -448,6 +483,14 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   { value: 'recommended', label: t('Recommended') },
                   { value: 'newest', label: t('Recent') },
                 ]}
+              />
+            )}
+            {(metadata?.total ?? 0) > Number(PAGE_SIZES[0]) && (
+              <WorkspaceSelect
+                label={t('Per page')}
+                value={pageSize}
+                onChange={changePageSize}
+                options={PAGE_SIZES.map((size) => ({ value: size, label: size }))}
               />
             )}
             {(queue === 'screened_out' || queue === 'skipped') && (

@@ -26,7 +26,7 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, Term, criteria_from, stage_brief
-from .eligibility import INDEX_LOCATION_CRITERIA, LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit
+from .eligibility import INDEX_LOCATION_CRITERIA, LOCATION_CRITERIA, RULE_FACTS, Check, Settings, check, pay_fit, shown_pay
 from .paid_usage import (INFERENCE_CEILING, MONTHLY_RESERVATION_PENDING, PaidUsageLimit, invoke_openai, provider_observer,
                          shared_read, structured_model)
 from .posting_facts import (BOARD_FIELDS, Claim, Fact, PostingFacts, UnreadCause, matching_posting_quote, merge,
@@ -843,6 +843,8 @@ def card(state, work) -> dict:
         decision["role_level"] = {"level": level[0].value, "quote": level[0].quote}
     if quote := next((claim.quote for claim in facts.pay.claims if claim.source == "description"), None):
         decision["published_pay_quote"] = quote
+    if pay := shown_pay(facts, rules):
+        decision["published_pay"] = pay
     decision["pay_fit"] = pay_fit(facts, rules, criterion)
     decision["unknowns"] = [unknown.model_dump(exclude={"claims"}) for unknown in result_of_check.unknowns]
     return decision

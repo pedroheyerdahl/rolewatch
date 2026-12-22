@@ -21,6 +21,7 @@ const platformJob = {
   company: 'Northline Systems',
   work_location: { arrangement: 'remote', places: ['Brazil', 'Latin America'], posted: false },
   salary: 'US$110,000–140,000 per year',
+  pay: { minimum: 110000, maximum: 140000, currency: 'USD', period: 'annual' },
   posted_at: '2026-11-28T12:00:00Z',
   posting_url: 'https://example.com/jobs/northline-platform',
   outcome: 'strong',

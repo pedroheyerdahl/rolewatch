@@ -224,6 +224,9 @@
   font-size: var(--text-meta);
   color: var(--muted);
 }
+.list-heading > span:first-child {
+  margin-right: auto;
+}
 .list-heading > label {
   display: inline-flex;
   align-items: center;
@@ -353,6 +356,13 @@
   font-size: var(--text-meta);
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+/* Pay with no range read from it is a sentence. The details show it whole. */
+.job-row-pay {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .job-card .tag {
   max-width: 100%;

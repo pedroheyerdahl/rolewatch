@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch.countries import REGIONS
-from rolewatch.eligibility import Settings, check, pay_fit
+from rolewatch.eligibility import Settings, check, pay_fit, shown_pay
 from rolewatch.posting_facts import Fact, PostingFacts, merge
 
 
@@ -145,6 +145,31 @@ def test_one_pay_range_above_the_minimum_keeps_the_posting():
 def test_the_card_pay_label_uses_the_yearly_floor(settings, pay_claims, excluded_on, label):
     facts = PostingFacts.model_validate({"pay": fact(*pay_claims)})
     assert pay_fit(facts, Settings(residence="BR", **settings), excluded_on) == label
+
+
+def quoted_pay(quote, minimum=None, maximum=None, **terms):
+    return claim({"minimum": minimum, "maximum": maximum, "currency": "USD", **terms}, "description", quote)
+
+
+@pytest.mark.parametrize(("pay_claims", "shown"), [
+    ([], None),
+    ([quoted_pay("The range is $120K-$150K/yr; base pay may vary.", 120000, 150000)], (120000, 150000, "USD", "annual")),
+    # The tiers that apply to the candidate span one range; another market's tier stays out.
+    ([quoted_pay("$70K-$90K", 70000, 90000, market=["BR"]), quoted_pay("$80K-$110K", 80000, 110000),
+      quoted_pay("$150K-$200K", 150000, 200000, market=["US"])], (70000, 110000, "USD", None)),
+    ([quoted_pay("$150K-$200K", 150000, 200000, market=["US"])], (150000, 200000, "USD", None)),
+    ([quoted_pay("$120K-$150K a year", 120000, 150000), quoted_pay("$50-$60/hr", 50, 60)],
+     (120000, 150000, "USD", "annual")),
+    ([quoted_pay("Up to $60/hr", maximum=60)], (None, 60, "USD", "hourly")),
+    # A quote naming two periods does not say which one the amount is for.
+    ([quoted_pay("$25-$30 per hour, 40 hours a week", 25, 30)], (25, 30, "USD", None)),
+    # The reader could not write one end whole, so a lone "$150" would mislead.
+    ([quoted_pay("$150–220K base", minimum=150)], None),
+])
+def test_the_list_shows_the_span_of_the_ranges_that_apply(pay_claims, shown):
+    facts = PostingFacts.model_validate({"pay": fact(*pay_claims)})
+    found = shown_pay(facts, Settings(residence="BR"))
+    assert (found and tuple(found.values())) == shown
 
 
 @pytest.mark.parametrize("unread_cause, needed", [

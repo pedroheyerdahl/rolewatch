@@ -78,13 +78,41 @@ export function StatusBadge({ job }: { job: JobRow }) {
   );
 }
 
+const payPeriods = {
+  annual: 'yr',
+  monthly: 'mo',
+  weekly: 'wk',
+  daily: 'day',
+  hourly: 'hr',
+} as const;
+
+/** The pay in short form, such as `$120–150K/yr`. Pay with no range read from it keeps its published text. */
+function JobPay({ job: { pay, salary } }: { job: JobRow }) {
+  const t = useT(jobMessages);
+  const locale = useFormatLocale();
+  if (!pay) return salary ?? t('Pay not disclosed');
+  const { minimum, maximum } = pay;
+  const amounts = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: pay.currency,
+    notation: 'compact',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  });
+  let amount;
+  if (minimum === maximum) amount = amounts.format(minimum ?? 0);
+  else if (minimum && maximum) amount = amounts.formatRange(minimum, maximum);
+  else if (maximum) amount = t('Up to {amount}', { amount: amounts.format(maximum) });
+  else amount = t('From {amount}', { amount: amounts.format(minimum ?? 0) });
+  return pay.period ? `${amount}/${t(payPeriods[pay.period])}` : amount;
+}
+
 export function JobFacts({ job, showDate = true }: { job: JobRow; showDate?: boolean }) {
   const t = useT(jobMessages);
   return (
     <div className="job-facts">
       <span>
-        {workLocationLabel(job.work_location, t, true)}&nbsp;·{' '}
-        {job.salary ?? t('Pay not disclosed')}
+        {workLocationLabel(job.work_location, t, true)}&nbsp;· <JobPay job={job} />
       </span>
       {showDate && <JobDate job={job} />}
     </div>
@@ -145,7 +173,9 @@ export function JobCard({
       ) : (
         <>
           <span className="job-row-location">{workLocationLabel(job.work_location, t, true)}</span>
-          <span className="job-row-pay">{job.salary ?? t('Pay not disclosed')}</span>
+          <span className="job-row-pay">
+            <JobPay job={job} />
+          </span>
           <span className="job-row-date">
             <JobDate job={job} compact hideLabel posting />
           </span>
