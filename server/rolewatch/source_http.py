@@ -7,7 +7,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC
 from email.utils import parsedate_to_datetime
-from threading import Condition
+from threading import Condition, Lock
 from time import monotonic, time
 from urllib.parse import urlsplit
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -51,30 +51,34 @@ class HostSlots:
 
     A throttled host waits out its backoff and then takes half as many requests at once, widening again by one after
     as many successes as its cap. So a platform host read eight at a time settles at what it allows. A host's state
-    lives only while it has requests in flight, a backoff or a narrowed cap, so the table does not grow with every site
-    the crawl or harvest has ever read."""
+    lives only while it has requests in flight or waiting, a backoff or a narrowed cap, so the table does not grow
+    with every site the crawl or harvest has ever read."""
 
     def __init__(self, caps=None):
         self.caps = caps or {}
         self._hosts = {}
-        self._changed = Condition()
+        self._lock = Lock()
 
     @contextmanager
     def __call__(self, url):
         host = urlsplit(url).hostname
         cap = self.caps.get(host, HOST_CONCURRENCY)
-        with self._changed:
-            # Another request can extend the backoff or narrow the cap while this one waits.
+        with self._lock:
+            # Another request can extend the backoff or narrow the cap while this one waits. A finished request wakes
+            # only the waiters its host now has room for: waking a crawl's thousands of waiting threads cost a whole core.
             while True:
                 check_stopped(url)
-                state = self._hosts.setdefault(host, {"limit": cap, "in_flight": 0, "ready_at": 0.0, "successes": 0})
+                state = self._hosts.setdefault(host, {"limit": cap, "in_flight": 0, "ready_at": 0.0, "successes": 0,
+                                                      "waiting": 0, "changed": Condition(self._lock)})
                 full, wait = state["in_flight"] >= state["limit"], state["ready_at"] - monotonic()
                 if not full and wait <= 0:
                     break
                 timeout = None if full else wait
                 if stop_reads.get():
                     timeout = 1 if timeout is None else min(timeout, 1)  # So a stop ends the wait within a second.
-                self._changed.wait(timeout)
+                state["waiting"] += 1
+                state["changed"].wait(timeout)
+                state["waiting"] -= 1
             state["in_flight"] += 1
         try:
             yield
@@ -82,21 +86,22 @@ class HostSlots:
             if error.code in (429, 503):
                 delay = retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=0)
                 delay = min(max(delay, HOST_BACKOFF_SECONDS), HOST_BACKOFF_MAX_SECONDS)
-                with self._changed:
+                with self._lock:
                     state["ready_at"] = max(state["ready_at"], monotonic() + delay)
                     state["limit"], state["successes"] = max(1, state["limit"] // 2), 0
             raise
         else:
-            with self._changed:
+            with self._lock:
                 state["successes"] += 1
                 if state["limit"] < cap and state["successes"] >= cap:
                     state["limit"], state["successes"] = state["limit"] + 1, 0
         finally:
-            with self._changed:
+            with self._lock:
                 state["in_flight"] -= 1
-                if not state["in_flight"] and state["limit"] == cap and state["ready_at"] <= monotonic():
+                state["changed"].notify(state["limit"] - state["in_flight"])
+                if (not state["in_flight"] and not state["waiting"] and state["limit"] == cap
+                        and state["ready_at"] <= monotonic()):
                     del self._hosts[host]
-                self._changed.notify_all()
 
 
 class ResponseTooLarge(ValueError):

@@ -1,4 +1,7 @@
 import socket
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Semaphore
+from time import sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -23,17 +26,14 @@ def host_waits(monkeypatch):
     clock, waits = [0.0], []
 
     class Clock:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
+        def __init__(self, _lock):
             pass
 
         def wait(self, seconds):
             waits.append(seconds)
             clock[0] += seconds
 
-        def notify_all(self):
+        def notify(self, _count):
             pass
 
     monkeypatch.setattr(source_http, "monotonic", lambda: clock[0])
@@ -61,6 +61,36 @@ def test_host_slots_back_off_and_narrow_a_host_that_rate_limits_it(host_waits):
     with pytest.raises(HTTPError), host_slot(url):
         raise HTTPError(url, 429, "Too many requests", {"Retry-After": "0"}, None)
     assert host_waits == [90, source_http.HOST_BACKOFF_MAX_SECONDS]
+
+
+def test_a_finished_request_wakes_only_waiters_of_its_own_host(monkeypatch):
+    woken, arrived, release = [], Semaphore(0), {"a.example": Event(), "b.example": Event()}
+
+    class Waits(source_http.Condition):
+        def wait(self, timeout=None):
+            arrived.release()
+            super().wait(timeout)
+            woken.append(1)
+
+    monkeypatch.setattr(source_http, "Condition", Waits)
+    slots = source_http.HostSlots(dict.fromkeys(release, 1))
+
+    def read(host):
+        with slots(f"https://{host}/"):
+            arrived.release()
+            release[host].wait()
+
+    with ThreadPoolExecutor(8) as pool:
+        reads = {host: [pool.submit(read, host) for _ in range(4)] for host in release}
+        for _ in range(8):  # One request of each host runs, and three wait.
+            arrived.acquire(timeout=5)
+        release["a.example"].set()
+        for finished in reads["a.example"]:
+            finished.result(timeout=5)
+        sleep(0.05)  # Time for a wrongly woken waiter of the other host to run.
+        woken_by_a = len(woken)
+        release["b.example"].set()
+    assert woken_by_a == 3 and not slots._hosts
 
 
 def test_a_throttled_request_is_sent_again_after_its_hosts_backoff(host_waits, monkeypatch):
