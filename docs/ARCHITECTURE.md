@@ -13,8 +13,11 @@ shared job index through one screening workflow.
 The shared index schedules two full board crawls per day. When a full crawl
 finishes, the worker queues matching for active accounts with saved search
 preferences. Saving preferences for the first time or changing them queues
-matching immediately. An account becomes inactive after 14 days without a
-sign-in or a save. It matches again at the first refresh after it returns.
+matching immediately. An account becomes inactive after three days without a
+sign-in or a save. Its queued searches and checks then wait, and it gets no
+matching, screening or maintenance. When the person returns, the worker queues
+a search for the latest refresh, or takes the one already waiting, and runs it
+ahead of background work, like one they asked for.
 A search can cover a refresh that finished before collection started, even
 when it was queued earlier. If it ends before matching, a newer refresh it
 could have covered can queue its own search. Refresh
@@ -167,8 +170,9 @@ First assessments take priority over rechecks. The inbox shows when deferred
 assessments resume, and Admin shows why a pass is waiting. See [title triage](AI_WORKFLOWS.md#51-title-triage) for its cache and failure behavior.
 Optional pay and eligibility evidence can remain unconfirmed at a limit. Users don't start, pause or cancel
 matching; the admin can cancel a stuck pass, and the next index refresh matches
-the account again. A billing refusal defers the affected assessment until the
-provider's cooldown ends. The next refresh retries a failed preferences update.
+the account again. A billing refusal defers all of the account's queued
+assessments until the provider's cooldown ends, except those of a run still
+collecting. The next refresh retries a failed preferences update.
 [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries
@@ -233,7 +237,10 @@ priority, the worker shares slots across workspaces and screens new jobs before
 rechecks in the same workspace. A final attempt gets the priority boost when
 the screening pool is idle and the attempt can run alone. If a superseded
 assessment version becomes current again, it keeps its saved retry delay.
-Replay honors that delay too. A billing refusal defers only the affected check.
+Replay honors that delay too. Each check records its place in the queue when it
+is queued: whether someone asked for it, whether it is a recheck, and when its
+run was created. A pick reads the first few of each kind per active account from
+one index, so its cost doesn't grow with the queue.
 A revoked final attempt uses up the last retry for that version.
 
 Every five seconds, maintenance reads the latest index refresh and opens a
@@ -242,9 +249,9 @@ workspace waits for the next pass instead of delaying the others, and queuing a
 refresh search also retries a failed preference update. A rescreen first decides each check it
 queues from saved fact reads and step replies, refusing any paid call. A check that
 needs a paid read or reply goes back to the queue, behind first screenings. A
-rescreen yields between batches when a new search is waiting. The same pass recovers expired work. Input retirement
-and heartbeat counts run per workspace. A worker claims each invite request
-alert before calling Resend, and retries reuse the request's idempotency key.
+rescreen yields between batches when a new search is waiting. The same pass recovers expired work. Heartbeat counts
+run per active workspace. A replaced check loses its saved input in the transaction that replaces it.
+A worker claims each invite request alert before calling Resend, and retries reuse the request's idempotency key.
 
 All workspaces share one set of PostgreSQL tables. Composite keys keep posting,
 run, assessment, and decision IDs scoped to their workspace. For each workspace

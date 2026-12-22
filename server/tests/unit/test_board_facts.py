@@ -413,8 +413,7 @@ def test_a_malformed_field_fails_only_the_facts_that_read_it():
     ("Remote - London, Ohio", [("remote", ["US"], ["London, Ohio"])]),
     ("Remote - Ontario", [("remote", ["CA"], ["Ontario"])]),
     ("Richmond, Québec", [(None, ["CA"], ["Richmond, Québec"])]),
-    # A city in a country screening does not know places nothing.
-    ("Pristina", [(None, None, ["Pristina"])]),
+    ("Pristina", [(None, ["XK"], ["Pristina"])]),
     # A code that is both a state and a country, as `PE` is, is the one that has the city.
     ("Lima, PE", [(None, ["PE"], ["Lima, PE"])]),
     # A state that names one country decides before the city table, which lists only the UK's Liverpool.
@@ -791,7 +790,7 @@ def test_offices_only_supply_missing_locations():
 # The board-facts reader and everything it reads, and their digest when BOARD_FACTS_REVISION was last decided.
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
-READER_DIGEST = "d8d7784e5a210770cabd45666814e82f5ab1bb2b5c77241b00d29ffeb4a37aa7"
+READER_DIGEST = "d644e29854ac022340147660902f6df74516342a49045d11824b75f76524c515"
 
 
 def test_reader_edits_decide_the_board_facts_revision():

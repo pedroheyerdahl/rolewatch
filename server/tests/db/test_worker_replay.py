@@ -723,7 +723,6 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert queued["current_version"] == store.assessment_version(
                 prior["input"]["posting"], current_profile, store.POLICY,
             ) == queued["version"]
-            assert saved["input"]["profile"] == snapshot
             assert queued["input"]["profile"] == current_profile
             assert queued["input"]["policy"] == store.POLICY
             assert queued["result"] is None
@@ -1049,7 +1048,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
         assert client.get("/api/matching").json()["new_since_visit"] == 1
 
 
-def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspace_database, monkeypatch):
+def test_a_replaced_check_drops_its_input_until_it_is_requeued(workspace_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         cancel_after = start_search()
@@ -1063,15 +1062,11 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
             new_run = store.enqueue_run(conn, "live")
             changed = {**posting, "description": f"{posting['description']} Revised requirements."}
             assert store.version_posting(conn, changed, store.profile_data(conn), new_run)
-
-        worker.maintain_workspace()
-        with store.db() as conn:
             assert conn.execute("SELECT input FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone()["input"] == old["input"]
             conn.execute("UPDATE jobs SET previous_assessment_version=NULL WHERE id=%s", (old["job_id"],))
-
-        worker.maintain_workspace()
-        with store.db() as conn:
+            changed["description"] += " Revised again."
+            assert store.version_posting(conn, changed, store.profile_data(conn), new_run)
             assert conn.execute("SELECT run_id,state,input,description_digest FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone() == {
                 "run_id": old["run_id"], "state": "cancelled", "input": None, "description_digest": None,

@@ -133,6 +133,9 @@ class Fact(BaseModel, Generic[T]):  # noqa: UP046
     claims: list[Claim[T]] = Field(default_factory=list)
     # A source that could state this fact was not read. A stated fact keeps it while that source is pending.
     unread_cause: UnreadCause | None = None
+    # What a failed read reported with a quote the source lacks. It is no evidence and is never shown. It only tells
+    # which exclusions the failed read could overturn.
+    unverified: list[Claim[T]] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @computed_field
     @property
@@ -168,6 +171,7 @@ def merge(*records: PostingFacts) -> PostingFacts:
         facts = [getattr(record, name) for record in records]
         merged[name] = {
             "claims": [claim for fact in facts for claim in fact.claims],
+            "unverified": [claim for fact in facts for claim in fact.unverified],
             "unread_cause": min((fact.unread_cause for fact in facts if fact.unread_cause),
                                 key=UNREAD_CAUSES.index, default=None),
         }

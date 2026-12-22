@@ -33,6 +33,8 @@ DEDUP_MODEL = OPENAI_MODEL
 # background share of the inference ceiling.
 DEDUP_MODEL_CALLS_PER_PASS = 400
 DEDUP_PASS_SECONDS = 600
+# A pass that leaves a comparison failed counts, so one failed call, which the next pass retries, alerts nobody at once.
+DEDUP_STALLED_PASSES = 3
 DEDUP_BUDGET = "index_dedup"
 # A pair whose shorter description shares less than this share of its words, in order, with the other is two
 # openings. Identical text merges. The model decides the rest, since one word can carry the shift or the team.
@@ -393,6 +395,7 @@ def _dedup_batch(pending, check_claim, totals):
         except Exception as error:
             # This opening waits for the next pass, and the batch's later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
+            totals["dedup_failed"] += 1
             continue
         check_claim()  # A stop or a lost claim during the model call writes nothing.
         try:
@@ -404,6 +407,7 @@ def _dedup_batch(pending, check_claim, totals):
         except Exception as error:
             # The write rolled back: this opening waits for the next pass, and later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
+            totals["dedup_failed"] += 1
             continue
         totals["dedup_checked"] += 1
         if merges:
@@ -418,7 +422,8 @@ def _dedup_batch(pending, check_claim, totals):
 def dedup_new_openings(check_claim):
     """Sign new and changed openings, then compare each unchecked opening with the older openings it may repeat and
     merge repeats. Returns the pass's totals."""
-    totals = Counter(dedup_signed=0, dedup_checked=0, dedup_merged=0, dedup_model_calls=0, dedup_limited=0)
+    totals = Counter(dedup_signed=0, dedup_checked=0, dedup_merged=0, dedup_model_calls=0, dedup_limited=0,
+                     dedup_failed=0)
     with bind_workspace(INDEX_WORKSPACE_ID):
         try:
             sign_openings(check_claim, totals)
@@ -438,6 +443,9 @@ def dedup_new_openings(check_claim):
     return dict(totals)
 
 
+_failing_passes = 0  # Passes in a row that failed or left a comparison failed.
+
+
 def dedup_tick():
     """Run one dedup pass on the worker's own schedule. Returns how many openings it signed or compared, so the worker
     chains the next pass while a backlog remains."""
@@ -448,9 +456,20 @@ def dedup_tick():
         if monotonic() >= deadline:
             raise PassSpent
 
+    global _failing_passes
+    failed = True
     # A stopped or failed pass keeps the openings compared so far, and the next hourly pass takes the rest.
-    with daily_budget(DEDUP_BUDGET):
-        totals = dedup_new_openings(check)
+    try:
+        with daily_budget(DEDUP_BUDGET):
+            totals = dedup_new_openings(check)
+        failed = bool(totals["dedup_failed"])
+    except CancelledError:
+        failed = False  # The worker is stopping.
+        raise
+    finally:
+        _failing_passes = _failing_passes + 1 if failed else 0
+        if _failing_passes >= DEDUP_STALLED_PASSES:
+            event("index_dedup_stalled", level="error", reason=f"{DEDUP_STALLED_PASSES} passes in a row")
     if totals["dedup_signed"] or totals["dedup_checked"]:
         event("index_dedup_pass", **totals)
     return totals["dedup_signed"] + totals["dedup_checked"]

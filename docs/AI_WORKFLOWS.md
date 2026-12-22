@@ -76,13 +76,13 @@ A verified opening is screened out only when the posting or a first-party source
 
 Hiring terms are evaluated as complete work options. Remote eligibility, office attendance, time-zone rules, authorization, employment terms, and pay stay attached to the option they describe, so that a Latin America label is never paired with a hybrid-only schedule and a U.S. pay band is never credited to a Brazil-based contractor.
 
-An unknown records whether the fact is unstated or unread, and why. An unmet need to place a named worksite can hold the job out of the inbox as `location_unread` when no other option keeps it visible. An unspecified hiring area can remain visible under Things to confirm.
+An unknown records whether the fact is unstated or unread, and why. An unmet need to place a named worksite can hold the job out of the inbox as `location_unread` when no other option keeps it visible. An unspecified hiring area can remain visible under Things to confirm. A location reading that quotes text the posting lacks holds the job as `location_unverified` when what it reported could fit the search. Otherwise the exclusion another source states stands.
 
 While a recheck is queued or running, the inbox hides a previous assessment marked `location_scope=unknown`.
 For older results without that field, it checks the saved list of unresolved location criteria. Confirmed results and manual restores stay visible. Cancelling
 the recheck restores the previous result. Saved application decisions stay in their queues.
 
-A failed read, an exhausted budget, or a provider outage is never evidence against a job. Completed work is saved, the remaining question is shown, and deferred checks resume when capacity returns. A description that failed to read leaves an exclusion it could overturn as a question. One a spending limit deferred overturns nothing, so a clear conflict another source states, such as a board's `Remote (Ukraine)`, still hides the job.
+A failed read, an exhausted budget, or a provider outage is never evidence against a job. Completed work is saved, the remaining question is shown, and deferred checks resume when capacity returns. A description that failed to read leaves an exclusion it could overturn as a question. When the read reported options but a quote failed, only those options can overturn it. One a spending limit deferred overturns nothing, so a clear conflict another source states, such as a board's `Remote (Ukraine)`, still hides the job.
 
 ### 2.4 One decision structure for every engine
 
@@ -159,7 +159,7 @@ Every posting carries one typed record, `PostingFacts`, with one field for each 
 
 Each field is a fact with a state and its claims:
 
-- **State.** `stated`, `unstated` when every source that could state it was read and none does, or `unread` with a cause: `no_reader`, `read_failed`, `deferred`, or `not_run`.
+- **State.** `stated`, `unstated` when every source that could state it was read and none does, or `unread` with a cause: `no_reader`, `read_failed`, `deferred`, or `not_run`. A failed location read also keeps the options it could not verify, which are never evidence or shown.
 - **Claims.** Each claim has a value, a source kind (`board_field`, `application_form`, `description`, or `research`), a reference to the exact field, question, or page, and the quoted text. Claims from different sources are all kept, so the policy sees a disagreement and decides it by rule.
 
 A board adapter resolves conflicts inside its own payload, such as a generic remote flag next to an employer field that says hybrid, and emits one board claim. A source-specific correction belongs in that adapter.

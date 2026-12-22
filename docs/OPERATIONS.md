@@ -11,7 +11,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | API, worker | `AI_GATEWAY_API_KEY`, optional. When OpenAI refuses a call for billing, chat, Responses and embedding calls run through the Vercel AI Gateway for 10 minutes, then direct is tried again (an `ai_route_gateway_fallback` stop goes in the daily digest, not an urgent billing alert). `ROLEWATCH_AI_FALLBACK=off` keeps every call direct. Never set `OPENAI_BASE_URL`: it moves every call to the gateway for good. When the last route also refuses for billing, OpenAI-model calls pause for 10 minutes: a screening run pauses as for any billing refusal, other checks wait in the queue and index passes stop, instead of sending every item to a refusal. |
 | Worker | `EXA_API_KEY` for careers discovery and screening research |
-| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, SuccessFactors, and Rippling go through them, because those hosts throttle or refuse Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). |
+| Worker | `ROLEWATCH_EGRESS_PROXY_URL`, one or more `http://user:password@host:port` proxies with fixed IPs, separated by spaces or newlines. Webshare's `ip:port:username:password` list lines also work. Reads of Workday, iCIMS, Oracle Recruiting, Taleo, SuccessFactors, and Rippling go through them, because those hosts throttle or refuse Railway's shared egress. Each host always uses the same proxy. Each proxy IP paces its own Workday requests (see [Job index crawls](#job-index-crawls)). When a vendor gives the worker no address for a host, as iCIMS has since 2026-12-20, the proxy looks it up. |
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on employer lookups and planning and running demand-driven web searches. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `EXTRACTOR_WRITER_DAILY_USD` enables new or replacement extractors. Unset or `0` disables paid generation. [Long-tail index sources](#long-tail-index-sources) |
@@ -95,7 +95,7 @@ Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
 on the same host as the configured callback. Rolewatch creates the workspace
 after WorkOS returns the verified invited address.
 
-Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for 14 days wait.
+Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for three days (`store.ACTIVE_DAYS`) wait: nothing matches or screens for them until the person returns, and their search then goes first.
 
 #### Daily inference ceiling
 
@@ -258,7 +258,8 @@ Evaluations use Standard and saved-answer replays use cached replies. Every mode
 `openai_input_usage` and every Exa search logs `exa_usage`, each with
 its step and cost.
 
-Admin shows workspace activity and matching pass outcomes. Last active updates
+Admin shows workspace activity and matching pass outcomes. A pass waiting because
+its account went quiet shows `account_inactive`. Last active updates
 on sign-in or a successful write. Workspace totals start when metering began.
 Evaluation reports track their own spend.
 
@@ -469,7 +470,9 @@ crawls: hourly, and again at once while a pass compared some. A pass stops after
 waiting first. Its model calls count against the background share of the
 [daily inference ceiling](#daily-inference-ceiling); when the share is spent,
 comparisons stop at the first pair that needs one, so the backlog waits. Check the worker log for
-`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`.
+`index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`. A failed comparison or
+pass waits for the next pass and shows in the daily digest. When three passes in a
+row leave a failure, the urgent stop `index_dedup_stalled` fires.
 
 Ranking reads an HNSW index on the embeddings and an index from an embedded
 text to its posting versions. Before each embedding pass the worker builds
@@ -723,7 +726,9 @@ that whole read completes; a change feed's windows move its cursor on the way. W
 boards fail, and at least ten, the platform counts as down: its boards stay active, and one paused earlier resumes when
 its retry fails, so each crawl tries them and the first one after it recovers reads them. A board whose provider still answers
 404 or 410 at the weekly retry, so gone for over a week, is retired instead: its postings close, it is never read
-again, and the daily digest counts it (`index_source_retired`). A feed never retires. To bring a board back, set its `state` to `active`,
+again, and the daily digest counts it (`index_source_retired`). The urgent watchdog
+`platform_failing <kind>: <error>` fires when a tenth of a platform's boards, and at least ten, last failed on one
+error within a day. A feed never retires. To bring a board back, set its `state` to `active`,
 `consecutive_failures` to zero and `read_started_at` to NULL. A board read that would close more
 than half of what it listed closes nothing until a later complete read leaves out the same postings. A change feed
 batch that would do so pauses the feed for review, which clears the failure count, so that source stays paused. To pause registered sources by adapter, stop new
@@ -977,9 +982,8 @@ name. Each table's total includes its indexes, TOAST, and auxiliary storage.
 The report also includes estimated live and dead rows and recorded autovacuum
 activity.
 
-Use [worker heartbeats](OBSERVABILITY.md) to track retirement of obsolete
-assessment input. Autovacuum usually makes freed space reusable inside
-PostgreSQL. Filesystem usage can stay flat after rows are removed and vacuumed.
+Autovacuum usually makes freed space reusable inside PostgreSQL. Filesystem
+usage can stay flat after rows are removed and vacuumed.
 
 ## Workspaces
 

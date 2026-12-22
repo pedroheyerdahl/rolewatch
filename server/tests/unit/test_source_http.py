@@ -1,4 +1,6 @@
+import socket
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -159,6 +161,16 @@ def test_a_proxied_connection_checks_the_host_the_proxy_is_asked_to_reach(monkey
     connection = source_http._PublicHTTPSConnection("proxy.example", 8080)
     connection.set_tunnel("tenant.myworkdayjobs.com", 443)
     with pytest.raises(source_http.NonPublicAddress, match="tenant.myworkdayjobs.com"):
+        connection.connect()
+
+
+@pytest.mark.parametrize("host, error", [("careers-x.icims.com", ConnectionRefusedError), ("jobs.example", socket.gaierror)])
+def test_a_proxy_looks_up_a_vendor_host_this_server_gets_no_address_for(monkeypatch, host, error):
+    monkeypatch.setattr(source_http.socket, "getaddrinfo", Mock(side_effect=socket.gaierror(-2, "Name or service not known")))
+    connection = source_http._PublicHTTPSConnection("proxy.example", 8080)
+    connection.set_tunnel(host, 443)
+    connection._create_connection = Mock(side_effect=ConnectionRefusedError)  # The connection to the proxy itself.
+    with pytest.raises(error):
         connection.connect()
 
 
