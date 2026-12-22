@@ -170,7 +170,7 @@ def test_the_check_and_the_board_refresh_run_in_processes_of_their_own(boards, m
     assert len(index_rows("SELECT 1 FROM rolewatch_index.location_keys")) == 1
     index_store.activate_board_facts_reader()
     index_facts.refresh_board_facts()
-    assert index_rows("SELECT settled FROM rolewatch_index.board_facts_reader") == [{"settled": True}]
+    assert index_rows("SELECT read_through FROM rolewatch_index.board_facts_reader") == [{"read_through": None}]
     # Its failures reach the admin as the worker's own do.
     with monkeypatch.context() as failing:
         failing.setattr(stops, "_seen", set())

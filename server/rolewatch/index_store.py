@@ -762,7 +762,7 @@ def _save_first_board_facts(conn, facts_by_version):
 def activate_board_facts_reader():
     with db(control=True) as conn:
         changed = conn.execute("""INSERT INTO rolewatch_index.board_facts_reader (revision) VALUES (%s)
-                        ON CONFLICT (singleton) DO UPDATE SET revision=EXCLUDED.revision,settled=false,read_through=''
+                        ON CONFLICT (singleton) DO UPDATE SET revision=EXCLUDED.revision,read_through=''
                         WHERE board_facts_reader.revision IS DISTINCT FROM EXCLUDED.revision""",
                                (index_version.BOARD_FACTS_REVISION,))
         if changed.rowcount:
@@ -770,8 +770,8 @@ def activate_board_facts_reader():
             conn.execute("DELETE FROM rolewatch_index.workday_details WHERE page IS NOT NULL")
 
 
-def board_facts_unsettled(conn):
-    return conn.execute("SELECT 1 FROM rolewatch_index.board_facts_reader WHERE revision=%s AND NOT settled",
+def board_facts_due(conn):
+    return conn.execute("SELECT 1 FROM rolewatch_index.board_facts_reader WHERE revision=%s AND read_through IS NOT NULL",
                         (index_version.BOARD_FACTS_REVISION,)).fetchone() is not None
 
 
@@ -784,7 +784,7 @@ def refresh_board_facts():
         with db(control=True) as conn:
             # The lock keeps a newer reader from activating before this page is saved.
             reader = conn.execute("""SELECT read_through FROM rolewatch_index.board_facts_reader
-                                     WHERE revision=%s AND NOT settled FOR UPDATE""",
+                                     WHERE revision=%s AND read_through IS NOT NULL FOR UPDATE""",
                                   (index_version.BOARD_FACTS_REVISION,)).fetchone()
             if reader is None:
                 return read, changed
@@ -798,8 +798,8 @@ def refresh_board_facts():
                       if (facts := index_version.read_board_facts(row["kind"], row["posting"])) != row["facts"]}
             if differ and _replace_board_facts(conn, differ) < len(differ):
                 continue  # A merge moved a version meanwhile. Read the page again.
-            conn.execute("UPDATE rolewatch_index.board_facts_reader SET read_through=COALESCE(%s,read_through),settled=%s",
-                         (rows[-1]["version"] if rows else None, not rows))
+            conn.execute("UPDATE rolewatch_index.board_facts_reader SET read_through=%s",
+                         (rows[-1]["version"] if rows else None,))
         read += len(rows)
         changed += len(differ)
 
@@ -1359,8 +1359,7 @@ def match_postings(conn, refs, *, lock=False):
         {index_version.BOARD_FACTS_JOIN}
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key AND o.signed_version=o.current_version
         WHERE o.state='open' ORDER BY wanted.position
-    """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions),
-                                              "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
+    """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions)}).fetchall()
     index_text.describe(conn, rows)
     return [{"id": row["id"], "version": row["version"],
              "posting": row["posting"] | {"company": row["company"], "employer_key": row["employer_key"],
@@ -1403,18 +1402,17 @@ def match_facts(conn, opening_ids, step_digests):
             {MATCH_READS.format(location="digests.location", detail="digests.full")}
         ) reads ON true
         ORDER BY ranked.position
-    """, {"ids": list(opening_ids), "step": location, "detail": detail,
-          "board_revision": index_version.BOARD_FACTS_REVISION})
+    """, {"ids": list(opening_ids), "step": location, "detail": detail})
     for row in rows:
         fields = row["verified_facts"]
         if fields is None:
             fields = index_version.board_facts_of(row)
-            # Until the board refresh ends, only the posting itself can tell whether an existing detail answer
-            # describes the full source.
-            if row["board_posting"] is not None and workday.needs_detail(row["board_posting"], fields):
-                yield row, index_version.validate_facts(fields), {}
-                continue
         board = index_version.validate_facts(fields)
+        # For a version saved without board facts, only the posting itself can tell
+        # whether an existing detail answer describes the full source.
+        if row["board_posting"] is not None and workday.needs_detail(row["board_posting"], fields):
+            yield row, board, {}
+            continue
         saved = {step: facts for step, value in (row["facts"] or {}).items()
                  if (facts := index_version.saved_facts(value)) is not None}
         if row["silent"]:
@@ -1690,8 +1688,7 @@ def postings_for_facts(conn, refs, *, active=False, board=False):
         {index_version.BOARD_FACTS_JOIN if board else ""}
         JOIN rolewatch_index.openings o ON o.id=v.opening_id
         WHERE NOT %(active)s OR (o.current_version=v.version AND o.state='open')
-    """, {"ids": list(opening_ids), "versions": list(versions), "active": active,
-          "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
+    """, {"ids": list(opening_ids), "versions": list(versions), "active": active}).fetchall()
     index_text.describe(conn, rows)
     return {(row["opening_id"], row["version"]): row["posting"] | (
         {"board_facts": index_version.board_facts_of(row)} if board else {}) for row in rows}

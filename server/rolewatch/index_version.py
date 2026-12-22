@@ -18,20 +18,16 @@ POSTING_VERSION_FIELDS = ("key", "title", "company", "url", "application_url", "
 READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text.py", "countries.py", "countries.json",
                 "city_countries.json")
 # An edit to the reader makes the worker read every version again and save the facts that changed
-# (index_store.refresh_board_facts). Reads never wait for it: until it ends, board_facts_of uses the running reader.
+# (index_store.refresh_board_facts). Until that reaches a version, everything uses the facts saved for it.
 BOARD_FACTS_REVISION = code_revision(*READER_FILES)
 # A version's saved board facts, if any, as `b`, beside `v`, its posting_versions row. A version without a row has
 # no facts yet (a trimmed one never gets them).
 BOARD_FACTS_JOIN = """LEFT JOIN rolewatch_index.version_board_facts b
     ON (b.version,b.opening_id)=(v.version,v.opening_id)"""
-# A version's board facts as the running reader states them (see board_facts_of): the saved ones once the refresh has
-# checked them all against this reader, else the version's posting and source kind to read them from. Needs
-# BOARD_FACTS_JOIN.
-_STALE_BOARD = """(b.version IS NULL OR NOT EXISTS (
-        SELECT FROM rolewatch_index.board_facts_reader WHERE settled AND revision=%(board_revision)s))"""
-BOARD_FACTS_COLUMNS = f"""CASE WHEN NOT {_STALE_BOARD} THEN b.facts END AS board_facts,
-    CASE WHEN {_STALE_BOARD} THEN v.posting END AS board_posting,
-    CASE WHEN {_STALE_BOARD} THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
+# A version's saved board facts, or the posting and source kind to read them from when it has none (see board_facts_of).
+# Needs BOARD_FACTS_JOIN.
+BOARD_FACTS_COLUMNS = """b.facts AS board_facts,CASE WHEN b.version IS NULL THEN v.posting END AS board_posting,
+     CASE WHEN b.version IS NULL THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
 
 
 def version_by_digest(columns, version):
@@ -107,8 +103,8 @@ def saved_facts(value):
 
 
 def board_facts_of(row):
-    """The board facts of a row selected with BOARD_FACTS_COLUMNS. Board facts are code, so a reader change never
-    leaves a version unread: until the refresh saves the new reader's facts, they are read here from the version."""
+    """The board facts of a row selected with BOARD_FACTS_COLUMNS. Board facts are code, so a version saved without
+    them is read here."""
     if row["board_posting"] is None:
         return row["board_facts"]
     return read_board_facts(row["board_kind"], row["board_posting"])

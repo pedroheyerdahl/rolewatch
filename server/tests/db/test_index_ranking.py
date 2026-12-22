@@ -99,7 +99,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
 
     opening_id = opening["id"]
     with store.db(control=True) as conn:
-        row, _, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
+        row, saved, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
         ref = {index_version.INDEX_BOARD_VERSION: row["version"], "key": conn.execute(
             "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
     old_revision = index_version.BOARD_FACTS_REVISION
@@ -113,7 +113,11 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     monkeypatch.setattr(api, "local_workspace_id", lambda: LOCAL_WORKSPACE_ID)
     with TestClient(api.app):
         reader.assert_not_called()
-    with store.db(control=True) as conn:  # Until the refresh saves them, the new reader reads the saved payload.
+    with store.db(control=True) as conn:
+        # Until the refresh reaches a version, its saved facts stay in use. One without any is read from its payload.
+        assert next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == saved
+        reader.assert_not_called()
+        conn.execute("DELETE FROM rolewatch_index.version_board_facts WHERE version=%s", (row["version"],))
         assert next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == replacement
         assert reader.call_args.args[2]["title"] == "Engineer 1"
         matched = index_store.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
@@ -125,9 +129,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
             fallback = store.with_board_facts({**ref, index_version.INDEX_BOARD_VERSION: missing}, conn=conn)
             assert PostingFacts.model_validate(fallback["board_facts"]) == replacement
             assert fallback[index_version.INDEX_BOARD_VERSION] is None
-        # One whose key the board no longer lists reads its version alone, before the refresh reaches it too.
-        unlisted = {**ref, "key": "greenhouse:fixture:unlisted"}
-        assert PostingFacts.model_validate(store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
+        conn.rollback()
     with monkeypatch.context() as older_worker:
         older_worker.setattr(index_version, "BOARD_FACTS_REVISION", old_revision)
         assert index_store.refresh_board_facts() == (0, 0)
@@ -138,6 +140,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
         newer, board, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
         assert newer["version"] == row["version"] and board == replacement
         assert store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
+        # One whose key the board no longer lists reads its version alone.
+        unlisted = {**ref, "key": "greenhouse:fixture:unlisted"}
+        assert PostingFacts.model_validate(store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
     collect_posts = index_crawl.collect
     monkeypatch.setattr(index_crawl, "collect",
                         lambda source: [{**posting, "workplace": "onsite"} for posting in collect_posts(source)])

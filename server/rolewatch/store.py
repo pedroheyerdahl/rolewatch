@@ -341,8 +341,9 @@ def _output_versioned_facts(conn, _version):
     # A reader or rules change now rereads in the background and saves only what differs, so no row carries a revision.
     # The two revision columns stay, unused, until the release before this one is gone.
     conn.execute("""ALTER TABLE rolewatch_index.board_facts_reader
-                        ADD COLUMN read_through text DEFAULT '' NOT NULL, ADD COLUMN settled boolean DEFAULT false NOT NULL;
-                    GRANT SELECT ON rolewatch_index.board_facts_reader TO rolewatch_workspace;
+                        ADD COLUMN read_through text DEFAULT '';
+                    COMMENT ON COLUMN rolewatch_index.board_facts_reader.read_through IS
+                        'The last version the running reader read again. Null once it has read them all.';
                     ALTER TABLE rolewatch_index.location_key_lists ALTER COLUMN revision DROP NOT NULL;
                     DROP INDEX rolewatch_index.version_board_facts_revision;
                     ALTER TABLE rolewatch_index.version_board_facts
@@ -1175,8 +1176,7 @@ def with_board_facts(posting, *, conn=None):
     board = posting.get("board_facts")
     if board is None:
         columns = f"{index_version.BOARD_FACTS_COLUMNS},v.posting->>'key' AS source_key"
-        params = {"version": posting.get(index_version.INDEX_BOARD_VERSION), "key": workday.native_key(posting),
-                  "board_revision": index_version.BOARD_FACTS_REVISION}
+        params = {"version": posting.get(index_version.INDEX_BOARD_VERSION), "key": workday.native_key(posting)}
         row = conn.execute(index_version.workspace_version(columns, "%(version)s", "%(key)s"), params).fetchone()
         if row is None:
             raise LookupError(f"Index version {params['version']} of {posting['key']} not found")

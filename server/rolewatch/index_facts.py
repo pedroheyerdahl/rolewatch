@@ -58,8 +58,6 @@ def settle_silent(backlog):
         with db(control=True) as conn:
             postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
             settled_keys = [key for key in keys if (posting := postings.get(backlog[key])) is not None
-                            # Until the board facts refresh reaches a version, its key can hold an earlier reading.
-                            and description_facts.read_key(posting, description_facts.LOCATION_STEP) == key
                             and description_facts.location_silent(posting)]
         for key in settled_keys:
             del backlog[key]
@@ -257,8 +255,8 @@ def poll_index_facts(*, select):
 def refresh_board_facts():
     """After a board reader change, read the index's board facts again, about an hour's work, in a process of its own."""
     with db(control=True) as conn:
-        unsettled = index_store.board_facts_unsettled(conn)
-    if unsettled and (code := store.run_apart(__name__, BOARD_FACTS)):
+        due = index_store.board_facts_due(conn)
+    if due and (code := store.run_apart(__name__, BOARD_FACTS)):
         raise RuntimeError(f"Board facts refresh exited with {code}")
 
 

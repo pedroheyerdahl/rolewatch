@@ -510,14 +510,15 @@ The reader's revision, `index_version.BOARD_FACTS_REVISION`, comes from the code
 bump. The API and worker activate it at startup. When it changed, the worker reads every
 version again from its saved payload, in a process of its own, and writes only the facts
 that differ. `board_facts_reader.read_through` holds the version the pass
-reached, so a deploy resumes it, and `settled` turns true at the end. The pass reads about
+reached, so a deploy resumes it, and turns null at the end. The pass reads about
 1,200 versions a second on one core, so allow about an hour for 3.2 million, and it uses
 no source requests or paid reads. A version whose facts changed can get a new location
 read key, so a paid location read of it repeats when a screening next reaches it. Until
-the pass ends, matching and screening read board facts from the saved payload with the
-running reader, so a change applies at once. Follow it with
-`SELECT read_through, settled FROM rolewatch_index.board_facts_reader`, and find its
-result in the worker log under `index_board_facts_refreshed`.
+the pass reaches a version, matching and screening use its saved facts, so search keeps
+its speed and a reader fix applies within the pass. New postings get the running reader's
+facts at once. Saved facts must therefore still validate after a change to their shape.
+Follow the pass with `SELECT read_through FROM rolewatch_index.board_facts_reader`: the
+versions are digests, so one starting with `8` is half way. Find its result in the worker log under `index_board_facts_refreshed`.
 
 The location keys used for matching follow the eligibility rules, the reader and the
 description steps. When one of those changes, the hourly facts selection computes every
