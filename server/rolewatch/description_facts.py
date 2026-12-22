@@ -821,18 +821,20 @@ def cited_passages(quote, description, board):
     """The posting's own text for a quote: the labels that hold it, and the passages of the description that do. Both
     are empty when the posting lacks any part of it. The reader sees the labels and the kept passages one after
     another, so it can quote across a gap between them. Such a quote is checked passage by passage."""
-    def held(text, source):
-        found = matching_posting_quote(text, source)
-        return found if in_quote(found, source) else None
-
     parts = [quote] if quote else []
     if quote and not any(matching_posting_quote(quote, source) for source in (*board, description)):
         parts = [part for part in PASSAGE_BREAK.split(quote) if re.search(r"\w", part)]
+
+    def held(part, source):
+        # A short part, such as `US`, must be words of its own, not letters inside `Austin`.
+        found = matching_posting_quote(part, source)
+        return found if len(parts) == 1 or in_quote(found, source) else None
+
     labels, passages = [], []
     for part in parts:
-        if label := next((entry for entry in board if matching_posting_quote(part, entry)), None):
+        if label := next((entry for entry in board if held(part, entry)), None):
             labels.append(label)
-        elif passage := matching_posting_quote(part, description) if len(parts) == 1 else held(part, description):
+        elif passage := held(part, description):
             passages.append(passage)
         else:
             return [], []

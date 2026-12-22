@@ -177,6 +177,7 @@ def test_an_area_quote_that_drops_a_bracket_still_grounds():
     ("Remote role.\nYou must live in Poland.", "Engineer", [("description", "Remote role.\n…\nYou must live in Poland.", False)], False),
     ("Remote, Poland\nRemote role.", "Engineer", [("description", "Remote, Poland\n…\nRemote role.", False)], False),
     ("Remote role.\nYou must live in Spain.", "Engineer", [], True),
+    ("Remote role.\nland", "Engineer", [], True),
     # Only the title states it, so it stays uncertain.
     ("Engineer (Remote Poland)", "Engineer (Remote Poland)", [("board_field", "Engineer (Remote Poland)", True)], False),
 ])
