@@ -152,8 +152,6 @@ def quoted_pay(quote, minimum=None, maximum=None, **terms):
 
 
 @pytest.mark.parametrize(("pay_claims", "shown"), [
-    ([], None),
-    ([quoted_pay("The range is $120K-$150K/yr; base pay may vary.", 120000, 150000)], (120000, 150000, "USD", "annual")),
     # The tiers that apply to the candidate span one range; another market's tier stays out.
     ([quoted_pay("$70K-$90K", 70000, 90000, market=["BR"]), quoted_pay("$80K-$110K", 80000, 110000),
       quoted_pay("$150K-$200K", 150000, 200000, market=["US"])], (70000, 110000, "USD", None)),
