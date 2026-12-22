@@ -27,24 +27,6 @@
       },
       "AdminOverview": {
         "properties": {
-          "invitations": {
-            "items": {
-              "$ref": "#/components/schemas/PendingInvitation"
-            },
-            "title": "Invitations",
-            "type": "array"
-          },
-          "invite_only": {
-            "title": "Invite Only",
-            "type": "boolean"
-          },
-          "invite_requests": {
-            "items": {
-              "$ref": "#/components/schemas/InviteRequest"
-            },
-            "title": "Invite Requests",
-            "type": "array"
-          },
           "occupied_seats": {
             "title": "Occupied Seats",
             "type": "integer"
@@ -71,15 +53,7 @@
             "type": "array"
           }
         },
-        "required": [
-          "workspaces",
-          "invite_requests",
-          "invite_only",
-          "occupied_seats",
-          "workspace_limit",
-          "invitations",
-          "spend"
-        ],
+        "required": ["workspaces", "occupied_seats", "workspace_limit", "spend"],
         "title": "AdminOverview",
         "type": "object"
       },
@@ -163,17 +137,6 @@
             "title": "Input Tokens",
             "type": "integer"
           },
-          "invite_source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Invite Source"
-          },
           "is_self": {
             "title": "Is Self",
             "type": "boolean"
@@ -248,7 +211,6 @@
           "id",
           "auth_subject",
           "email",
-          "invite_source",
           "joined_at",
           "last_activity_at",
           "blocked_at",
@@ -1058,96 +1020,6 @@
         },
         "required": ["active_sources", "paused_sources", "open_openings", "new_on_last_crawl"],
         "title": "IndexSummary",
-        "type": "object"
-      },
-      "Invitation": {
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
-          "email_sent": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Email Sent"
-          },
-          "status": {
-            "enum": ["ready", "waiting_for_capacity", "blocked", "already_joined", "already_used"],
-            "title": "Status",
-            "type": "string"
-          },
-          "workspace_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Workspace Id"
-          }
-        },
-        "required": ["email", "status", "email_sent", "workspace_id"],
-        "title": "Invitation",
-        "type": "object"
-      },
-      "InvitationCanceled": {
-        "properties": {
-          "canceled": {
-            "title": "Canceled",
-            "type": "boolean"
-          }
-        },
-        "required": ["canceled"],
-        "title": "InvitationCanceled",
-        "type": "object"
-      },
-      "InviteRequest": {
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
-          "requested_at": {
-            "format": "date-time",
-            "title": "Requested At",
-            "type": "string"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          }
-        },
-        "required": ["email", "requested_at", "source"],
-        "title": "InviteRequest",
-        "type": "object"
-      },
-      "InviteRequestDeclined": {
-        "properties": {
-          "declined": {
-            "title": "Declined",
-            "type": "boolean"
-          }
-        },
-        "required": ["declined"],
-        "title": "InviteRequestDeclined",
         "type": "object"
       },
       "JobBrowse": {
@@ -2425,52 +2297,6 @@
           "work_source_quotes"
         ],
         "title": "ParsedResume",
-        "type": "object"
-      },
-      "PendingInvitation": {
-        "properties": {
-          "approved_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Approved At"
-          },
-          "email": {
-            "title": "Email",
-            "type": "string"
-          },
-          "email_sent_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email Sent At"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          }
-        },
-        "required": ["email", "approved_at", "email_sent_at", "source"],
-        "title": "PendingInvitation",
         "type": "object"
       },
       "ProductFeedbackCount": {

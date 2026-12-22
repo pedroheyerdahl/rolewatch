@@ -2,63 +2,22 @@ import { getWorkOS } from '@workos-inc/authkit-nextjs';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { apiOrigin } from '../../../lib/api-upstream';
-import {
-  hostCookie,
-  openSignupEnabled,
-  pilotCallback,
-  pilotEnabled,
-  signupMode,
-  signupPath,
-  type SignupMode,
-} from '../../../lib/auth-mode';
+import { hostCookie, pilotCallback, pilotEnabled, signupPath } from '../../../lib/auth-mode';
 import { completeSignIn } from '../../../lib/complete-sign-in';
 import { publicFormAttempt } from '../../../lib/public-form';
 import { withPreviewRevision } from '../../../lib/public-site';
 import type { PublicMessage } from '../public-messages';
 
-export type InviteRequestResult = { submitted: true } | { error: PublicMessage } | null;
 type SignupFields = { firstName: string; lastName: string; email: string };
 export type SignupResult = { error: PublicMessage; fields: SignupFields } | null;
 export type VerificationResult = { error: PublicMessage } | { sent: true } | null;
 
 type PendingVerification = {
-  mode: SignupMode;
   email: string;
   token: string;
   userId: string;
   previewRevision?: string;
 };
-
-export async function submitInviteRequest(
-  source: string | undefined,
-  _previous: InviteRequestResult,
-  formData: FormData,
-): Promise<InviteRequestResult> {
-  'use server';
-  if (!pilotEnabled() || openSignupEnabled()) notFound();
-  const email = formData.get('email');
-  if (typeof email !== 'string' || !email.trim() || email.length > 254) {
-    return { error: 'Enter a valid email address.' };
-  }
-  if ((await publicFormAttempt('invite')).limited) {
-    return { error: 'Too many requests. Try again later.' };
-  }
-  const response = await fetch(`${apiOrigin()}/internal/invite-requests`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, source }),
-    cache: 'no-store',
-    signal: AbortSignal.timeout(5_000),
-  }).catch(() => null);
-  if (response?.ok) return { submitted: true };
-  return {
-    error:
-      response?.status === 422
-        ? 'Enter a valid email address.'
-        : 'We couldn’t submit your request. Try again.',
-  };
-}
 
 async function signupSession() {
   const { name: cookieName, ...cookieOptions } = hostCookie('rolewatch-signup', pilotCallback());
@@ -70,13 +29,12 @@ async function signupSession() {
   });
 }
 
-export async function signupVerificationEmail(mode: SignupMode) {
+export async function signupVerificationEmail() {
   const { pending } = await signupSession();
-  return pending?.mode === mode ? pending.email : undefined;
+  return pending?.email;
 }
 
 async function finishSignup(
-  mode: SignupMode,
   session: Parameters<typeof completeSignIn>[0],
   previewRevision?: string,
 ): Promise<never> {
@@ -87,19 +45,18 @@ async function finishSignup(
   );
   redirect(
     problem
-      ? withPreviewRevision(`${signupPath(mode)}&problem=${problem}`, previewRevision)
+      ? withPreviewRevision(`${signupPath}&problem=${problem}`, previewRevision)
       : (destination ?? '/inbox'),
   );
 }
 
 export async function startEmailSignup(
-  mode: SignupMode,
   previewRevision: string | undefined,
   _previous: SignupResult,
   formData: FormData,
 ): Promise<SignupResult> {
   'use server';
-  if (!pilotEnabled() || !signupMode(mode)) notFound();
+  if (!pilotEnabled()) notFound();
   const fields = {
     firstName: String(formData.get('firstName') ?? '')
       .trim()
@@ -178,28 +135,26 @@ export async function startEmailSignup(
     }
     const session = await signupSession();
     session.pending = {
-      mode,
       email: account.email,
       token: error.pendingAuthenticationToken,
       userId: account.id,
       previewRevision,
     };
     await session.save();
-    redirect(withPreviewRevision(`${signupPath(mode)}&verify=1`, previewRevision));
+    redirect(withPreviewRevision(`${signupPath}&verify=1`, previewRevision));
   }
-  return finishSignup(mode, auth, previewRevision);
+  return finishSignup(auth, previewRevision);
 }
 
 export async function verifyEmailSignup(
-  mode: SignupMode,
   _previous: VerificationResult,
   formData: FormData,
 ): Promise<VerificationResult> {
   'use server';
-  if (!pilotEnabled() || !signupMode(mode)) notFound();
+  if (!pilotEnabled()) notFound();
   const session = await signupSession();
   const { pending } = session;
-  if (!pending || pending.mode !== mode) {
+  if (!pending) {
     return { error: 'This verification expired. Start signup again to request a new code.' };
   }
   const workos = getWorkOS().userManagement;
@@ -227,5 +182,5 @@ export async function verifyEmailSignup(
     return { error: 'That code is incorrect or expired.' };
   }
   session.destroy();
-  return finishSignup(mode, auth, pending.previewRevision);
+  return finishSignup(auth, pending.previewRevision);
 }

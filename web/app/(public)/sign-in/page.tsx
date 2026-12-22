@@ -8,37 +8,27 @@ import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import {
   enabledSocialProviders,
-  openSignupEnabled,
   pilotEnabled,
   signupEntryPath,
-  signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
 import { previewChanged } from '../../../lib/guest-preview';
 import {
   campaignPath,
   campaignQuery,
-  inviteRequestPath,
-  inviteSource,
   previewRevision,
   previewRevisionParam,
   signupEntryParam,
   withPreviewRevision,
 } from '../../../lib/public-site';
-import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
+import { SignupAttribution } from '../../../components/landing-analytics';
 import { findGuideVisit } from '../../../lib/guides';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
 import microsoftMark from './microsoft.png';
-import {
-  signupVerificationEmail,
-  startEmailSignup,
-  submitInviteRequest,
-  verifyEmailSignup,
-} from './entry-actions';
+import { signupVerificationEmail, startEmailSignup, verifyEmailSignup } from './entry-actions';
 import { EmailSignupForm, EmailVerificationForm } from './email-signup-form';
-import { InviteRequestForm } from './invite-request-form';
 import { SignInRadar } from './sign-in-radar';
 import { PublicHeader } from '../public-header';
 import './sign-in.css';
@@ -56,25 +46,23 @@ type EntryPageProps = {
   searchParams: Promise<
     {
       problem?: string;
-      request?: string;
       mode?: string;
       verify?: string;
     } & Record<string, string | string[] | undefined>
   >;
 };
 
-type EntryView = 'sign-in' | 'request-invite' | 'signup' | 'verify';
+type EntryView = 'sign-in' | 'signup' | 'verify';
 
 const entryText = {
   'sign-in': { title: 'Sign in', heading: 'Sign in to Rolewatch' },
-  'request-invite': { title: 'Request a beta invite', heading: 'Request a beta invite' },
   signup: { title: 'Sign up', heading: 'Sign up for Rolewatch' },
   verify: { title: 'Verify your email', heading: 'Verify your email' },
 } as const satisfies Record<EntryView, Record<'title' | 'heading', PublicMessage>>;
 
-function entryView({ mode, verify, request }: Awaited<EntryPageProps['searchParams']>): EntryView {
-  if (signupMode(mode)) return verify === '1' ? 'verify' : 'signup';
-  return request === 'invite' && !openSignupEnabled() ? 'request-invite' : 'sign-in';
+function entryView({ mode, verify }: Awaited<EntryPageProps['searchParams']>): EntryView {
+  if (mode !== 'register') return 'sign-in';
+  return verify === '1' ? 'verify' : 'signup';
 }
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
@@ -95,41 +83,28 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const revision = previewRevision(query[previewRevisionParam]);
   const registrationPath = withPreviewRevision(signupEntryPath(campaign), revision);
   const signInPath = campaignPath('/sign-in', campaign);
-  const { problem, request, mode, utm_source: source, [signupEntryParam]: entry } = query;
-  const open = openSignupEnabled();
-  const signup = signupMode(mode);
-  if (!signup && open && request === 'invite') redirect(registrationPath);
+  const { problem, [signupEntryParam]: entry } = query;
   const view = entryView(query);
-  const verifying = view === 'verify' && signup;
-  const email = verifying ? await signupVerificationEmail(signup) : undefined;
-  const requesting = view === 'request-invite';
+  const verifying = view === 'verify';
+  const signup = view === 'signup';
+  const email = verifying ? await signupVerificationEmail() : undefined;
   const websiteId = process.env.UMAMI_WEBSITE_ID;
-  const recordingSignup = signup === 'register' && !verifying;
-  const guideVisit = recordingSignup ? findGuideVisit(entry) : undefined;
+  const guideVisit = signup ? findGuideVisit(entry) : undefined;
   const explicitEntry = entry === 'landing' || Boolean(guideVisit);
-  const trackEntry =
-    recordingSignup && (explicitEntry || (entry === undefined && campaign.size > 0));
+  const trackEntry = signup && (explicitEntry || (entry === undefined && campaign.size > 0));
   const heading = t(entryText[view].heading);
-  if (signup && !verifying && revision && (await previewChanged(revision))) {
+  if (signup && revision && (await previewChanged(revision))) {
     redirect(campaignPath('/preview?review=1', campaign));
   }
   const authStart = withPreviewRevision(
-    signup ? `/auth/start?mode=${signup}` : '/auth/start',
+    signup ? '/auth/start?mode=register' : '/auth/start',
     revision,
   );
   const providerQuery = authStart.includes('?') ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
   const divider = providers.length > 0 && <div className="sign-in-divider">{t('or')}</div>;
-  const inviteNotice = !open && (
-    <div className="sign-in-beta">
-      <p>{t('Rolewatch is invite-only during beta.')}</p>
-      <a href={campaignPath(inviteRequestPath, campaign)}>{t('Request an invite')}</a>
-    </div>
-  );
   const problemMessages = {
-    invite: open
-      ? t('Use an account with a verified email address.')
-      : t('Use the email address that received your Rolewatch invitation.'),
+    email: t('Use an account with a verified email address.'),
     full: t(
       'The pilot is full. If you already joined, sign in with the email address you used to sign up.',
     ),
@@ -153,57 +128,47 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
       <PublicHeader
         locale={locale}
         campaign={campaign}
-        signupHref={signup ? '#public-content' : registrationPath}
+        signupHref={view === 'sign-in' ? registrationPath : '#public-content'}
       />
       <main id="public-content" className="sign-in" tabIndex={-1}>
         <div className="sign-in-panel">
           <h1>{heading}</h1>
-          {(requesting || (signup && !verifying)) && (
+          {signup && (
             <p>
               <Link href={campaignPath('/privacy', campaign)} prefetch={false}>
                 {t('Privacy notice')}
               </Link>
             </p>
           )}
-          {requesting ? (
-            <>
-              <LandingAnalytics websiteId={websiteId} />
-              <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
-            </>
-          ) : verifying ? (
+          {verifying ? (
             <>
               {email ? (
                 <>
                   <p>
                     {t('Enter the six-digit code we sent to')} <strong>{email}</strong>.
                   </p>
-                  <EmailVerificationForm action={verifyEmailSignup.bind(null, signup)} />
+                  <EmailVerificationForm action={verifyEmailSignup} />
                 </>
               ) : (
                 <p role="alert">
                   {t('This verification expired. Start signup again to request a new code.')}
                 </p>
               )}
-              <a className="sign-in-back" href={withPreviewRevision(signupPath(signup), revision)}>
+              <a className="sign-in-back" href={withPreviewRevision(signupPath, revision)}>
                 {t('Back to sign up')}
               </a>
             </>
           ) : (
             <>
-              {signup && problem === 'password-confirmation' ? (
+              {signup && problem === 'password-confirmation' && (
                 <p>{t('Finish signing up here by confirming your password.')}</p>
-              ) : (
-                signup === 'invite' &&
-                !open &&
-                !error && <p>{t('Use the email address on your invitation.')}</p>
               )}
               {error && (
                 <p className="error" role="alert">
                   {error}
                 </p>
               )}
-              {signup && inviteNotice}
-              {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup, revision)} />}
+              {signup && <EmailSignupForm action={startEmailSignup.bind(null, revision)} />}
               {(!signup || providers.length > 0) && (
                 <div className="sign-in-options">
                   {signup && divider}
@@ -232,22 +197,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                   {t('Already have an account?')} <a href={signInPath}>{t('Sign in')}</a>
                 </p>
               )}
-              {!signup &&
-                (open ? (
-                  <p>
-                    {t('New to Rolewatch?')} <a href={registrationPath}>{t('Sign up')}</a>
-                  </p>
-                ) : (
-                  inviteNotice
-                ))}
+              {!signup && (
+                <p>
+                  {t('New to Rolewatch?')} <a href={registrationPath}>{t('Sign up')}</a>
+                </p>
+              )}
             </>
           )}
         </div>
-        {requesting && (
-          <a className="sign-in-back" href={signInPath}>
-            {t('Back to sign in')}
-          </a>
-        )}
       </main>
       <SignInRadar initialLayoutSeed={randomInt(2 ** 32)} />
     </div>

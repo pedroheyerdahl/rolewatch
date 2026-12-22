@@ -2,7 +2,7 @@ import { signOut } from '@workos-inc/authkit-nextjs';
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { openSignupEnabled, pilotCallback, pilotEnabled } from '../../lib/auth-mode';
+import { pilotCallback, pilotEnabled } from '../../lib/auth-mode';
 import { betaNoticeCookie } from '../../lib/browser-preferences';
 import { QueryProvider } from '../../components/query-provider';
 import Workspace from '../../components/workspace';
@@ -40,7 +40,6 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
         <Workspace
           account={account}
           canAdmin={canAdmin}
-          inviteOnly={signedInMode && !openSignupEnabled()}
           betaNoticeDismissed={dismissed}
           signOutAction={signedInMode ? signOutAction : undefined}
         >

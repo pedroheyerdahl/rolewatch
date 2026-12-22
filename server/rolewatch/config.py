@@ -32,13 +32,6 @@ def pilot_enabled() -> bool:
     return mode == "workos"
 
 
-def invite_only_enabled() -> bool:
-    value = os.getenv("ROLEWATCH_INVITE_ONLY", "")
-    if value not in ("", "false", "true"):
-        raise RuntimeError("ROLEWATCH_INVITE_ONLY must be true or false")
-    return value == "true"
-
-
 def model_configured():
     if (providers := replay_providers.get()) is not None:
         return "openai" in providers

@@ -1,18 +1,16 @@
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { apiOrigin } from './api-upstream';
-import { hostCookie, openSignupEnabled, pilotCallback, pilotEnabled } from './auth-mode';
+import { hostCookie, pilotCallback, pilotEnabled } from './auth-mode';
 import { publicFormAttempt } from './public-form';
 
 type GuestPreview = { previewId?: string; verifiedUntil?: number };
 const verifiedFor = 30 * 60_000;
 
-/** A signed-out visitor can preview matches where anyone can sign up. Railway also needs Turnstile keys. */
+/** A signed-out visitor can preview matches where people sign up. Railway also needs Turnstile keys. */
 export function guestPreviewEnabled() {
   const turnstile = Boolean(process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY);
-  return (
-    pilotEnabled() && openSignupEnabled() && (turnstile || !process.env.RAILWAY_ENVIRONMENT_ID)
-  );
+  return pilotEnabled() && (turnstile || !process.env.RAILWAY_ENVIRONMENT_ID);
 }
 
 async function guestPreviewSession() {

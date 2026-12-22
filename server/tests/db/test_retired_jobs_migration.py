@@ -40,7 +40,7 @@ def test_the_upgrade_keeps_decided_jobs_converts_listed_ones_and_deletes_the_res
         conn.execute("INSERT INTO index_job_openings(job_id,opening_id) SELECT id,%s FROM unnest(ARRAY['listed','merged']) id",
                      (opening,))
         kept = "SELECT * FROM jobs WHERE id IN ('applied','reopened','current') ORDER BY id"
-        inputs = "SELECT * FROM assessments WHERE job_id IN ('applied','skipped','reopened','current') ORDER BY job_id"
+        inputs = "SELECT version,job_id,state,input,result FROM assessments WHERE job_id IN ('applied','skipped','reopened','current') ORDER BY job_id"
         frozen = conn.execute(kept).fetchall(), conn.execute(inputs).fetchall()
 
     store.migrate(provision_local=True)

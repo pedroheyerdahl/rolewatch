@@ -23,12 +23,6 @@ export interface components {
     };
     /** AdminOverview */
     AdminOverview: {
-      /** Invitations */
-      invitations: components['schemas']['PendingInvitation'][];
-      /** Invite Only */
-      invite_only: boolean;
-      /** Invite Requests */
-      invite_requests: components['schemas']['InviteRequest'][];
       /** Occupied Seats */
       occupied_seats: number;
       spend: components['schemas']['AdminSpend'];
@@ -69,8 +63,6 @@ export interface components {
       id: string;
       /** Input Tokens */
       input_tokens: number;
-      /** Invite Source */
-      invite_source: string | null;
       /** Is Self */
       is_self: boolean;
       /** Joined At */
@@ -424,48 +416,6 @@ export interface components {
       open_openings: number;
       /** Paused Sources */
       paused_sources: number;
-    };
-    /** Invitation */
-    Invitation: {
-      /** Email */
-      email: string;
-      /**
-       * Email Sent
-       * @default null
-       */
-      email_sent: boolean | null;
-      /**
-       * Status
-       * @enum {string}
-       */
-      status: 'ready' | 'waiting_for_capacity' | 'blocked' | 'already_joined' | 'already_used';
-      /**
-       * Workspace Id
-       * @default null
-       */
-      workspace_id: string | null;
-    };
-    /** InvitationCanceled */
-    InvitationCanceled: {
-      /** Canceled */
-      canceled: boolean;
-    };
-    /** InviteRequest */
-    InviteRequest: {
-      /** Email */
-      email: string;
-      /**
-       * Requested At
-       * Format: date-time
-       */
-      requested_at: string;
-      /** Source */
-      source: string | null;
-    };
-    /** InviteRequestDeclined */
-    InviteRequestDeclined: {
-      /** Declined */
-      declined: boolean;
     };
     /** JobBrowse */
     JobBrowse: {
@@ -894,17 +844,6 @@ export interface components {
       work_source_quotes: {
         [key: string]: string[];
       };
-    };
-    /** PendingInvitation */
-    PendingInvitation: {
-      /** Approved At */
-      approved_at: string | null;
-      /** Email */
-      email: string;
-      /** Email Sent At */
-      email_sent_at: string | null;
-      /** Source */
-      source: string | null;
     };
     /** ProductFeedbackCount */
     ProductFeedbackCount: {

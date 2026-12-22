@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
-import { openSignupEnabled, signupEntryPath } from '../../lib/auth-mode';
+import { signupEntryPath } from '../../lib/auth-mode';
 import { guestPreviewEnabled } from '../../lib/guest-preview';
 import { readGuideTopics } from '../../lib/guides';
 import { googleAdsSignupSettings } from '../../lib/google-ads';
@@ -8,7 +8,6 @@ import {
   campaignPath,
   campaignQuery,
   encodeJsonLd,
-  inviteRequestPath,
   landingPaths,
   siteOrigin,
 } from '../../lib/public-site';
@@ -66,28 +65,21 @@ export default async function Landing({
     .find(({ topic }) => topic === 'international-remote-jobs')
     ?.editions.find(({ language }) => language === locale);
   const openWorkspace = await canOpenWorkspace();
-  const openSignup = openSignupEnabled();
   const query = await searchParams;
   const campaign = campaignQuery(query);
   const registrationPath = signupEntryPath(campaign, 'landing');
-  const requestingInvite = !openWorkspace && !openSignup;
-  // Where signup is open, visitors see their best matches before they sign up.
-  const preview = !openWorkspace && !requestingInvite && guestPreviewEnabled();
+  // Visitors see their best matches before they sign up.
+  const preview = !openWorkspace && guestPreviewEnabled();
   const landingEvent = openWorkspace
     ? undefined
-    : requestingInvite
-      ? 'invite-cta-clicked'
-      : preview
-        ? 'preview-cta-clicked'
-        : 'signup-cta-clicked';
+    : preview
+      ? 'preview-cta-clicked'
+      : 'signup-cta-clicked';
   const matchesDestination = openWorkspace
     ? '/inbox'
-    : requestingInvite
-      ? campaignPath(inviteRequestPath, campaign)
-      : preview
-        ? campaignPath('/preview', campaign)
-        : registrationPath;
-  const matchesLabel = requestingInvite ? copy.requestInvite : copy.findMatches;
+    : preview
+      ? campaignPath('/preview', campaign)
+      : registrationPath;
   const websiteId = process.env.UMAMI_WEBSITE_ID;
   return (
     <div className="landing">
@@ -127,9 +119,8 @@ export default async function Landing({
               <h1 id="welcome-title">{copy.hero}</h1>
               <p>{copy.intro}</p>
               <LandingLink href={matchesDestination} event={landingEvent} className="button-link">
-                {matchesLabel}
+                {copy.findMatches}
               </LandingLink>
-              {requestingInvite && <p className="entry-note">{copy.inviteNote}</p>}
             </div>
           </div>
         </section>
@@ -187,7 +178,7 @@ export default async function Landing({
             {copy.closing}
           </h2>
           <LandingLink href={matchesDestination} event={landingEvent} className="button-link">
-            {matchesLabel}
+            {copy.findMatches}
           </LandingLink>
         </section>
       </main>

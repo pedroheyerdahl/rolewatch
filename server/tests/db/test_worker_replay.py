@@ -124,21 +124,23 @@ def wait_for_database(predicate, *logs):
     pytest.fail("\n".join(log.read_text()[-4000:] for log in logs))
 
 
-def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_database, hosted_worker_email, monkeypatch,
+def test_two_worker_processes_claim_runs_assessments_and_emails_once(disposable_database, hosted_worker_email, monkeypatch,
                                                                      tmp_path):
     from tests.search_fixtures import POSTING
 
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
-    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_queue_0")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     workspaces = [new_workspace(f"user_queue_{index}") for index in range(10)]
-    store.record_invite_request("visitor@example.test")
     with store.db(control=True) as conn:
         conn.execute("""CREATE TABLE deliveries(email text NOT NULL);
             CREATE TABLE worker_ready(pid integer PRIMARY KEY);
             CREATE TABLE worker_gate(open boolean NOT NULL);
             INSERT INTO worker_gate VALUES (false)""")
+        # Only this account has a first-matches email to send.
+        conn.execute("""UPDATE rolewatch_control.workspaces
+            SET first_matches_emailed_at=CASE WHEN id<>%(id)s THEN now() END,
+                first_matches_email_due_at=CASE WHEN id=%(id)s THEN now() END""", {"id": workspaces[0]})
     for workspace in workspaces:
         with store.bind_workspace(workspace), store.db() as conn:
             run_id = store.enqueue_run(conn, "search")
@@ -155,10 +157,10 @@ def collect(_source):
     sleep(0.25)
     return []
 
-def send(_admin, email):
-    # A separate connection can lock the invite row while the provider call is in flight.
+def send(email, _locale):
+    # A separate connection can lock the account while the provider call is in flight.
     with store.db(control=True) as conn:
-        conn.execute('SELECT email FROM rolewatch_control.invite_requests WHERE email=%s FOR UPDATE NOWAIT',(email,))
+        conn.execute('SELECT id FROM rolewatch_control.workspaces WHERE email=%s FOR UPDATE NOWAIT',(email,))
         conn.execute('INSERT INTO deliveries VALUES (%s)', (email,))
     sleep(0.3)
     return True
@@ -166,7 +168,7 @@ def send(_admin, email):
 # The slot lets one worker run at a time; the claims must still hold when two overlap, as after a lost session.
 worker.worker_slot = store.own_work
 worker.index_crawl.collect = collect
-worker.send_invite_request_email = send
+worker.send_first_matches_email = send
 worker.stops.send_stop_alert_email = lambda *_: True
 description_facts.extract = lambda _posting, _step: (PostingFacts(), {})
 graph.assess_preference = lambda _envelope: (50, 0)
@@ -198,10 +200,9 @@ worker.main()
             assert conn.execute("SELECT DISTINCT attempts,state FROM assessments").fetchall() == [
                 {"attempts": 1, "state": "complete"},
             ]
-            assert conn.execute("SELECT email FROM deliveries").fetchall() == [{"email": "visitor@example.test"}]
-            assert conn.execute("SELECT notification_due_at FROM rolewatch_control.invite_requests").fetchone() == {
-                "notification_due_at": None,
-            }
+            assert conn.execute("SELECT email FROM deliveries").fetchall() == [{"email": "queue_0@example.test"}]
+            assert conn.execute("SELECT first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces WHERE id=%s",
+                                (workspaces[0],)).fetchone()["emailed"]
 
 
 def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, hosted_worker_email,

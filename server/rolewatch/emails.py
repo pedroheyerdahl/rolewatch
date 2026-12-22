@@ -1,10 +1,9 @@
-"""Send Rolewatch invitations, invite request notifications, first-match notices, and stop alerts through Resend."""
+"""Send first-match notices and stop alerts through Resend."""
 import base64
 import hashlib
 import json
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime
 from html import escape
 from http.client import HTTPException as HTTPResponseError
 from pathlib import Path
@@ -14,19 +13,6 @@ from urllib.parse import urlsplit
 
 from .source_http import build_request, read_response
 from .telemetry import event
-
-SUBJECT = "Your Rolewatch invite is here"
-HEADING = "Let’s find your next role"
-PREHEADER = "Your beta access is ready. Set up your Rolewatch account."
-BODY = (
-    "Your beta access is ready. "
-    "Rolewatch finds open jobs that match your experience and where you can work. "
-    "Set up your profile and we’ll show you openings that fit what you’re looking for."
-)
-ACTION = "Accept invite"
-INSTRUCTION = "Use the email address that received this invitation."
-FOOTER = "If you weren’t expecting this invitation, you can ignore this email."
-
 
 FIRST_MATCHES = {
     "en": {
@@ -63,28 +49,18 @@ FIRST_MATCHES = {
 }
 
 
-def invitation_message(email: str, sender: str, signup_url: str) -> dict:
-    return _branded_message(email, sender, signup_url, "en", {
-        "subject": SUBJECT, "heading": HEADING, "preheader": PREHEADER, "body": BODY,
-        "action": ACTION, "instruction": INSTRUCTION, "footer": FOOTER,
-    })
-
-
 def first_matches_message(email: str, sender: str, inbox_url: str, locale: str | None) -> dict:
-    locale = locale if locale in FIRST_MATCHES else "en"
-    return _branded_message(email, sender, inbox_url, locale, FIRST_MATCHES[locale])
-
-
-def _branded_message(email: str, sender: str, url: str, lang: str, copy: dict) -> dict:
-    values = {name: value for name, value in copy.items() if name != "subject"} | {"signup_url": url, "lang": lang}
+    lang = locale if locale in FIRST_MATCHES else "en"
+    copy = FIRST_MATCHES[lang]
+    values = {name: value for name, value in copy.items() if name != "subject"} | {"url": inbox_url, "lang": lang}
     template = Template(Path(__file__).with_suffix(".html").read_text(encoding="utf-8"))
-    logo = Path(__file__).with_name("invitation_logo.png").read_bytes()
+    logo = Path(__file__).with_name("email_logo.png").read_bytes()
     return {
         "from": f"Rolewatch <{sender}>",
         "to": [email],
         "subject": copy["subject"],
         "html": template.substitute({name: escape(value) for name, value in values.items()}),
-        "text": "\n\n".join((copy["heading"], copy["body"], f"{copy['action']}\n{url}", copy["instruction"],
+        "text": "\n\n".join((copy["heading"], copy["body"], f"{copy['action']}\n{inbox_url}", copy["instruction"],
                              copy["footer"])),
         "attachments": [{
             "filename": "rolewatch.png",
@@ -95,31 +71,11 @@ def _branded_message(email: str, sender: str, url: str, lang: str, copy: dict) -
     }
 
 
-def send_invitation_email(email: str, *, delivery_version: datetime | None = None) -> bool:
-    return _send_email(
-        "invitation", email,
-        lambda sender, origin: invitation_message(email, sender, f"{origin}/auth/start?mode=sign-up"),
-        delivery_version=delivery_version,
-    )
-
-
 def send_first_matches_email(email: str, locale: str | None) -> bool:
     return _send_email(
         "first_matches", email,
         lambda sender, origin: first_matches_message(email, sender, f"{origin}/inbox", locale),
     )
-
-
-def send_invite_request_email(admin_email: str, requested_email: str) -> bool:
-    def message(sender: str, origin: str) -> dict:
-        return {
-            "from": f"Rolewatch <{sender}>",
-            "to": [admin_email],
-            "subject": "New Rolewatch invite request",
-            "text": f"Someone requested a Rolewatch invite for {requested_email}.\n\nReview the request at {origin}/admin",
-        }
-
-    return _send_email("invite_request", requested_email, message)
 
 
 def send_stop_alert_email(admin_email: str, identity: str, subject: str, text: str) -> bool:
@@ -143,8 +99,7 @@ def _email_config():
     return api_key, sender, callback
 
 
-def _send_email(kind: str, identity: str, message: Callable[[str, str], dict], *,
-                delivery_version: datetime | None = None) -> bool:
+def _send_email(kind: str, identity: str, message: Callable[[str, str], dict]) -> bool:
     failure_event = f"{kind}_email_failed"
     try:
         if (config := _email_config()) is None:
@@ -155,10 +110,7 @@ def _send_email(kind: str, identity: str, message: Callable[[str, str], dict], *
         request = build_request("https://api.resend.com/emails", "application/json", message(sender, origin),
                                 crawler=False)
         request.add_header("Authorization", f"Bearer {api_key}")
-        identity = f"{callback.netloc}\n{identity}"
-        if delivery_version is not None:
-            identity += f"\n{delivery_version.astimezone(UTC).isoformat()}"
-        key = hashlib.sha256(identity.encode()).hexdigest()
+        key = hashlib.sha256(f"{callback.netloc}\n{identity}".encode()).hexdigest()
         request.add_header("Idempotency-Key", f"rolewatch/{kind}/{key}")
         response = json.loads(read_response(request, timeout=5, max_bytes=64_000))
         if isinstance(response, dict) and response.get("id"):

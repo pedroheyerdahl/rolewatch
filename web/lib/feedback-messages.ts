@@ -3,9 +3,7 @@ import type { Messages } from './locale';
 
 export const feedbackMessages = {
   ...domainMessages,
-  Beta: ['Beta', 'Beta'],
   'Public beta': ['Beta público', 'Beta pública'],
-  'Rolewatch is in beta.': ['O Rolewatch está em beta.', 'Rolewatch está en beta.'],
   'Rolewatch is in public beta.': [
     'O Rolewatch está em beta público.',
     'Rolewatch está en beta pública.',
