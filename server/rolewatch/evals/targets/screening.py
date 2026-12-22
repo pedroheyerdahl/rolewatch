@@ -485,7 +485,7 @@ def score(case, output):
         card = output["result"]
         if "preference_score" in card:
             item["preference_score"] = card["preference_score"]
-        if case.get("label"):  # Only decided openings are ranked.
+        if case.get("stratum"):  # Only openings a person decided are ranked, not fixtures.
             envelope = case["input"]
             item["title_closeness"] = title_closeness(envelope["posting"]["title"], criteria_from(envelope["profile"])["titles"])
         item["screening_features"] = {
