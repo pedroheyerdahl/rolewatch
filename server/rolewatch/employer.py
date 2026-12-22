@@ -101,10 +101,7 @@ def research(posting):
         return None, None
     url = public_url(posting["url"])
     board = ats_lead(url)
-    official = None
-    if posting["key"].startswith("web:") and not board:
-        publisher = (posting.get("raw") or {}).get("publisher") or {}
-        official = registrable_domain(public_url(publisher.get("homepage")) or url)
+    official = registrable_domain(url) if posting["key"].startswith("web:") and not board else None
     company = posting["company"].strip()
     if not company or not (official or board):
         return (), None

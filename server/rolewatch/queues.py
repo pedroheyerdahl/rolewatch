@@ -3,8 +3,6 @@
 from . import index_text
 from .eligibility import LOCATION_CRITERIA
 
-CANONICAL_JOB = "j.duplicate_of IS NULL"
-
 # JOBS exposes j for the job, a for the displayed result, and current_assessment for the desired check.
 # The worker supplies its own a when evaluating the current assessment.
 JOBS = """FROM jobs j
@@ -17,32 +15,18 @@ LEFT JOIN assessments a ON a.version = CASE
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
-# The index crawl keeps the posting state of every job it is linked to.
-INDEX_TRACKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
-# The index openings a job links to, followed through merges to the opening that carries them now.
-JOB_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into,closed_at,employer_key,ranked) AS (
-            SELECT o.id,o.state,o.merged_into,o.closed_at,o.employer_key,x.ranked
-            FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
-            WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
-            UNION ALL
-            SELECT o.id,o.state,o.merged_into,o.closed_at,o.employer_key,l.ranked
-            FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
-            WHERE l.state='merged'
-        )"""
-LINKED_WORKDAY_KEY = f"""({JOB_OPENINGS}
-    SELECT p.posting_key FROM lineage l
-    JOIN rolewatch_index.posting_presence p ON p.opening_id=l.id AND p.present
-    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-    WHERE l.state='open' AND p.posting_key LIKE 'workday:%%' AND v.posting->>'url'=j.url
-    ORDER BY p.source_id LIMIT 1)"""
+# A job is one opening of the shared index. One decided before the index held its opening names none, and so does a
+# touched copy of a job that already has the opening.
+INDEX_TRACKED = "j.opening_id IS NOT NULL"
 # A company the workspace covers, `c`, holds an opening by its registry key or by the board the workspace gave for it.
 COVERS = """(c.key={employer_key} OR EXISTS (SELECT FROM rolewatch_index.posting_presence p
     WHERE p.opening_id={opening_id} AND p.source_id=c.source_id AND p.present))"""
 # An opening below a search's ranking cut stays while the person decided on it or covers its company.
-ON_BOARD = f"""EXISTS ({JOB_OPENINGS}
-        SELECT FROM lineage l WHERE l.state='open' AND (l.ranked OR j.status<>'Not applied yet' OR EXISTS (
+ON_BOARD = f"""EXISTS (
+        SELECT FROM rolewatch_index.openings o WHERE o.id=j.opening_id AND o.state='open'
+        AND (j.ranked OR j.status<>'Not applied yet' OR EXISTS (
             SELECT FROM covered_companies c
-            WHERE c.workspace_id=j.workspace_id AND {COVERS.format(employer_key="l.employer_key", opening_id="l.id")}
+            WHERE c.workspace_id=j.workspace_id AND {COVERS.format(employer_key="o.employer_key", opening_id="o.id")}
         )))"""
 # An application's posting is gone: the index tracked it and no longer lists it. Nothing says when an untracked one left.
 POSTING_CLOSED = f"NOT {ON_BOARD} AND {INDEX_TRACKED}"

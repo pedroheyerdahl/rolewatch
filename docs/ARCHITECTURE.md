@@ -77,7 +77,15 @@ keys share one saved list. Unknown facts never exclude at this step. Ranked open
 location reads. Each run evaluates the
 same free stages over the whole index. The workspace reuses its saved Search
 Brief embeddings when the inputs and embedding model match.
-Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage). A matched job links to its index opening, which owns closure.
+Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage).
+
+### One job per opening
+
+The index decides which postings are the same job. A workspace has at most one job
+per opening (`jobs.opening_id`), which holds its link, its screening result and the
+person's decision. The opening owns the posting and whether it closed, so a merge in
+the index joins the copies in every workspace. A job that is not decided keeps only
+the few posting fields its card reads.
 
 ### Covered companies
 
@@ -101,8 +109,8 @@ evidence and lets the user choose which posting to act on. Failed reads and
 drops in search ranking preserve the last known state.
 
 A job saved before the index existed has no index version. Only the ones a person
-decided on remain, as history. One a person reopens reads the version the index lists
-for its posting now.
+decided on remain, as history. One a person reopens reads the version its
+opening shows now.
 
 ### Evidence-based screening
 

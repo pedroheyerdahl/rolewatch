@@ -275,7 +275,7 @@ def test_uncovering_a_company_only_changes_the_callers_workspace(pilot_client, p
             with store.db() as conn:
                 record_presence(conn, ['shared-job'])
                 # The opening ranks below the cut of both searches, so only covering its company keeps the job.
-                conn.execute("UPDATE index_job_openings SET ranked=false")
+                conn.execute("UPDATE jobs SET ranked=false")
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.openings SET employer_key='sharedboard'")
 

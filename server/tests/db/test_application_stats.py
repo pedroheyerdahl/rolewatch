@@ -33,8 +33,6 @@ def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, a
     conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='old'", (today - timedelta(days=60),))
     add_job(conn, "imported", status="Stage unknown")
     add_job(conn, "skipped", status="Decided not to apply")
-    add_job(conn, "duplicate", status="Submitted")
-    conn.execute("UPDATE jobs SET duplicate_of='active' WHERE id='duplicate'")
 
     response = api_client.get("/api/stats/applications?days=30")
     assert response.status_code == 200

@@ -57,22 +57,19 @@ def _triage(titles, brief):
 
 
 def _reusable_assessments(candidates, snapshot):
-    """Find a current assessment and its link to this particular opening, if already linked."""
-    if not candidates:
+    """The undecided jobs of these openings whose current assessment already read the posting as it is now."""
+    postings = {row["id"]: row["posting"] for row in candidates}
+    if not postings:
         return {}
-    ids = [row["id"] for row in candidates]
     with store.db() as conn:
+        jobs = conn.execute("""
+            SELECT j.opening_id,j.id AS job_id,j.ranked,j.current_version,j.posting->>'key' AS key
+            FROM jobs j JOIN assessments a ON (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
+            WHERE j.opening_id=ANY(%s) AND a.state IN ('complete','queued','running') AND j.status='Not applied yet'
+        """, (list(postings),)).fetchall()
         # The version names the Workday page state, as the save path computes it.
-        versions = [_assessment_version(row["posting"], snapshot, conn) for row in candidates]
-        return {row["id"]: row for row in conn.execute("""
-            SELECT c.id,a.job_id,j.identity_keys,x.opening_id IS NOT NULL AS linked,x.ranked
-            FROM unnest(%s::bigint[],%s::text[]) c(id,version)
-            JOIN assessments a ON a.version=c.version
-            JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
-            LEFT JOIN index_job_openings x ON (x.workspace_id,x.job_id,x.opening_id)=(j.workspace_id,j.id,c.id)
-            WHERE a.state IN ('complete','queued','running')
-              AND j.duplicate_of IS NULL AND j.status='Not applied yet'
-        """, (ids, versions))}
+        return {job["opening_id"]: job for job in jobs if job["current_version"] == _assessment_version(
+            store.as_job(postings[job["opening_id"]], job["key"]), snapshot, conn)}
 
 
 def _rank_candidates(run, criteria, settings):
@@ -109,41 +106,32 @@ def live_run(run):
             if not batch:
                 continue
             saved += len(batch)
-            repaired = index_store.repair_split_links(
-                conn, [row["id"] for row in batch], [store.posting_id(row["posting"]) for row in batch],
-            )
             profile = store.profile_data(conn, lock=True)
             if (store.screening_profile(profile) != snapshot
                     or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
                 raise ProfileChanged
-            links, matched_jobs, queued = [], [], 0
+            newly_ranked, matched_jobs, queued, saved_jobs = [], [], 0, False
             for row in batch:
-                opening_id = row["id"]
-                known = reusable.get(opening_id)
-                # A previously linked identity can be counted as seen without refreshing the job.
-                if (known and known["job_id"] not in repaired and known["linked"]
-                        and set(row["identity_keys"]).issubset(known["identity_keys"] or ())):
-                    if opening_id in ranked and not known["ranked"]:
-                        links.append((known["job_id"], opening_id, True))
+                known, ranks = reusable.get(row["id"]), row["id"] in ranked
+                if known:
                     matched_jobs.append(known["job_id"])
+                    if ranks and not known["ranked"]:
+                        newly_ranked.append(known["job_id"])
                     continue
-                if known is None and row["posting"]["title"] in skipped:
+                if row["posting"]["title"] in skipped:
                     continue
-                job_id, inserted = store.ingest_posting(conn, row, profile, run["id"])
+                job_id, inserted = store.ingest_posting(conn, row, profile, run["id"], ranked=ranks)
                 if job_id:
-                    links.append((job_id, opening_id, opening_id in ranked))
                     matched_jobs.append(job_id)
                     queued += inserted
-            if links:
-                with conn.cursor() as cursor:
-                    cursor.executemany("""INSERT INTO index_job_openings AS x(job_id,opening_id,ranked) VALUES (%s,%s,%s)
-                                          ON CONFLICT (workspace_id,job_id,opening_id) DO UPDATE SET ranked=true
-                                          WHERE EXCLUDED.ranked AND NOT x.ranked""", links)
+                    saved_jobs = True
+            if newly_ranked:
+                conn.execute("UPDATE jobs SET ranked=true WHERE id=ANY(%s)", (newly_ranked,))
             if run["requested"] and matched_jobs:
                 screening_runs.prioritize_matched_assessments(conn, matched_jobs)
-            if matched_jobs or repaired:
+            if matched_jobs:
                 screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
-                                                   inbox_changed=bool(links or repaired))
+                                                   inbox_changed=saved_jobs or bool(newly_ranked))
 
     issue = (triage.issue if triage else None) or ("posting_changed" if saved != len(candidates) else None)
     state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"

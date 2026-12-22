@@ -87,11 +87,9 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
                      (LOCAL_WORKSPACE_ID,))
         store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override)
-                        VALUES ('two','Engineer 2','Acme',%s,'v1','{"raw":{}}','{"restored_from":"skipped"}')""",
-                     (f"{ACME_JOB}2",))
-        conn.execute("""INSERT INTO index_job_openings(job_id,opening_id)
-                        SELECT 'two',id FROM rolewatch_index.openings WHERE title='Engineer 2'""")
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override,opening_id)
+                        SELECT 'two','Engineer 2','Acme',%s,'v1','{"raw":{}}','{"restored_from":"skipped"}',id
+                        FROM rolewatch_index.openings WHERE title='Engineer 2'""", (f"{ACME_JOB}2",))
     # Engineer 2 left the board after the last crawl, and the board lists the closed Engineer 3 again.
     boards.rows[BOARD] = [listing(1), listing(3)]
 
@@ -153,12 +151,11 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         # An application pins Engineer 3. Its job and a saved screening each name a text no version names.
         own = index_text.save(conn, ["A text the job saved.", "A text its screening read."])
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status)
-                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}',%s,'Submitted')""",
-                     (f"{ACME_JOB}3", own[0]))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest,status,opening_id)
+                        VALUES ('three','Engineer 3','Acme',%s,'v1','{"raw":{}}',%s,'Submitted',%s)""",
+                     (f"{ACME_JOB}3", own[0], ids["Engineer 3"]))
         conn.execute("""INSERT INTO assessments(version,job_id,state,input,description_digest)
                         VALUES ('v0','three','superseded','{}',%s)""", (own[1],))
-        conn.execute("INSERT INTO index_job_openings(job_id,opening_id) VALUES ('three',%s)", (ids["Engineer 3"],))
 
     def versions():
         return {(row["title"], row["trimmed"]): row["n"] for row in index_rows("""

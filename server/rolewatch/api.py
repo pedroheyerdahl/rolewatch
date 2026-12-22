@@ -39,8 +39,8 @@ from .criteria import SearchCriteria, Term, search_setup_error
 from .index_store import (COMPANY_OPENINGS, EMPLOYER_SOURCES, activate_board_facts_reader, index_summary, latest_crawl,
                           register_board)
 from .paid_usage import PaidUsageLimit, spend_today
-from .queues import (APPLICATIONS, CANONICAL_JOB, COVERS, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH,
+from .queues import (APPLICATIONS, COVERS, DECIDED,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH,
                      NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES,
@@ -342,7 +342,7 @@ def review_ads(*, same_fingerprint=False):
     candidates = f"AND {terms}=%(terms)s" if same_fingerprint else f"""
         AND {terms} IN (
             SELECT split_part(review_fingerprint,':',1) FROM jobs
-            WHERE duplicate_of IS NULL AND review_fingerprint IS NOT NULL
+            WHERE review_fingerprint IS NOT NULL
             GROUP BY 1 HAVING count(*)>1
         )
     """
@@ -363,7 +363,7 @@ def review_ads(*, same_fingerprint=False):
                         {LOCATION_SCOPE})::text
                     ELSE j.id END AS group_key
         {JOBS} {WORK_LOCATION_JOIN}
-        WHERE {CANONICAL_JOB} AND j.review_fingerprint IS NOT NULL {candidates}
+        WHERE j.review_fingerprint IS NOT NULL {candidates}
           AND (({TO_REVIEW}) OR ({DECIDED}))
     ) variants
 """
@@ -431,7 +431,7 @@ def job_choices(params, *, ordered: bool = False):
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
                 {entry_date}{order_columns}
-            {JOBS} {review_join} {WORK_LOCATION_JOIN} WHERE {CANONICAL_JOB} AND ({queue_filter})
+            {JOBS} {review_join} {WORK_LOCATION_JOIN} WHERE ({queue_filter})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'eligible' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
@@ -483,13 +483,13 @@ JOB_QUEUE_COUNTS = f"""
         SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER}) AS review,
                count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out
         {JOBS} {REVIEW_AD_JOIN}
-        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
+        WHERE {INBOX_CANDIDATE}
     ) inbox
     CROSS JOIN (
         SELECT count(*) FILTER (WHERE {APPLICATIONS}) AS applications,
                count(*) FILTER (WHERE {SKIPPED}) AS skipped
         FROM jobs j
-        WHERE {CANONICAL_JOB} AND {DECIDED}
+        WHERE {DECIDED}
     ) decisions
 """
 
@@ -545,8 +545,7 @@ def job_detail(conn, job_id):
                    j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
                    CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
-                       SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.duplicate_of IS NULL
-                         AND other.review_fingerprint IS NOT NULL
+                       SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.review_fingerprint IS NOT NULL
                          AND split_part(other.review_fingerprint,':',1)=split_part(j.review_fingerprint,':',1)
                    ) THEN j.review_fingerprint END AS review_fingerprint,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
@@ -554,13 +553,12 @@ def job_detail(conn, job_id):
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    {ON_BOARD} AS has_live_source,
-                   EXISTS (SELECT FROM index_job_openings x
-                           JOIN rolewatch_index.posting_presence p ON p.opening_id=x.opening_id AND p.present
-                           WHERE x.job_id=j.id GROUP BY x.opening_id
-                           -- The daily Workday dataset left out every live copy. It stays visible until a read of
-                           -- our own checks it or the third file in a row leaves it out.
-                           HAVING bool_and(p.feed_missing_since IS NOT NULL)) AS may_be_closed,
-                   ({JOB_OPENINGS} SELECT max(closed_at) FROM lineage WHERE state='closed') AS posting_closed_at,
+                   -- The daily Workday dataset left out every live copy. It stays visible until a read of our own checks
+                   -- it or the third file in a row leaves it out.
+                   (SELECT bool_and(p.feed_missing_since IS NOT NULL) FROM rolewatch_index.posting_presence p
+                    WHERE p.opening_id=j.opening_id AND p.present) IS TRUE AS may_be_closed,
+                   (SELECT o.closed_at FROM rolewatch_index.openings o
+                    WHERE o.id=j.opening_id AND o.state='closed') AS posting_closed_at,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
@@ -568,7 +566,7 @@ def job_detail(conn, job_id):
                    CASE WHEN {CURRENT_PROFILE_QUESTION} AND NOT EXISTS (
                        SELECT FROM profile WHERE data->'facts' @> jsonb_build_array(jsonb_build_object('id', {QUESTION_FACT_ID}))
                    ) THEN a.result->'profile_question' END AS profile_question,
-                   COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB}""",
+                   COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s""",
         {"id": job_id}).fetchone()
     if not job:
         return None
@@ -609,7 +607,7 @@ def skip(job_id: str, request: DecisionRequest):
         job = conn.execute(
             f"""SELECT j.current_version, j.status, a.result, {LOCATION_SCOPE} AS location_scope,
                        {SCREENING_CRITERION} AS screening_criterion, {SCREENING_LOCATION} AS location
-                {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""",
+                {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s FOR UPDATE OF j""",
             {"id": job_id}).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
@@ -630,10 +628,10 @@ def skip(job_id: str, request: DecisionRequest):
 def feedback():
     with db() as conn:
         entries = conn.execute(
-            f"""SELECT f.id, f.action, f.source, f.reason, f.evidence, f.created_at, j.id AS job_id, j.title, j.company
+            """SELECT f.id, f.action, f.source, f.reason, f.evidence, f.created_at, j.id AS job_id, j.title, j.company
                 FROM (SELECT *, lead(action) OVER (PARTITION BY job_id ORDER BY id) AS next_action
                       FROM decision_feedback) f JOIN jobs j ON j.id=f.job_id
-                WHERE {CANONICAL_JOB} AND f.next_action IS DISTINCT FROM 'undo' AND f.reason <> '' ORDER BY f.created_at DESC, f.id DESC""").fetchall()
+                WHERE f.next_action IS DISTINCT FROM 'undo' AND f.reason <> '' ORDER BY f.created_at DESC, f.id DESC""").fetchall()
     return {"entries": entries}
 
 
@@ -646,7 +644,7 @@ def restore(job_id: str, request: DecisionRequest):
                        ({NOT_BLOCKED}) AS employer_allowed,
                        {LOCATION_SCOPE} AS location_scope, {SCREENING_CRITERION} AS screening_criterion,
                        {SCREENING_LOCATION} AS location, a.result
-                {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""", params).fetchone()
+                {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s FOR UPDATE OF j""", params).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
         if job["current_version"] != request.version or (request.expected_status and job["status"] != request.expected_status):
@@ -681,7 +679,7 @@ def restore(job_id: str, request: DecisionRequest):
 @app.post("/api/jobs/{job_id}/undo")
 def undo(job_id: str, request: UndoRequest):
     with db() as conn:
-        job = conn.execute(f"SELECT j.current_version, j.status, j.restore_override FROM jobs j WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE", {"id": job_id}).fetchone()
+        job = conn.execute("SELECT j.current_version, j.status, j.restore_override FROM jobs j WHERE j.id=%(id)s FOR UPDATE", {"id": job_id}).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
         decision = conn.execute("SELECT *, (SELECT max(id) FROM application_events WHERE job_id=%s) AS current_event FROM decision_feedback WHERE job_id=%s ORDER BY id DESC LIMIT 1", (job_id, job_id)).fetchone()
@@ -729,15 +727,15 @@ def review(job_id: str, request: ReviewRequest):
 def update_posting_click(job_id: str, request: PostingClickRequest):
     with db() as conn:
         if request.action == "open":
-            updated = conn.execute(f"""
+            updated = conn.execute("""
                 UPDATE jobs j SET posting_clicked_at=COALESCE(j.posting_clicked_at, now()),
                                   posting_first_opened_at=COALESCE(j.posting_first_opened_at, now())
-                WHERE j.id=%s AND {CANONICAL_JOB} AND j.status='Not applied yet'
+                WHERE j.id=%s AND j.status='Not applied yet'
             """, (job_id,))
         else:
-            updated = conn.execute(f"""
+            updated = conn.execute("""
                 UPDATE jobs j SET application_prompt_dismissed=true
-                WHERE j.id=%s AND {CANONICAL_JOB} AND j.status='Not applied yet'
+                WHERE j.id=%s AND j.status='Not applied yet'
                   AND j.posting_clicked_at IS NOT NULL
             """, (job_id,))
         if not updated.rowcount:
@@ -751,7 +749,7 @@ def application(job_id: str, request: ApplicationRequest):
     if stage and request.status not in CLOSED_APPLICATION_STATUSES:
         raise HTTPException(422, "A closing stage requires a rejected or declined application.")
     with db() as conn:
-        found = conn.execute(f"SELECT j.status FROM jobs j WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE",
+        found = conn.execute("SELECT j.status FROM jobs j WHERE j.id=%(id)s FOR UPDATE",
                              {"id": job_id}).fetchone()
         if not found:
             raise HTTPException(404, "Job not found")
@@ -906,7 +904,7 @@ def admin_workspaces(request: Request):
                        count(*) FILTER (WHERE j.posting_first_opened_at IS NOT NULL) AS opened_posts,
                        count(*) FILTER (WHERE {APPLICATIONS}) AS applications,
                        count(*) FILTER (WHERE {SKIPPED}) AS skipped
-                FROM jobs j WHERE {CANONICAL_JOB} AND (j.posting_first_opened_at IS NOT NULL OR ({DECIDED}))
+                FROM jobs j WHERE (j.posting_first_opened_at IS NOT NULL OR ({DECIDED}))
                 GROUP BY j.workspace_id
             ), actions AS (
                 SELECT DISTINCT ON (workspace_id) workspace_id,
@@ -1092,7 +1090,7 @@ MATCHING_STATUS = f"""
     FROM pending CROSS JOIN (
         SELECT count(DISTINCT {REVIEW_GROUP_KEY}) AS new_since_visit
         {JOBS} {REVIEW_AD_JOIN} CROSS JOIN visit
-        WHERE j.surfaced_at>visit.previous AND {CANONICAL_JOB} AND {INBOX_FILTER}
+        WHERE j.surfaced_at>visit.previous AND {INBOX_FILTER}
     ) inbox
 """
 
@@ -1124,7 +1122,7 @@ SCREEN_OUTS = f"""
     WITH checked AS (
         SELECT CASE WHEN {SCREENED_OUT} THEN a.result->>'screening_criterion' END AS criterion
         {JOBS}
-        WHERE {CANONICAL_JOB} AND {ON_BOARD} AND {NOT_BLOCKED} AND j.status='Not applied yet'
+        WHERE {ON_BOARD} AND {NOT_BLOCKED} AND j.status='Not applied yet'
           AND (a.state='complete' OR {LOCATION_SCOPE}='excluded')
     )
     SELECT EXISTS (SELECT FROM jobs WHERE surfaced_at IS NOT NULL) AS ever_matched,
@@ -1161,9 +1159,9 @@ def record_inbox_visit():
 COVERED_COMPANIES = f"""
     WITH inbox AS (
         SELECT c.key, count(DISTINCT {REVIEW_GROUP_KEY}) AS jobs
-        {JOBS} {REVIEW_AD_JOIN} JOIN covered_companies c ON EXISTS ({JOB_OPENINGS}
-            SELECT FROM lineage l WHERE {COVERS.format(employer_key="l.employer_key", opening_id="l.id")})
-        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE} AND {INBOX_FILTER}
+        {JOBS} {REVIEW_AD_JOIN} JOIN rolewatch_index.openings o ON o.id=j.opening_id
+        JOIN covered_companies c ON {COVERS.format(employer_key="o.employer_key", opening_id="o.id")}
+        WHERE {INBOX_CANDIDATE} AND {INBOX_FILTER}
         GROUP BY 1
     )
     SELECT c.key, c.name,
@@ -1251,7 +1249,7 @@ def update_covered_company(company: CoverCompanyRequest):
 def cover_job_company(job_id: str):
     """Cover the company of a job: its board when the job's link names a supported one, else its name."""
     with db() as conn:
-        job = conn.execute(f"SELECT j.company, j.employer_key, j.url FROM jobs j WHERE j.id=%s AND {CANONICAL_JOB}",
+        job = conn.execute("SELECT j.company, j.employer_key, j.url FROM jobs j WHERE j.id=%s",
                            (job_id,)).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")

@@ -113,16 +113,13 @@ def test_research_keeps_a_shorter_brand_site_only_when_it_links_the_board(monkey
     assert [source["url"] for source in sources] == (["https://acme.com/about"] if kept else [])
 
 
-@pytest.mark.parametrize("publisher", [True, False])
-def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch, publisher, record_provider_replies):
+def test_employer_research_searches_the_site_of_a_custom_posting(monkeypatch, record_provider_replies):
     url = "https://careers.fixturehiring.com/jobs/123"
-    domain = "researchfixture.com" if publisher else "fixturehiring.com"
-    official = f"https://{domain}/contact"
-    posting = {"key": f"web:{url}", "company": "Research Fixture", "title": "Engineer", "url": url,
-               "raw": {"publisher": {"homepage": "https://researchfixture.com/"}} if publisher else {}}
+    official = "https://fixturehiring.com/contact"
+    posting = {"key": f"web:{url}", "company": "Research Fixture", "title": "Engineer", "url": url}
 
     def search(endpoint, payload, *, step):
-        assert payload["includeDomains"] == [domain]
+        assert payload["includeDomains"] == ["fixturehiring.com"]
         return {"results": [{"url": official, "text": "Headquarters evidence"}]}
 
     monkeypatch.setenv("EXA_API_KEY", "test-exa")

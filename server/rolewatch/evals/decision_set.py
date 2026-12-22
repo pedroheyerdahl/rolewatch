@@ -17,10 +17,8 @@ from datetime import datetime, UTC
 from pathlib import Path
 from uuid import UUID
 
-from .. import index_text, queues
-from ..index_store import WORKSPACE_OPENINGS
-from ..store import (APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_RAW, JOB_TEXT, PROFILE_DATA, job_postings,
-                     screening_profile)
+from .. import index_text, index_version, queues
+from ..store import (APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_TEXT, PROFILE_DATA, screening_profile)
 from .posting_facts_sample import read_form, with_payload_facts
 from .recordings import private_path, write_json
 
@@ -33,15 +31,18 @@ CLOSED_REASON = "job-closed"
 # time could not place the location behind a location reason. Only a clear conflict is a reason to hide.
 FLAG_REASONS = {"missing-skills"}
 LOCATION_REASONS = {"country-restriction", "not-remote"}
-JSON_COLUMNS = {"posting", "data", "index_raw"}
+JSON_COLUMNS = {"posting", "data", "indexed"}
 FORM_READERS = 8
 
-DECIDED_JOBS = f"""j.workspace_id=%(workspace)s AND {queues.CANONICAL_JOB}
+DECIDED_JOBS = f"""j.workspace_id=%(workspace)s
   AND ({queues.DECIDED} OR j.restore_override IS NOT NULL)"""
 # Small queries joined here: one query with correlated lookups resets the gateway connection.
-# Each job's posting with what its row leaves to the index (store.JOB_CONTENT); the gateway passes bytes as base64.
-JOBS = f"""SELECT j.id, j.status, j.posting, encode({JOB_TEXT}, 'base64') AS description_body, {JOB_RAW} AS index_raw
-FROM jobs j WHERE {DECIDED_JOBS} ORDER BY j.id"""
+# Each job's posting with the index version it was read from, which has what the job row leaves out. The gateway passes
+# bytes as base64.
+JOBS = f"""SELECT j.id, j.status, j.posting || jsonb_build_object('title',j.title,'company',j.company,'url',j.url) AS posting,
+ v.posting AS indexed, encode({JOB_TEXT}, 'base64') AS description_body
+FROM jobs j LEFT JOIN rolewatch_index.posting_versions v
+ ON (v.opening_id,v.version)=(j.opening_id,j.posting->>'{index_version.INDEX_BOARD_VERSION}') WHERE {DECIDED_JOBS} ORDER BY j.id"""
 REASONS = """
 SELECT DISTINCT ON (job_id) job_id AS id, id AS decision, reason FROM decision_feedback
 WHERE workspace_id=%(workspace)s AND action='skip' ORDER BY job_id, decision_feedback.id DESC
@@ -51,14 +52,11 @@ SCOPES = f"""SELECT j.id, COALESCE({queues.LOCATION_SCOPE}, a.input->'posting'->
 {queues.JOBS} WHERE {DECIDED_JOBS}"""
 # Tracker imports and old tracked jobs keep no text. The job index may still hold the opening the job is.
 INDEXED = f"""
-WITH workspace_jobs AS (
- SELECT j.workspace_id, j.id, j.identity_keys, j.posting->>'key' AS posting_key FROM jobs j
- WHERE {DECIDED_JOBS} AND (j.description_digest IS NULL OR j.description_digest=sha256(''))
-)
-SELECT m.job_id AS id, pv.posting, encode(t.body, 'base64') AS description FROM ({WORKSPACE_OPENINGS}) m
-JOIN rolewatch_index.openings o ON o.id=m.opening_id
+SELECT j.id, pv.posting, encode(t.body, 'base64') AS description FROM jobs j
+JOIN rolewatch_index.openings o ON o.id=j.opening_id
 JOIN rolewatch_index.posting_versions pv ON pv.opening_id=o.id AND pv.version=o.current_version
 JOIN rolewatch_index.texts t ON t.digest=pv.description_digest
+WHERE {DECIDED_JOBS} AND (j.description_digest IS NULL OR j.description_digest=sha256(''))
 """
 # Texts are compressed with these (index_text).
 DICTIONARIES = "SELECT id, encode(body, 'base64') AS body FROM rolewatch_index.text_dictionaries"
@@ -69,8 +67,9 @@ def decided_jobs(workspace):
     """Each decided job with its whole posting."""
     jobs = prod_rows(JOBS, workspace)
     for job in jobs:
+        job["posting"] = (job.pop("indexed") or {}) | job["posting"]
         job["description_body"] = job["description_body"] and base64.b64decode(job["description_body"])
-    return job_postings(None, jobs)
+    return index_text.describe(None, jobs)
 
 
 def indexed_postings(workspace):
