@@ -70,7 +70,7 @@ def _reusable_assessments(candidates, snapshot):
             JOIN assessments a ON a.version=c.version
             JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
             LEFT JOIN index_job_openings x ON (x.workspace_id,x.job_id,x.opening_id)=(j.workspace_id,j.id,c.id)
-            WHERE a.state IN ('complete','review','queued','running')
+            WHERE a.state IN ('complete','queued','running')
               AND j.duplicate_of IS NULL AND j.status='Not applied yet'
         """, (ids, versions))}
 

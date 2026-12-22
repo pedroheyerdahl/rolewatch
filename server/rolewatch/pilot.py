@@ -1,71 +1,8 @@
-"""Rolewatch database migration, invitation, and dedup recheck commands."""
+"""Rolewatch database migration and invitation commands."""
 import argparse
 
 from .auth import local_workspace_id
-from . import index_dedup, index_store
-from .config import INDEX_WORKSPACE_ID
-from .store import allow_workspace_email, bind_workspace, db, migrate
-
-
-def recheck_merges(apply):
-    """Reverse the past dedup merges today's rules would not make: a board that lists both now, places that disagree
-    or stated work modes that conflict, and, when the model also calls the pair different, openings of two roles or descriptions that share
-    too little text. Each reversal is saved as a dedup decision, so the next crawl leaves the pair apart, and commits
-    on its own: one transaction for the whole run held every reversed opening locked through the model calls, which
-    stalled the crawl's saves. Without --apply each reversal is rolled back at once, so the report leaves out the
-    merges only an earlier reversal would bring up again; the model is asked either way."""
-    reversed_pairs, examples, kept, verdicts = set(), [], set(), {}
-    with bind_workspace(INDEX_WORKSPACE_ID), db(control=True) as conn:
-        conn.set_autocommit(True)
-        # A reversal moves a posting off its survivor, so the survivor's other merges are compared again against the
-        # postings it still holds; look again until no merge is left unchecked.
-        while merges := [merge for merge in index_store.dedup_merges(conn)
-                         if (merge["opening_id"], merge["into_id"]) not in kept | reversed_pairs]:
-            changed = set()
-            for merge in merges:
-                pair = (merge["opening_id"], merge["into_id"])
-                if merge["into_id"] in changed:
-                    continue
-                if not merge["merged"] or not merge["survivor"]:
-                    kept.add(pair)
-                    continue
-                merged, survivor = (index_dedup.comparable(merge[side]["posting"], index_dedup.board_facts(merge[side]),
-                                                           merge[f"{side}_sources"]) for side in ("merged", "survivor"))
-                if index_dedup.candidate(merged, survivor):
-                    scores = index_dedup.similarity(merged, survivor)
-                    if index_dedup.similarity_verdict(scores) != "different":
-                        kept.add(pair)
-                        continue
-                    evidence = {"method": "recheck", **scores}
-                else:
-                    evidence = {"method": "recheck_candidate"}
-                # Titles and text are worded many ways for one job, so a pair only they tell apart is reversed only
-                # when the model also calls it different. A board listing both now, places and work modes are facts and need
-                # no model.
-                # A reversal elsewhere on the survivor brings this pair back unchanged, so its verdict is reused.
-                if index_dedup.facts_agree(merged, survivor):
-                    asked = (pair, *(side[field] for side in (merged, survivor) for field in ("title", "description")))
-                    if asked not in verdicts:
-                        verdicts[asked] = index_dedup.model_verdict(merged, survivor)
-                    if verdicts[asked] != "different":
-                        kept.add(pair)
-                        continue
-                    evidence["model"] = "different"
-                with conn.transaction(force_rollback=not apply):
-                    index_store.unmerge_opening(conn, merge["opening_id"])
-                    index_store.record_dedup_decisions(conn, merge["opening_id"],
-                                                       [(merge["into_id"], "different", evidence)])
-                reversed_pairs.add(pair)
-                if apply:
-                    changed.add(merge["into_id"])
-                    kept = {other for other in kept if other[1] != merge["into_id"]}
-                if len(examples) < 20:
-                    examples.append((merge["method"], merged["title"], merged["location"], survivor["title"],
-                                     survivor["location"]))
-        totals = {"kept": len(kept), "reversed": len(reversed_pairs)}
-    print(totals)
-    for example in examples:
-        print(" | ".join(example))
+from .store import allow_workspace_email, migrate
 
 
 def main():
@@ -74,15 +11,10 @@ def main():
     commands.add_parser("migrate", help="Prepare or upgrade the Rolewatch database")
     allow = commands.add_parser("allow", help="Approve an email in the Rolewatch database")
     allow.add_argument("email")
-    recheck = commands.add_parser("recheck-merges",
-                                  help="Count, or with --apply reverse, past dedup merges today's rules would not make")
-    recheck.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
     if args.command == "migrate":
         print(f"Applied {migrate(provision_local=local_workspace_id() is not None)} database migrations")
-    elif args.command == "recheck-merges":
-        recheck_merges(args.apply)
     else:
         invitation = allow_workspace_email(args.email)
         print({

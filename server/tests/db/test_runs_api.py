@@ -1,4 +1,4 @@
-from tests.search_fixtures import record_presence, record_absences, version_posting
+from tests.search_fixtures import record_presence, version_posting
 
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
@@ -224,83 +224,6 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
 
-@pytest.mark.parametrize(("note", "restored"), [
-    pytest.param("", False, id="default-reason"),
-    pytest.param("I led that work.", True, id="restored-with-note"),
-])
-def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, profile, note, restored):
-    run_id = enqueue_run(conn, "rescreen")
-    assert version_posting(conn, POSTING, profile, run_id)
-    screening_runs.settle_run(conn, run_id, collected=True)
-    job_id = store.posting_id(POSTING)
-    record_presence(conn, [job_id])
-    prior = {"outcome": "needs_review", "review_question": "Did you lead this work?",
-             "evidence": [{"quote": "Lead this work."}]}
-    version = conn.execute("UPDATE assessments SET state='review',result=%s RETURNING version",
-                           (Jsonb(prior),)).fetchone()["version"]
-    path = f"/api/jobs/{job_id}"
-    if restored:
-        assert api_client.post(f"{path}/skip", json={"version": version}).status_code == 200
-        record_absences(conn, [job_id])
-        assert api_client.post(f"{path}/restore", json={"version": version}).status_code == 200
-        job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-        assert job["id"] == job_id and job["review_pending"]
-    before = api_client.get("/api/matching").json()["inbox_revision"]
-    answer = {"decision": "accept", "version": version, "note": note}
-
-    assert api_client.post(f"{path}/review", json=answer).json() == {"accepted": True}
-    expected = {"outcome": "plausible", "reason": note or "User chose to accept this assessment.",
-                "evidence": prior["evidence"], "reviewed_by_user": True}
-    assert conn.execute("SELECT state,review,result FROM assessments").fetchone() == {
-        "state": "complete", "review": {"decision": "accept", "note": note}, "result": expected,
-    }
-    accepted = api_client.get(path).json()
-    assert not accepted["review_pending"] and accepted["review_question"] is None
-    assert api_client.get("/api/matching").json()["inbox_revision"] != before
-    assert conn.execute("SELECT state FROM runs").fetchone()["state"] == "complete"
-    assert api_client.post(f"{path}/review", json=answer).status_code == 409
-
-
-@pytest.mark.parametrize("answered", [False, True])
-def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(saves_queue_no_search, api_client, conn, profile, answered, monkeypatch):
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    initial = enqueue_run(conn, "search")
-    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (initial,))
-    assert version_posting(conn, POSTING, profile, initial)
-    job_id = store.posting_id(POSTING)
-    record_presence(conn, [job_id])
-    question = "Did you lead this work?"
-    result = '{"outcome":"needs_review","review_question":"Did you lead this work?"}'
-    original = conn.execute("UPDATE assessments SET state='review',result=%s WHERE run_id=%s RETURNING version",
-                            (result, initial)).fetchone()["version"]
-    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (initial,))
-    if answered:
-        assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": original}).status_code == 200
-    assert api_client.put("/api/criteria", json={
-        "residence": "BR", "salary_minimum": 95000, "skills": ["Build data platforms"],
-    }).status_code == 200
-    assert process_next(None)
-    job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert (job["id"], job["outcome"], job["previous_assessment"]) == (
-        job_id, "plausible" if answered else "needs_review", True,
-    )
-    detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert detail["review_question"] == (None if answered else question) and not detail["review_pending"]
-    assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 409
-    new_question = "Which part of the work did you lead?"
-    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
-                 (result.replace(question, new_question), detail["version"]))
-    detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert detail["review_pending"] and detail["previous_assessment"]
-    assert detail["review_question"] == new_question
-    path = f"/api/jobs/{job_id}/review"
-    answer = {"decision": "accept", "version": detail["version"]}
-    record_absences(conn, [job_id])
-    assert api_client.post(path, json=answer).status_code == 409
-    record_presence(conn, [job_id])
-    assert api_client.post(path, json=answer).status_code == 200
-
-
 @pytest.fixture
 def job_with_profile_question(conn, profile):
     initial = enqueue_run(conn, "search")
@@ -425,9 +348,7 @@ def preset_jobs(conn, profile):
         assert version_posting(conn, posting, profile, run_id)
         job_id = store.posting_id(posting)
         record_presence(conn, [job_id])
-        state = "review" if name == "review" else "complete"
-        conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
-                     (state, Jsonb(result), job_id))
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
         record_status(conn, job_id, status)
         jobs[name] = (job_id, locations[name])
     return jobs
@@ -461,7 +382,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         return metadata.json()["total"]
 
     assert total("review") == 2
-    assert total("review", status="Needs review", title="AI Engineer", place="remote|") == 1
+    assert total("review", status="Ready to review", title="AI Engineer", place="remote|") == 1
     assert total("applications") == 1
     assert total("all") == 4
     undisclosed = api_client.get("/api/jobs/browse", params={
@@ -476,19 +397,17 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert total("review", eligibility="unknown") == 0
     applications = api_client.get("/api/jobs/metadata", params={"queue": "applications", "scope": "filtered"}).json()
     assert applications["facets"]["status"] == [{"value": "Submitted", "count": 1}]
-    filters = {"queue": "review", "status": "Needs review"}
+    filters = {"queue": "review", "status": "Ready to review"}
     filtered = api_client.get("/api/jobs/metadata", params={**filters, "scope": "filtered"}).json()
     assert filtered.keys() == {"total", "facets"}
-    assert filtered["total"] == 1
+    assert filtered["total"] == 2
     totals = {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
     assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {
         "totals": totals,
     }
-    assert filtered["facets"]["status"] == [
-        {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
-    ]
+    assert filtered["facets"]["status"] == [{"value": "Ready to review", "count": 2}]
     assert filtered["facets"]["place"] == [
-        {"value": "remote|", "count": 1}, {"value": "remote|Anywhere", "count": 0},
+        {"value": "remote|", "count": 1}, {"value": "remote|Anywhere", "count": 1},
     ]
     submitted = preset_jobs["submitted"][0]
     path = f"/api/jobs/{submitted}/application"

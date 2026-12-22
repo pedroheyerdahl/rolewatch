@@ -22,12 +22,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from .telemetry import EXA_QUOTA_ERROR, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, guest_preview, index_text, resume, screening_runs, stops, web_bot_auth
-from .api_responses import (AdminOverview, ApplicationSaved, CompanySettings, GuestPreviewClaim, GuestPreviewOptions,
-                            GuestPreviewResult, GuestPreviewStatus, GuestResume, Invitation, InvitationCanceled,
-                            InviteRequestDeclined, JobBrowse, JobDetail, JobMetadata, JobQueueCounts,
-                            LocationCatalog, MatchingStatus, ParsedResume, ProductFeedbackCount, ProductFeedbackPage,
-                            ResponseSchema, Restored, SavedProfile, ScreenOuts, ScreeningFeedback, SessionAccess,
-                            SessionAdmission, Skipped)
+from .api_responses import (AdminOverview, ApplicationReport, ApplicationSaved, CompanySettings, CrawlHistory,
+                            GuestPreviewClaim, GuestPreviewOptions, GuestPreviewResult, GuestPreviewStatus,
+                            GuestResume, Invitation, InvitationCanceled, InviteRequestDeclined, JobBrowse, JobDetail,
+                            JobMetadata, JobQueueCounts, LocationCatalog, MatchHistory, MatchingStatus, ParsedResume,
+                            ProductFeedbackCount, ProductFeedbackPage, ResponseSchema, Restored, SavedProfile,
+                            ScreenOuts, ScreeningFeedback, SessionAccess, SessionAdmission, SkillAnalysis, SkillReport,
+                            Skipped)
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
@@ -40,9 +41,9 @@ from .index_store import (COMPANY_OPENINGS, EMPLOYER_SOURCES, activate_board_fac
                           register_board)
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit, spend_today
-from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COVERS, DECIDED,
-                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
-                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, REVIEW_PENDING,
+from .queues import (APPLICATIONS, CANONICAL_JOB, COVERS, DECIDED,
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOB_OPENINGS, JOBS, LOCATION_SCOPE, MATCH,
+                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
                      SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .store import (ACTIVE_WORKSPACE, APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, PENDING_INVITE_REQUEST, STATUSES,
                     UNDONE_DECISION_EVENTS, ProfileTooLarge, WorkspaceBlocked,
@@ -146,9 +147,8 @@ INBOX_VISIT_GAP = "interval '30 minutes'"
 
 
 class ReviewRequest(BaseModel):
-    decision: Literal["accept", "yes", "no"]
+    decision: Literal["yes", "no"]
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
-    note: str = Field(default="", max_length=650)
 
 
 class DecisionRequest(BaseModel):
@@ -271,7 +271,7 @@ SALARY = f"""COALESCE({BOARD_SALARY},
 # result can hold a range the board has since changed.
 PAY_RANGE = f"""CASE WHEN {SALARY} IS NOT NULL AND (a.version=j.current_version OR ({BOARD_SALARY}) IS NULL)
                  THEN a.result->'published_pay' END"""
-ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
+ASSESSED_RESULT = "(CASE WHEN a.state='complete' THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 # A location screening could not read shows as unknown; the card's reason says why it was held back.
@@ -388,11 +388,10 @@ JOB_CARD_COLUMNS = f"""
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT},
-            'pay', CASE WHEN {ASSESSED} THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
+            'pay', CASE WHEN a.state='complete' THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
        {SCREENING_CRITERION} AS screening_criterion,
        {ASSESSED_RESULT}#>>'{{preference_conflict,preference}}' AS avoided_duty,
        COALESCE({ASSESSED_RESULT}->>'reason', '') AS reason,
-       COALESCE({REVIEW_PENDING}, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
        COALESCE(a.version<>j.current_version,false) AS previous_assessment,
@@ -407,7 +406,7 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
+    if any(value not in (*STATUSES, "Ready to review", "Restored", "Screened out",
                          "Closed") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
@@ -432,7 +431,6 @@ def job_choices(params, *, ordered: bool = False):
                 j.posting->>'application_url' IS NOT NULL AS can_apply,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
-                     WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN j.status='Submitted' THEN COALESCE(({POSTING_STATUS}), j.status)
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
@@ -571,8 +569,6 @@ def job_detail(conn, job_id):
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    work_location.evidence AS location_evidence, {SCREENING_LOCATION} AS screening_location,
                    {TARGET_LEVEL_MATCH} AS matches_target_level,
-                   CASE WHEN {REVIEW_PENDING} THEN current_assessment.result->>'review_question'
-                        ELSE a.result->>'review_question' END AS review_question,
                    CASE WHEN {CURRENT_PROFILE_QUESTION} AND NOT EXISTS (
                        SELECT FROM profile WHERE data->'facts' @> jsonb_build_array(jsonb_build_object('id', {QUESTION_FACT_ID}))
                    ) THEN a.result->'profile_question' END AS profile_question,
@@ -728,13 +724,9 @@ def undo(job_id: str, request: UndoRequest):
 @app.post("/api/jobs/{job_id}/review")
 def review(job_id: str, request: ReviewRequest):
     with db() as conn:
-        if request.decision == "accept":
-            if screening_runs.accept_review(conn, job_id, request.version, request.note):
-                return {"accepted": True}
-        else:
-            if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
-                return {"queued": True}
-    raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
+        if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
+            return {"queued": True}
+    raise HTTPException(409, "This question no longer applies. Refresh the job.")
 
 
 @app.patch("/api/jobs/{job_id}/posting-click")
@@ -779,19 +771,19 @@ def application(job_id: str, request: ApplicationRequest):
     return {"status": request.status, "event_id": event_id}
 
 
-@app.get("/api/stats/applications")
+@app.get("/api/stats/applications", response_model=ApplicationReport)
 def application_report(days: application_stats.Days = "90"):
     with db() as conn:
         return application_stats.application_report(conn, days)
 
 
-@app.get("/api/stats/skills")
+@app.get("/api/stats/skills", response_model=SkillReport)
 def skill_report(days: application_stats.Days = "90"):
     with db() as conn:
         return application_stats.skill_report(conn, days)
 
 
-@app.post("/api/stats/skills")
+@app.post("/api/stats/skills", response_model=SkillAnalysis)
 def analyze_application_skills(days: application_stats.Days = "90"):
     with application_stats.skill_analysis_lock() as acquired:
         if not acquired:
@@ -824,9 +816,8 @@ def analyze_application_skills(days: application_stats.Days = "90"):
 
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
-    'category', COALESCE(category, 'failed')) ||
-    CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
-    SELECT s.name,s.error,s.category,s.stage
+    'category', COALESCE(category, 'failed'))), '[]') FROM (
+    SELECT s.name,s.error,s.category
     FROM run_steps s
     WHERE s.workspace_id=r.workspace_id AND s.run_id=r.id AND s.state IN ('error','partial')
 ) failures)"""
@@ -1079,10 +1070,9 @@ def admin_workspaces(request: Request):
 # The newest index crawls, with what each read so far. A running crawl has no summary yet. The limit applies
 # before the steps are added up, since a boards crawl has a step per source.
 ADMIN_CRAWLS = """
-    SELECT r.id, r.scope, r.state, r.slot, r.started_at, r.finished_at, r.source_ids IS NOT NULL AS subset,
-           (r.summary->>'sources')::int AS sources, (r.summary->>'failed_sources')::int AS failed_sources,
+    SELECT r.id, r.scope, r.state, r.started_at, r.finished_at, r.source_ids IS NOT NULL AS subset,
            (r.summary->>'left_unread')::int AS left_unread,
-           steps.read, steps.failed, steps.seen, steps.new_openings, steps.closed,
+           steps.read, steps.failed, steps.new_openings, steps.closed,
            (SELECT COALESCE(jsonb_agg(jsonb_build_object('error', error, 'sources', n) ORDER BY n DESC), '[]')
             FROM (SELECT left(split_part(COALESCE(s.error, s.state), E'\n', 1), 160) AS error, count(*) AS n
                   FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id AND s.state<>'complete'
@@ -1090,7 +1080,7 @@ ADMIN_CRAWLS = """
     FROM (SELECT * FROM rolewatch_index.crawl_runs ORDER BY slot DESC, id DESC LIMIT %s) r
     CROSS JOIN LATERAL (
         SELECT count(*) AS read, count(*) FILTER (WHERE s.state<>'complete') AS failed,
-               COALESCE(sum(s.seen),0)::bigint AS seen, COALESCE(sum(s.new_openings),0)::bigint AS new_openings,
+               COALESCE(sum(s.new_openings),0)::bigint AS new_openings,
                COALESCE(sum(s.closed),0)::bigint AS closed
         FROM rolewatch_index.crawl_steps s WHERE s.run_id=r.id
     ) steps
@@ -1129,14 +1119,14 @@ ADMIN_ROWS = 100
 ADMIN_CRAWL_ROWS = 20
 
 
-@app.get("/api/admin/crawls", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/crawls", dependencies=[Depends(require_admin)], response_model=CrawlHistory)
 def admin_crawls():
     """The index's size and its latest crawls, so the admin sees how far each got and why sources failed."""
     with db(control=True) as conn:
         return {"index": index_summary(conn), "crawls": conn.execute(ADMIN_CRAWLS, (ADMIN_CRAWL_ROWS,)).fetchall()}
 
 
-@app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/match-passes", dependencies=[Depends(require_admin)], response_model=MatchHistory)
 def admin_match_passes():
     """Every account's matching passes, so the admin sees where each one stands and why."""
     with db(control=True) as conn:
@@ -1240,8 +1230,8 @@ def matching_status():
         "monthly" if row["monthly_resumes_at"] else "limit") if row["resumes_at"] else None
     return {
         "matching": row["matching"], "onboarding": onboarding,
-        "index": refresh and {"refreshed_at": refresh["finished_at"], "next_refresh_after": refresh["finished_at"],
-                              "open_jobs": refresh["open_openings"], "sources": refresh["sources"]},
+        "index": refresh and {"refreshed_at": refresh["finished_at"], "open_jobs": refresh["open_openings"],
+                              "sources": refresh["sources"]},
         "checking": {"count": row["checking"], "delay": delay,
                      "resumes_at": {"limit": row["resumes_at"], "monthly": row["monthly_resumes_at"]}.get(delay)},
         "latest_pass": row["latest_pass"], "updated_at": row["updated_at"], "new_since_visit": row["new_since_visit"],

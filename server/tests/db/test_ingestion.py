@@ -320,7 +320,6 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
 
 @pytest.mark.parametrize("previous_state", ["queued", "cancelled", "error"])
 def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_changes(conn, profile, previous_state):
-    from psycopg.types.json import Jsonb
 
     quote = "This role requires experience running Cloud Platform pipelines."
     posting = {**POSTING, "description": quote}
@@ -372,25 +371,14 @@ def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_cl
         totals = api_client.get("/api/jobs/metadata?scope=queues").json()["totals"]
         assert (totals["review"], totals["screened_out"]) == (0, 1)
 
-    question = "Have you led an engineering team?"
-    review = {"outcome": "needs_review", "review_question": question}
-    task, = claim_test_assessments(conn)
-    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
-                 (Jsonb(review), task["version"]))
     assert_screened_out()
-    detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert detail["review_pending"] and detail["review_question"] == question
-
     revised = {**POSTING, "description": "Lead an engineering team."}
     revised_run = enqueue_run(conn, "search")
     assert version_posting(conn, revised, profile, revised_run)
     screening_runs.settle_run(conn, revised_run, collected=True)
     assert_screened_out()
     task, = claim_test_assessments(conn)
-    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
-                 (Jsonb(review), task["version"]))
-    response = api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": task["version"]})
-    assert response.status_code == 200
+    screening_runs.finish_assessment(conn, task, {"outcome": "plausible"})
     job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert (job["id"], job["outcome"]) == (job_id, "plausible")
     assert api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"] == []
@@ -937,7 +925,6 @@ def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn, pro
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):
-    from psycopg.types.json import Jsonb
     from rolewatch.store import posting_id
 
     posting = {**POSTING, "key": "fixture:recovery", "url": "https://example.test/recovery", "location": "Hong Kong"}

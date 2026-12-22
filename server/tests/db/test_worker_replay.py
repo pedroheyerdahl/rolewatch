@@ -642,7 +642,7 @@ def screening_replay(monkeypatch, postings, *, headers=None, profile=DEMO_PROFIL
     monkeypatch.setattr(graph, "assess_fit", assess_fit)
     monkeypatch.setattr(graph, "assess_preference", lambda _envelope: (50, 0))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
+    monkeypatch.setattr(title_triage, "read_titles", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, profile)
@@ -945,7 +945,7 @@ def test_exa_billing_stop_in_eligibility_keeps_the_match(saves_queue_no_search,
         run, = [run for run in match_runs() if run["kind"] == kind]
         assert (run["state"], run["matches"]) == ("partial", 1)
         assert run["error"] == "Some sources or assessments failed."
-        assert run["issues"] == [{"name": "Screening follow-up", "stage": "screening", "category": "exa_billing", "error": None}]
+        assert run["issues"] == [{"name": "Screening follow-up", "category": "exa_billing", "error": None}]
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):
@@ -1147,77 +1147,46 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
             read_form.assert_called_once_with(job_url)
 
 
-def test_search_preserves_review_acceptance_and_application_history(workspace_database, monkeypatch):
-    postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
-    ids = {job["key"]: store.posting_id(job) for job in postings}
-    reviewed_posting = next(job for job in postings if job["key"] == "ambiguous")
-    reviewed_posting["salary_cap"] = {"currency": "USD", "annual_maximum": 150000}
-    snapshot = store.screening_profile(DEMO_PROFILE)
-    snapshot["criteria"]["salary_target"] = 185000
+def test_a_policy_change_rechecks_open_results_and_keeps_application_history(workspace_database, monkeypatch):
+    postings = [job for job in screening_postings() if job["key"] == "agent"]
+    submitted_id = store.posting_id(postings[0])
+    legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States",
+              "salary_cap": {"currency": "USD", "annual_maximum": 150000}}
+    legacy_id = store.posting_id(legacy)
 
     with screening_replay(monkeypatch, postings) as (client, pool):
         def drain():
             while process_next(pool):
                 pass
 
-        def detail(key):
-            return client.get(f"/api/jobs/{ids[key]}").json()
+        def detail(job_id):
+            return client.get(f"/api/jobs/{job_id}").json()
 
         with monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
-            old.setattr(store, "screening_profile", lambda _: snapshot)
             run_id = start_search()
             drain()
-        # Leave an automatic check in the same run while the user keeps a reviewed job.
-        with store.db() as conn:
-            conn.execute("UPDATE assessments SET state='queued' WHERE job_id=%s", (ids["agent"],))
-            conn.execute("""UPDATE assessments SET state='review',attempts=%s,result=result || %s WHERE job_id=%s""",
-                         (screening_runs.MAX_ATTEMPTS, Jsonb({"outcome": "needs_review",
-                          "review_question": "Can you meet the location requirement?"}), ids["ambiguous"]))
-            conn.execute("UPDATE runs SET state='screening',finished_at=NULL WHERE id=%s", (run_id,))
-        waiting = detail("ambiguous")
-        assert waiting["review_pending"] and waiting["review_question"]
-        assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
-        with store.db() as conn:
-            conn.execute("UPDATE assessments SET retry_at=now()+interval '10 minutes' WHERE job_id=%s",
-                         (ids["agent"],))
-        response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
-            "decision": "accept", "version": waiting["version"],
-        })
-        assert response.status_code == 200
-        assert not process_next(pool)
-        cancel_search(run_id)
-        accepted = detail("ambiguous")
-        assert accepted["outcome"] == "plausible" and not accepted["review_question"]
-
-        assert client.patch(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
-        submitted_at = detail("agent")["status_changed_at"]
-        assert submitted_at
-        legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States"}
-        legacy_id = store.posting_id(legacy)
-        with store.db() as conn, monkeypatch.context() as old:
-            old.setattr(store, "POLICY", "previous-policy")
-            assert version_posting(conn, legacy, DEMO_PROFILE, run_id)
-            record_presence(conn, [legacy_id])
-            conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s",
-                         (Jsonb({"outcome": "strong", "location_scope": "unknown"}), legacy_id))
-        old_version = client.get(f"/api/jobs/{legacy_id}").json()["version"]
-        # The source can return the same amount as a decimal. Reuse still checks the original hash.
-        reviewed_posting["salary_cap"] = {"currency": "USD", "annual_maximum": 150000.0}
+            with store.db() as conn:
+                assert version_posting(conn, legacy, DEMO_PROFILE, run_id)
+                record_presence(conn, [legacy_id])
+                conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s",
+                             (Jsonb({"outcome": "strong", "location_scope": "unknown"}), legacy_id))
+        assert client.patch(f"/api/jobs/{submitted_id}/application", json={"status": "Submitted"}).status_code == 200
+        submitted = detail(submitted_id)
+        assert submitted["status_changed_at"]
+        old_version = detail(legacy_id)["version"]
         search_id = start_search()
         drain()
         worker.queue_policy_rechecks()
         drain()
         with store.db() as conn:
             assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (search_id,)).fetchone()["new_versions"] == 0
-            saved = conn.execute(f"""SELECT {SCREENING_INPUT} AS input FROM assessments a WHERE version=%s""",
-                                 (accepted["version"],)).fetchone()["input"]
-            assert saved["profile"] == snapshot
-            assert isinstance(saved["posting"]["salary_cap"]["annual_maximum"], int)
-            # Only the automatic result is decided again under the new policy. The accepted review stays.
             assert conn.execute("SELECT sum(new_versions) AS n FROM runs WHERE kind='rescreen'").fetchone() == {"n": 1}
-        rechecked = client.get(f"/api/jobs/{legacy_id}").json()
+        rechecked = detail(legacy_id)
         assert rechecked["version"] != old_version and rechecked["work_location"]["places"] == [legacy["location"]]
-        assert detail("ambiguous")["version"] == accepted["version"]
-        tracked = detail("agent")
-        assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)
+        tracked = detail(submitted_id)
+        assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted["status_changed_at"])
+        # The source can return the same amount as a decimal, which is not a change.
+        with store.db() as conn:
+            decimal = {**legacy, "salary_cap": {"currency": "USD", "annual_maximum": 150000.0}}
+            assert not store.version_posting(conn, decimal, store.profile_data(conn), search_id)

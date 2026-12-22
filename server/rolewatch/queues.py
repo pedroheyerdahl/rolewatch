@@ -12,7 +12,7 @@ LEFT JOIN assessments current_assessment ON current_assessment.version = j.curre
     AND current_assessment.workspace_id = j.workspace_id
 LEFT JOIN assessments a ON a.version = CASE
     WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
-    WHEN current_assessment.state IN ('queued', 'running', 'review', 'error', 'superseded')
+    WHEN current_assessment.state IN ('queued', 'running', 'error', 'superseded')
         THEN COALESCE(j.previous_assessment_version, j.current_version)
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
@@ -53,7 +53,7 @@ APPLICATIONS = f"{DECIDED} AND NOT ({SKIPPED})"
 OPEN = f"{AWAITING_DECISION} AND {ON_BOARD}"
 INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
-AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
+AUTOMATED = "j.restore_override IS NULL"
 LOCATION_SCOPE = "a.result->>'location_scope'"
 POSTING_UNVERIFIED = "(a.result ? 'detail_pending')"
 WORKDAY_REPLACEMENT_PENDING = """(current_assessment.state IN ('queued','running','error')
@@ -75,14 +75,9 @@ CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} I
     AND {QUESTION_FACT_ID} IS NOT NULL AND {POSTING_UNVERIFIED} IS NOT TRUE"""
 UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
-REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
-REVIEW_PENDING = "current_assessment.state='review'"
-ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 # The outcomes that put a job in the inbox.
 INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
-INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
-    OR (a.state='complete' AND a.result->>'outcome' IN {INBOX_OUTCOMES}))"""
-NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
+INBOX_ASSESSMENT = f"(a.state='complete' AND a.result->>'outcome' IN {INBOX_OUTCOMES})"
 # A cancelled recheck or a manual restore keeps the previous result. An active recheck keeps a location-confirmed
 # result visible until the new result arrives.
 SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT IN ('queued','running')
@@ -90,8 +85,8 @@ SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT 
         SELECT FROM jsonb_array_elements(a.result->'unknowns') u
         WHERE u->>'criterion' IN {LOCATION_CRITERIA})))"""
 TO_REVIEW = f"""{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
-    AND (({POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
-         OR a.result->>'reviewed_by_user'='true')) OR j.restore_override IS NOT NULL)"""
+    AND {POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
+    OR j.restore_override IS NOT NULL)"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"

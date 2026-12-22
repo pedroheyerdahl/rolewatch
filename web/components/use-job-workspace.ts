@@ -34,7 +34,7 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
       .filter(
         (value) =>
           STATUSES.some((status) => status === value) ||
-          ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Closed'].includes(value),
+          ['Ready to review', 'Restored', 'Screened out', 'Closed'].includes(value),
       ),
   };
   const q = searchParams.get('q') || '';
@@ -65,7 +65,7 @@ export function useJobFilters(queue: keyof typeof JOB_VIEWS) {
 }
 
 type CompanyAction = 'cover' | 'avoid';
-type ReviewDecision = 'accept' | 'yes' | 'no';
+type ReviewDecision = 'yes' | 'no';
 type QueueDecision = 'skip' | 'restore';
 export type JobAction = CompanyAction | ReviewDecision | QueueDecision | 'application';
 export type JobActions = ReturnType<typeof useJobActions>;
@@ -217,20 +217,13 @@ export function useJobActions({
             decision,
             version: job.version,
           });
-          const answered = decision !== 'accept';
-          if (answered) {
-            await queryClient.cancelQueries({ queryKey: jobKey });
-            queryClient.setQueryData<JobDetail>(
-              jobKey,
-              (current) => current && { ...current, profile_question: null },
-            );
-          }
-          setNotice({
-            message: answered ? 'Profile updated' : 'Job kept',
-            jobId: job.id,
-            recoverFocus: answered,
-          });
-          if (answered) await queryClient.invalidateQueries({ queryKey: ['profile'] });
+          await queryClient.cancelQueries({ queryKey: jobKey });
+          queryClient.setQueryData<JobDetail>(
+            jobKey,
+            (current) => current && { ...current, profile_question: null },
+          );
+          setNotice({ message: 'Profile updated', jobId: job.id, recoverFocus: true });
+          await queryClient.invalidateQueries({ queryKey: ['profile'] });
         } finally {
           refreshJobs(matchingQuery.queryKey);
           await refreshQueries(queryClient, jobKey);

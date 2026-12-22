@@ -107,7 +107,7 @@ def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(c
     partial = api_client.get(url).json()["all"]
     assert partial["analyzed"] == 2
     assert {skill["name"] for skill in partial["skills"]} == {"Python", "Kubernetes"}
-    assert api_client.post(url).json() == {"saved": 1, "more": False}
+    assert api_client.post(url).json() == {"saved": 1, "more": False, "analysis_error": None}
     report = api_client.get(url).json()
     assert report["all"]["analyzed"] == 3
     assert [(role["title"], role["applications"]) for role in report["roles"]] == [("Senior Data Engineer", 4)]
@@ -120,11 +120,11 @@ def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(c
     )
     assert kubernetes["profile_evidence"] == [facts[1]["text"]]
     assert kubernetes["suggestion"] == "Demonstrate cluster administration."
-    assert api_client.post(url).json() == {"saved": 0, "more": False}
+    assert api_client.post(url).json() == {"saved": 0, "more": False, "analysis_error": None}
     assert calls == [{"j1", "j2", "empty"}, {"j2"}]
     store.save_profile(conn, {"facts": facts, "languages": [], "missing_skills": ["Python"]})
     assert api_client.get(url).json()["all"]["analyzed"] == 0
-    assert api_client.post(url).json() == {"saved": 3, "more": False}
+    assert api_client.post(url).json() == {"saved": 3, "more": False, "analysis_error": None}
     python = next(skill for skill in api_client.get(url).json()["all"]["skills"] if skill["id"] == "python")
     assert (python["fit"], python["profile_evidence"]) == ("missing", [])
     conn.execute("UPDATE jobs SET description_digest=%s WHERE id='j1'",
@@ -189,8 +189,8 @@ def test_overlapping_skill_reports_only_call_the_model_once(workspace_database, 
             overlapping = client.post(f"{url}?days=all")
         finally:
             finish.set()
-        assert first.result().json() == {"saved": 1, "more": False}
+        assert first.result().json() == {"saved": 1, "more": False, "analysis_error": None}
     assert overlapping.status_code == 409
-    assert client.post(f"{url}?days=all").json() == {"saved": 0, "more": False}
+    assert client.post(f"{url}?days=all").json() == {"saved": 0, "more": False, "analysis_error": None}
     assert client.get(url).json()["all"]["analyzed"] == 1
     assert len(calls) == 1

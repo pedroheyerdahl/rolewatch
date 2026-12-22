@@ -1,5 +1,6 @@
 import { statsMessages } from '../lib/stats-messages';
 import { translate } from '../lib/locale';
+import type { ApplicationReport } from '../lib/types';
 import { useFormatLocale, useLocale, useT } from './locale-provider';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -20,16 +21,6 @@ import {
   usePlotArea,
   useXAxisTicks,
 } from 'recharts';
-
-export type ApplicationReport = {
-  applications: number;
-  undated: number;
-  interview_or_later: number;
-  offers: number;
-  outcomes: { label: string; count: number }[];
-  flow: { stage: string; counts: number[] }[];
-  volume: { date: string; count: number }[];
-};
 
 const stageColor = 'var(--status-submitted-ink)';
 const outcomeColors = [

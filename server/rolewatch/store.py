@@ -103,6 +103,15 @@ def _title_similarity(conn, _version):
     conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
 
 
+def _drop_review_state(conn, _version):
+    # Nothing asks a person to accept a result since December 5. The jobs that waited on one keep their result, and a job
+    # someone declined keeps its own status. The next release drops the empty review column.
+    conn.execute("""UPDATE public.assessments SET result=result-'review_question',
+                        state=CASE state WHEN 'review' THEN 'complete' ELSE state END
+                    WHERE state='review' OR result ? 'review_question';
+                    UPDATE public.assessments SET state='cancelled',result=NULL,review=NULL WHERE review IS NOT NULL""")
+
+
 # Jobs saved before the shared index carry their board payload instead of an index version. The ones the index knows get
 # the version they were read from, the ones a person decided on stay as they are, and the rest are deleted.
 _OLD_JOB = "NOT j.posting ? 'index_board_version'"
@@ -111,7 +120,7 @@ _UNTOUCHED = """j.status='Not applied yet' AND j.next_action IS NULL AND j.resto
     AND NOT EXISTS (SELECT FROM decision_feedback d WHERE (d.workspace_id,d.job_id)=(j.workspace_id,j.id))
     AND NOT EXISTS (SELECT FROM application_skill_analysis s WHERE (s.workspace_id,s.job_id)=(j.workspace_id,j.id))
     AND NOT EXISTS (SELECT FROM assessments a WHERE (a.workspace_id,a.job_id)=(j.workspace_id,j.id)
-                    AND (a.review IS NOT NULL OR a.result->>'reviewed_by_user'='true'))"""
+                    AND a.result->>'reviewed_by_user'='true')"""
 
 
 def _retire_old_jobs(conn, _version):
@@ -153,7 +162,7 @@ def _retire_old_jobs(conn, _version):
 
 
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
-              (82, _title_similarity), (83, _retire_old_jobs))
+              (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921
@@ -774,7 +783,6 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
           AND j.next_action IS NULL AND j.restore_override IS NULL
           AND NOT EXISTS (SELECT FROM application_events e WHERE e.job_id=j.id)
           AND NOT EXISTS (SELECT FROM decision_feedback d WHERE d.job_id=j.id)
-          AND NOT EXISTS (SELECT FROM assessments a WHERE a.job_id=j.id AND a.review IS NOT NULL)
         RETURNING j.id,j.identity_keys""", (applied_id, copy_ids)).fetchall()
     if not copies:
         return
@@ -1084,11 +1092,7 @@ def replace_assessment(conn, job_id, previous, version):
         UPDATE jobs j SET current_version=%s,previous_assessment_version=COALESCE((
             SELECT a.version FROM assessments a
             WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
-              AND a.result IS NOT NULL AND (
-                a.state='complete' OR
-                (j.previous_assessment_version IS NULL
-                    AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
-            )
+              AND a.result IS NOT NULL AND a.state='complete'
         ),j.previous_assessment_version)
         WHERE j.id=%s
     """, (version, job_id))
@@ -1097,7 +1101,6 @@ def replace_assessment(conn, job_id, previous, version):
         UPDATE assessments a SET input=NULL,description_digest=NULL FROM jobs j
         WHERE j.id=%s AND a.job_id=j.id AND a.input IS NOT NULL AND a.state IN ('cancelled','superseded')
           AND a.version<>j.current_version AND a.version IS DISTINCT FROM j.previous_assessment_version
-          AND a.review IS NULL AND NOT COALESCE(a.result ? 'review_question',false)
     """, (job_id,))
 
 
@@ -1174,8 +1177,7 @@ def screening_posting(posting, *, conn=None):
 # An unverified Workday listing starts pending. Its verified page contributes a digest when available.
 WORKDAY_PAGE = "workday_page"
 WORKDAY_READY_RETRY = """%(page_ready)s AND assessments.state='complete'
-    AND assessments.result ? 'detail_pending' AND assessments.review IS NULL
-    AND assessments.result->>'reviewed_by_user' IS DISTINCT FROM 'true'"""
+    AND assessments.result ? 'detail_pending'"""
 
 
 def workday_page_ready(posting):
@@ -1272,8 +1274,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
         previous = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body,
                                            state,result FROM assessments a
                                     WHERE job_id=%s AND version IN (%s,%s)
-                                    AND (input->>'policy'=%s OR review IS NOT NULL)
-                                    AND state IN ('queued','running','complete','review')
+                                    AND input->>'policy'=%s
+                                    AND state IN ('queued','running','complete')
                                     ORDER BY (version=%s) DESC LIMIT 1""",
                                 (job_id, current_version, previous_version, POLICY, current_version)).fetchone()
         if previous:
@@ -1283,22 +1285,17 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
                 old_posting = with_board_facts(old_posting, conn=conn)
             except LookupError:  # The index no longer holds the version needed to rebuild the context.
                 old_posting = None
-            previous_policy = previous["input"].get("policy")
-            if old_posting is not None and assessment_version(old_posting, old_profile, previous_policy) == previous["version"]:
+            if old_posting is not None and assessment_version(old_posting, old_profile, POLICY) == previous["version"]:
                 previous_result = previous["result"] or {}
                 conflict = (previous["input"].get("preference_conflict") if previous["state"] in ("queued", "running")
                             else previous_result.get("preference_conflict"))
-                if (conflict and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
-                        and old_posting.get("description") == material.get("description")):
+                if conflict and old_posting.get("description") == material.get("description"):
                     envelope["preference_conflict"] = conflict
-                if previous_policy != POLICY:
-                    old_profile = screening_profile(old_profile)
                 reusable = old_profile == profile or (
-                    previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
+                    old_profile.get("criteria") == profile["criteria"]
                     and previous["state"] == "complete"
                     and previous_result.get("outcome") == "excluded"
                     and previous_result.get("exclusion_basis") == "criteria"
-                    and not previous_result.get("reviewed_by_user")
                 )
                 if (previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))

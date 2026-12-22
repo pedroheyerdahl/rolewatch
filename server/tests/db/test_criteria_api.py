@@ -523,9 +523,9 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     job_id, queued = ingest_fixture(conn, POSTING, profile, store.enqueue_run(conn, "search"))
     assert queued
     record_presence(conn, [job_id])
-    version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
+    version = conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"plausible"}'
+                              RETURNING version""").fetchone()["version"]
     path = f"/api/jobs/{job_id}"
-    assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
     for description in ("Build a new data platform.", "Lead the analytics team."):
         changed = {**POSTING, "description": description}
         assert ingest_fixture(conn, changed, profile, store.enqueue_run(conn, "search")) == (job_id, True)

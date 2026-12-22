@@ -326,7 +326,7 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s",
                           index_match.fact_steps()[0])) == 2
     assert index_facts.refresh_location_keys()
-    monkeypatch.setattr(title_triage, "read_batch", lambda *_: (set(), {}))
+    monkeypatch.setattr(title_triage, "read_titles", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
     monkeypatch.setattr(worker, "ScreeningAttempt", lambda **kw: graph.ScreeningAttempt(
         **kw, read_form=lambda _: Form(state="no_reader"), research=lambda *a, **k: (None, None)))
@@ -376,7 +376,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         pytest.fail("The backtest must not triage or screen")
 
     monkeypatch.setattr(index_match, "query_vectors", query)
-    monkeypatch.setattr(title_triage, "read_batch", unexpected)
+    monkeypatch.setattr(title_triage, "read_titles", unexpected)
     monkeypatch.setattr(worker, "SCREENING_GRAPH", SimpleNamespace(invoke=unexpected))
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
@@ -484,7 +484,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         title_batches.append(batch)
         raise TimeoutError
 
-    monkeypatch.setattr(title_triage, "read_batch", unavailable)
+    monkeypatch.setattr(title_triage, "read_titles", unavailable)
     posting, = index_postings("""SELECT posting,description_digest FROM rolewatch_index.posting_versions
                                   WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
@@ -517,7 +517,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     profile["criteria"]["pay_period"] = "monthly"
     run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
-    assert title_batches == [("Engineer 2", "Engineer 3")]
+    assert title_batches == [["Engineer 2", "Engineer 3"]]
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         store.record_status(conn, job_id, "Decided not to apply")

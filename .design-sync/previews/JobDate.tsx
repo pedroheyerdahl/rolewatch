@@ -13,7 +13,6 @@ const job = {
   posting_status: null,
   fit: { role: 'target', requirements: 'met', location: 'eligible', pay: 'unknown' },
   closed_at_stage: null,
-  review_pending: false,
   status_changed_at: null,
   screened_out: false,
   restored: false,
