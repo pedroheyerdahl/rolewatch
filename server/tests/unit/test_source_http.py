@@ -33,7 +33,7 @@ def host_waits(monkeypatch):
             waits.append(seconds)
             clock[0] += seconds
 
-        def notify(self):
+        def notify(self, _count):
             pass
 
     monkeypatch.setattr(source_http, "monotonic", lambda: clock[0])
