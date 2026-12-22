@@ -32,10 +32,10 @@ at a separate database.
 
 To enable landing page analytics, add `rolewatch.app` in Umami Cloud and set
 `UMAMI_WEBSITE_ID` to the tracking code’s website ID on the Railway web service.
-Start the Umami funnel with the landing path for the language
-you want to measure (`/` for English, `/pt-br` for Brazilian Portuguese, or `/es` for Spanish), followed by
-`signup-cta-clicked` and `signup-completed`. Use `signup-completed` as
-the conversion event in the Attribution report. With the
+Start the Umami funnel with the landing path for the language you want to
+measure (`/` for English, `/pt-br` for Brazilian Portuguese, or `/es` for
+Spanish), followed by `signup-cta-clicked` and `signup-completed`. Use
+`signup-completed` as the conversion event in the Attribution report. With the
 signed-out preview on, the landing button reports `preview-cta-clicked` instead. The completion
 event counts a newly created workspace after sign-in succeeds and carries the
 campaign tags from the landing signup click.
@@ -142,9 +142,9 @@ a full crawl is three hours old and still has no report.
 ### Pilot access and usage
 
 Anyone with a verified email address can sign up. To cap total workspaces, set
-`ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to a positive value on the API. The cap includes existing workspaces, and **Admin** shows it under
-**Workspaces**. Paid calls share the
-[daily inference ceiling](#daily-inference-ceiling).
+`ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to a positive value on the API. The cap
+includes existing workspaces, and **Admin** shows it under **Workspaces**. Paid
+calls share the [daily inference ceiling](#daily-inference-ceiling).
 
 Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
