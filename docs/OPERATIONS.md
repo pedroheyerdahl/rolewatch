@@ -570,7 +570,9 @@ The backup script uses virtual-hosted bucket URLs and the `auto` region. Set a d
 `0 3 * * *` for 03:00 UTC.
 
 The service rotates through seven PostgreSQL dumps, one per day of the week in
-UTC. Use its `Verified backup` log to confirm the latest upload and check for
+UTC. Only Sunday's (`daily-7.dump`) holds the job index embeddings, almost half of an
+archive's size. The other six hold everything else, and a restore from one adds Sunday's embeddings
+([below](#restore-the-embeddings)). Use its `Verified backup` log to confirm the latest upload and check for
 backups older than 26 hours. Each month and before changing or removing important
 data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
@@ -596,6 +598,19 @@ Have the database administrator install pgvector in the target database. Load
 the archive with `pg_restore --no-owner --no-comments --exit-on-error` as the
 application login so it owns the restored objects. Keep the archived object
 grants enabled. Account for writes made after the backup.
+
+<a id="restore-the-embeddings"></a>
+An archive from Monday to Saturday restores `rolewatch_index.embeddings` empty. Before starting the
+worker, load Sunday's, then make its next pass queue every open posting:
+
+```sh
+pg_restore --data-only --schema=rolewatch_index --table=embeddings --exit-on-error \
+    --dbname="$DATABASE_URL" daily-7.dump
+psql "$DATABASE_URL" -c "DELETE FROM rolewatch_index.opening_work_revisions WHERE job='embeddings'"
+```
+
+The pass buys only the embeddings added since Sunday, under $4 for the busiest week of December 2026 after the
+first import. Without Sunday's archive it buys them all, about $20.
 
 Compare the restored schema version with the release you plan to start. If the archive is older than the target
 release, run [the upgrade](#schema-upgrades-and-backfills) before starting the API and worker; an archive older than

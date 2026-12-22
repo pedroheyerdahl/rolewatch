@@ -12,12 +12,16 @@ export AWS_CONFIG_FILE="$scratch/aws-config"
 export AWS_DEFAULT_REGION=auto
 aws configure set default.s3.addressing_style virtual
 
+weekday=$(date -u +%u)
+# Embeddings are almost half an archive and a saved one never changes, so only the archive for Sunday holds them.
+set --
+[ "$weekday" = 7 ] || set -- --exclude-table-data=rolewatch_index.embeddings
+
 archive="$scratch/rolewatch.dump"
 pg_dump --dbname="$DATABASE_URL" --format=custom --compress=zstd:3 \
-    --no-owner --file="$archive"
+    --no-owner --file="$archive" "$@"
 pg_restore --list "$archive" >/dev/null
 
-weekday=$(date -u +%u)
 key="rolewatch/daily-$weekday.dump"
 aws --endpoint-url "$BACKUP_ENDPOINT" s3 cp "$archive" "s3://$BACKUP_BUCKET/$key" --only-show-errors
 bytes=$(aws --endpoint-url "$BACKUP_ENDPOINT" s3api head-object \
