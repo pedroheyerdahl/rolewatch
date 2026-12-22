@@ -1499,35 +1499,54 @@ def match_facts(conn, opening_ids, step_digests):
         yield row, board, saved
 
 
-def unchecked_versions(conn, step_digest, after, limit):
-    """The next open openings after `after`, by ID, whose current version has no saved location read at the step and
-    that code has not checked at it. A version waiting for its Workday page has no read key yet and is left out."""
+# Past every entry ID, so a pass that starts at the newest entry pages by index like the pages after it.
+NEWEST_WORK = 2**63 - 1
+
+
+def queue_all_on_change(conn, job, revision):
+    """Queue every open opening for the job when the revision of what it computes changed, such as its rules or its
+    model. Returns whether it did. Triggers queue each opening that changes in between."""
+    if not conn.execute("""INSERT INTO rolewatch_index.opening_work_revisions AS r (job,revision) VALUES (%s,%s)
+                           ON CONFLICT (job) DO UPDATE SET revision=EXCLUDED.revision
+                           WHERE r.revision<>EXCLUDED.revision""", (job, revision)).rowcount:
+        return False
+    conn.execute("""INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                    SELECT %s,id FROM rolewatch_index.openings WHERE state='open' ORDER BY id""", (job,))
+    return True
+
+
+def opening_work(conn, job, limit, before=NEWEST_WORK):
+    """The job's newest queued openings, before the entry ID `before`. An opening can be queued more than once."""
+    return conn.execute("""SELECT id,opening_id FROM rolewatch_index.opening_work
+                           WHERE job=%s AND id<%s ORDER BY id DESC LIMIT %s""", (job, before, limit)).fetchall()
+
+
+def finish_opening_work(conn, job, work):
+    """Drop the entries a job is done with. A change since it read them added an entry of its own, which stays."""
+    conn.execute("DELETE FROM rolewatch_index.opening_work WHERE job=%s AND id=ANY(%s)",
+                 (job, [entry["id"] for entry in work]))
+
+
+def unchecked_versions(conn, step_digest, opening_ids):
+    """The open ones of these openings whose current version has no saved location read at the step. A version waiting
+    for its Workday page has no read key yet and is left out."""
     return conn.execute("""
         SELECT o.id AS opening_id,b.version,b.location_digest
         FROM rolewatch_index.openings o
         CROSS JOIN LATERAL (
             SELECT b.version,b.location_digest FROM rolewatch_index.version_board_facts b
             WHERE (b.version,b.opening_id)=(o.current_version,o.id) AND b.revision=%(board_revision)s
-              AND b.location_digest IS NOT NULL AND b.location_checked IS DISTINCT FROM %(step)s
+              AND b.location_digest IS NOT NULL
+              -- Checks made before the queue, which nothing marks any more: they spare its first pass a day of rechecks.
+              AND b.location_checked IS DISTINCT FROM %(step)s
               AND NOT EXISTS (SELECT FROM rolewatch_index.saved_facts f
                               WHERE f.step_digest=%(step)s AND f.read_digest=b.location_digest)
             LIMIT 1  -- Keeps a lookup per opening: unlimited, the planner hashes the whole facts table.
         ) b
-        WHERE o.state='open' AND o.id>%(after)s
-        ORDER BY o.id LIMIT %(limit)s
-    """, {"step": step_digest, "after": after, "limit": limit,
+        WHERE o.state='open' AND o.id=ANY(%(ids)s)
+        ORDER BY o.id
+    """, {"step": step_digest, "ids": opening_ids,
           "board_revision": index_version.BOARD_FACTS_REVISION}).fetchall()
-
-
-def mark_location_checked(conn, step_digest, rows):
-    """Record that code checked these versions at the step and could not settle them, so the next check skips them
-    until their read key or the step changes."""
-    conn.execute("""
-        UPDATE rolewatch_index.version_board_facts b SET location_checked=%(step)s
-        FROM unnest(%(ids)s::bigint[],%(versions)s::text[]) checked(opening_id,version)
-        WHERE (b.version,b.opening_id)=(checked.version,checked.opening_id)
-    """, {"step": step_digest, "ids": [row["opening_id"] for row in rows],
-          "versions": [row["version"] for row in rows]})
 
 
 def demand_detail_reads(conn, versions):
@@ -1650,26 +1669,48 @@ def coverage_rows(conn, step_digest):
         yield from cursor
 
 
-def keys_due_versions(conn, step_digest, detail_digest, keys_revision, limit, opening_ids=None):
-    """Stream the open index's current versions with a saved read at the step whose location keys are missing or no
-    longer match their rules or saved location and detail reads, newest first."""
-    scope = "o.id=ANY(%(ids)s) AND" if opening_ids is not None else ""
-    with conn.cursor("keys_due_versions") as cursor:
-        cursor.execute(f"""
-            SELECT v.opening_id
-            FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-            JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
-            JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=b.location_digest
-            WHERE o.state='open' AND b.revision=%(board_revision)s AND {scope} NOT EXISTS (
-                SELECT FROM rolewatch_index.location_keys k
-                WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
-                  AND k.reads_saved=({LOCATION_READS_SAVED}))
-            ORDER BY v.seen_at DESC,v.opening_id DESC
-            LIMIT %(limit)s
-        """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision,
-              "limit": limit, "ids": opening_ids, "board_revision": index_version.BOARD_FACTS_REVISION})
-        yield from cursor
+def queue_saved_reads(conn, steps, revision):
+    """Queue the openings whose location keys may miss a read saved since the last call, or every one after a rules or
+    reader change. Returns the horizon: each read an older transaction saved is queued by now."""
+    # Taken before the reads are, so one that commits meanwhile is at or past the horizon and is queued next time.
+    horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
+    if not queue_all_on_change(conn, "location_keys", revision):
+        conn.execute("""
+            INSERT INTO rolewatch_index.opening_work (job,opening_id)
+            WITH saved AS MATERIALIZED (
+                SELECT step_digest,read_digest FROM rolewatch_index.saved_facts
+                WHERE step_digest=ANY(%(steps)s) AND saved_xid >= (
+                    SELECT reads_before FROM rolewatch_index.opening_work_revisions WHERE job='location_keys')
+            ), carrying AS (
+                SELECT b.opening_id,b.version FROM saved s
+                JOIN rolewatch_index.version_board_facts b ON b.location_digest=s.read_digest
+                UNION
+                SELECT v.opening_id,v.version FROM saved s
+                JOIN rolewatch_index.posting_versions v ON v.read_digest=s.read_digest
+            )
+            SELECT 'location_keys',o.id FROM carrying c
+            JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(c.opening_id,c.version) AND o.state='open'
+        """, {"steps": list(steps)})
+    conn.execute("UPDATE rolewatch_index.opening_work_revisions SET reads_before=%s WHERE job='location_keys'", (horizon,))
+    return horizon
+
+
+def keys_due_openings(conn, step_digest, detail_digest, keys_revision, opening_ids):
+    """The open ones of these openings with a saved read at the step whose current version's location keys are missing
+    or no longer match their rules or saved location and detail reads."""
+    return [row["opening_id"] for row in conn.execute(f"""
+        SELECT v.opening_id
+        FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+        JOIN rolewatch_index.version_board_facts b USING (version,opening_id)
+        JOIN rolewatch_index.saved_facts f ON f.step_digest=%(step)s AND f.read_digest=b.location_digest
+        WHERE o.state='open' AND b.revision=%(board_revision)s AND o.id=ANY(%(ids)s) AND NOT EXISTS (
+            SELECT FROM rolewatch_index.location_keys k
+            WHERE (k.opening_id,k.version)=(v.opening_id,v.version) AND k.revision=%(keys_revision)s
+              AND k.reads_saved=({LOCATION_READS_SAVED}))
+        ORDER BY o.id
+    """, {"step": step_digest, "detail": detail_digest, "keys_revision": keys_revision, "ids": opening_ids,
+          "board_revision": index_version.BOARD_FACTS_REVISION})]
 
 
 # Openings with reads newer than both the complete scan and the scan that wrote their own keys.
@@ -1685,11 +1726,13 @@ STALE_KEY_OPENINGS = """
 
 
 class LocationKeys(NamedTuple):
-    """A scan's keys and snapshot horizon. Only a complete scan advances the horizon for all rows."""
+    """A scan's keys, its snapshot horizon and the queue entries it covered. The scan that empties the queue carries
+    `reads_before`, the horizon it advances for all rows."""
     scan_id: UUID
     horizon: str
     rows: list
-    complete: bool
+    work: list
+    reads_before: str | None
 
 
 def start_location_keys_scan(conn):
@@ -1706,7 +1749,7 @@ def save_location_keys(conn, keys, revision):
     if not conn.execute("""UPDATE rolewatch_index.location_keys_scan
                            SET snapshot_xmin=COALESCE(%s,snapshot_xmin)
                            WHERE scan_id=%s RETURNING 1""",
-                        (keys.horizon if keys.complete else None, keys.scan_id)).fetchone():
+                        (keys.reads_before, keys.scan_id)).fetchone():
         return False
     with conn.cursor() as cursor:
         cursor.executemany("""
@@ -1720,12 +1763,13 @@ def save_location_keys(conn, keys, revision):
     return True
 
 
-def prune_location_keys(conn):
-    """Drop the keys of versions that are no longer an open opening's current version."""
-    return conn.execute("""
-        DELETE FROM rolewatch_index.location_keys k WHERE NOT EXISTS (
+def finish_location_keys_work(conn, work):
+    """Retire a published scan's queue entries, with the keys of versions their openings no longer show."""
+    conn.execute("""
+        DELETE FROM rolewatch_index.location_keys k WHERE k.opening_id=ANY(%s) AND NOT EXISTS (
             SELECT FROM rolewatch_index.openings o WHERE (o.id,o.current_version)=(k.opening_id,k.version) AND o.state='open'
-        )""").rowcount
+        )""", ([entry["opening_id"] for entry in work],))
+    finish_opening_work(conn, "location_keys", work)
 
 
 def postings_for_facts(conn, refs, *, active=False, board=False):

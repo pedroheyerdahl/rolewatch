@@ -120,10 +120,9 @@ immediately and retry after midnight UTC. Provider credit refusals are separate.
 least $1 and over twice its median settled spend for the prior seven UTC days.
 
 The index buys no location read ahead of a screening. Every hour, independent
-of crawls, the worker checks each open version that has no location read with
+of crawls, the worker checks each new or changed open version that has no location read with
 code alone: it carries an earlier read the reader still holds or saves a clear
-location, and marks the rest in `version_board_facts.location_checked`, so the
-next pass skips them until their read key or the location step changes. The
+location, and leaves the rest until their read key or the location step changes. The
 pass needs no budget or model key and resumes where a restart cut it. It logs
 `index_locations_checked` with the versions carried, settled and left waiting.
 A waiting version is read by the first screening that reaches it, charged to
@@ -434,6 +433,14 @@ must run `CREATE EXTENSION IF NOT EXISTS vector` in the application database
 before its first migration, since the application login cannot. The image must also
 provide `pg_trgm`, which a migration installs.
 
+The location check, the location keys and the embeddings each need something for every open posting. Triggers on
+`openings` and `version_board_facts` add an entry to `rolewatch_index.opening_work` for each of these jobs when an
+opening is added, reopened, closed or shows a new version. Each job reads only its own entries and deletes them once
+the work is saved, so a pass that is cut short resumes. When a job's rules, reader or model change, the revision it
+keeps in `opening_work_revisions` no longer matches and it queues every open posting once. Entries that stay for many
+hours mean the job is failing or out of budget:
+`SELECT job, count(*) FROM rolewatch_index.opening_work GROUP BY job`.
+
 The worker saves embeddings as `halfvec` for open postings still missing an
 embedding for their current version. It checks every hour, independent of
 crawls, and runs again at once while a pass embedded some. Embedding spend counts against the background share of the
@@ -529,9 +536,9 @@ its next sighting fills. A unit test in
 and worker activate the revision at startup.
 A changed revision also invalidates the location keys used for matching. Until
 each posting's keys are rebuilt, it passes the location prefilter and loses any
-confirmed-location ranking boost. Each location-key scan rebuilds keys for up
-to 50,000 openings, and every hourly reads selection publishes scans until none
-are due before it starts the paid reads, which can run for an hour or fail, so a
+confirmed-location ranking boost. Each location-key scan covers up to 50,000
+queued openings, and every hourly reads selection publishes scans until the
+queue is empty before it starts the paid reads, which can run for an hour or fail, so a
 new revision is caught up at the start of that selection. A catch-up that fails or does not finish records
 the urgent stop `index_location_keys_failed`.
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the

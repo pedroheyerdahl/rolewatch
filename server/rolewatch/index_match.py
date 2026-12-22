@@ -209,46 +209,43 @@ def vector_text(vector):
     return "[" + ",".join(map(str, vector)) + "]"
 
 
-def _versions_to_embed(conn, after, model):
-    """The next window of open openings after `after`, with the current versions among them that lack an embedding.
-
-    The window comes from the primary key first, so each page reads a few rows and never joins the whole index."""
-    ids = [row["id"] for row in conn.execute("""
-        SELECT id FROM rolewatch_index.openings WHERE state='open' AND id > %s ORDER BY id LIMIT %s
-    """, (after, EMBEDDING_BATCH))]
-    if not ids:
-        return [], None
+def _versions_to_embed(conn, work, model):
+    """The current versions of these queued openings that lack an embedding."""
     return index_text.describe(conn, conn.execute(f"""
         SELECT o.id,v.embedding_key,v.posting,vt.body AS description_body
         FROM rolewatch_index.openings o
         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         {index_text.TEXT_JOIN}
-        WHERE o.id = ANY(%(ids)s) AND NOT EXISTS (
+        WHERE o.state='open' AND o.id = ANY(%(ids)s) AND NOT EXISTS (
             SELECT FROM rolewatch_index.embeddings e WHERE e.text_digest=v.embedding_key AND e.model=%(model)s
         )
         ORDER BY o.id
-    """, {"ids": ids, "model": model})), ids[-1]
+    """, {"ids": [entry["opening_id"] for entry in work], "model": model}))
 
 
 def embed_openings(check_cancelled):
-    """Fill missing current embeddings for open postings, saving each request before advancing."""
+    """Fill missing current embeddings for the queued open postings, saving each request before advancing. A page a
+    stop or a failure cut short stays queued."""
     if not daily_ceilings(datetime.now(UTC).date())[1]:
         return 0
 
-    after, total, error = 0, 0, None
+    before, total, error = index_store.NEWEST_WORK, 0, None
     model = embedding_model()
     pending = set()
     with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET),
           ThreadPoolExecutor(max_workers=EMBEDDING_CONCURRENCY) as pool):
+        with db(control=True) as conn:
+            index_store.queue_all_on_change(conn, "embeddings", model)
         while error is None:
             check_cancelled()
             with db(control=True) as conn:
-                page, last = _versions_to_embed(conn, after, model)
-            if last is None:
-                break
-            after = last
+                if not (work := index_store.opening_work(conn, "embeddings", EMBEDDING_BATCH, before)):
+                    break
+                before = work[-1]["id"]
+                if not (page := _versions_to_embed(conn, work, model)):
+                    index_store.finish_opening_work(conn, "embeddings", work)
             if page:
-                pending.add(pool.submit(copy_context().run, _embed_page, page, model, check_cancelled))
+                pending.add(pool.submit(copy_context().run, _embed_page, page, work, model, check_cancelled))
             if len(pending) >= EMBEDDING_CONCURRENCY:
                 done, pending = wait(pending, return_when=FIRST_COMPLETED)
                 total, error = _settle_pages(done, total, error)
@@ -261,7 +258,7 @@ def embed_openings(check_cancelled):
     return total
 
 
-def _embed_page(page, model, check_cancelled):
+def _embed_page(page, work, model, check_cancelled):
     """Embed one page's missing versions, saving each request as it returns.
 
     Returns how many it saved and the budget or provider error that cut it short, if any."""
@@ -286,6 +283,8 @@ def _embed_page(page, model, check_cancelled):
                   # Pages that share a text insert the same keys, so insert in key order to never deadlock.
                   for key, vector in sorted(zip(keys[offset:end], vectors, strict=True), key=lambda pair: pair[0])])
         offset = end
+    with db(control=True) as conn:
+        index_store.finish_opening_work(conn, "embeddings", work)
     return offset, None
 
 

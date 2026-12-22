@@ -13,17 +13,16 @@ from .posting_facts import PostingFacts
 from .store import db
 from .telemetry import event, failure_reason
 
-# Location keys one facts scan computes. A rules change recomputes them over several scans, keeping the rest meanwhile.
+# Queued openings one location keys scan covers. A rules change queues them all, over several scans.
 KEYS_PER_SCAN = 50_000
-# More scans than the open index can need, so a scan that keeps finding the same keys due ends with a stop.
+# More scans than the open index can need, so a queue that never empties ends with a stop.
 MAX_KEY_SCANS = 100
 DEMAND_PER_POLL = 500
 CARRY_PAGE = 500
-# Versions one page of the code check loads.
+# Queued openings one page of the code check, or of the search for keys due, loads.
 CHECK_PAGE = 1000
 # Pages one selection checks, about an hour. The first check of the whole index takes over a day, and the location
-# keys, demanded details and coverage report of the same selection must not wait behind it. Each selection first skips
-# the versions already settled, up to a few minutes late in that check, so a smaller slice would spend more on that.
+# keys, demanded details and coverage report of the same selection must not wait behind it.
 CHECK_PAGES = 120
 
 
@@ -69,31 +68,32 @@ def settle_silent(backlog):
 
 
 def settle_locations():
-    """Check every open version that has no location read with code alone: carry an earlier read the reader still
-    holds, or save a clear location. Both are free, so they never wait on a budget. A version neither settles is marked
-    checked and waits for the first screening that reaches it, whose read is saved for everyone. Returns True when it
-    stopped at CHECK_PAGES with versions left, which the next selection checks."""
+    """Check every queued open version that has no location read with code alone: carry an earlier read the reader still
+    holds, or save a clear location. Both are free, so they never wait on a budget. A version neither settles waits for
+    the first screening that reaches it, whose read is saved for everyone. Returns True when it stopped at CHECK_PAGES with versions left, which the next selection checks."""
     step = description_facts.LOCATION_STEP
     step_digest, _ = index_match.fact_steps()
     counts = Counter()
-    after = 0
+    before = index_store.NEWEST_WORK
     try:
+        with db(control=True) as conn:
+            index_store.queue_all_on_change(conn, "locations", step_digest)
         for _ in range(CHECK_PAGES):
             store.check_worker_stopping()
             with db(control=True) as conn:
-                rows = index_store.unchecked_versions(conn, step_digest, after, CHECK_PAGE)
-            if not rows:
+                work = index_store.opening_work(conn, "locations", CHECK_PAGE, before)
+                rows = index_store.unchecked_versions(conn, step_digest, [entry["opening_id"] for entry in work])
+            if not work:
                 return False
-            after = rows[-1]["opening_id"]
+            before = work[-1]["id"]
             backlog = {}
             for row in rows:
                 backlog.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
             counts["carried"] += carry_reads(step, backlog)
             counts["settled"] += settle_silent(backlog)
-            waiting = [row for row in rows if row["location_digest"] in backlog]
             with db(control=True) as conn:
-                index_store.mark_location_checked(conn, step_digest, waiting)
-            counts["waiting"] += len(waiting)
+                index_store.finish_opening_work(conn, "locations", work)
+            counts["waiting"] += sum(row["location_digest"] in backlog for row in rows)
         return True
     finally:
         if counts:
@@ -150,45 +150,46 @@ def coverage_counts(conn, step_digest):
     return counts
 
 
-def location_keys_scan(conn, scan_id, opening_ids=None):
-    """Refresh the demanded openings, or the next page of the index on a scheduled scan."""
+def location_keys_scan(conn, scan_id, opening_ids=None, *, reads_before=None):
+    """Refresh the demanded openings, or the next page of the queue on a scheduled scan."""
     location, detail = index_match.fact_steps()
     # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
     horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
-    limit = KEYS_PER_SCAN if opening_ids is None else len(opening_ids)
+    work = [] if opening_ids is not None else index_store.opening_work(conn, "location_keys", KEYS_PER_SCAN)
     due = []
-    for number, row in enumerate(index_store.keys_due_versions(
-            conn, location, detail, index_match.location_keys_revision(), limit + 1, opening_ids)):
-        if number % 500 == 0:
-            store.check_worker_stopping()
-        due.append(row["opening_id"])
-    complete = opening_ids is None and len(due) <= limit
-    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due[:limit]), complete)
+    for page in batched(sorted({entry["opening_id"] for entry in work} if opening_ids is None else opening_ids), CHECK_PAGE):
+        store.check_worker_stopping()
+        due += index_store.keys_due_openings(conn, location, detail, index_match.location_keys_revision(), list(page))
+    emptied = opening_ids is None and len(work) < KEYS_PER_SCAN
+    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), work,
+                                    reads_before if emptied else None)
 
 
-def refresh_location_keys(opening_ids=None):
+def refresh_location_keys(opening_ids=None, *, reads_before=None):
     """Publish one scan's keys. Returns the published scan, or None when a newer scan superseded it."""
     with db(control=True) as conn:
         scan_id = index_store.start_location_keys_scan(conn)
     with db(control=True, read_snapshot=True) as conn:
-        keys = location_keys_scan(conn, scan_id, opening_ids)
+        keys = location_keys_scan(conn, scan_id, opening_ids, reads_before=reads_before)
     with db(control=True) as conn:
         if index_store.save_location_keys(conn, keys, index_match.location_keys_revision()):
-            if opening_ids is None:
-                index_store.prune_location_keys(conn)
+            index_store.finish_location_keys_work(conn, keys.work)
             return keys
     event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
     return None
 
 
 def catch_up_location_keys():
-    """Publish scheduled scans until one covers every key due. Keys need no paid call, so they never wait on the paid
-    reads, and after a rules or reader change every key is recomputed in one pass instead of KEYS_PER_SCAN an hour.
+    """Queue what changed, then publish scheduled scans until one empties the queue. Keys need no paid call, so they
+    never wait on the paid reads, and after a rules or reader change every key is recomputed in one pass instead of
+    KEYS_PER_SCAN an hour.
     Until then matching keeps the postings without current keys, unfiltered."""
     try:
+        with db(control=True) as conn:
+            reads_before = index_store.queue_saved_reads(conn, index_match.fact_steps(), index_match.location_keys_revision())
         for _ in range(MAX_KEY_SCANS):
             # A scan another one superseded published nothing, so the next one reads again.
-            if (keys := refresh_location_keys()) is not None and keys.complete:
+            if (keys := refresh_location_keys(reads_before=reads_before)) is not None and keys.reads_before:
                 return
         event("index_location_keys_failed", level="warn", reason="not_caught_up")
     except CancelledError:
