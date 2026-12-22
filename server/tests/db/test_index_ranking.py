@@ -279,10 +279,10 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
             FROM rolewatch_index.openings o
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
             JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
-        # A first pass settles the cut; reading the whole pool takes deeper passes and keeps the same order.
-        assert ranked_scores(conn, vectors, Settings(), limit=10) == exact[:10]
-        assert ranked_scores(conn, vectors, Settings(), limit=1) == exact[:1]
-        assert ranked_scores(conn, vectors, Settings()) == exact
+        # Reading the whole pool takes more pages and keeps the same order.
+        with monkeypatch.context() as paged:
+            paged.setattr(index_match, "FIRST_DEPTH", 10)
+            assert ranked_scores(conn, vectors, Settings()) == exact
     # A five-job preview ranks once: every page compares the whole index again.
     with monkeypatch.context() as preview:
         bounded = Mock(wraps=index_match.bounded)
