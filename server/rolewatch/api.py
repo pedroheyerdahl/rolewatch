@@ -25,9 +25,10 @@ from . import application_stats, guest_preview, index_text, resume, screening_ru
 from .api_responses import (AdminOverview, ApplicationReport, ApplicationSaved, CompanySettings, CrawlHistory,
                             GuestPreviewClaim, GuestPreviewOptions, GuestPreviewResult, GuestPreviewStatus,
                             GuestResume, Invitation, InvitationCanceled, InviteRequestDeclined, JobBrowse, JobDetail,
-                            JobMetadata, JobQueueCounts, LocationCatalog, MatchHistory, MatchingStatus, ParsedResume, ProductFeedbackCount, ProductFeedbackPage, ResponseSchema, Restored,
-                            SavedProfile, ScreenOuts, ScreeningFeedback, SessionAccess, SessionAdmission,
-                            SkillAnalysis, SkillReport, Skipped)
+                            JobMetadata, JobQueueCounts, LocationCatalog, MatchHistory, MatchingStatus, ParsedResume,
+                            ProductFeedbackCount, ProductFeedbackPage, ResponseSchema, Restored, SavedProfile,
+                            ScreenOuts, ScreeningFeedback, SessionAccess, SessionAdmission, SkillAnalysis, SkillReport,
+                            Skipped)
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import CASE_INSENSITIVE_KINDS, watchable_board
 from .config import (INDEX_WORKSPACE_ID, daily_ceilings, invite_only_enabled, model_configured, open_signup_cap,
