@@ -7,7 +7,7 @@ from contextvars import copy_context
 from datetime import UTC, datetime
 from itertools import batched
 
-from . import ai_steps, description_facts, index_match, index_store, paid_usage, read_reuse, store
+from . import ai_steps, description_facts, index_match, index_store, paid_usage, read_reuse, stops, store
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
@@ -257,7 +257,8 @@ def poll_index_facts(*, select):
 
 
 def main():
-    with connection_pool(max_size=2) as pool, bind_connection_pool(pool):
+    # One connection, which the worker's waiting facts job leaves free (worker.worker_pool_size).
+    with connection_pool(max_size=1) as pool, bind_connection_pool(pool), stops.recording():
         sys.exit(UNCHECKED if check_open_postings() else 0)
 
 

@@ -152,6 +152,13 @@ def test_the_check_runs_in_a_process_of_its_own(boards, monkeypatch):
     crawl()
     assert not check_apart()
     assert len(index_rows("SELECT 1 FROM rolewatch_index.location_keys")) == 1
+    # Its failures reach the admin as the worker's own do.
+    with monkeypatch.context() as failing:
+        failing.setattr(index_facts, "refresh_location_keys", Mock(side_effect=RuntimeError))
+        with pytest.raises(SystemExit):
+            index_facts.main()
+    assert index_rows("SELECT kind,urgent FROM rolewatch_control.stops") == [
+        {"kind": "index_location_keys_failed", "urgent": True}]
     monkeypatch.setattr(store, "run_apart", lambda _: index_facts.UNCHECKED)
     assert check_apart()
     monkeypatch.setattr(store, "run_apart", lambda _: 1)
