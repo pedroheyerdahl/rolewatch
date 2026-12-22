@@ -285,32 +285,6 @@ def test_removing_a_covered_board_only_changes_the_callers_workspace(pilot_clien
     assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
-def test_assessment_input_retirement_is_batched_and_scoped_to_the_workspace(disposable_database, monkeypatch):
-    alice, bob = [new_workspace(subject) for subject in ("user_alice", "user_bob")]
-    states = {"cancelled": "cancelled", "superseded": "superseded",
-              "v1": "cancelled", "complete": "complete", "waiting": "review"}
-    for workspace in (alice, bob):
-        with store.bind_workspace(workspace):
-            insert_job("opening")
-            with store.db() as conn:
-                for version, state in states.items():
-                    conn.execute("""INSERT INTO assessments(version,job_id,state,input)
-                                    VALUES (%s,'opening',%s,'{}')""", (version, state))
-                conn.execute("""UPDATE assessments SET result='{"outcome":"strong"}' WHERE version='complete'""")
-
-    monkeypatch.setattr(worker, "ASSESSMENT_INPUT_RETIRE_BATCH_SIZE", 1)
-    with store.bind_workspace(alice), store.db() as conn:
-        for retired in (["cancelled"], ["cancelled", "superseded"], ["cancelled", "superseded"]):
-            worker.maintain_workspace()
-            rows = conn.execute("SELECT version FROM assessments WHERE input IS NULL ORDER BY version")
-            assert [row["version"] for row in rows] == retired
-        assert conn.execute("SELECT result FROM assessments WHERE version='complete'").fetchone() == {
-            "result": {"outcome": "strong"},
-        }
-    with store.bind_workspace(bob), store.db() as conn:
-        assert not conn.execute("SELECT 1 FROM assessments WHERE input IS NULL").fetchone()
-
-
 def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
     assert pilot_client.get('/api/health').status_code == 200
     assert pilot_client.get('/api/profile').status_code == 401

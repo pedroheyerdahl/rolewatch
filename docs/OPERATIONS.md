@@ -95,7 +95,7 @@ Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
 on the same host as the configured callback. Rolewatch creates the workspace
 after WorkOS returns the verified invited address.
 
-Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for 14 days wait.
+Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for three days (`store.ACTIVE_DAYS`) wait: nothing matches or screens for them until the person returns, and their search then goes first.
 
 #### Daily inference ceiling
 

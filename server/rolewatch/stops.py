@@ -214,7 +214,7 @@ def _unmatched_refresh(conn, now):
     refresh = index_store.latest_crawl(conn)
     if refresh is None or refresh["finished_at"] > now - MATCH_GRACE:
         return []
-    return refresh_due_workspaces(conn, refresh["finished_at"])
+    return list(refresh_due_workspaces(conn, refresh["finished_at"]))
 
 
 def record_ranking_failure(run, reason):

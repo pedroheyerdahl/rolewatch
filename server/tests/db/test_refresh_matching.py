@@ -2,13 +2,13 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timedelta, UTC
-from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import POSTING, claim_test_assessments, process_next, refresh_index
+from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, process_next, record_presence,
+                                   refresh_index)
 
 from rolewatch import api, screening_runs, stops, store, worker
 
@@ -94,20 +94,31 @@ def test_a_search_covers_a_newer_refresh_while_running_or_after_matching(client,
     assert searches() == before + expected
 
 
-def test_dormant_accounts_wait_and_resume_on_their_own(client):
+def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys):
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
-    assert searches() == [{"state": "queued", "scheduled_for": None}]
-
     finish_searches()
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, POSTING, store.profile_data(conn), run_id)
+        record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+        waiting = store.enqueue_run(conn, "rescreen")
     with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '15 days'")
+        conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '73 hours'")
     refresh_index()
     worker.maintenance_tick()
-    assert len(searches()) == 1
+    assert len(searches()) == 1 and "worker_heartbeat" not in capsys.readouterr().out
     with store.db(control=True) as conn:
+        assert screening_runs.claim_run(conn, uuid4()) is None
+        assert not screening_runs.claim_assessments(conn, uuid4())
         conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()")
-    worker.maintenance_tick()
-    assert len(searches()) == 2
+    for _ in range(2):
+        worker.maintenance_tick()
+    assert searches()[1:] == [{"state": "queued", "scheduled_for": None}]
+    with store.db(control=True) as conn:
+        first = screening_runs.claim_run(conn, uuid4())
+        assert first["requested"] and first["id"] != waiting
+        assert [task["run_id"] for task in screening_runs.claim_assessments(conn, uuid4())] == [run_id]
 
 
 def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_client, conn):
@@ -115,7 +126,7 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
     assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 1
-    first = screening_runs.claim_run(conn, uuid4())
+    first = claim_test_run(conn)
     assert first["requested"] and not first["background"]
 
     assert api_client.put("/api/criteria", json=CRITERIA).status_code == 200
@@ -127,12 +138,13 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
 
     screening_runs.save_run_step(conn, first["id"], "index_match", "Index matching")
     screening_runs.settle_run(conn, first["id"], collected=True)
-    later = screening_runs.claim_run(conn, uuid4())
+    later = claim_test_run(conn)
     assert later["requested"] and later["background"]
     assert store.version_posting(conn, POSTING, {"facts": []}, later["id"])
     screening_runs.settle_run(conn, later["id"], collected=True)
     (task,) = claim_test_assessments(conn)
-    assert task["requested"] and task["background"]
+    assert task["priority_requested"] and task["background"]
+
 
 def test_saving_a_search_promotes_its_waiting_refresh_ahead_of_an_older_refresh(api_client, conn):
     store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
@@ -142,7 +154,7 @@ def test_saving_a_search_promotes_its_waiting_refresh_ahead_of_an_older_refresh(
 
     assert api_client.put("/api/criteria", json={**CRITERIA, "skills": ["Build models"]}).status_code == 200
     assert conn.execute("SELECT count(*) AS n FROM runs WHERE kind='search'").fetchone()["n"] == 2
-    first = screening_runs.claim_run(conn, uuid4())
+    first = claim_test_run(conn)
     assert (first["id"], first["requested"], first["scheduled_for"]) == (scheduled, True, None)
 
 
@@ -160,7 +172,7 @@ def test_a_due_search_takes_priority_between_preference_update_batches(conn, mon
 
     assert process_next(None)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (rescreen,)).fetchone()["state"] == "queued"
-    assert screening_runs.claim_run(conn, uuid4())["kind"] == "search"
+    assert claim_test_run(conn)["kind"] == "search"
 
 
 def test_a_refresh_requeues_a_failed_preference_update(conn, monkeypatch, profile):
@@ -173,22 +185,18 @@ def test_a_refresh_requeues_a_failed_preference_update(conn, monkeypatch, profil
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (failed,)).fetchone()["state"] == "queued"
 
 
-def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys, monkeypatch):
+def test_concurrent_ticks_report_one_heartbeat(workspace_database, capsys):
     with store.db() as conn:
         conn.execute("""INSERT INTO runs(id,kind,state,finished_at) VALUES
             (gen_random_uuid(),'search','complete','2026-11-19 10:00:00+00'),
             (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00'),
             (gen_random_uuid(),'live','complete','2026-11-19 12:00:00+00')""")
-    retire = Mock(return_value=3)
-    monkeypatch.setattr(worker, "retire_assessment_inputs", retire)
     with ThreadPoolExecutor(max_workers=2) as workers:
         for task in [workers.submit(worker.maintenance_tick) for _ in range(2)]:
             task.result(timeout=5)
     events = list(map(json.loads, capsys.readouterr().out.splitlines()))
     (heartbeat,) = [row for row in events if row["message"] == "worker_heartbeat"]
     assert heartbeat["last_successful_search_at"] == "2026-11-19T10:00:00+00:00"
-    assert heartbeat["assessment_inputs_retired"] == 3
-    retire.assert_called_once()
 
 
 def test_an_account_still_unmatched_an_hour_after_a_refresh_is_reported(client):

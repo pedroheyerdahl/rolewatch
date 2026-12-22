@@ -3,12 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from threading import Event
 from unittest.mock import Mock
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import claim_test_assessments, expire_claims, ingest_fixture, process_next, record_presence
+from tests.search_fixtures import (claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, process_next,
+                                   record_presence)
 
 from rolewatch import api, description_facts, graph, screening_runs, worker
 from rolewatch.posting_facts import PostingFacts
@@ -431,7 +431,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
         try:
             assert first.result(timeout=3).status_code == 200
             with store.db() as conn:
-                assert screening_runs.claim_run(conn, uuid4())["kind"] == "rescreen"
+                assert claim_test_run(conn)["kind"] == "rescreen"
             with store.db() as conn:
                 expire_claims(conn)
             processing = pool.submit(copy_context().run, process_next, None)
