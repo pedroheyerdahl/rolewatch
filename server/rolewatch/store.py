@@ -72,7 +72,11 @@ def _discovery_cycles(conn, _version):
                     CREATE INDEX IF NOT EXISTS discovery_exact_search ON rolewatch_index.discovery_exact_postings(search_id)""")
 
 
-MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles))
+def _title_similarity(conn, _version):
+    conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+
+
+MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _title_similarity))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 JOB_IDENTITY_LOCK = 111921

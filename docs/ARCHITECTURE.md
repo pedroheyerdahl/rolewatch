@@ -131,7 +131,9 @@ awaiting a decision, including openings with unresolved fit and jobs the user
 restored. Openings with an open question or unconfirmed location are marked
 Needs review. The inbox defaults to **Recommended** order: after the fit
 step keeps an opening, a small rank step scores 0 to 100 how much the person would
-want it from the brief, and the inbox sorts by that score. **Recent** sorts by
+want it from the brief. The inbox fuses that score by rank with how close the
+title is to the nearest target title, computed in the query with `pg_trgm`, so an
+opening still waiting for its score is placed by its title. **Recent** sorts by
 posting date.
 
 Matching batches unseen titles against the workspace's Search Brief and caches those decisions. Only clearly off-target titles are filtered for new openings. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
