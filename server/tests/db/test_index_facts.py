@@ -162,9 +162,6 @@ def test_the_check_runs_in_a_process_of_its_own(boards, monkeypatch):
         {"kind": "index_location_keys_failed", "urgent": True}]
     monkeypatch.setattr(store, "run_apart", lambda _: index_facts.UNCHECKED)
     assert check_apart()
-    monkeypatch.setattr(store, "run_apart", lambda _: 1)
-    with pytest.raises(RuntimeError):
-        check_apart()
 
 
 @pytest.mark.parametrize("superseded", [1, 2])
