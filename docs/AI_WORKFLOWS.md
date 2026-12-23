@@ -141,6 +141,8 @@ crawl ──► index (openings + facts) ──► match ──► funnel ──
 
 An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. The index keeps an aggregator's ads as leads that point at the employer's own posting, and a requisition on an aggregator's own ATS board, such as Jobgether's Lever board, is rejected. A public employment service is the publisher only when no employer posting exists. Per-user search once queried Jobgether and Hacker News Jobs directly. In the 30 days before the cutover they added 7 and 44 verified openings out of more than 4,000, and every board they pointed to was already registered, so neither has its own reader.
 
+Before the harvest registers a site outside the ATS boards, it samples up to `jsonld.EMPLOYER_SAMPLE` postings. A site where no one employer has at least half of them is an aggregator, decided in code. Any other site gets one model read (5.13), because a job board can put its own name on all of them. The verdict is stored once per site, in `sources.aggregator`, and a sitemap found later on a registered site keeps it.
+
 ### 3.2 Posting facts
 
 Every posting carries one typed record, `PostingFacts`, with one field for each fact that a saved setting is checked against. The record describes the posting only. It holds nothing about a user, so it is stored once per posting version and reused by every workspace and every recheck.
@@ -451,6 +453,16 @@ references fixed for the live comparison.
 
 **Parameters to tune first.** Verified openings per dollar at each search
 depth, and the number of distinct yielding employers that warrants widening.
+
+### 5.13 Site publisher
+
+**Contract.** A site's host and a sample of its postings go in. Employer, staffing agency, job board or unclear comes out, with the reason. Only job board makes the site an aggregator. An employer or agency taken for a job board is the primary error, since its openings leave the index. A job board missed is the secondary error.
+
+**Structure.** One Luna read when a site is registered, after the free check in 3.1, counted under the `site_publisher` daily budget inside the background share. An unusable answer is unclear, and the site keeps its postings. A failed call leaves the site unregistered for a later harvest, and a spent ceiling stops the harvest, which resumes where it stopped. Each verdict and reason is logged as `site_publisher_read`.
+
+**Benchmark.** Target `site_publisher`, on a synthetic panel of boards that hide the employers behind one name, each kind with twins that must stay: groups and franchises, employers with unrelated roles, and agencies that withhold their clients.
+
+**Parameters to tune first.** `PUBLISHER_DESCRIPTION_CHARS` and `jsonld.EMPLOYER_SAMPLE`.
 
 ## 6. Tooling
 

@@ -15,11 +15,12 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from . import index_sources, index_store, source_http
+from . import index_sources, index_store, site_publisher, source_http
 from .boards import ADAPTERS, ats_lead, board_identity, board_name, jsonld, validate_source, watchable_board, workday
-from .boards.common import public_url, registrable_domain
+from .boards.common import host_of, public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
 from .collector import collect
+from .paid_usage import PaidUsageLimit
 from .store import check_worker_stopping, db, worker_stopping
 from .telemetry import event
 
@@ -164,8 +165,11 @@ def _outcome(error):
 def _validate(board):
     if board["kind"] == "jsonld":
         # A site is validated by finding its job sitemaps, which become its sources.
+        # A new sitemap of a registered site keeps the site's verdict.
+        known = board.get("site_aggregator")
         sources = []
-        for source in jsonld.discover(board["name"], job_leads=board.get("job_leads", ())):
+        for source in jsonld.discover(board["name"], site_publisher.reposts if known is None else lambda *_: known,
+                                      job_leads=board.get("job_leads", ())):
             try:
                 sources.append({**source, "url": validate_source("jsonld", source["url"])})
             except ValueError:
@@ -185,8 +189,8 @@ def _read_outcome(board):
     reference cycles that only a full collection frees, and the worker runs those rarely."""
     try:
         _validate(board)
-    except CancelledError:
-        raise
+    except (CancelledError, PaidUsageLimit):
+        raise  # A spent ceiling fails the run, which resumes here once calls are allowed again.
     except Exception as error:
         outcome, failure = _outcome(error), error
         while failure is not None:
@@ -250,6 +254,7 @@ def register_boards(label, boards, listed, origin):
     Every outcome is saved, so a run the worker restarts skips what it already decided."""
     with db(control=True) as conn:
         known, rejected, decided = index_sources.harvest_skips(conn, label)
+        publishers = index_sources.site_publishers(conn)
     report = defaultdict(Counter)
 
     def record(board, outcome):
@@ -273,6 +278,7 @@ def register_boards(label, boards, listed, origin):
             # A site Workday lists needs no validation read, which would fetch every posting's detail.
             record(board, "validated")
         else:
+            board["site_aggregator"] = publishers.get(host_of(board["url"]))
             pending.append(board)
     event("index_harvest_validating", crawl=label, candidates=len(boards), reads=len(pending))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.

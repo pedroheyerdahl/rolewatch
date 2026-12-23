@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rolewatch import collector, paid_usage, source_http, telemetry
+from rolewatch import collector, paid_usage, site_publisher, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, application, ats_lead, board_name, jobtech, jsonld, posting_key, validate_source, watchable_board, workday)
 from rolewatch.boards.common import MovingListing, pages, public_url
 from rolewatch.collector import DetailHistory
@@ -1473,10 +1473,10 @@ def test_a_read_drops_its_listing_before_it_fetches_the_pages(jsonld_site, monke
                           "name": "dewolffwerkt.nl", "aggregator": True}]),
 ])
 def test_jsonld_validation_registers_job_sitemaps_from_a_sitemap_index(jsonld_site, monkeypatch, domain, sources):
-    assert jsonld.discover(domain) == sources
+    assert jsonld.discover(domain, site_publisher.reposts) == sources
     # Job sitemaps found before the sitemap limit are kept.
     monkeypatch.setattr(jsonld, "MAX_SITEMAP_FILES", 3)
-    assert jsonld.discover(domain) == sources
+    assert jsonld.discover(domain, site_publisher.reposts) == sources
 
 
 @pytest.mark.parametrize(("domain", "robots", "default_sitemap"), [
@@ -1496,7 +1496,7 @@ def test_jsonld_validation_follows_a_site_to_its_sitemaps_on_its_host_or_the_www
               for url, body in list(pages.items()) if url.startswith(CAREERS)}
     pages[f"https://{domain}/robots.txt"] = robots
     pages[f"https://{domain}/sitemap.xml"] = default_sitemap
-    found, = jsonld.discover(domain)
+    found, = jsonld.discover(domain, site_publisher.reposts)
     assert found["url"] == (CAREERS if domain.startswith("werkenbij") else WWW) + "/vacature-sitemap.xml"
 
 
@@ -1504,13 +1504,13 @@ def test_jsonld_site_respects_robots_for_the_site_and_linked_postings(jsonld_sit
     pages = jsonld_site.pages
     pages[f"{CAREERS}/robots.txt"] = 403
     with pytest.raises(jsonld.SiteBlocked):
-        jsonld.discover("werkenbij.vanderzee.nl")
+        jsonld.discover("werkenbij.vanderzee.nl", site_publisher.reposts)
 
     host = "werkenbij.vanderzee.nl"
     lead = f"https://{host}/vacatures/planner/"
     jsonld_site.pages[f"https://{host}/robots.txt"] = "User-agent: *\nDisallow: /vacatures/"
     with pytest.raises(jsonld.PageWithoutPosting):
-        jsonld.discover(host, job_leads=[lead])
+        jsonld.discover(host, site_publisher.reposts, job_leads=[lead])
     assert lead not in jsonld_site.reads
 
 
@@ -1521,9 +1521,9 @@ def test_invalid_linked_posting_does_not_reject_its_employer_site(jsonld_site):
     lead = f"{CAREERS}/about/"
     jsonld_site.pages[lead] = source_http.ResponseTooLarge()
     with pytest.raises(jsonld.PageWithoutPosting) as caught:
-        jsonld.discover(host, job_leads=[lead])
+        jsonld.discover(host, site_publisher.reposts, job_leads=[lead])
     assert index_harvest._outcome(caught.value) == "unverified_lead"
-    source, = jsonld.discover(host)
+    source, = jsonld.discover(host, site_publisher.reposts)
     assert source["url"] == CAREERS_SITEMAP
 
 
@@ -1538,11 +1538,11 @@ def test_jsonld_site_with_no_robots_txt_is_open_and_one_that_cannot_answer_is_tr
     jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 404
     jsonld_site.pages["https://www.werkenbij.vanderzee.nl/sitemap.xml"] = 404
     with pytest.raises(source_http.RobotsUnavailable):
-        jsonld.discover(host)
+        jsonld.discover(host, site_publisher.reposts)
     # A refusal from the other host does not turn that temporary failure into a block.
     jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = 403
     with pytest.raises(source_http.RobotsUnavailable):
-        jsonld.discover(host)
+        jsonld.discover(host, site_publisher.reposts)
 
 
 def test_a_sitemap_listing_more_urls_than_the_protocol_allows_is_invalid(monkeypatch):
@@ -1558,7 +1558,7 @@ def test_jsonld_discovery_samples_no_page_of_a_sitemap_it_cannot_register(jsonld
     monkeypatch.setattr(jsonld, "_registrable", lambda _sitemap: False)
     monkeypatch.setattr(jsonld, "read_page", lambda _source, url: sampled.append(url))
     with pytest.raises(ValueError, match="lists no JobPosting pages"):
-        jsonld.discover("werkenbij.vanderzee.nl")
+        jsonld.discover("werkenbij.vanderzee.nl", site_publisher.reposts)
     assert sampled == []
 
 
@@ -1567,7 +1567,7 @@ def test_jsonld_validation_tries_again_when_the_job_sitemap_did_not_answer(jsonl
     jsonld_site.pages[CAREERS_SITEMAP] = failure
     jsonld_site.pages["https://www.werkenbij.vanderzee.nl/robots.txt"] = URLError("Name or service not known")
     with pytest.raises(raised):  # The harvest retries a transient failure and rejects a missing sitemap.
-        jsonld.discover("werkenbij.vanderzee.nl")
+        jsonld.discover("werkenbij.vanderzee.nl", site_publisher.reposts)
 
 
 def test_a_corrupt_gzip_sitemap_is_an_invalid_sitemap(monkeypatch):
@@ -1583,7 +1583,7 @@ def test_a_corrupt_gzip_sitemap_is_an_invalid_sitemap(monkeypatch):
 def test_jsonld_validation_keeps_a_job_sitemap_when_another_part_of_the_site_fails(jsonld_site, broken, failure):
     pages = jsonld_site.pages
     pages[broken] = failure
-    found, = jsonld.discover("werkenbij.vanderzee.nl")
+    found, = jsonld.discover("werkenbij.vanderzee.nl", site_publisher.reposts)
     assert found["url"] == CAREERS_SITEMAP
 
 

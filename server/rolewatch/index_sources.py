@@ -6,6 +6,7 @@ from datetime import datetime, time, timedelta, UTC
 from psycopg.types.json import Jsonb
 
 from .boards import CASE_INSENSITIVE_KINDS, FEEDS, board_identity, board_name, validate_source
+from .boards.common import host_of
 from .config import workday_feed_enabled
 from .store import check_worker_stopping, owner_gone
 
@@ -100,6 +101,15 @@ def harvest_skips(conn, crawl):
     decided = {row["url"]: row["outcome"] for row in conn.execute(
         "SELECT url,outcome FROM rolewatch_index.harvest_reads WHERE crawl=%s", (crawl,))}
     return known, rejected, decided
+
+
+def site_publishers(conn):
+    """Whether each registered JobPosting site is an aggregator, by host without www."""
+    sites = {}
+    for row in conn.execute("SELECT url,aggregator FROM rolewatch_index.sources WHERE kind='jsonld'"):
+        host = host_of(row["url"])
+        sites[host] = sites.get(host, False) or row["aggregator"]
+    return sites
 
 
 def renew_harvest(conn, crawl):

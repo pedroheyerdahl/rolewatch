@@ -15,7 +15,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from rolewatch import (api, api_admin, api_jobs, api_matching, api_profile, index_harvest, index_match, index_sources,
-                       migrations, paid_usage, screening_runs, source_http, store)
+                       migrations, paid_usage, screening_runs, site_publisher, source_http, store)
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from datetime import UTC
 
@@ -41,6 +41,9 @@ def jsonld_site(monkeypatch):
         return body.encode()
 
     monkeypatch.setattr(source_http, "fetch", fetch)
+    # A site that names one employer is asked about once, when a model is configured.
+    monkeypatch.setattr(site_publisher, "invoke_openai",
+                        lambda *_args, **_options: site_publisher.SitePublisher(reason="", publisher="employer"))
     return site
 
 
