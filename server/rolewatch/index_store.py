@@ -219,7 +219,7 @@ def _listed_openings(conn, source_id, posting_keys):
         WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present""", (source_id, list(posting_keys)))}
 
 
-def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=(), complete_read=None, revisions=None):
+def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, revisions, gone_keys=(), complete_read=None):
     """Close the postings whose own page this read found gone, and, when listed_keys holds what the source listed
     before a complete read, the ones the read no longer lists. Returns the count closed and whether the read's
     closures were held.
