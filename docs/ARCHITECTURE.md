@@ -13,16 +13,20 @@ source itself.
 The shared index schedules two full board crawls per day. When a full crawl
 finishes, the worker queues matching for active accounts with saved search
 preferences. Saving preferences for the first time or changing them queues
-matching immediately. An account becomes inactive after three days without a
-sign-in or a save. Its queued searches and checks then wait, and it gets no
-matching, screening or maintenance. When the person returns, the worker queues
-a search for the latest refresh, or takes the one already waiting, and runs it
-ahead of background work, like one they asked for.
-A search can cover a refresh that finished before collection started, even
-when it was queued earlier. If it ends before matching, a newer refresh it
-could have covered can queue its own search. Refresh
-searches are ordered by refresh time and have priority over other queued runs.
-Collection that already started can resume after interruption.
+matching immediately.
+
+Sign-ins, workspace page access checks and changes count as activity. After
+three days without activity, queued searches and assessments wait and routine
+workspace maintenance pauses. The local workspace stays eligible for background
+work and discovery without recording activity. Blocked workspaces are excluded
+from both.
+
+When a returning user is due for matching, the worker queues a requested search
+or promotes a scheduled search that has yet to start. Requested searches go
+first, followed by unstarted scheduled searches in refresh order. An earlier
+search can cover a refresh that finished before collection started. If it ends
+before matching, a newer refresh can queue its own search. Interrupted
+collection can resume.
 
 ### Shared job index
 
@@ -30,7 +34,9 @@ Harvests and the [source discovery](../server/rolewatch/source_discovery.py)
 register sources for all workspaces. Discovery first looks for careers sites
 for companies users asked to cover that no active source lists, and for
 employers missed by the coverage audit. It then searches the wider web for
-roles and hiring areas that active users selected in their search preferences.
+roles and hiring areas in the saved preferences of accounts with activity in
+the past fourteen days. This longer window helps discovery find sources for
+people who are away while their own matching and screening wait.
 The company lookups and demand-driven searches share a daily budget.
 A source joins the registry after Rolewatch verifies that it can read it.
 
