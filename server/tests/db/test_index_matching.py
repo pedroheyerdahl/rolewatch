@@ -222,35 +222,6 @@ def match_search(boards, monkeypatch):
     return run, profile, screen
 
 
-def test_a_source_batch_invalidates_inboxes_once_for_closures_and_reopenings(match_search, boards, monkeypatch):
-    run, _, screen = match_search
-    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
-    run()
-    assert len(screen()) == 3
-    unrelated = new_workspace("user_unrelated")
-
-    def browse(workspace):
-        with store.bind_workspace(workspace):
-            jobs = api_jobs.browse_jobs(10, 0, "recommended",
-                                      api_jobs.job_filters(status=[], title=[], place=[], queue="review"))
-            status = api_matching.matching_status()
-        assert jobs["inbox_revision"] == status["inbox_revision"]
-        return int(status["inbox_revision"]), {job["title"] for job in jobs["jobs"]}
-
-    initial, _ = browse(LOCAL_WORKSPACE_ID)
-    unrelated_before = browse(unrelated)
-    boards.rows[BOARD] = [listing(2), listing(3)]
-    crawl(12)
-    assert browse(LOCAL_WORKSPACE_ID) == (initial + 1, {"Engineer 2", "Engineer 3"})
-    boards.rows[BOARD] = OSError("Board unavailable")
-    crawl(24)
-    assert browse(LOCAL_WORKSPACE_ID) == (initial + 1, {"Engineer 2", "Engineer 3"})
-    boards.rows[BOARD] = [listing(1), listing(3)]
-    crawl(36)
-    assert browse(LOCAL_WORKSPACE_ID) == (initial + 2, {"Engineer 1", "Engineer 3"})
-    assert browse(unrelated) == unrelated_before
-
-
 def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(match_search, monkeypatch):
     run, profile, screen = match_search
     run()
@@ -681,22 +652,39 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
         assert index_work.decided_openings(conn) == [owned]
 
 
-def posting_status(job_id):
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        return conn.execute(f"SELECT {api_jobs.POSTING_STATUS} AS status, {ON_BOARD} AS open FROM jobs j WHERE id=%s",
-                            (job_id,)).fetchone()
-
-
-def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_search, boards):
-    run, _, _ = match_search
+def test_a_crawl_refreshes_review_and_applications_when_openings_close_or_reopen(match_search, boards, monkeypatch):
+    run, _, screen = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     run()
+    assert len(screen()) == 3
+    unrelated = new_workspace("user_unrelated")
     job, = index_rows("SELECT id FROM jobs WHERE title='Engineer 1'")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         job_store.record_status(conn, job["id"], "Submitted")
-    assert posting_status(job["id"]) == {"status": None, "open": True}
+
+    def browse(queue, workspace=LOCAL_WORKSPACE_ID):
+        with store.bind_workspace(workspace):
+            jobs = api_jobs.browse_jobs(10, 0, "recommended",
+                                        api_jobs.job_filters(status=[], title=[], place=[], queue=queue))
+            status = api_matching.matching_status()
+        assert jobs["inbox_revision"] == status["inbox_revision"]
+        return int(status["inbox_revision"]), {job["title"]: job["posting_status"] for job in jobs["jobs"]}
+
+    initial, _ = browse("review")
+    assert browse("applications") == (initial, {"Engineer 1": None})
+    unrelated_before = browse("review", unrelated)
     boards.rows[BOARD] = [listing(2), listing(3)]
     crawl(12)
-    assert posting_status(job["id"]) == {"status": "Closed", "open": False}
+    assert browse("applications") == (initial + 1, {"Engineer 1": "Closed"})
+    boards.rows[BOARD] = OSError("Board unavailable")
+    crawl(24)
+    assert browse("applications") == (initial + 1, {"Engineer 1": "Closed"})
+    # One transaction reopens the saved application and removes a different job from review.
+    boards.rows[BOARD] = [listing(1), listing(3)]
+    crawl(36)
+    assert browse("applications") == (initial + 2, {"Engineer 1": None})
+    assert browse("review") == (initial + 2, {"Engineer 3": None})
+    assert browse("review", unrelated) == unrelated_before
 
 
 def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch):

@@ -130,13 +130,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     searchField.current?.focus();
   }, [searchParams]);
 
-  // The inbox and Screened out change as matching finishes, so they follow its revision.
-  const followsMatching = queue === 'review' || queue === 'screened_out';
+  const followsMatching = jobView.poll === 'matching';
   const statusQuery = useContext(MatchingStatusContext);
   const matching = followsMatching ? statusQuery?.data : undefined;
-  // The same revision also announces changes to an application’s posting status.
-  const inboxRevision =
-    followsMatching || queue === 'applications' ? statusQuery?.data?.inbox_revision : undefined;
+  const inboxRevision = jobView.poll ? statusQuery?.data?.inbox_revision : undefined;
   const browseQueryKey = ['jobs', 'browse', jobsQuery, pageSize, String(page)];
   const browseQuery = useQuery(
     apiQuery<JobBrowse>(

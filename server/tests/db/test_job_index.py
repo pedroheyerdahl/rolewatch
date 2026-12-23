@@ -1092,30 +1092,25 @@ def dated_posting(number, day):
     return index_posting(number, raw={"publishedAt": f"2026-06-{day:02}T00:00:00+00:00"})
 
 
-def test_merge_and_unmerge_invalidate_the_workspace_with_only_the_moved_job(boards):
-    workspace, _ = workspace_store.provision_workspace("user_review", "review@example.test")
-    with store.db(control=True) as conn:
-        older = list_posting(conn, BOARD, index_posting(1))
-        moved = list_posting(conn, OTHER_BOARD, index_posting(2))
-        conn.execute("""INSERT INTO jobs(workspace_id,id,title,company,url,current_version,posting,opening_id,status)
-                        VALUES (%s,'job','Engineer','Acme','https://example.test','v1','{"key":"custom:2"}',%s,'Submitted')""",
-                     (workspace, moved))
-        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (moved,))
-        index_openings.refresh_openings(conn, [moved])
+def test_merge_and_unmerge_invalidate_the_workspace_with_only_the_moved_job(index_conn):
+    conn = index_conn
+    older = list_posting(conn, BOARD, index_posting(1))
+    moved = list_posting(conn, OTHER_BOARD, index_posting(2))
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,opening_id,status)
+                    VALUES ('job','Engineer','Acme','https://example.test','v1','{"key":"custom:2"}',%s,'Submitted')""",
+                 (moved,))
+    conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (moved,))
+    index_openings.refresh_openings(conn, [moved])
 
     def status():
-        with store.bind_workspace(workspace), store.db() as conn:
-            return (api_jobs.job_detail(conn, "job")["posting_status"],
-                    conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"])
+        return (api_jobs.job_detail(conn, "job")["posting_status"],
+                conn.execute("SELECT revision FROM inbox_revision WHERE workspace_id=%s",
+                             (LOCAL_WORKSPACE_ID,)).fetchone()["revision"])
 
-    before = status()
-    with store.db(control=True) as conn:
-        assert index_openings.merge_openings(conn, moved, older, "model", {})
-    after = status()
-    assert before == ("Closed", 1)
-    assert after == (None, 2)
-    with store.db(control=True) as conn:
-        assert index_openings.unmerge_opening(conn, moved)
+    assert status() == ("Closed", 1)
+    assert index_openings.merge_openings(conn, moved, older, "model", {})
+    assert status() == (None, 2)
+    assert index_openings.unmerge_opening(conn, moved)
     assert status() == ("Closed", 3)
 
 
