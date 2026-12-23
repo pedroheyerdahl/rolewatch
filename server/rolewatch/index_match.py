@@ -64,27 +64,38 @@ KEY_LISTS = """
            COALESCE(array_agg(id) FILTER (WHERE confirmed && %(search_keys)s::text[]), '{}') AS confirmed_lists
     FROM rolewatch_index.location_key_lists
 """
-# Every open opening the search may rank, best first by 1 minus the least distance from its text to any query vector.
-# A posting is kept unless its keys, computed from the facts the check reads, leave out the search's keys, so
-# one with no keys, or stale ones, is always kept. One is confirmed when its confirmed keys (eligibility.confirmed_keys)
-# hold one of the search's keys; a confirmed posting is always a kept one. Openings waiting for an embedding come last,
-# so a backlog does not hide them.
-# It compares every text, in one pass for all the query vectors. Over two million texts that takes about nine seconds,
-# where an HNSW index filtered to a search's openings took ten per vector and held as much memory as the vectors.
-RANKED = """
-    SELECT p.opening_id AS id,
-           1 - e.distance + CASE WHEN k.list_id = ANY(%(confirmed_lists)s::uuid[]) THEN {boost} ELSE 0 END AS score
-    FROM rolewatch_index.open_postings p
+# Every open opening the search may rank. A posting is kept unless its keys, computed from the facts the check reads,
+# leave out the search's keys, so one with no keys, or stale ones, is always kept. One is confirmed when its confirmed keys
+# (eligibility.confirmed_keys) hold one of the search's keys; a confirmed posting is always a kept one.
+POOL = """
+    rolewatch_index.open_postings p
     LEFT JOIN rolewatch_index.location_keys k ON (k.opening_id, k.version) = (p.opening_id, p.version)
         AND k.opening_id <> ALL(%(stale)s::bigint[])
+"""
+KEPT = """
+    p.opening_id <> ALL(%(excluded)s::bigint[]) AND (k.list_id = ANY(%(excluded_lists)s::uuid[])) IS NOT TRUE
+"""
+CONFIRMED = "COALESCE(k.list_id = ANY(%(confirmed_lists)s::uuid[]), false)"
+# The openings likely to rank first, by how many bits their text's code differs from any query vector's. It reads the
+# short codes of the whole pool in place of 2.6 GB of embeddings, which took 50 seconds from disk in production.
+# Openings waiting for an embedding come last, so a backlog does not hide them.
+FINALISTS = f"""
+    SELECT p.opening_id AS id, p.embedding_key, {CONFIRMED} AS confirmed
+    FROM {POOL} WHERE {KEPT}
+    ORDER BY {{bits}} - CASE WHEN {CONFIRMED} THEN {{boost}} ELSE 0 END NULLS LAST, id
+    LIMIT %(finalists)s
+"""
+# The pool best first, by 1 minus the least distance from its text to any query vector. It compares every embedding.
+RANKED = f"""
+    SELECT p.opening_id AS id, 1 - e.distance + CASE WHEN {CONFIRMED} THEN {{boost}} ELSE 0 END AS score
+    FROM {POOL}
     LEFT JOIN (
-        SELECT text_digest, {distance} AS distance FROM rolewatch_index.embeddings WHERE model = {model}
+        SELECT text_digest, {{distance}} AS distance FROM rolewatch_index.embeddings WHERE model = {{model}}
         OFFSET 0  -- Keeps PostgreSQL from looking up each opening's text by index: 90 seconds in production, against 9.
     ) e ON e.text_digest = p.embedding_key
-    WHERE p.opening_id <> ALL(%(excluded)s::bigint[])
-      AND (k.list_id = ANY(%(excluded_lists)s::uuid[])) IS NOT TRUE {unscored}
+    WHERE {KEPT} {{unscored}}
     ORDER BY score DESC NULLS LAST, id
-    LIMIT %(depth)s OFFSET %(offset)s
+    LIMIT %(depth)s
 """
 # How far ahead a confirmed opening ranks: as if it were this much closer, in cosine similarity, to the brief. Facts
 # that leave the location open mostly belong to on-site jobs elsewhere, so they rank behind equally close confirmed
@@ -92,14 +103,19 @@ RANKED = """
 # 5 accounts): 0.14 kept the most at the cut while the confirmed openings scored below the candidates it reads still
 # rank behind them.
 CONFIRMED_BOOST = .14
-# The first page of the order. Each later page is DEEPEN times as long, while the check still needs candidates. Every
-# page compares every text again, so a search that wants a few candidates reads as many as a full match does.
+# The same lead in code bits, fitted on 58,000 production embeddings (2026-12-23). A quarter more or less kept as many.
+CONFIRMED_BITS = 64
+# The first page of the order. Each later page is DEEPEN times as long, while the check still needs candidates. The first
+# orders its finalists alone; a later one compares every embedding, since that many finalists would read most of them.
 FIRST_DEPTH = 2 * MATCH_CANDIDATES
+FINALISTS_PER_PLACE = 8
 DEEPEN = 4
 # A search's key lists run to thousands. PostgreSQL hashes them only in a plan made for their values. Over two million
 # openings this memory keeps a search near 240 MB, where more was no faster. A parallel plan would hash the whole index
 # in the shared memory its workers use, and the hosted container's 64 MB cannot hold it, which fails the search.
-RANKING_SETTINGS = {"work_mem": "64MB", "plan_cache_mode": "force_custom_plan", "max_parallel_workers_per_gather": "0"}
+# The finalists' embeddings are scattered, so PostgreSQL asks the disk for many at once: 5 seconds in place of 38.
+RANKING_SETTINGS = {"work_mem": "64MB", "plan_cache_mode": "force_custom_plan", "max_parallel_workers_per_gather": "0",
+                    "effective_io_concurrency": "256"}
 
 
 def embedding_model():
@@ -167,6 +183,19 @@ def _versions_to_embed(conn, work, model):
     """, {"ids": [entry["opening_id"] for entry in work], "model": model}))
 
 
+def _finish_embedding(conn, work):
+    """Give these queued openings the code of an embedding saved after they were shown, then finish them.
+    A saved code stays, so a migration to another embedding model must clear the codes with the embeddings."""
+    # It skips an opening a crawl is saving, which queues it again: waiting for it could deadlock with the crawl.
+    conn.execute("""WITH uncoded AS MATERIALIZED (SELECT opening_id FROM rolewatch_index.open_postings
+                                                  WHERE opening_id=ANY(%s) AND code IS NULL FOR UPDATE SKIP LOCKED)
+                    UPDATE rolewatch_index.open_postings p SET code=rolewatch_index.embedding_code(e.embedding)
+                    FROM uncoded u, rolewatch_index.embeddings e
+                    WHERE p.opening_id=u.opening_id AND e.text_digest=p.embedding_key""",
+                 ([entry["opening_id"] for entry in work],))
+    index_work.finish_opening_work(conn, "embeddings", work)
+
+
 def embed_openings(check_cancelled):
     """Fill missing current embeddings for the queued open postings, saving each request before advancing. A page a
     stop or a failure cut short stays queued."""
@@ -187,7 +216,7 @@ def embed_openings(check_cancelled):
                     break
                 before = work[-1]["id"]
                 if not (page := _versions_to_embed(conn, work, model)):
-                    index_work.finish_opening_work(conn, "embeddings", work)
+                    _finish_embedding(conn, work)
             if page:
                 pending.add(pool.submit(copy_context().run, _embed_page, page, work, model, check_cancelled))
             if len(pending) >= EMBEDDING_CONCURRENCY:
@@ -228,7 +257,7 @@ def _embed_page(page, work, model, check_cancelled):
                   for key, vector in sorted(zip(keys[offset:end], vectors, strict=True), key=lambda pair: pair[0])])
         offset = end
     with db(control=True) as conn:
-        index_work.finish_opening_work(conn, "embeddings", work)
+        _finish_embedding(conn, work)
     return offset, None
 
 
@@ -270,29 +299,48 @@ def _pool_params(conn, settings, *, excluded=()):
             "confirmed_lists": lists["confirmed_lists"], "stale": [row["opening_id"] for row in stale]}
 
 
-def ranking_query(vectors):
-    """The ranking query and its vector parameters. Without vectors only the openings with no embedding yet are left."""
-    names = [f"vector{number}" for number in range(len(vectors))]
-    distance = sql.SQL("least({})").format(sql.SQL(", ").join(
-        sql.SQL("embedding <=> {}::halfvec").format(sql.Placeholder(name)) for name in names)) if names else sql.SQL("NULL::float8")
-    query = sql.SQL(RANKED).format(boost=sql.Literal(CONFIRMED_BOOST), distance=distance, model=sql.Literal(embedding_model()),
-                                   unscored=sql.SQL("" if names else "AND e.text_digest IS NULL"))
-    return query, dict(zip(names, map(vector_text, vectors), strict=True))
+def _least(measure, names):
+    """The least of a measure over the query vectors."""
+    return sql.SQL("least({})").format(sql.SQL(", ").join(sql.SQL(measure).format(sql.Placeholder(name)) for name in names))
+
+
+def _first_page(conn, params, names):
+    """The best FIRST_DEPTH of the finalists, scored by their embeddings."""
+    query = sql.SQL(FINALISTS).format(
+        bits=_least("p.code <~> rolewatch_index.embedding_code({}::halfvec)", names), boost=sql.Literal(CONFIRMED_BITS))
+    finalists = bounded(conn, query, params | {"finalists": FINALISTS_PER_PLACE * FIRST_DEPTH})
+    query = sql.SQL("""SELECT text_digest, {} AS distance FROM rolewatch_index.embeddings
+                       WHERE text_digest = ANY(%(texts)s) AND model = {}""").format(
+        _least("embedding <=> {}::halfvec", names), sql.Literal(embedding_model()))
+    distances = {row["text_digest"]: row["distance"] for row in bounded(
+        conn, query, params | {"texts": sorted({row["embedding_key"] for row in finalists})})}
+    scored = [(row["id"], None if (distance := distances.get(row["embedding_key"])) is None
+               else 1 - distance + (CONFIRMED_BOOST if row["confirmed"] else 0)) for row in finalists]
+    return sorted(scored, key=lambda row: (row[1] is None, -(row[1] or 0), row[0]))[:FIRST_DEPTH]
 
 
 def ordered_candidates(conn, vectors, settings, excluded=()):
-    """Yield (opening ID, score) best first, ties by ID, then the openings with no embedding yet, whose score is None."""
+    """Yield (opening ID, score) best first, ties by ID, then the openings with no embedding yet, whose score is None.
+    Without vectors only those are left."""
     for name, value in RANKING_SETTINGS.items():
         conn.execute("SELECT set_config(%s, %s, true)", (name, value))
-    query, vector_params = ranking_query(vectors)
-    params = _pool_params(conn, settings, excluded=excluded) | vector_params
-    offset, depth = 0, FIRST_DEPTH
+    names = [f"vector{number}" for number in range(len(vectors))]
+    params = _pool_params(conn, settings, excluded=excluded) | dict(zip(names, map(vector_text, vectors), strict=True))
+    query = sql.SQL(RANKED).format(
+        boost=sql.Literal(CONFIRMED_BOOST), model=sql.Literal(embedding_model()),
+        distance=_least("embedding <=> {}::halfvec", names) if names else sql.SQL("NULL::float8"),
+        unscored=sql.SQL("" if names else "AND e.text_digest IS NULL"))
+    depth = FIRST_DEPTH
     while True:
-        rows = bounded(conn, query, params | {"depth": depth, "offset": offset})
-        yield from ((row["id"], row["score"]) for row in rows)
+        if names and depth == FIRST_DEPTH:
+            rows = _first_page(conn, params, names)
+        else:
+            rows = [(row["id"], row["score"]) for row in bounded(conn, query, params | {"depth": depth})]
+        yield from rows
         if len(rows) < depth:
             return
-        offset, depth = offset + depth, depth * DEEPEN
+        params["excluded"] = params["excluded"] + [opening for opening, _ in rows]
+        depth *= DEEPEN
 
 
 # Indexes on the index's big tables: the lookups from a read text to the versions that carry it, and dedup's lookups by

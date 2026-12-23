@@ -303,6 +303,10 @@ def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_un
     assert [(item.criterion, item.unread_cause) for item in result.unknowns] == [("residence", None)]
 
 
+CHILE_OFFICE = option("hybrid", quote="Santiago, Chile", hiring_area=["CL"], worksites=["Santiago, Chile"],
+                      worksite_countries=["CL"])
+
+
 @pytest.mark.parametrize(("claims", "outcome"), [
     # Where a location whose mode no source states can be worked from is the same whatever its mode.
     ([option(None, hiring_area=["SG"])], "excluded"),
@@ -317,8 +321,13 @@ def test_an_open_remote_option_beside_a_worksite_no_rule_places_keeps_the_job_un
     ([option(None, hiring_area=["SG"]), option("remote")], "excluded"),
     ([option(None, hiring_area=["BR"]), option("remote")], "continue"),
     ([option(None, hiring_area=["SG"]), option(None, worksites=["Austin, TX"]), option("remote")], "continue"),
-    # A place the board gives another mode stays with that mode.
-    ([option("hybrid", hiring_area=["CL"], worksites=["Santiago, Chile"]), option("remote")], "continue"),
+    # A remote option the board lists itself stays apart from its office.
+    ([CHILE_OFFICE, option("remote", quote="Remote")], "continue"),
+    ([CHILE_OFFICE, option("remote", quote="[Remote - Brazil Only] Developer", uncertain=True)], "continue"),
+    ([CHILE_OFFICE, option("remote", quote="Hybrid / Santiago, Chile / Fully Remote elsewhere")], "continue"),
+    # One the description mentions, or the reader took from the office's own label, is worked from that country.
+    ([CHILE_OFFICE, option("remote", "description", "Flexible / Hybrid / Remote")], "excluded"),
+    ([CHILE_OFFICE, option("remote", quote="Santiago, Chile")], "excluded"),
     # A remote option at a worksite no country places keeps it.
     ([option(None, hiring_area=["SG"], worksites=["Singapore"]), option("remote", worksites=["Greater London"])],
      "continue"),
@@ -392,10 +401,14 @@ def test_an_attendance_requirement_removes_a_stated_remote_option():
     assert (result.outcome, result.criterion) == ("excluded", "work_arrangements")
 
 
-@pytest.mark.parametrize("authorized, outcome", [([], "excluded"), (["US"], "continue")])
-def test_a_united_states_authorization_question_hires_in_the_united_states(authorized, outcome):
+@pytest.mark.parametrize("asked, authorized, outcome", [
+    (["US"], [], "excluded"), (["US"], ["US"], "continue"),
+    # "Are you eligible to work in the United States or Canada?" takes either.
+    (["US", "CA"], [], "excluded"), (["US", "CA"], ["CA"], "continue"),
+])
+def test_an_authorization_question_hires_in_the_countries_it_names(asked, authorized, outcome):
     result = decide({"residence": "BR", "authorized": authorized},
-                    application_requirements=fact(requirement("work_authorization", "US")))
+                    application_requirements=fact(*(requirement("work_authorization", code) for code in asked)))
     assert (result.outcome, result.criterion, result.unknowns) == (
         outcome, "authorized" if outcome == "excluded" else None, [])
 

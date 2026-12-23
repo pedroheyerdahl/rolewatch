@@ -439,10 +439,13 @@ pass waits for the next pass and shows in the daily digest. When three passes in
 row leave a failure, or 36 in a row (about six hours) run out of time before code has
 compared every new opening (`dedup_behind`), the urgent stop `index_dedup_stalled` fires.
 
-Ranking compares every embedding with the search in one scan, so the embeddings,
-`open_postings` and `location_keys` are the tables a match needs in memory, about
-3.5 GB in all. Triggers on `openings` keep `open_postings`, the version and
-embedding key each open opening shows, when a save commits.
+A search first compares the short codes in `open_postings`, a fifth of an embedding's
+size, then scores the best 32,000 by their embeddings. So `open_postings` and
+`location_keys`, about 1 GB in all, are the tables it needs in memory. Only a search
+that wants more than its first 4,000 openings reads every embedding. Triggers on
+`openings` keep `open_postings` when a save commits: the version and embedding key each
+open opening shows, and the code if its embedding is there. An embedding pass fills the
+other codes.
 Before each embedding pass the worker builds any missing index in
 `index_match.search_indexes`, `CONCURRENTLY` so crawls keep writing, rebuilds one an
 interrupted build left invalid, and drops the retired ones. It logs

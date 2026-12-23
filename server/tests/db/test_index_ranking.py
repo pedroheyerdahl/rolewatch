@@ -263,6 +263,18 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
                         FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
                      (model,))
+    # The embeddings are there, so this pass only gives the open postings their codes. It never waits for a crawl's save.
+    with store.db(control=True) as conn:
+        conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        conn.execute("UPDATE rolewatch_index.openings SET state='closed' WHERE id=(SELECT max(id) FROM rolewatch_index.openings)")
+        assert index_match.embed_openings(lambda: None) == 0
+    uncoded = "SELECT count(*) AS n FROM rolewatch_index.open_postings WHERE code IS NULL"
+    assert index_rows(uncoded) == [{"n": 0}]
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET state='closed'")
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.openings SET state='open'")
+    assert index_rows(uncoded) == [{"n": 0}]  # A posting shown again has its embedding already.
     with store.db(control=True) as conn:
         conn.execute("CREATE INDEX openings_role_places ON rolewatch_index.openings (city_keys)")
     assert sorted(ensure_search_indexes()) == sorted(index_match.search_indexes())
@@ -282,8 +294,13 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
             JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
         # Reading the whole pool takes more pages and keeps the same order.
         with monkeypatch.context() as paged:
-            paged.setattr(index_match, "FIRST_DEPTH", 10)
+            paged.setattr(index_match, "FIRST_DEPTH", 20)
             assert ranked_scores(conn, vectors, Settings()) == exact
+        # With fewer finalists than postings, the codes pick ones on the search's side.
+        with monkeypatch.context() as few:
+            few.setattr(index_match, "FIRST_DEPTH", 20)
+            few.setattr(index_match, "FINALISTS_PER_PLACE", 1)
+            assert all(score > 0 for _, score in ranked_scores(conn, vectors, Settings(), limit=20))
     # A five-job preview ranks once: every page compares the whole index again.
     with monkeypatch.context() as preview:
         bounded = Mock(wraps=index_match.bounded)
@@ -291,7 +308,7 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         preview.setattr(index_match, "query_vectors", lambda _: vectors)
         matches = index_match.match(None, {}, Settings(), limit=5)
         assert [row["id"] for row in matches] == [opening for opening, _ in exact[:5]]
-        assert [call.args[2]["depth"] for call in bounded.call_args_list if "depth" in call.args[2]] == [index_match.FIRST_DEPTH]
+        assert [call.args[2].get("depth") or call.args[2]["finalists"] for call in bounded.call_args_list if {"depth", "finalists"} & call.args[2].keys()] == [index_match.FIRST_DEPTH * index_match.FINALISTS_PER_PLACE]
     with store.db(control=True) as conn:
         # Openings whose facts confirm the search rank as if CONFIRMED_BOOST closer, merged into the same order.
         confirmed = {opening for opening, _ in exact[::3]}
@@ -350,7 +367,7 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     monkeypatch.setattr(index_match, "FIRST_DEPTH", 2)
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2)
     monkeypatch.setattr(index_match, "RANKED", index_match.RANKED.replace(
-        "WHERE p.", "WHERE (%(offset)s = 0 OR pg_sleep(30) IS NOT NULL) AND p."))
+        "WHERE", "WHERE (cardinality(%(excluded)s::bigint[]) = 0 OR pg_sleep(30) IS NOT NULL) AND"))
     caplog.clear()
     settings = Settings(work_arrangements=["remote"], residence="BR")
     started = datetime.now()

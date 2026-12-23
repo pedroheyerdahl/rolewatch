@@ -97,7 +97,7 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
         assert not index_rows(queued)
         assert index_rows("SELECT opening_id,version FROM rolewatch_index.location_keys ORDER BY 1") == index_rows(
             "SELECT id AS opening_id,current_version AS version FROM rolewatch_index.openings WHERE state='open' ORDER BY 1")
-        assert index_rows("SELECT * FROM rolewatch_index.open_postings ORDER BY 1") == index_rows(
+        assert index_rows("SELECT opening_id,version,embedding_key FROM rolewatch_index.open_postings ORDER BY 1") == index_rows(
             """SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
                WHERE o.state='open' ORDER BY 1""")
