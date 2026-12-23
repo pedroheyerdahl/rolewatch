@@ -143,9 +143,12 @@ Anyone with a verified email address can sign up. To cap total workspaces, set
 includes existing workspaces, and **Admin** shows it under **Workspaces**. Paid
 calls share the [daily inference ceiling](#daily-inference-ceiling).
 
-Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
-operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
-and open **Admin** from the workspace menu.
+Set `ROLEWATCH_ADMIN_SUBJECT` on the API and hosted worker to the operator's
+immutable WorkOS user ID (`user_…`). Sign in with that WorkOS account to a
+registered workspace and open **Admin** from the workspace menu. See
+[Hosted setup](#hosted-setup) for the worker's required email and callback settings.
+See [Schema upgrades and backfills](#schema-upgrades-and-backfills) for database
+setup and upgrades.
 
 For launch links, tag the homepage or guide with `utm_source`. Umami's
 signup events carry it.
@@ -954,13 +957,3 @@ activity.
 
 Autovacuum usually makes freed space reusable inside PostgreSQL. Filesystem
 usage can stay flat after rows are removed and vacuumed.
-
-## Workspaces
-
-To approve the first admin before anyone can reach the Admin page, point
-`DATABASE_URL` to the pilot database and run this command. Upgrade an
-existing pilot database before running it with a new release.
-
-```sh
-python -m rolewatch.pilot allow person@example.com
-```
