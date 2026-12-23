@@ -59,26 +59,32 @@ when the saved version disappears or is replaced. A verified page applies only
 to the source version that was checked. Later searches can use it until it expires.
 The feed vendor’s inferred country never becomes employer evidence.
 
-Each new version gets facts from the board’s fields and an embedding. Every
-hour, code checks each new or changed version that has no location read and saves the clear
-ones for free. A location only the model can read is read when a screening
-first reaches the posting. All workspaces reuse those facts.
+Each new version gets facts from the board's fields. Workspaces reuse the
+results of [index location checks](OPERATIONS.md#index-facts) and
+[screening location reads](AI_WORKFLOWS.md#33-the-funnel).
 
 ### Index matching
 
-The [match step](../server/rolewatch/index_cascade.py) first leaves out
-postings whose saved location keys rule out the search's work modes and
-residence, ranks the rest against the Search Brief (openings whose facts
-confirm the search rank a little ahead of equally close ones), checks ranked pages against the saved settings using
-the index's saved facts, and keeps the `MATCH_CANDIDATES` best-ranked openings
-that continue. The index's facts scan saves those keys once per posting
-version by running the location rules over its facts, and after a rules change
-saves again the ones that differ. Postings with the same
-keys share one saved list. Unknown facts never exclude at this step. Ranked openings still unread go to the front of the
-location reads. Each run evaluates the
-same free stages over the whole index. The workspace reuses its saved Search
-Brief embeddings when the inputs and embedding model match.
-Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage).
+The worker [fills missing embeddings](../server/rolewatch/index_crawl.py) for
+open postings on its own schedule. The [match step](../server/rolewatch/index_match.py)
+reuses Search Brief embeddings when the inputs and model match. For each
+search, it considers the whole open index. It sets aside openings the workspace
+has already decided on and uses saved location keys to remove postings that
+conflict with the search's work modes and residence. The facts scan shares
+identical key lists and refreshes affected keys when the rules or saved
+evidence change.
+
+Matching ranks the remaining openings against the brief. Confirmed location
+evidence gives an opening a small boost, and openings without embeddings
+follow the ranked pool. It checks pages in that order against the saved
+settings using board facts and any saved description reads. The ranked
+selection stops at the [configured cap](OPERATIONS.md#index-matching). Matching
+flags ranked candidates that need further detail reads.
+
+The [workspace matching step](../server/rolewatch/index_cascade.py) keeps
+reusable assessments. Candidates that need screening can go through
+[title triage](AI_WORKFLOWS.md#51-title-triage) first. The worker records
+matching failures on the run so its status can reflect incomplete work.
 
 ### One job per opening
 

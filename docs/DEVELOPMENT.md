@@ -20,13 +20,16 @@ Rolewatch searches for jobs you can do from your country of residence. Select re
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence and target responsibilities before your first search. Under **Companies to cover**, name companies you want to work for so source discovery finds and reads their careers pages; when it cannot, the list asks for the page. **Companies to avoid** hides an employer's jobs.
 3. Return to the **Job inbox** to review matches as they arrive. If the first pass lets nothing through, the inbox names the setting that screened out the most jobs and links to it. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Rolewatch matches your preferences against the shared job index after each index refresh and right after you change your search preferences. The line at the top of the inbox says when matching last updated and when the job boards were last read; Admin's Matching passes tab lists each pass with its source issues. Every search checks the boards you gave for companies to cover and matches openings from the shared job index. Named companies without a source in the index go to source discovery, and the crawl then reads the sources it finds like any other.
+The top of the inbox shows when matching last updated and when the job boards
+were last read. Admin's **Matching passes** tab lists each pass and its issues.
+You can review a verified opening even if its application link is unknown.
+See [collection and assessment](ARCHITECTURE.md#collection-and-assessment) and
+[covered companies](ARCHITECTURE.md#covered-companies) for how openings reach
+the inbox.
 
 ### Model assessment and discovery
 
 Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` and a positive `SOURCE_DISCOVERY_DAILY_USD` in `.env` to let source discovery look for new boards and careers sites, including the pages of companies to cover. Discovery stays off while that budget is empty. Screening research needs only `EXA_API_KEY`. The models and budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
-
-Rolewatch matches the whole job index even when you list companies to cover; covering a company only makes source discovery look up its careers page first. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 
 When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. Provider calls can incur charges.
 

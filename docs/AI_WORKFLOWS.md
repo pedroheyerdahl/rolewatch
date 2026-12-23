@@ -193,7 +193,21 @@ A board settles a location for free when each offer has a hiring area or known w
 
 The Workday crawler supplies missing requisition evidence before screening. Incomplete Workday versions wait for collection outside the code location check. Only `description_location` interprets hiring areas from posting text. Employer research can supply headquarters only.
 
-Location reads follow one rule: code checks every posting for free, and the model reads a location only when a screening first reaches the posting. Every hour the index checks each open version that has no location read. It carries an earlier read the reader still holds, or saves a clear location, and marks the rest as checked. Those wait for the first screening that reaches them, which reads the location before the detail read and saves it for every workspace. A scheduled screening reads at the Flex price and one a person is waiting on at the standard price. A location read that already excludes the opening on the board facts and that read ends the description stage, so the detail read is not bought. The index buys no location read ahead of a screening: in six days of December 2026, searches reached 4 to 10% of the open index, so reading every posting up front would have paid for reads nobody used. The title, public board labels, clipped description and whether the board fully places the job determine one shared location key. The board refresh records that key so matching can find the saved answer without loading the text. Identical inputs share one saved answer per step across versions and workspaces. Matching uses saved evidence without making model calls. [Index matching](#511-index-matching)
+The [index location check](OPERATIONS.md#index-facts) settles what code can read.
+The first screening that reaches a posting whose location still needs a read
+calls `description_location` before the detail reader. Scheduled screening
+uses Flex pricing. Screening a person is waiting on uses standard pricing.
+If the location read and board facts rule out the opening, the description
+stage ends without a detail call. In six days of December 2026, searches reached
+4 to 10% of the open index, so buying location reads up front would have paid
+for many that no search used.
+
+The title, public board labels, clipped description and whether the board fully
+places the job determine one shared read key. The board refresh records the key
+so matching can find the saved answer without loading the text. Identical inputs
+share one saved answer per step across versions and workspaces. Matching uses
+these saved location reads without calling the location model. See
+[index matching](#511-index-matching).
 
 The detail reader asks for application requirements, employment and payroll terms, pay, employer headquarters, and role level. It saves them separately by title and description. The index can request application restrictions for a remote offer with an open hiring area. Screening fills missing detail reads. The detail read runs at low reasoning effort, which read the same facts as the default on the labelled cases and on 200 production postings, at about a third less output. Research searches Exa with the `instant` type, which found first-party pages for as many postings as `auto` at $0.004 against $0.007 a search (2026-12-13). Code detects the language of the posting separately for posting-language exclusions. Application facts have their own reader and key. Every saved read serves all workspaces.
 
@@ -255,9 +269,8 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 ### 5.4 Openings of covered companies
 
-**Contract.** The open openings of a covered company, found by its registry key or by the board the user gave, go to matching beyond the ranked cutoff when they pass the saved settings. They get the same title triage and screening as a ranked opening.
-
-**Structure.** `index_work.covered_openings` lists them newest first, and `index_match.match` checks them after ranking, up to `MATCH_CANDIDATES`. `queues.ON_BOARD` keeps one below the cutoff in the inbox for as long as the company stays covered.
+**Contract.** [Covered openings](ARCHITECTURE.md#covered-companies) get the
+same title triage and screening as ranked openings.
 
 ### 5.5 Posting screening
 
@@ -341,24 +354,12 @@ These are product contracts over the screening result, checked through the worke
 
 ### 5.11 Index matching
 
-**Contract.** Each crawl fills missing embeddings for current open postings
-under the daily spend cap. It embeds the title and the configured start of the
-description, and stores one half-precision vector per version. Matching embeds
-only the Search Brief's titles and target work. It ranks open index IDs in
-pages, checks each candidate's board and saved facts with `check`, and returns
-the posting records for the `MATCH_CANDIDATES` best-ranked openings that
-continue. Openings without embedding coverage follow the ranked pool. Unknown
-facts never exclude here.
-The cut is the same on every run over the whole open index, so a repeat run
-screens only openings that newly entered the set; candidates with a current
-assessment keep it and openings the workspace decided never return. New
-candidates go through title triage when `INDEX_TITLE_TRIAGE` allows it, then
-the screening funnel. A failed match marks the run partial.
-
-Matching first leaves out postings whose saved location keys rule out the
-search's work modes and residence, then checks ranked pages with `check`, so
-matching uses every fact screening uses. The keys come from the same location
-rules, and a posting with missing facts continues.
+**Contract.** Opening embeddings use the title and a configured excerpt of the
+description, stored as half-precision vectors. Workspace query embeddings use
+the Search Brief's titles and target work. Matching uses saved posting evidence
+to apply the same eligibility rules as screening. Missing evidence alone
+cannot exclude an opening at this step. See [index matching](ARCHITECTURE.md#index-matching)
+for the scan, ranking and assessment reuse sequence.
 
 **Benchmark.** Target `index_match` measures cosine ranking over `halfvec`, per-title
 vectors, and reciprocal rank fusion with Postgres full-text search on the same

@@ -114,18 +114,16 @@ immediately and retry after midnight UTC. Provider credit refusals are separate.
 `spend_spike <step>` flags a step when yesterday's spend plus open holds is at
 least $1 and over twice its median settled spend for the prior seven UTC days.
 
-The index buys no location read ahead of a screening. Every hour, independent
-of crawls, the worker checks each new or changed open version that has no location read with
-code alone: it carries an earlier read the reader still holds or saves a clear
-location, and leaves the rest until their read key or the location step changes. The
-pass needs no budget or model key and resumes where a restart cut it. It logs
-`index_locations_checked` with the versions carried, settled and left waiting.
-A waiting version is read by the first screening that reaches it, charged to
-`shared_reads`, and saved for every workspace. Location reads share a key
-across postings with the same title, board labels, clipped description and
-placement status. A placed option has a clear hiring area or worksite
-countries. Uncertain offers, unread modes and inferred sites still require the
-reader.
+#### Index facts
+
+Every hour, independent of crawls, the worker checks new or changed open
+versions that have no location read. This pass uses code to carry a compatible
+saved read or settle a clear location. Versions still waiting become eligible
+for another code check when their read key or the location step changes. The
+pass needs no budget or model key and resumes after a restart.
+`index_locations_checked` logs the versions carried, settled and left waiting.
+Paid [screening location reads](AI_WORKFLOWS.md#33-the-funnel) are charged to
+`shared_reads`.
 
 Matching queues a detail read for a ranked remote posting whose hiring area is
 still open. The worker reads up to 200 of them an hour, charged to
@@ -457,10 +455,12 @@ interrupted build left invalid, and drops the retired ones. It logs
 
 ### Index matching
 
-Every run matches the shared index as the last crawl left it.
-`MATCH_CANDIDATES` (default 2,000) sets how many best-ranked openings that pass
-the saved settings a run keeps, and `INDEX_TITLE_TRIAGE=0` sends new candidates
-straight to screening. Only candidates without a current assessment cost money.
+Set `MATCH_CANDIDATES` to change the ranked candidate cap. The
+[code default](../server/rolewatch/index_match.py) applies when it is unset.
+The same cap applies separately to additional candidates from covered
+companies. Set `INDEX_TITLE_TRIAGE=0` to send candidates that need assessment
+straight to screening. See [index matching](ARCHITECTURE.md#index-matching) for
+the matching sequence.
 
 From the repository root, run the offline backtest against a local restore:
 
