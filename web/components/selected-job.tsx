@@ -3,7 +3,7 @@ import { jobMessages } from '../lib/job-messages';
 import { Popup } from './popup';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { apiQuery } from '../lib/api-client';
+import { ApiError, apiQuery } from '../lib/api-client';
 import { PostingActions } from './posting-actions';
 import type { JobAction, JobActions } from './use-job-workspace';
 import { JobDate, JobFacts, StatusBadge } from './job-card';
@@ -180,34 +180,37 @@ export function SelectedJob({
   title,
   actionError,
   onClose,
+  onMissing,
   ...controls
 }: DetailControls & {
   id: string;
   title?: string;
   actionError: string;
   onClose: () => void;
+  onMissing: () => void;
 }) {
   const { inInbox, applicationView, busy } = controls;
   const t = useT(jobMessages);
   const detail = useRef<HTMLElement>(null);
-  const {
-    data: job,
-    error,
-    isPlaceholderData,
-    refetch,
-  } = useQuery({
+  const { data, error, isPlaceholderData, refetch } = useQuery({
     ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
     placeholderData: (previousJob) =>
       previousJob && !window.matchMedia(MOBILE_WORKSPACE).matches ? previousJob : undefined,
     refetchOnWindowFocus: ({ state }) => Boolean(state.data),
     refetchOnReconnect: ({ state }) => Boolean(state.data),
   });
+  const missing = error instanceof ApiError && error.status === 404;
+  const job = missing ? undefined : data;
+
+  useEffect(() => {
+    if (missing) onMissing();
+  }, [missing, onMissing]);
 
   useEffect(() => {
     if (!window.matchMedia(MOBILE_WORKSPACE).matches) return;
     detail.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  }, []);
+  }, [id]);
 
   const loadedId = job?.id;
   const canConfirmApplication = !!job && reviewState(job, inInbox).canConfirmApplication;
@@ -227,10 +230,12 @@ export function SelectedJob({
       tabIndex={job ? 0 : -1}
       data-pending-action={busy || undefined}
     >
-      {actionError && <ErrorAlert message={actionError} />}
-      {error && (
+      {missing ? (
+        <ErrorAlert message={error.message} />
+      ) : error ? (
         <RetryAlert error={error.message} onRetry={() => void refetch({ cancelRefetch: false })} />
-      )}
+      ) : null}
+      {!missing && actionError && <ErrorAlert message={actionError} />}
       <div className="job-detail-heading">
         <button
           className="icon-button mobile-close"

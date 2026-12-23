@@ -196,20 +196,38 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     lastRevision.current = revision;
   }, [inboxRevision, listingRevision, refreshJobs]);
 
-  function clearSelection() {
+  function selectJob(id: string | null, groupId?: string) {
     clearError();
-    setSelection(null);
+    setSelection(id ? { viewKey, id, cardId: groupId } : null);
   }
 
   function closeDetails() {
     const card = jobList.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-    clearSelection();
+    const focused = document.activeElement;
+    selectJob(null);
+    // A background refresh can close the details while the person types in search.
+    if (focused && focused !== document.body && !focused.closest('.job-detail')) return;
     // The card becomes focusable after the phone layout shows the queue again.
     requestAnimationFrame(() => (card ?? jobList.current)?.focus());
   }
 
+  function retireMissingSelection() {
+    if (!activeSelection || !browseQuery.isSuccess || browseQuery.isFetching) return;
+    if (
+      inboxRevision !== undefined &&
+      BigInt(browseQuery.data.inbox_revision) < BigInt(inboxRevision)
+    )
+      return;
+    if (!browseQuery.data.jobs.some((job) => job.id === cardId)) {
+      closeDetails();
+    } else if (cardId && cardId !== activeSelection.id) {
+      // The group still has a card. Only the alternate we were viewing is gone.
+      selectJob(cardId);
+    }
+  }
+
   function updateFilterUrl(href: string) {
-    clearSelection();
+    selectJob(null);
     window.history.pushState(null, '', href);
   }
 
@@ -221,7 +239,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   };
 
   function changePage(index: number) {
-    clearSelection();
+    selectJob(null);
     setPagination({ viewKey, index });
     jobList.current?.scrollTo(0, 0);
     jobList.current?.scrollIntoView({ block: 'start' });
@@ -526,10 +544,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     job={job}
                     applicationView={applicationView}
                     selected={cardId === job.id}
-                    onOpen={() => {
-                      clearError();
-                      setSelection({ viewKey, id: job.id });
-                    }}
+                    onOpen={() => selectJob(job.id)}
                   />
                 ))
               ) : noMatches ? (
@@ -595,10 +610,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 }
                 actionError={action?.target === activeSelection.id ? error : ''}
                 onClose={closeDetails}
-                onSelectPosting={(id) => {
-                  clearError();
-                  setSelection({ viewKey, id, cardId });
-                }}
+                onMissing={retireMissingSelection}
+                onSelectPosting={(id) => selectJob(id, cardId)}
                 actionFeedback={showFeedbackInDetails ? actionFeedback : null}
                 onReview={review}
                 onApplication={application}
