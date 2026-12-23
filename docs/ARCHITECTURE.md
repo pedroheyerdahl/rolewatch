@@ -105,8 +105,12 @@ description, and a job's card takes its work mode and pay from it.
 [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
 Postings from different sources can resolve to the same opening through the ATS
-requisition or exact application URL. The inbox groups ads with equivalent
-evidence and lets the user choose which posting to act on. Failed reads and
+requisition or exact application URL. A board can still list one
+job several times, once per country say, each its own requisition. The inbox shows
+the copies with the same employer, role and text as one card, keeps an on-site or
+hybrid job apart in each place, and lets the user choose which posting to act on. A
+decision on one copy takes the others out of review, except that skipping a copy
+that does not hire where the person lives leaves one that does. Failed reads and
 drops in search ranking preserve the last known state.
 
 A job saved before the index existed has no index version. Only the ones a person

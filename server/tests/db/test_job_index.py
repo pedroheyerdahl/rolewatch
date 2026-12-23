@@ -908,6 +908,8 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
     repost = {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."}
     boards.rows[BOARD] = [listing(1), listing(2), listing(3, **repost)]
     crawl()
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=now()-interval '12 hours'")
     boards.rows[BOARD] = [listing(1), listing(2), listing(4, **repost)]
     crawl(12)
     index_dedup.dedup_tick()
@@ -945,10 +947,10 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_t
         for number, role in roles.items()]
     compare = index_dedup._decide_new
 
-    def fail_data_engineer(new, olders, postings, totals):
+    def fail_data_engineer(new, olders, postings, *pass_state):
         if postings[new]["title"] == "Data Engineer":
             raise failure
-        return compare(new, olders, postings, totals)
+        return compare(new, olders, postings, *pass_state)
 
     monkeypatch.setattr(index_dedup, "_decide_new", fail_data_engineer)
     crawl(12)
@@ -960,6 +962,32 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_t
                     {"title": "Product Manager", "state": "open", "checked": True},
                     {"title": "Data Engineer", "state": "open", "checked": False},
                     {"title": "Product Manager", "state": "merged", "checked": True}]
+
+
+def test_a_pass_settles_what_code_can_before_it_asks_the_model(boards, monkeypatch):
+    second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
+    with store.db(control=True) as conn:
+        index_sources.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
+    text = "Build streaming pipelines in Python for clinics and own their schedules."
+    boards.rows[BOARD] = [listing(1, title="Data Engineer", content=text), listing(2, title="Nurse", content=text)]
+    boards.rows[second_board] = []
+    crawl()
+    boards.rows[second_board] = [
+        listing(number, title=title, content=content, absolute_url=f"https://job-boards.greenhouse.io/acmejobs/jobs/{number}")
+        for number, title, content in ((7, "Data Engineer", text + " Weekend shift."), (8, "Nurse", text))]
+    crawl(12)
+    merged_when_asked = []
+
+    def verdict(*_pair):
+        merged_when_asked.append(index_rows("SELECT title FROM rolewatch_index.openings WHERE state='merged'"))
+        return "different"
+
+    monkeypatch.setattr(index_dedup, "model_configured", lambda: True)
+    monkeypatch.setattr(index_dedup, "model_verdict", verdict)
+    index_dedup.dedup_tick()
+    assert merged_when_asked == [[{"title": "Nurse"}]]
+    assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE dedup_checked_at IS NULL") == [{"n": 0}]
+    assert not index_dedup._needs_model
 
 
 def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(boards):
@@ -1037,7 +1065,11 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
     first, _, second = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id"))
     with store.db(control=True) as conn:
         assert index_openings.dedup_pairs(conn, [second], timedelta(days=30)) == []
+        # The board listed both at once, so they stay apart after one closes. One gone by an earlier read can repeat.
         conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (first,))
+        assert index_openings.dedup_pairs(conn, [second], timedelta(days=30)) == []
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now()-interval '12 hours'
+                        WHERE opening_id=%s""", (first,))
         assert index_openings.dedup_pairs(conn, [second], timedelta(days=30)) == [(second, first)]
         # A pair already found different, such as a reversed merge, is not compared again.
         index_openings.record_dedup_decisions(conn, second, [(first, "different", {"method": "recheck"})])

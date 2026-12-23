@@ -15,7 +15,7 @@ Run hosted application commands inside the Railway environment.
 | API, worker | `ROLEWATCH_BOT_SIGNING_KEY`, the crawler's Ed25519 signing key as its base64 32-byte seed (`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`), the same on both. Source requests from either are signed with it ([Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/)), and the web app serves the public key, signed by the API, at `/.well-known/http-message-signatures-directory`. That URL is what Cloudflare's verified bot form takes. Unset, nothing is signed and the directory answers 404. |
 | Worker | `SOURCE_DISCOVERY_DAILY_USD`, the dollars [source discovery](AI_WORKFLOWS.md#512-source-discovery) may spend per UTC day on employer lookups and planning and running demand-driven web searches. Unset or `0` stops new discovery from the next check, including the lookup of companies to cover that no source names, so their careers pages are not found until it is set again. To roll back sources it already added, also pause the index sources with origin `discovery`, since crawls read every active source. Its spend also counts against the background share of the [daily inference ceiling](#daily-inference-ceiling). |
 | Worker | `ROLEWATCH_WORKDAY_FEED=on` imports the [Workday daily file](#workday-daily-file). Unset or `off` leaves it off. |
-| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more, and every 10 minutes logs `worker_memory`: resident memory (`rss_mb`) beside what the C allocator has in use (`malloc_used_mb`), holds free (`malloc_free_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large free figure means the allocator is keeping freed memory, and a large used one means live objects. |
+| Worker | `ROLEWATCH_CRAWL_SCOPES` selects scheduled scopes. Unset runs all three. Use `slow,workday` to skip scheduled boards or `boards,slow` to skip scheduled Workday. To stop on-demand reads too, use the adapter suspension procedure. The worker logs `gc_pause` when a garbage collection stops it for a second or more, and every 10 minutes returns freed memory to the system and logs `worker_memory`: resident memory before and after (`rss_mb`, `rss_trimmed_mb`) beside what the C allocator has in use (`malloc_used_mb`) and has mapped (`malloc_mapped_mb`), with Python's live block count and the thread count. A large used figure means live objects. |
 | Web | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` from a Cloudflare Turnstile widget for the site's domain turn on the [signed-out preview](#signed-out-preview). Without them, Railway hides the preview and the landing button goes to signup. |
 | API | `GUEST_PREVIEW_DAILY_USD`, the dollars every signed-out preview together may spend per UTC day (default 5), inside the [daily inference ceiling](#daily-inference-ceiling). `0` turns previews into the "full for today" page. |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -430,12 +430,14 @@ Check the worker log for `index_embedding_failed` and `index_embedding_deferred`
 The worker also merges repeated openings on its own schedule, apart from the
 crawls: hourly, and again at once while a pass compared some. A pass stops after
 10 minutes or 400 model calls and leaves the rest for the next pass, the longest
-waiting first. Its model calls count against the background share of the
+waiting first. Code decides every opening it can before the model is asked about
+any. Its model calls count against the background share of the
 [daily inference ceiling](#daily-inference-ceiling); when the share is spent,
-comparisons stop at the first pair that needs one, so the backlog waits. Check the worker log for
+the openings that need one wait. Check the worker log for
 `index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`. A failed comparison or
 pass waits for the next pass and shows in the daily digest. When three passes in a
-row leave a failure, the urgent stop `index_dedup_stalled` fires.
+row leave a failure, or 36 in a row (about six hours) run out of time before code has
+compared every new opening (`dedup_behind`), the urgent stop `index_dedup_stalled` fires.
 
 A search first compares the short codes in `open_postings`, a fifth of an embedding's
 size, then scores the best 32,000 by their embeddings. So `open_postings` and
