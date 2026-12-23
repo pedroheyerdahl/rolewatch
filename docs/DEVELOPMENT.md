@@ -10,6 +10,14 @@ docker compose up --build -d --wait
 
 Open the [Rolewatch workspace](http://localhost:3039/inbox) or [public landing page](http://localhost:3039). Docker Compose v2 runs `python -m rolewatch.pilot migrate` before starting the API and worker. The migration prepares the local workspace, which opens without sign-in. `docker compose down` stops the app and keeps the database volume.
 
+Compose passes `AI_GATEWAY_API_KEY`, `ROLEWATCH_AI_FALLBACK`, and
+`ROLEWATCH_EGRESS_PROXY_URL` to the worker. The local API makes OpenAI calls
+directly. Leave the gateway key empty or set `ROLEWATCH_AI_FALLBACK=off` to
+keep the worker's OpenAI calls direct. See [hosted setup](OPERATIONS.md#hosted-setup)
+for the fallback behavior and accepted proxy formats. Supply a separate
+`AI_GATEWAY_API_KEY` to the Jev evaluation process and keep it out of the
+Compose environment.
+
 For hosted WorkOS setup, see [the operations guide](OPERATIONS.md).
 
 ## Search and review jobs
