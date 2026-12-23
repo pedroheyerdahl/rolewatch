@@ -263,8 +263,11 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
                         FROM rolewatch_index.openings o
                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
                      (model,))
-    # The embeddings are there, so this pass only gives the open postings their codes.
-    assert index_match.embed_openings(lambda: None) == 0
+    # The embeddings are there, so this pass only gives the open postings their codes. It never waits for a crawl's save.
+    with store.db(control=True) as conn:
+        conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        conn.execute("UPDATE rolewatch_index.openings SET state='closed' WHERE id=(SELECT max(id) FROM rolewatch_index.openings)")
+        assert index_match.embed_openings(lambda: None) == 0
     uncoded = "SELECT count(*) AS n FROM rolewatch_index.open_postings WHERE code IS NULL"
     assert index_rows(uncoded) == [{"n": 0}]
     with store.db(control=True) as conn:

@@ -186,9 +186,12 @@ def _versions_to_embed(conn, work, model):
 def _finish_embedding(conn, work):
     """Give these queued openings the code of an embedding saved after they were shown, then finish them.
     A saved code stays, so a migration to another embedding model must clear the codes with the embeddings."""
-    conn.execute("""UPDATE rolewatch_index.open_postings p SET code=rolewatch_index.embedding_code(e.embedding)
-                    FROM rolewatch_index.embeddings e
-                    WHERE p.opening_id=ANY(%s) AND p.code IS NULL AND e.text_digest=p.embedding_key""",
+    # It skips an opening a crawl is saving, which queues it again: waiting for it could deadlock with the crawl.
+    conn.execute("""WITH uncoded AS MATERIALIZED (SELECT opening_id FROM rolewatch_index.open_postings
+                                                  WHERE opening_id=ANY(%s) AND code IS NULL FOR UPDATE SKIP LOCKED)
+                    UPDATE rolewatch_index.open_postings p SET code=rolewatch_index.embedding_code(e.embedding)
+                    FROM uncoded u, rolewatch_index.embeddings e
+                    WHERE p.opening_id=u.opening_id AND e.text_digest=p.embedding_key""",
                  ([entry["opening_id"] for entry in work],))
     index_work.finish_opening_work(conn, "embeddings", work)
 
