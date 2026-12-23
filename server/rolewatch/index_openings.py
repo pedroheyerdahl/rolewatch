@@ -1,5 +1,5 @@
 """One opening per job across boards: its identity keys, merges, and the pairs dedup compares."""
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, UTC
 
 from psycopg.types.json import Jsonb
 
@@ -10,19 +10,16 @@ from .job_store import identity_keys, keep_one_job, revise_inboxes
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
 DEDUP_PAIRS_PER_OPENING = 20
 DEDUP_RECENT_OPENINGS = 200
-# One read of a large board takes hours, and the next starts half a day later. A posting last seen less than
-# this long before another first appeared was in the same read, so the board listed both.
-DEDUP_ONE_READ = timedelta(hours=6)
 # When a posting was last seen, from its row `p` and its source `s`. A complete read that finds everything the source
 # lists dates them all at once (sources.seen_through), so their own last_seen stays behind until one changes or closes.
 LAST_SEEN = "CASE WHEN p.present THEN GREATEST(p.last_seen,s.seen_through) ELSE p.last_seen END"
 # Whether one board lists or once listed both a newer opening `n` and an older one `o`. They are two roles then, also
-# after one of them closes.
+# after one of them closes. An older one no read has found since the newer one appeared was replaced by it.
 _LISTED_TOGETHER = f"""EXISTS (SELECT FROM rolewatch_index.posting_presence a
     JOIN rolewatch_index.posting_presence p ON p.source_id=a.source_id
     JOIN rolewatch_index.sources s ON s.id=p.source_id
     WHERE a.opening_id=n.id AND p.opening_id=o.id
-    AND (a.present AND p.present OR {LAST_SEEN}>=n.first_seen-%(one_read)s))"""
+    AND (a.present AND p.present OR {LAST_SEEN}>=n.first_seen))"""
 
 
 def published_time(raw):
@@ -70,7 +67,7 @@ def merge_repeat(conn, opening_id, into_id, method, evidence):
                  (opening_id, into_id))
     if conn.execute(f"""SELECT {_LISTED_TOGETHER} AS shared
                         FROM rolewatch_index.openings n, rolewatch_index.openings o WHERE n.id=%(new)s AND o.id=%(old)s""",
-                    {"new": opening_id, "old": into_id, "one_read": DEDUP_ONE_READ}).fetchone()["shared"]:
+                    {"new": opening_id, "old": into_id}).fetchone()["shared"]:
         return False
     return merge_openings(conn, opening_id, into_id, method, evidence)
 
@@ -336,8 +333,7 @@ def dedup_pairs(conn, opening_ids, closed_within):
         ) o
         WHERE n.id=ANY(%(ids)s) AND n.employer_key IS NOT NULL AND n.role_key<>''
         ORDER BY n.id,o.id""", {"closed": closed_within, "pairs": DEDUP_PAIRS_PER_OPENING,
-                                "recent": DEDUP_RECENT_OPENINGS, "one_read": DEDUP_ONE_READ,
-                                "ids": list(opening_ids)})]
+                                "recent": DEDUP_RECENT_OPENINGS, "ids": list(opening_ids)})]
 
 
 def dedup_postings(conn, opening_ids):
