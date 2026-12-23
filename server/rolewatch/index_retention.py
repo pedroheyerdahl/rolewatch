@@ -368,12 +368,11 @@ def retention_tick():
     old. The worker retries a failed run the next hour."""
     with db(control=True) as conn:
         last = discovery_store.last_coverage_scorecard(conn, SAMPLE)
-    if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
-        return
-    with db(control=True) as conn:
         swept = conn.execute("""SELECT FROM rolewatch_index.coverage_scorecards
                                 WHERE sample=%s AND scorecard->'steps' ? 'texts' AND created_at>%s LIMIT 1""",
                              (SAMPLE, datetime.now(UTC) - SWEEP_INTERVAL)).fetchone() is not None
+    if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
+        return
     employer.expire_pages()
     card = trim(store.check_worker_stopping, apply=enabled(),
                 steps=[step for step in STEPS if not (swept and step in SWEEPS)])
