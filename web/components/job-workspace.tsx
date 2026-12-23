@@ -13,13 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  apiQuery,
-  invalidateJobLists,
-  jobCountsQuery,
-  jobMetadataQuery,
-  refreshQueries,
-} from '../lib/api-client';
+import { apiQuery, invalidateJobLists, jobMetadataQuery, refreshQueries } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
@@ -141,7 +135,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const statusQuery = useContext(MatchingStatusContext);
   const matching = followsMatching ? statusQuery?.data : undefined;
   const inboxRevision = matching?.inbox_revision;
-  const checkingJobs = matching ? matchingBusy(matching) : false;
   const queryClient = useQueryClient();
   const browseQueryKey = ['jobs', 'browse', jobsQuery, pageSize, String(page)];
   const browseQuery = useQuery(
@@ -192,30 +185,19 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     undo,
   } = useJobActions({ queue, viewKey, browseQueryKey, jobs, activeSelection, setSelection });
   const listingRevision = listing?.inbox_revision;
-  const lastMatch = useRef<{ revision: bigint; busy: boolean } | undefined>(undefined);
+  const lastRevision = useRef<bigint | undefined>(undefined);
   useEffect(() => {
     if (inboxRevision === undefined) return;
     const revision = BigInt(inboxRevision);
-    const previous = lastMatch.current;
-    lastMatch.current = { revision, busy: checkingJobs };
-    const advanced = previous !== undefined && revision > previous.revision;
+    const advanced = lastRevision.current !== undefined && revision > lastRevision.current;
     // The first list and status can come from opposite sides of a worker commit.
     const staleListing = listingRevision !== undefined && BigInt(listingRevision) < revision;
     if (advanced || staleListing) {
       void invalidateJobLists(queryClient);
       void refreshQueries(queryClient, ['job']);
     }
-    const countsKey = jobCountsQuery().queryKey;
-    if (!checkingJobs && (advanced || previous?.busy || staleListing)) {
-      void refreshQueries(queryClient, countsKey);
-    } else if (advanced || staleListing) {
-      // Sidebar totals can reuse their freshness window while matching is still moving.
-      void queryClient.refetchQueries(
-        { queryKey: countsKey, type: 'active', stale: true },
-        { cancelRefetch: false },
-      );
-    }
-  }, [checkingJobs, inboxRevision, listingRevision, queryClient]);
+    lastRevision.current = revision;
+  }, [inboxRevision, listingRevision, queryClient]);
 
   function clearSelection() {
     clearError();
