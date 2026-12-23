@@ -531,7 +531,7 @@ def worker_loop(worker_id, jobs, runs, assessments, *, stop_work):
 
 
 GC_PAUSE_LOG_SECONDS = 1
-MEMORY_REPORT_SECONDS = 600
+MEMORY_TRIM_SECONDS = 600
 
 
 class _Mallinfo(ctypes.Structure):
@@ -539,25 +539,31 @@ class _Mallinfo(ctypes.Structure):
                                                      "fsmblks", "uordblks", "fordblks", "keepcost")]
 
 
-def memory_report():
-    """Log the worker's resident memory beside what the C allocator has in use, holds free and has mapped.
+def _rss_mb():
+    return int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20
 
-    Free memory the allocator keeps across its per-thread arenas counts as resident although no object uses it, so
-    a large free figure means fragmentation and a large used one means live objects. Only Linux with glibc, the
-    hosted image, supplies the figures, so a local macOS worker logs nothing."""
+
+def trim_memory():
+    """Give the system back the memory the C allocator has freed but keeps, and log resident memory around it.
+
+    The allocator keeps freed memory resident until told otherwise, and the host bills it. A large used figure means
+    live objects. The free figure still counts pages already given back, so only `rss_trimmed_mb` shows what is left.
+    Only Linux with glibc, the hosted image, has these calls, so a local macOS worker does nothing."""
     if sys.platform != "linux":
         return
-    mallinfo = ctypes.CDLL(None).mallinfo2
+    libc = ctypes.CDLL(None)
+    mallinfo = libc.mallinfo2
     mallinfo.restype = _Mallinfo
-    heap = mallinfo()
-    event("worker_memory", rss_mb=int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20,
-          malloc_used_mb=heap.uordblks >> 20, malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
+    heap, rss = mallinfo(), _rss_mb()
+    libc.malloc_trim(0)
+    event("worker_memory", rss_mb=rss, rss_trimmed_mb=_rss_mb(), malloc_used_mb=heap.uordblks >> 20,
+          malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
           python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
 
 
 @contextmanager
 def worker_memory_watch():
-    """Log memory every few minutes and every long garbage collection pause for the lifetime of this worker."""
+    """Trim and log memory every few minutes, and log every long garbage collection pause, while this worker runs."""
     started = None
     stopped = Event()
 
@@ -568,11 +574,11 @@ def worker_memory_watch():
         elif started is not None and (paused := monotonic() - started) >= GC_PAUSE_LOG_SECONDS:
             event("gc_pause", level="warn", generation=info["generation"], seconds=round(paused, 1))
 
-    def report():
-        while not stopped.wait(MEMORY_REPORT_SECONDS):
-            memory_report()
+    def trim():
+        while not stopped.wait(MEMORY_TRIM_SECONDS):
+            trim_memory()
 
-    thread = Thread(target=report, name="memory-report", daemon=True)
+    thread = Thread(target=trim, name="memory-trim", daemon=True)
     gc.callbacks.append(log_pause)
     try:
         thread.start()

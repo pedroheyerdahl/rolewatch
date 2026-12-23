@@ -148,18 +148,19 @@ def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads glibc and /proc")
-def test_the_memory_report_tells_memory_in_use_from_memory_the_allocator_keeps(capsys):
+def test_memory_freed_but_kept_by_the_allocator_goes_back_to_the_system(capsys):
     from rolewatch import worker
 
-    held = [bytes(50_000) for _ in range(400)]  # 19 MB, below the size the allocator maps on its own
-    worker.memory_report()
+    held = [b"x" * 50_000 for _ in range(1200)]  # 57 MB, below the size the allocator maps on its own
+    worker.trim_memory()
     del held[::2]
-    worker.memory_report()
+    worker.trim_memory()
 
     before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
-    assert before["message"] == "worker_memory" and before["rss_mb"] > 19 and before["threads"] >= 1
-    assert after["malloc_used_mb"] <= before["malloc_used_mb"] - 8
-    assert after["malloc_free_mb"] >= before["malloc_free_mb"] + 8
+    assert before["message"] == "worker_memory" and before["rss_mb"] > 57 and before["threads"] >= 1
+    assert after["malloc_used_mb"] <= before["malloc_used_mb"] - 24
+    assert after["malloc_free_mb"] >= before["malloc_free_mb"] + 24
+    assert after["rss_trimmed_mb"] <= after["rss_mb"] - 20
 
 
 def test_a_background_job_reuses_its_slot_and_a_failure_only_delays_that_job(capsys):
