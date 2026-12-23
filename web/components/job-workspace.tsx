@@ -183,7 +183,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     refreshJobs,
     review,
     undo,
-  } = useJobActions({ queue, viewKey, browseQueryKey, jobs, activeSelection, setSelection });
+  } = useJobActions({ queue, viewKey, browseQueryKey, activeSelection, setSelection });
   const listingRevision = listing?.inbox_revision;
   const lastRevision = useRef<bigint | undefined>(undefined);
   useEffect(() => {
