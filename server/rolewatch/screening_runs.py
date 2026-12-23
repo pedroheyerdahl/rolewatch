@@ -359,11 +359,12 @@ def recheck_workday_pages(conn):
     held = f"""FROM assessments a
         JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
         JOIN rolewatch_index.openings o ON o.id=j.opening_id
-        LEFT JOIN rolewatch_index.workday_details d ON d.version=o.current_version AND d.expires_at>now()
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
+        LEFT JOIN rolewatch_index.workday_details d ON d.version={index_version.VERSION} AND d.expires_at>now()
         WHERE a.state='complete' AND {POSTING_UNVERIFIED} AND {RECHECKABLE} AND {AUTOMATED}"""
-    changed = f"o.current_version IS DISTINCT FROM j.posting->>'{index_version.INDEX_BOARD_VERSION}'"
+    changed = f"{index_version.VERSION} IS DISTINCT FROM j.posting->>'{index_version.INDEX_BOARD_VERSION}'"
     due = f"({changed} OR d.page IS NOT NULL)"
-    ready = conn.execute(f"SELECT o.current_version AS version,{due} AS due {held} AND ({due} OR d.version IS NULL)").fetchall()
+    ready = conn.execute(f"SELECT {index_version.VERSION} AS version,{due} AS due {held} AND ({due} OR d.version IS NULL)").fetchall()
     if requests := [row["version"] for row in ready if not row["due"]]:
         with store.db(control=True) as control:
             job_store.request_workday_pages(control, requests)
@@ -442,8 +443,8 @@ def queue_jobs(conn, jobs, profile, run_id):
     # A merge moves a job to another opening. Its lock keeps the opening read here the job's own.
     openings = [row["opening_id"] for row in conn.execute(
         "SELECT opening_id FROM jobs WHERE id=ANY(%s) ORDER BY id FOR UPDATE", ([job["id"] for job in jobs],))]
-    current = [(row["id"], row["current_version"]) for row in conn.execute("""
-        SELECT o.id,o.current_version FROM unnest(%s::bigint[]) WITH ORDINALITY wanted(id,position)
+    current = [(row["id"], row["current_version_id"]) for row in conn.execute("""
+        SELECT o.id,o.current_version_id FROM unnest(%s::bigint[]) WITH ORDINALITY wanted(id,position)
         JOIN rolewatch_index.openings o USING (id) ORDER BY position""", (openings,))]
     return sum(job_store.ingest_posting(conn, opening, profile, run_id)[1]
                for opening in index_work.match_postings(conn, current))
@@ -673,7 +674,7 @@ def _verified_assessment_result(conn, task, outcome, result):
     version = posting.get(index_version.INDEX_BOARD_VERSION)
     if result and version and workday.needs_detail(posting, posting.get("board_facts", {})):
         # The listing can change while the screening model is running.
-        current = conn.execute(index_version.current_listing("v.version", "%(key)s", "%(version)s"),
+        current = conn.execute(index_version.current_listing("%(key)s", "%(version)s"),
                                {"key": workday.native_key(posting), "version": version}).fetchone()
         if current is None or current["version"] != version:
             outcome = None

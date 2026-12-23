@@ -263,11 +263,11 @@ def test_decision_set_reads_decided_jobs_and_borrows_text_the_index_holds(conn, 
 
     source = conn.execute("""INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
                              VALUES ('greenhouse','https://acme.example/jobs','Acme','workspace') RETURNING id""").fetchone()["id"]
-    opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version)
-                              VALUES ('{url:acme.example/1}','Job','1') RETURNING id""").fetchone()["id"]
+    opening = conn.execute("""INSERT INTO rolewatch_index.openings (identity_keys,title,current_version_id)
+                              VALUES ('{url:acme.example/1}','Job',1) RETURNING id""").fetchone()["id"]
     conn.execute("""INSERT INTO rolewatch_index.posting_versions
-                        (opening_id,version,posting,description_digest,source_id,seen_at,embedding_key,read_digest)
-                    VALUES (%s,'1','{}',%s,%s,now(),'','')""", (opening, *index_text.save(conn, ["Indexed text."]), source))
+                        (id,opening_id,version,posting,description_digest,source_id,facts,embedding_key,read_digest)
+                    VALUES (1,%s,'1','',%s,%s,'','','')""", (opening, *index_text.save(conn, ["Indexed text."]), source))
 
     job("applied", "Submitted", "Build pipelines.")
     job("stage-unknown", "Stage unknown", "Build pipelines.")

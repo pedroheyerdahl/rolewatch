@@ -23,10 +23,9 @@ def model_key(monkeypatch):
 
 
 def current_versions():
-    return index_rows("""SELECT o.id,v.version,b.location_digest
+    return index_rows("""SELECT o.id,encode(v.location_digest,'hex') AS location_digest
                          FROM rolewatch_index.openings o
-                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-                         JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
+                         JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
                          ORDER BY o.id""")
 
 
@@ -51,7 +50,8 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
     assert not index_facts.poll_index_facts(select=True)
     settled = {clear["location_digest"], carried["location_digest"]}
     assert {row["read_digest"] for row in index_rows(
-        "SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", location)} == settled
+        "SELECT encode(read_digest,'hex') AS read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s",
+        bytes.fromhex(location))} == settled
     assert {row["opening_id"] for row in index_rows("SELECT opening_id FROM rolewatch_index.location_keys")} == {
         clear["id"], carried["id"]}
     report, = index_rows("SELECT summary->'description_facts' AS facts FROM rolewatch_index.crawl_runs")
@@ -63,9 +63,9 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
         assert not index_facts.poll_index_facts(select=True)
 
     # A board reader change saves only the facts that differ, under a new read key, so code checks that version again.
-    saved = "SELECT opening_id,facts,xmin::text FROM rolewatch_index.version_board_facts ORDER BY 1"
+    saved = "SELECT opening_id,facts,xmin::text FROM rolewatch_index.posting_versions ORDER BY 1"
     before = index_rows(saved)
-    text, = index_rows("SELECT posting->>'title' AS title FROM rolewatch_index.posting_versions WHERE opening_id=%s", clear["id"])
+    text, = index_rows("SELECT title FROM rolewatch_index.openings WHERE id=%s", clear["id"])
     revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
     read_facts = index_version.read_board_facts
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
@@ -95,11 +95,11 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
     def settle():
         assert not index_facts.poll_index_facts(select=True)
         assert not index_rows(queued)
-        assert index_rows("SELECT opening_id,version FROM rolewatch_index.location_keys ORDER BY 1") == index_rows(
-            "SELECT id AS opening_id,current_version AS version FROM rolewatch_index.openings WHERE state='open' ORDER BY 1")
-        assert index_rows("SELECT opening_id,version,embedding_key FROM rolewatch_index.open_postings ORDER BY 1") == index_rows(
-            """SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
-               JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        assert index_rows("SELECT opening_id,version_id FROM rolewatch_index.location_keys ORDER BY 1") == index_rows(
+            "SELECT id AS opening_id,current_version_id AS version_id FROM rolewatch_index.openings WHERE state='open' ORDER BY 1")
+        assert index_rows("SELECT opening_id,version_id,embedding_key FROM rolewatch_index.open_postings ORDER BY 1") == index_rows(
+            """SELECT v.opening_id,v.id AS version_id,v.embedding_key FROM rolewatch_index.openings o
+               JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
                WHERE o.state='open' ORDER BY 1""")
 
     boards.rows[BOARD] = [first, second, third]
@@ -116,7 +116,7 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
     # One reopens, and a detail read bought meanwhile reaches the unchanged one.
     boards.rows[BOARD].append(first)
     crawl(24)
-    text, = index_rows("SELECT read_digest FROM rolewatch_index.posting_versions WHERE opening_id=%s", two)
+    text, = index_rows("SELECT encode(read_digest,'hex') AS read_digest FROM rolewatch_index.posting_versions WHERE opening_id=%s", two)
     store.save_posting_facts(detail, text["read_digest"], PostingFacts())
     settle()
 
@@ -212,8 +212,8 @@ def test_detail_demand_retries_unsaved_keys_without_replacing_the_saved_read(boa
         other = list_posting(conn, BOARD, newer)
         store.save_posting_facts(location, index_store.location_digest(newer, index_version.read_board_facts("greenhouse", newer)), PostingFacts(), conn=conn)
         store.save_posting_facts(detail, description_facts.read_key(target), PostingFacts(), conn=conn)
-        version = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
-                               (opening,)).fetchone()["current_version"]
+        version = conn.execute("SELECT current_version_id FROM rolewatch_index.openings WHERE id=%s",
+                               (opening,)).fetchone()["current_version_id"]
         index_work.demand_detail_reads(conn, [(opening, version)])
 
     save_keys = index_work.save_location_keys
@@ -227,7 +227,7 @@ def test_detail_demand_retries_unsaved_keys_without_replacing_the_saved_read(boa
         fail_publication.setattr(index_work, "save_location_keys", fail_targeted_publish)
         assert not index_facts.poll_index_facts(select=True)
     before = index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY read_digest",
-                        location)
+                        bytes.fromhex(location))
     assert len(before) == 2
     assert index_rows("SELECT free_checked_at FROM rolewatch_index.read_demand") == [{"free_checked_at": None}]
     assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys") == [{"opening_id": other}]
@@ -245,7 +245,7 @@ def test_detail_demand_retries_unsaved_keys_without_replacing_the_saved_read(boa
     assert index_rows("SELECT free_checked_at FROM rolewatch_index.read_demand") == [{"free_checked_at": None}]
     assert not index_facts.poll_index_facts(select=False)
     assert index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY read_digest",
-                      location) == before
+                      bytes.fromhex(location)) == before
     assert index_rows("SELECT opening_id FROM rolewatch_index.location_keys ORDER BY opening_id") == [
         {"opening_id": opening}, {"opening_id": other},
     ]
@@ -284,7 +284,7 @@ def test_remote_detail_demand_waits_for_funding(boards, model_key, monkeypatch):
     ]
     assert not index_facts.poll_index_facts(select=True)
     assert calls == [text]
-    assert {row["step_digest"] for row in index_rows("SELECT step_digest FROM rolewatch_index.saved_facts")} == {
+    assert {row["step_digest"].hex() for row in index_rows("SELECT step_digest FROM rolewatch_index.saved_facts")} == {
         location, detail,
     }
     assert opening not in {row["id"] for row in index_match.match(None, {}, settings)}
@@ -298,8 +298,8 @@ def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, model_ke
         for number, text in enumerate(("First requirement.", "First requirement.", "Later requirement."), 1):
             posting = index_posting(number, title="Remote Engineer", description=text)
             opening = list_posting(conn, BOARD, posting)
-            version = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
-                                   (opening,)).fetchone()["current_version"]
+            version = conn.execute("SELECT current_version_id FROM rolewatch_index.openings WHERE id=%s",
+                                   (opening,)).fetchone()["current_version_id"]
             refs.append((opening, version))
             keys.append(description_facts.read_key(posting))
         index_work.demand_detail_reads(conn, refs)
@@ -318,8 +318,8 @@ def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, model_ke
     assert attempts == ["First requirement."]
     assert not index_facts.poll_index_facts(select=True)
     assert "Later requirement." in attempts[1:]
-    assert index_rows("SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", detail) == [
-        {"read_digest": keys[-1]},
+    assert index_rows("SELECT read_digest FROM rolewatch_index.saved_facts WHERE step_digest=%s", bytes.fromhex(detail)) == [
+        {"read_digest": bytes.fromhex(keys[-1])},
     ]
     assert len(index_rows("SELECT 1 FROM rolewatch_index.read_demand")) == 3
 
@@ -342,10 +342,10 @@ def test_a_selection_carries_old_detail_replies(boards, monkeypatch):
     crawl()
     key = description_facts.read_key({"title": "Platform Engineer", "description": restricted})
     with store.db(control=True) as conn:
-        store.save_posting_facts("f" * 64, key, PostingFacts(), ("old", old_reading),
+        store.save_posting_facts("f" * 64, key, PostingFacts(), ("0" * 64, old_reading),
                                  conn=conn)
     assert not index_facts.poll_index_facts(select=True)
     evidence, = store.saved_posting_facts(detail, key).application_requirements.claims
     assert (evidence.value.country, evidence.quote) == ("US", quote)
     assert index_rows("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                      detail, key) == [{"reading": {k: v for k, v in old_reading.items() if k != "primary_work"}}]
+                      bytes.fromhex(detail), bytes.fromhex(key)) == [{"reading": {k: v for k, v in old_reading.items() if k != "primary_work"}}]

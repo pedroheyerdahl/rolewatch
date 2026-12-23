@@ -4,7 +4,7 @@ from datetime import datetime, UTC
 from psycopg.types.json import Jsonb
 
 from .boards import FEEDS, ats_identity_key
-from . import employer_names, index_text, index_version
+from . import employer_names, index_text
 from .job_store import identity_keys, keep_one_job
 
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
@@ -39,6 +39,17 @@ def posting_identity_keys(posting):
     return keys
 
 
+def _move_versions(conn, opening_id, into_id, presence):
+    """Move the versions these postings show or saved earlier to another opening. Returns the versions' postings."""
+    shown = {row["version_id"] for row in presence}
+    listed = {(row["source_id"], row["posting_key"]) for row in presence}
+    moved = {row["id"]: row["posting"] for row in index_text.describe(conn, conn.execute(
+                 "SELECT id,source_id,posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (opening_id,)))
+             if row["id"] in shown or (row["source_id"], row["posting"]["key"]) in listed}
+    conn.execute("UPDATE rolewatch_index.posting_versions SET opening_id=%s WHERE id=ANY(%s)", (into_id, list(moved)))
+    return list(moved.values())
+
+
 def merge_repeat(conn, opening_id, into_id, method, evidence):
     """Merge an opening dedup found to repeat an older one, unless a board now lists both: dedup runs beside the
     crawls, and two openings one board lists at once are two roles. Returns whether it merged."""
@@ -60,21 +71,23 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
     if len(rows) != 2 or opening_id <= into_id or any(row["state"] == "merged" for row in rows):
         return False
     into, opening = rows
-    posting_keys = [row["posting_key"] for row in conn.execute("""SELECT DISTINCT posting_key
-        FROM rolewatch_index.posting_presence WHERE opening_id=%s ORDER BY 1""", (opening_id,))]
-    # A repost can carry a version the older opening already holds.
+    listed = conn.execute("""SELECT source_id,posting_key,version_id FROM rolewatch_index.posting_presence
+                             WHERE opening_id=%s""", (opening_id,)).fetchall()
+    posting_keys = sorted({row["posting_key"] for row in listed})
+    # A repost can carry a version the older opening already holds. Its postings then show that one.
     conn.execute("""
-        DELETE FROM rolewatch_index.posting_versions n USING rolewatch_index.posting_presence p
-        WHERE (p.opening_id,p.source_id,p.posting_key)=(n.opening_id,n.source_id,n.posting->>'key')
-          AND n.opening_id=%s AND EXISTS (
-              SELECT FROM rolewatch_index.posting_versions o WHERE o.opening_id=%s AND o.version=n.version)
-    """, (opening_id, into_id))
-    conn.execute("""
-        UPDATE rolewatch_index.posting_versions v SET opening_id=%s
-        FROM rolewatch_index.posting_presence p
-        WHERE (p.opening_id,p.source_id,p.posting_key)=(v.opening_id,v.source_id,v.posting->>'key')
-          AND v.opening_id=%s
-    """, (into_id, opening_id))
+        WITH repeated AS (
+            SELECT n.id,o.id AS held FROM rolewatch_index.posting_versions n
+            JOIN rolewatch_index.posting_versions o ON (o.version,o.opening_id)=(n.version,%(into)s)
+            WHERE n.opening_id=%(opening)s
+        ), shown AS (
+            UPDATE rolewatch_index.posting_presence p SET version_id=r.held FROM repeated r
+            WHERE p.opening_id=%(opening)s AND p.version_id=r.id
+        )
+        DELETE FROM rolewatch_index.posting_versions v USING repeated r WHERE v.id=r.id
+    """, {"into": into_id, "opening": opening_id})
+    # A version of a posting that has since moved to another opening stays behind.
+    _move_versions(conn, opening_id, into_id, listed)
     conn.execute("UPDATE rolewatch_index.posting_presence SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
     conn.execute("""UPDATE rolewatch_index.openings o SET
                         identity_keys=ARRAY(SELECT DISTINCT unnest(o.identity_keys || n.identity_keys) ORDER BY 1),
@@ -103,29 +116,33 @@ def refresh_openings(conn, opening_ids):
     if not opening_ids:
         return 0
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
-    rows = conn.execute("""
-        WITH latest AS (
-            SELECT DISTINCT ON (p.opening_id) p.opening_id,p.version,p.present,v.posting
-            FROM rolewatch_index.posting_presence p
-            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+    # A closed opening keeps the version it showed, unless a merge or its reversal moved that one away.
+    latest = conn.execute("""
+        SELECT o.id,p.present,CASE WHEN p.version_id<>o.current_version_id THEN p.version_id END AS version_id,
+               CASE WHEN p.version_id<>o.current_version_id THEN p.posting END AS posting
+        FROM rolewatch_index.openings o CROSS JOIN LATERAL (
+            SELECT p.version_id,p.present,v.posting FROM rolewatch_index.posting_presence p
+            JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
             JOIN rolewatch_index.sources s ON s.id=p.source_id
-            WHERE p.opening_id=ANY(%s)
+            WHERE p.opening_id=o.id
             -- An employer's own posting shows ahead of a feed ad for the same opening.
-            ORDER BY p.opening_id,p.present DESC,(s.kind=ANY(%s)),p.last_seen DESC,p.version
-        )
+            ORDER BY p.present DESC,(s.kind=ANY(%s)),p.last_seen DESC,v.version LIMIT 1) p
+        WHERE o.id=ANY(%s) AND (p.present OR NOT EXISTS (
+            SELECT FROM rolewatch_index.posting_versions v WHERE (v.id,v.opening_id)=(o.current_version_id,o.id)))
+    """, (list(FEEDS), opening_ids)).fetchall()
+    rows = conn.execute("""
         UPDATE rolewatch_index.openings o SET
-            current_version=COALESCE(latest.version,o.current_version),
-            title=COALESCE(latest.posting->>'title',o.title),
+            current_version_id=COALESCE(latest.version_id,o.current_version_id),
+            title=COALESCE(latest.title,o.title),
             state=CASE WHEN latest.present THEN 'open' ELSE 'closed' END,
             closed_at=CASE WHEN latest.present IS NOT TRUE THEN COALESCE(o.closed_at,now()) END
-        FROM rolewatch_index.openings old LEFT JOIN latest ON latest.opening_id=old.id AND (
-            latest.present OR NOT EXISTS (
-                SELECT FROM rolewatch_index.posting_versions v WHERE (v.opening_id,v.version)=(old.id,old.current_version)
-            )
-        )
+        FROM rolewatch_index.openings old
+        LEFT JOIN unnest(%s::bigint[],%s::bigint[],%s::text[],%s::boolean[]) latest(id,version_id,title,present) USING (id)
         WHERE o.id=old.id AND old.id=ANY(%s)
         RETURNING o.state
-    """, (opening_ids, list(FEEDS), opening_ids)).fetchall()
+    """, ([row["id"] for row in latest], [row["version_id"] for row in latest],
+          [row["posting"] and index_text.unpack(conn, row["posting"])["title"] for row in latest],
+          [row["present"] for row in latest], opening_ids)).fetchall()
     return sum(row["state"] == "closed" for row in rows)
 
 
@@ -142,20 +159,17 @@ def unmerge_opening(conn, opening_id):
         # Its postings now sit one merge further on, so that merge is reversed first.
         raise ValueError(f"Reverse the merge of opening {into_id} first.")
     # Versions the older opening saved from these postings after the merge go back with them.
-    moved = conn.execute("""
-        UPDATE rolewatch_index.posting_versions v SET opening_id=%s
-        FROM rolewatch_index.posting_presence p
-        WHERE (p.opening_id,p.source_id,p.posting_key)=(v.opening_id,v.source_id,v.posting->>'key')
-          AND v.opening_id=%s AND p.posting_key=ANY(%s) RETURNING v.posting
-    """, (opening_id, into_id, merge["posting_keys"])).fetchall()
+    listed = conn.execute("""SELECT source_id,posting_key,version_id FROM rolewatch_index.posting_presence
+                             WHERE opening_id=%s AND posting_key=ANY(%s)""", (into_id, merge["posting_keys"])).fetchall()
+    moved = _move_versions(conn, into_id, opening_id, listed)
     conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
                     WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
     # A workspace job that started from a returned posting follows it, also one that gave way to another job.
     conn.execute("""UPDATE jobs SET opening_id=%s WHERE (opening_id=%s OR opening_id IS NULL)
                       AND posting->>'key'=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
     keep_one_job(conn, [opening_id])
-    returned = {key for row in moved for key in posting_identity_keys(row["posting"])}
-    held = [row["posting"] for row in conn.execute(
+    returned = {key for posting in moved for key in posting_identity_keys(posting)}
+    held = [index_text.unpack(conn, row["posting"]) for row in conn.execute(
         "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,))]
     kept = {key for posting in held for key in posting_identity_keys(posting)}
     # The older opening dates from its earliest remaining posting, so the postings of its other merges keep theirs.
@@ -171,43 +185,30 @@ def unmerge_opening(conn, opening_id):
     return True
 
 
-# The payload the board reader reads a version's work options from when the version saved none.
-_UNREAD_POSTING = """CASE WHEN b.facts->'work_options' IS NULL THEN jsonb_build_object(
-    'raw',v.posting->'raw','url',v.posting->'url','company',v.posting->'company') END AS unread_posting,s.kind"""
-
-
 def unsigned_openings(conn, after, limit):
-    """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the title,
-    company and any employer name the payload states, the account its source is listed under, and the work
-    options, or the payload the board reader reads them from when the version saved none. The batch is picked
-    from openings alone first: joined straight to the versions, the planner misjudges how few rows match and reads
-    every version for each batch."""
-    return conn.execute(f"""
+    """Openings whose current version dedup has not signed, after an ID, with the fields signing reads: the posting, the
+    account its source is listed under, and its board facts. The batch is picked from openings alone first: joined
+    straight to the versions, the planner misjudges how few rows match and reads every version for each batch."""
+    return index_text.describe(conn, conn.execute("""
         WITH batch AS MATERIALIZED (
-            SELECT id,current_version FROM rolewatch_index.openings
-            WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged' AND id>%s
+            SELECT id,current_version_id FROM rolewatch_index.openings
+            WHERE signed_version_id IS DISTINCT FROM current_version_id AND state<>'merged' AND id>%s
             ORDER BY id LIMIT %s)
-        SELECT o.id,o.current_version AS version,s.employer AS board_name,jsonb_build_object('work_options',b.facts->'work_options') AS board_facts,
-               {_UNREAD_POSTING},
-               jsonb_build_object('title',v.posting->'title','company',v.posting->'company',
-                                  'raw',jsonb_strip_nulls(jsonb_build_object(
-                                      'company_name',v.posting#>'{{raw,company_name}}','company',v.posting#>'{{raw,company}}'
-                                  ))) AS posting
+        SELECT o.id,o.current_version_id AS version_id,s.employer AS board_name,v.facts AS board_facts,v.posting
         FROM batch o
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-        {index_version.BOARD_FACTS_JOIN}
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
         JOIN rolewatch_index.sources s ON s.id=v.source_id
-        ORDER BY o.id""", (after, limit)).fetchall()
+        ORDER BY o.id""", (after, limit)))
 
 
 def opening_descriptions(conn, opening_ids):
     """The start of each opening's current description, where a slug's spelling is looked for."""
     if not opening_ids:
         return {}
-    return {row["id"]: (row["posting"].get("description") or "")[:employer_names.SPELLING_TEXT_CHARS] or None
+    return {row["id"]: (row.get("posting", {}).get("description") or "")[:employer_names.SPELLING_TEXT_CHARS] or None
             for row in index_text.describe(conn, conn.execute(f"""
-        SELECT o.id,'{{}}'::jsonb AS posting,vt.body AS description_body FROM rolewatch_index.openings o
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        SELECT o.id,vt.body AS description_body FROM rolewatch_index.openings o
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
         {index_text.TEXT_JOIN}
         WHERE o.id=ANY(%s)""", (list(opening_ids),)))}
 
@@ -218,17 +219,17 @@ def sign_openings(conn, signatures):
     compared while this one stood under other keys."""
     changed = conn.execute("""
         WITH r AS (SELECT r.*,x.employer_key AS old_employer,x.role_key AS old_role
-                   FROM jsonb_to_recordset(%s) AS r(id bigint,version text,employer_key text,role_key text,
+                   FROM jsonb_to_recordset(%s) AS r(id bigint,version_id bigint,employer_key text,role_key text,
                                                     cities text[],countries text[])
                    JOIN rolewatch_index.openings x ON x.id=r.id)
         UPDATE rolewatch_index.openings o
         SET employer_key=r.employer_key,role_key=r.role_key,city_keys=r.cities,country_keys=r.countries,
-            signed_version=r.version,
+            signed_version_id=r.version_id,
             dedup_checked_at=CASE WHEN (r.old_employer,r.old_role) IS NOT DISTINCT FROM (r.employer_key,r.role_key)
                                   THEN o.dedup_checked_at END
         FROM r
         -- A version published while signing waits for the next pass rather than taking another's keys.
-        WHERE o.id=r.id AND o.current_version=r.version
+        WHERE o.id=r.id AND o.current_version_id=r.version_id
         RETURNING o.id,o.employer_key,o.role_key,
                   (r.old_employer,r.old_role) IS DISTINCT FROM (r.employer_key,r.role_key) AS changed""",
                            (Jsonb(signatures),)).fetchall()
@@ -310,21 +311,16 @@ def dedup_pairs(conn, opening_ids, closed_within):
 
 def dedup_postings(conn, opening_ids):
     """The fields dedup compares from each opening's current posting, with the sources that list it now."""
-    rows = conn.execute(f"""
-        SELECT o.id,jsonb_build_object('work_options',b.facts->'work_options') AS board_facts,
-               {_UNREAD_POSTING},
-               jsonb_build_object('title',v.posting->'title','company',COALESCE(to_jsonb(e.name),v.posting->'company'),
-                                  'location',v.posting->'location') AS posting,vt.body AS description_body,
+    rows = index_text.describe(conn, conn.execute(f"""
+        SELECT o.id,e.name AS employer,v.facts AS board_facts,v.posting,vt.body AS description_body,
                ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.posting_presence
                      WHERE opening_id=o.id AND present ORDER BY 1) AS sources
         FROM rolewatch_index.openings o
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
         {index_text.TEXT_JOIN}
-        {index_version.BOARD_FACTS_JOIN}
-        JOIN rolewatch_index.sources s ON s.id=v.source_id
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key
-        WHERE o.id=ANY(%s)""", (list(opening_ids),)).fetchall()
-    return index_text.describe(conn, rows)
+        WHERE o.id=ANY(%s)""", (list(opening_ids),)))
+    return [row | {"posting": row["posting"] | {"company": row["employer"] or row["posting"]["company"]}} for row in rows]
 
 
 def record_dedup_decisions(conn, opening_id, decisions):

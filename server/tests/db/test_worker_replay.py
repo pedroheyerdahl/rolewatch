@@ -845,7 +845,8 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
             reread_posting = job_store.screening_posting(list_in_index(conn, postings["reread"])[0])
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                         (digests((step,))[step], description_facts.read_key(reread_posting, step)))
+                         (bytes.fromhex(digests((step,))[step]),
+                          bytes.fromhex(description_facts.read_key(reread_posting, step))))
         with store.db() as conn:
             conn.execute("""UPDATE jobs SET posting=posting||'{"company":"Fixture Labs"}' WHERE id=%s""", (ids["saved"],))
         calls.clear()
@@ -1018,7 +1019,7 @@ def test_a_replaced_check_drops_its_input_until_it_is_requeued(workspace_databas
         cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
-            opening = conn.execute("SELECT id,current_version FROM rolewatch_index.openings").fetchone()
+            opening = conn.execute("SELECT id,current_version_id FROM rolewatch_index.openings").fetchone()
             posting = index_work.match_postings(conn, [tuple(opening.values())])[0]["posting"]
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))

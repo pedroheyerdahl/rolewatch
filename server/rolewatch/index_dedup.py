@@ -17,7 +17,7 @@ from openai import LengthFinishReasonError
 from pydantic import BaseModel
 from rapidfuzz.distance import LCSseq
 
-from . import employer_names, index_openings, index_version
+from . import employer_names, index_openings
 from .boards.facts import _TITLE_PART, label_part, located, location_like, title_place
 from .countries import COUNTRIES, country_code, folded
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
@@ -299,13 +299,6 @@ def comparable(posting, facts, sources=()):
             "countries": countries, "sources": list(sources)}
 
 
-def board_facts(row):
-    """A version's saved board facts, or the board reader's facts from its payload when the version was saved before
-    the board stated work options, so an old Berlin posting is still told from a Munich one."""
-    unread = row["unread_posting"]
-    return row["board_facts"] if unread is None else index_version.read_board_facts(row["kind"], unread)
-
-
 def sign_openings(check_claim, totals):
     """Sign every opening whose current version is unsigned: its employer key, role and places. Counts them in
     totals as each batch commits."""
@@ -327,10 +320,10 @@ def sign_openings(check_claim, totals):
                     {**row["posting"], "description": description}, row["board_name"])
             employer_names.register(conn, [claim for claim in claims.values() if claim])
             index_openings.sign_openings(conn, [
-                {"id": opening_id, "version": row["version"],
+                {"id": opening_id, "version_id": row["version_id"],
                  "employer_key": claims[opening_id][0] if claims[opening_id] else None,
                  "role_key": role_key(row["posting"]["title"]),
-                 **dict(zip(("cities", "countries"), place_keys(board_facts(row), row["posting"]["title"])))}
+                 **dict(zip(("cities", "countries"), place_keys(row["board_facts"], row["posting"]["title"])))}
                 for opening_id, row in rows.items()])
         totals["dedup_signed"] += len(rows)
 
@@ -348,7 +341,7 @@ def _decide_new(new, olders, postings, totals):
 
 def _postings(conn, ids):
     """Each opening's current posting as dedup compares it."""
-    return {row["id"]: {**comparable(row["posting"], board_facts(row), row["sources"]), "opening_id": row["id"]}
+    return {row["id"]: {**comparable(row["posting"], row["board_facts"], row["sources"]), "opening_id": row["id"]}
             for row in index_openings.dedup_postings(conn, ids)} if ids else {}
 
 

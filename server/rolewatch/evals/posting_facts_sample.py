@@ -39,7 +39,7 @@ SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.
 FROM jobs j
 JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version AND a.state='complete'
 JOIN rolewatch_index.posting_versions v
-  ON (v.opening_id,v.version)=(j.opening_id,j.posting->>'{index_version.INDEX_BOARD_VERSION}')
+  ON (v.version,v.opening_id)=(decode(j.posting->>'{index_version.INDEX_BOARD_VERSION}','hex'),j.opening_id)
 WHERE a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
   AND {ON_BOARD}
   AND (%(workspaces)s::uuid[] IS NULL OR j.workspace_id=ANY(%(workspaces)s::uuid[]))
