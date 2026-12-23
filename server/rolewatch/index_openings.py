@@ -13,12 +13,16 @@ DEDUP_RECENT_OPENINGS = 200
 # One read of a large board takes hours, and the next starts half a day later. A posting last seen less than
 # this long before another first appeared was in the same read, so the board listed both.
 DEDUP_ONE_READ = timedelta(hours=6)
+# When a posting was last seen, from its row `p` and its source `s`. A complete read that finds everything the source
+# lists dates them all at once (sources.seen_through), so their own last_seen stays behind until one changes or closes.
+LAST_SEEN = "CASE WHEN p.present THEN GREATEST(p.last_seen,s.seen_through) ELSE p.last_seen END"
 # Whether one board lists or once listed both a newer opening `n` and an older one `o`. They are two roles then, also
 # after one of them closes.
-_LISTED_TOGETHER = """EXISTS (SELECT FROM rolewatch_index.posting_presence a
-    JOIN rolewatch_index.posting_presence b USING (source_id)
-    WHERE a.opening_id=n.id AND b.opening_id=o.id
-    AND (a.present AND b.present OR b.last_seen>=n.first_seen-%(one_read)s))"""
+_LISTED_TOGETHER = f"""EXISTS (SELECT FROM rolewatch_index.posting_presence a
+    JOIN rolewatch_index.posting_presence p ON p.source_id=a.source_id
+    JOIN rolewatch_index.sources s ON s.id=p.source_id
+    WHERE a.opening_id=n.id AND p.opening_id=o.id
+    AND (a.present AND p.present OR {LAST_SEEN}>=n.first_seen-%(one_read)s))"""
 
 
 def published_time(raw):
@@ -120,12 +124,13 @@ def refresh_openings(conn, opening_ids):
     """Show the latest live posting, or retain the last observation for a closed opening.
 
     Writers save several sources at once. Each locks the openings first, so it decides from the postings the other
-    writers have committed, and two boards removing one opening at once cannot both leave it open."""
+    writers have committed, and two boards removing one opening at once cannot both leave it open. Returns how many
+    it closed."""
     if not opening_ids:
         return 0
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
     # A closed opening keeps the version it showed, unless a merge or its reversal moved that one away.
-    latest = conn.execute("""
+    latest = conn.execute(f"""
         SELECT o.id,p.present,CASE WHEN p.version_id<>o.current_version_id THEN p.version_id END AS version_id,
                CASE WHEN p.version_id<>o.current_version_id THEN p.posting END AS posting
         FROM rolewatch_index.openings o CROSS JOIN LATERAL (
@@ -134,7 +139,7 @@ def refresh_openings(conn, opening_ids):
             JOIN rolewatch_index.sources s ON s.id=p.source_id
             WHERE p.opening_id=o.id
             -- An employer's own posting shows ahead of a feed ad for the same opening.
-            ORDER BY p.present DESC,(s.kind=ANY(%s)),p.last_seen DESC,v.version LIMIT 1) p
+            ORDER BY p.present DESC,(s.kind=ANY(%s)),{LAST_SEEN} DESC,v.version LIMIT 1) p
         WHERE o.id=ANY(%s) AND (p.present OR NOT EXISTS (
             SELECT FROM rolewatch_index.posting_versions v WHERE (v.id,v.opening_id)=(o.current_version_id,o.id)))
     """, (list(FEEDS), opening_ids)).fetchall()
@@ -147,11 +152,12 @@ def refresh_openings(conn, opening_ids):
         FROM rolewatch_index.openings old
         LEFT JOIN unnest(%s::bigint[],%s::bigint[],%s::text[],%s::boolean[]) latest(id,version_id,title,present) USING (id)
         WHERE o.id=old.id AND old.id=ANY(%s)
-        RETURNING o.state
+          AND (latest.version_id IS NOT NULL OR o.state<>CASE WHEN latest.present THEN 'open' ELSE 'closed' END)
+        RETURNING o.state,old.state AS was
     """, ([row["id"] for row in latest], [row["version_id"] for row in latest],
           [row["posting"] and index_text.unpack(conn, row["posting"])["title"] for row in latest],
           [row["present"] for row in latest], opening_ids)).fetchall()
-    return sum(row["state"] == "closed" for row in rows)
+    return sum(row["state"] == "closed" != row["was"] for row in rows)
 
 
 def unmerge_opening(conn, opening_id):

@@ -15,7 +15,7 @@ from .job_store import WORKDAY_PAGE, identity_keys, request_workday_pages
 from .store import check_worker_stopping, db
 from .telemetry import event
 from .discovery_store import discovery_exact_presence, record_discovery_exact_checks
-from .index_openings import merge_openings, page_identity_keys, posting_identity_keys, published_time, refresh_openings
+from .index_openings import LAST_SEEN, merge_openings, page_identity_keys, posting_identity_keys, published_time, refresh_openings
 from .index_sources import SOURCE_FAILURE_LIMIT, check_crawl_claim, register_source
 
 # A read that would close more than this share of a source's open openings closes none.
@@ -32,6 +32,8 @@ SLOW_CRAWL_WRITE_MS = 5_000
 NEW_OPENING_LOCK = 111923  # Seeds the advisory lock ids of the identity keys a new opening claims.
 BOARD_FACTS_PAGE = 1000
 LISTED_LEAD_WINDOW = timedelta(days=7)
+# A listed lead's date is saved again once it is this old, not at every read.
+LEAD_SEEN_AGAIN = timedelta(days=3)
 # Leads unseen this long are deleted. Source discovery reads the current ones.
 LEAD_RETENTION = timedelta(days=30)
 # A listed page without a posting is checked again on its refresh turn. One unchecked this long is no longer listed.
@@ -243,13 +245,14 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
             pending = omitted
     if complete_read and pending != complete_read["pending_closure"]:
         conn.execute("UPDATE rolewatch_index.sources SET pending_closure=%s WHERE id=%s", (pending, source_id))
-    closed = "present=false,feed_missing_since=NULL,feed_misses=0,check_due_at=NULL"
+    closed = f"present=false,last_seen={LAST_SEEN},feed_missing_since=NULL,feed_misses=0,check_due_at=NULL"
     if listed_keys and not held:
-        conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
-                         WHERE source_id=%s AND present AND NOT (posting_key=ANY(%s))""", (source_id, read_keys))
+        conn.execute(f"""UPDATE rolewatch_index.posting_presence p SET {closed} FROM rolewatch_index.sources s
+                         WHERE s.id=p.source_id AND p.source_id=%s AND p.present AND NOT (p.posting_key=ANY(%s))""",
+                     (source_id, read_keys))
     else:
-        conn.execute(f"""UPDATE rolewatch_index.posting_presence SET {closed}
-                         WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
+        conn.execute(f"""UPDATE rolewatch_index.posting_presence p SET {closed} FROM rolewatch_index.sources s
+                         WHERE s.id=p.source_id AND p.source_id=%s AND p.posting_key=ANY(%s)""", (source_id, gone_keys))
         absent = set()
     affected = sorted(absent | gone)
     return refresh_openings(conn, affected), held
@@ -341,9 +344,10 @@ def save_leads(conn, source_id, postings, gone, fetched):
     """, details)
     if reused:
         # An overlapping crawl can confirm removal after this read loaded its cached leads.
-        saved.update(row["key"] for row in conn.execute("""
-            UPDATE rolewatch_index.leads SET last_seen=now() WHERE source_id=%s AND key=ANY(%s) RETURNING key
-        """, (source_id, reused)))
+        saved.update(row["key"] for row in conn.execute(
+            "SELECT key FROM rolewatch_index.leads WHERE source_id=%s AND key=ANY(%s)", (source_id, reused)))
+        conn.execute("""UPDATE rolewatch_index.leads SET last_seen=now()
+                        WHERE source_id=%s AND key=ANY(%s) AND last_seen<now()-%s""", (source_id, reused, LEAD_SEEN_AGAIN))
     conn.execute("DELETE FROM rolewatch_index.leads WHERE source_id=%s AND (last_seen<now()-%s OR key=ANY(%s))",
                  (source_id, LEAD_RETENTION, list(gone)))
     return list(saved - gone), gone
@@ -512,10 +516,11 @@ def _seen_versions(conn, source, postings, versions):
             if versions.get(row["posting_key"], row["version"]) == row["version"]}
 
 
-def _save_postings(conn, source, postings, fetched=None, seen_at=None):
+def _save_postings(conn, source, postings, fetched=None, seen_at=None, *, complete=False):
     """Save a read's postings. Returns the openings they belong to now, the ones to refresh, their leads, and the
     counts for the step. fetched names the fresh details on a read that can reuse stored postings.
-    None means this source returned full postings directly.
+    None means this source returned full postings directly. A complete read dates its unchanged postings afterwards
+    (_date_sightings).
 
     A posting the source already lists at this version on an open opening is only seen again, so its sighting is all
     that changes, since most of a crawl's postings are unchanged.
@@ -531,7 +536,7 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     postings = [{**posting, "description": (posting.get("description") or "")[:MAX_DESCRIPTION_CHARS]}
                 for posting in postings]
     seen_again = _seen_versions(conn, source, {posting["key"]: posting for posting in postings}, versions)
-    _seen_again(conn, source["id"], seen_again, seen_at, fetched)
+    _seen_again(conn, source["id"], seen_again, seen_at, fetched, complete=complete)
     saved = set()
     for posting in postings:
         # Every ad registers its board, also an unchanged one whose link a newer adapter now reads.
@@ -563,11 +568,12 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
     return present, present - (set(seen_again.values()) - saved - shown_elsewhere), leads, counts
 
 
-def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None):
+def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None, *, complete=False):
     """Refresh the sightings of a source's postings already saved at their version.
     seen_at maps a key to when a daily dataset saw it; a key it lacks was seen by our own read now. A sighting settles
     a closure candidate. Our read takes a dataset's posting over only when it read the details itself, as fetched
-    names them like in _save_postings: one that reused the saved posting leaves its content to the dataset."""
+    names them like in _save_postings: one that reused the saved posting leaves its content to the dataset. A complete
+    read writes only the postings something other than the date changes for."""
     if not seen_keys:
         return
     keys = sorted(seen_keys)
@@ -581,7 +587,20 @@ def _seen_again(conn, source_id, seen_keys, seen_at=None, fetched=None):
                         feed_owned=p.feed_owned AND NOT s.read,
                         detail_read_at=CASE WHEN s.detail THEN now() ELSE p.detail_read_at END
                     FROM unnest(%s::text[],%s::timestamptz[],%s::boolean[],%s::boolean[]) AS s(key,at,read,detail)
-                    WHERE p.source_id=%s AND p.posting_key=s.key""", (keys, times, read, detail, source_id))
+                    WHERE p.source_id=%s AND p.posting_key=s.key AND (NOT %s OR s.detail OR p.read_first_seen IS NULL
+                        OR p.feed_owned AND s.read OR p.feed_missing_since IS NOT NULL)""",
+                 (keys, times, read, detail, source_id, complete))
+
+
+def _date_sightings(conn, source_id, keys):
+    """Date the postings a complete read listed: with one date for the source when the read found everything the source
+    still lists, and one by one when a posting it left out stays open, held for a later read or seen by a newer check."""
+    if not conn.execute("""UPDATE rolewatch_index.sources s SET seen_through=now()
+                           WHERE id=%s AND NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p
+                               WHERE p.source_id=s.id AND p.present AND NOT (p.posting_key=ANY(%s)))""",
+                        (source_id, keys)).rowcount:
+        conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now()
+                        WHERE source_id=%s AND posting_key=ANY(%s) AND present""", (source_id, keys))
 
 
 def save_feed_rows(source, postings, seen_at):
@@ -597,8 +616,8 @@ def save_feed_rows(source, postings, seen_at):
     def save(conn):
         if not _lock_unretired(conn, source["id"]):
             return {"seen": 0, "skipped": len(postings), "new_openings": 0, "new_versions": 0, "new_sources": 0}
-        held = {row["posting_key"]: row for row in conn.execute("""
-            SELECT p.posting_key,p.present,p.feed_misses,p.last_seen,s.feed_read_at
+        held = {row["posting_key"]: row for row in conn.execute(f"""
+            SELECT p.posting_key,p.present,p.feed_misses,{LAST_SEEN} AS last_seen,s.feed_read_at
             FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
             WHERE p.source_id=%s AND p.posting_key=ANY(%s) ORDER BY p.posting_key FOR UPDATE OF p""",
             (source["id"], [posting["key"] for posting in postings]))}
@@ -629,9 +648,9 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
     of the site's present postings, as the drop guard for our own reads, counts as not having read the site. A file
     the site already counted, as an import resumed after a stop, counts nothing again. Returns the counts of new
     candidates, closed and reopened postings, or None for a site the file did not read."""
-    present = conn.execute("""
-        SELECT p.posting_key,p.last_seen,p.feed_missing_since,v.posting
-        FROM rolewatch_index.posting_presence p
+    present = conn.execute(f"""
+        SELECT p.posting_key,{LAST_SEEN} AS last_seen,p.feed_missing_since,v.posting
+        FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
         JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
         WHERE p.source_id=%s AND p.present""", (source_id,)).fetchall()
     missing = [row for row in present if row["last_seen"] < snapshot_at and row["posting_key"] not in listed
@@ -656,11 +675,12 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
     conn.execute("""UPDATE rolewatch_index.posting_presence SET feed_missing_since=NULL,feed_misses=0,check_due_at=NULL
                     WHERE source_id=%s AND present AND feed_misses>0 AND NOT (posting_key=ANY(%s))""",
                  (source_id, [row["posting_key"] for row in missing]))
-    closing = [row["opening_id"] for row in conn.execute("""
-        UPDATE rolewatch_index.posting_presence
-        SET feed_missing_since=COALESCE(feed_missing_since,%(snapshot)s),feed_misses=feed_misses+1,
+    closing = [row["opening_id"] for row in conn.execute(f"""
+        UPDATE rolewatch_index.posting_presence p
+        SET feed_missing_since=COALESCE(feed_missing_since,%(snapshot)s),feed_misses=feed_misses+1,last_seen={LAST_SEEN},
             present=feed_misses+1<%(misses)s,check_due_at=CASE WHEN feed_misses+1<%(misses)s THEN check_due_at END
-        WHERE source_id=%(source)s AND posting_key=ANY(%(keys)s) AND present AND last_seen<%(snapshot)s
+        FROM rolewatch_index.sources s
+        WHERE s.id=p.source_id AND source_id=%(source)s AND posting_key=ANY(%(keys)s) AND present AND {LAST_SEEN}<%(snapshot)s
         RETURNING opening_id,present""", {"snapshot": snapshot_at, "misses": FEED_MISSES_TO_CLOSE, "source": source_id,
                                           "keys": [row["posting_key"] for row in missing]}) if not row["present"]]
     conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=%s WHERE id=%s", (read_at, source_id))
@@ -891,7 +911,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             gone_keys = set(gone) - protected
             fresh = set(fetched) - protected if protected and fetched is not None else fetched
             with _crawl_write_phase(source, "save_postings"):
-                present, changed, leads, counts = _save_postings(conn, source, accepted, fresh)
+                present, changed, leads, counts = _save_postings(conn, source, accepted, fresh, complete=complete)
             counts["feed_leads"] = len(leads)
             with _crawl_write_phase(source, "close_absent"):
                 listed, exact = discovery_exact_presence(conn, source, listed)
@@ -900,6 +920,8 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                 closed, held = close_absent(conn, source["id"], listed, present | preserved,
                                             [*keys, *protected, *(exact - gone_keys)],
                                             gone_keys=gone_keys, complete_read=read if complete else None)
+                if complete:
+                    _date_sightings(conn, source["id"], keys)
             with _crawl_write_phase(source, "refresh_openings"):
                 refresh_openings(conn, sorted(changed))
             seen = len(present)

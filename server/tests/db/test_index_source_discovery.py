@@ -538,7 +538,10 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
     assert first[expiring]["valid_through"] == expiry
     assert first[expiring]["first_seen"] == first[expiring]["last_seen"] == first[expiring]["detail_read_at"]
 
-    # Expiry makes both a known posting and a known lead due. Other leads only advance their last sighting.
+    # Expiry makes both a known posting and a known lead due. Another lead only advances its last sighting, once that
+    # is days old.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.leads SET last_seen=now()-interval '4 days' WHERE url=%s", (unchanged,))
     Clock.current += timedelta(days=1)
     jsonld_site.reads.clear()
     crawl(12, "slow")
@@ -563,8 +566,7 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
     assert openings()["Heftruckchauffeur"] == "open"
     failed = leads()
     assert set(failed) == {unchanged}
-    assert failed[unchanged]["last_seen"] > reused[unchanged]["last_seen"]
-    assert failed[unchanged] | {"last_seen": reused[unchanged]["last_seen"]} == reused[unchanged]
+    assert failed[unchanged] == reused[unchanged]
 
     # A partial read saves the reappearing ad. The interrupted ad and the failed employer sitemap keep their state.
     jsonld_site.pages[careers_sitemap] = 503

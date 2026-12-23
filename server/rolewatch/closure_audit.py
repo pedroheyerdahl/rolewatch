@@ -10,7 +10,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 
-from . import discovery_store, index_text, source_http, store
+from . import discovery_store, index_openings, index_text, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
@@ -55,7 +55,7 @@ def sample(conn):
         )
         SELECT DISTINCT ON (p.opening_id) 'inbox' AS sample, {READ_BUCKET} AS bucket, true AS held_open, {POSTING}
         FROM shown JOIN rolewatch_index.posting_presence p ON p.opening_id=shown.opening_id AND p.present {VERSION_JOIN}
-        ORDER BY p.opening_id, p.last_seen DESC""", (INBOX_SAMPLE,)).fetchall()
+        ORDER BY p.opening_id, {index_openings.LAST_SEEN} DESC""", (INBOX_SAMPLE,)).fetchall()
     # Postings are picked before their versions are read, so each sample reads 50 versions per cell, not all of them.
     held_open = conn.execute(f"""
         SELECT 'open' AS sample, cell.bucket, true AS held_open, {POSTING}
