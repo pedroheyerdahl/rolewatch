@@ -218,7 +218,7 @@ def _observed_read(target) -> Form:
             # endpoint is shared by all postings and says a posting closed only with a null jobPosting.
             closed = error.code in (404, 410) and host != "jobs.ashbyhq.com"
             return Form(state="no_reader" if closed else "read_failed", url=_form_url(host, slug, job_id))
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
             return Form(state="read_failed", url=_form_url(host, slug, job_id))
 
     if observer is None:

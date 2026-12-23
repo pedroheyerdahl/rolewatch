@@ -108,7 +108,9 @@ def test_several_countries_narrow_to_none_unless_any_of_them_is_enough(reply, fo
 @pytest.mark.parametrize(("options", "countries"), [
     (["Argentina", "Uruguay"], ["AR", "UY"]),
     # An answer that is no country leaves the list open, and a list of every country restricts nothing.
-    (["Argentina", "Uruguay", "Other"], []), (sorted(COUNTRIES), []), ([], []),
+    (["Argentina", "Uruguay", "Other"], []), (sorted(COUNTRIES["names"].values()), []), ([], []),
+    # A list of US states by code names no country, though `CO` is also Colombia's.
+    (["CA", "CO"], []),
 ])
 def test_a_closed_country_list_is_where_the_applicant_must_live(reply, options, countries):
     answers, _ = reply

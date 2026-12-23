@@ -962,8 +962,10 @@ def test_read_form_logs_why_it_read_no_form(monkeypatch, capsys, url, cause, lev
     ("https://job-boards.greenhouse.io/mismatch/jobs/126", "read_failed"),
     # A requisition that is not a form ID names no form.
     ("https://jobs.lever.co/example/data-engineer", "no_reader"),
+    # A Workable page without the workplace it always gave is a failed read, not a job with no workplace.
+    ("https://apply.workable.com/example/j/F6A7B8C9D0", "read_failed"),
 ])
-def test_a_form_for_another_posting_or_without_a_form_id_is_not_read(monkeypatch, url, state):
+def test_a_form_that_is_incomplete_or_not_the_postings_is_not_read(monkeypatch, url, state):
     monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kwargs: {"id": 127, "questions": []})
     assert application.read_form(url).state == state
 

@@ -118,8 +118,8 @@ def _countries(requirement):
 
 def _offered(question):
     """The countries a question about where the applicant lives can be answered with, or none when an answer fits no
-    country, such as "Other", or the list is every country."""
-    codes = {country_code(option) for option in question.options}
+    country, such as "Other" or the code of a US state, or the list is every country."""
+    codes = {country_code(option, allow_iso_code=False) for option in question.options}
     return [] if None in codes or len(codes) > CLOSED_LIST_COUNTRIES else sorted(codes)
 
 
