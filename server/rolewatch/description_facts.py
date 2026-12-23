@@ -1038,7 +1038,7 @@ def _quoted_maximum(quote, currency):
     values = [_amount_value(amount) for amount in amounts]
     if values[0] <= 0 or values[-1] < values[0]:
         return None
-    return values[-1]
+    return amounts[-1][0], values[-1]
 
 
 # How a quote words a pay period, in the site's languages.
@@ -1060,17 +1060,16 @@ def quoted_pay_terms(quote, currency):
         return None
     periods = {"annual": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
                "monthly": r"\bmonth(?:ly)?\b|/\s*mo\b"}
-    cadences = [(period, match.end()) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
+    cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
     # A year or month beside another rate, as in `$20-$22/hr plus annual bonus`, may not be the pay's.
     if len(cadences) == 1 and not any(PERIOD_WORDS[rate].search(quote) for rate in ("weekly", "daily", "hourly")):
-        period, period_end = cadences[0]
-        return (maximum, period, period_end) if maximum >= _LEAST_PAY[period] else None
+        period, cadence = cadences[0]
+        return (maximum[0], period, cadence) if maximum[1] >= _LEAST_PAY[period] else None
     return None
 
 
-# Verify a worldwide scope from the pay line, even if the reader copied only the start of a restricted market.
-# A trailing "we hire in" refers to the posting's hiring area and does not add a separate pay market.
-WORLDWIDE_PAY_SCOPE = r"(?<!\w)(?:(?:in|for) )?(?:{})(?: we hire in)?(?!\w)".format(
+# A copied worldwide phrase must not erase an explicit limit in the pay quote.
+WORLDWIDE_PAY_QUALIFIER = r"(?<!\w)(?:{})(?: we hire in)?\s+(?:in|within|except|excluding|outside|other than)\b".format(
     "|".join(map(re.escape, ANYWHERE_PHRASES))
 )
 
@@ -1088,24 +1087,25 @@ def pay_range(reading: PayReading, quote):
     if not (marker and re.search(rf"(?<![A-Za-z$]){re.escape(marker)}(?![A-Za-z])", quote)
             and (currency := currency_code(marker))):
         return None
+    # A range is global only when its quote names no market. A market the model left out or copied wrongly, or one that
+    # code cannot map, leaves the range unverified.
     stated = written(reading.market, quote)
     market = countries(stated)
+    if not isinstance(market, list):
+        # This scope covers every eligible hire. The location rule determines where hiring is open.
+        all_hires = stated is not None and [place.casefold() for place in stated] == ["every country we hire in"]
+        if (market == "anywhere" or all_hires or stated is None) and not (
+                MARKET_NAME.search(quote) or re.search(WORLDWIDE_PAY_QUALIFIER, quote, re.I)):
+            market = "anywhere"
+        else:
+            market = None
+    known_market = market is not None and not PARTIAL_PLACE.search(quote)
     minimum = quoted_amount(reading.minimum, quote) if reading.minimum else None
     maximum = quoted_amount(reading.maximum, quote) if reading.maximum else None
     if minimum and maximum and minimum > maximum:
         return None
-    terms = quoted_pay_terms(quote, currency) if maximum and not PARTIAL_PLACE.search(quote) else None
-    verified = terms and terms[0] == maximum
-    if verified and not isinstance(market, list):
-        if re.search(WORLDWIDE_PAY_SCOPE, quote, re.I):
-            # Require a whole scope, so a copied prefix cannot erase a region or an exception.
-            tail = quote[terms[2]:].strip().rstrip(".")
-            header, colon, _ = quote.partition(":")
-            scope = header.strip() if colon and not tail else tail
-            verified = bool(re.fullmatch(WORLDWIDE_PAY_SCOPE, scope, re.I))
-        else:
-            verified = stated is None
-        verified = verified and not MARKET_NAME.search(quote)
+    terms = quoted_pay_terms(quote, currency) if maximum and known_market else None
+    verified = terms and quoted_amount(terms[0], quote) == maximum
     return PayRange(minimum=minimum or None, maximum=maximum or None, currency=currency,
                     period=terms[1] if verified else None, market=market if isinstance(market, list) else None)
 

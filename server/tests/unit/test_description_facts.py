@@ -376,6 +376,13 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
       for quote, market, period in (
           ("Base pay is USD 60,000 - 80,000 per year in every country we hire in.", ["every country we hire in"], "annual"),
           ("Worldwide: USD 60,000 - 80,000 per year.", ["Worldwide"], "annual"),
+          ("USD 60,000 - 80,000 per year from anywhere.", ["anywhere"], "annual"),
+          ("USD 60,000 - 80,000 per year (worldwide)", ["worldwide"], "annual"),
+          ("USD 60,000 - 80,000 per year worldwide, plus equity.", ["worldwide"], "annual"),
+          ("USD 60,000 - 80,000 annually for candidates worldwide.", ["worldwide"], "annual"),
+          ("Salary worldwide is USD 60,000 - 80,000 per year.", ["worldwide"], "annual"),
+          ("Annual base salary (worldwide): USD 60,000 - 80,000", ["worldwide"], "annual"),
+          ("Work from anywhere. Salary: USD 60,000 - 80,000 per year", None, "annual"),
           ("USD 60,000 - 80,000 per year in every country in the European Union.", ["every country"], None),
           ("USD 60,000 - 80,000 per year in every country except Brazil.", ["every country"], None),
           ("USD 60,000 - 80,000 per year in every country except our offshore locations.", None, None),
