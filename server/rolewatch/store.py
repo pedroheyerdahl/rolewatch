@@ -224,7 +224,7 @@ def saved_posting_facts(step_digest: str, read_digest: str) -> PostingFacts | No
     """The facts a step saved for what it read, or None when none match both digests or the saved JSON no longer fits."""
     with db(control=True) as conn:
         row = conn.execute("SELECT facts FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                           (step_digest, read_digest)).fetchone()
+                           (bytes.fromhex(step_digest), bytes.fromhex(read_digest))).fetchone()
     return None if row is None else index_version.saved_facts(row["facts"])
 
 
@@ -281,7 +281,8 @@ def save_posting_facts(step_digest: str, read_digest: str, facts: PostingFacts,
     with (db(control=True) if conn is None else nullcontext(conn)) as conn:
         conn.execute(f"""INSERT INTO rolewatch_index.saved_facts (step_digest, read_digest, facts, reading_digest, reading)
                          VALUES (%s,%s,%s,%s,%s) ON CONFLICT (step_digest, read_digest) DO {ON_CONFLICT[replace]}""",
-                     (step_digest, read_digest, Jsonb(payload), reading_digest, None if reply is None else Jsonb(reply)))
+                     (bytes.fromhex(step_digest), bytes.fromhex(read_digest), Jsonb(payload),
+                      None if reply is None else bytes.fromhex(reading_digest), None if reply is None else Jsonb(reply)))
 
 
 def claim_screening_reply(step_digest: str, input_digest: str):

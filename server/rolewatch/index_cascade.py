@@ -5,7 +5,7 @@ from itertools import batched
 from openai import APIError
 from psycopg.types.json import Jsonb
 
-from . import (graph, index_match, index_store, index_work, job_store, screening_runs, stops, store, title_triage,
+from . import (graph, index_match, index_store, index_version, index_work, job_store, screening_runs, stops, store, title_triage,
                workspace_store)
 from .criteria import criteria_from, stage_brief
 from .paid_usage import PaidUsageLimit
@@ -98,7 +98,7 @@ def live_run(run):
     due = [row["posting"]["title"] for row in candidates if row["id"] not in reusable]
     triage = _triage(due, triage_brief)
     skipped = triage.skipped if triage else set()
-    refs = [(row["id"], row["version"]) for row in candidates]
+    refs = [(row["id"], row["version_id"]) for row in candidates]
     saved = 0
     # Each batch holds only its own openings, so crawls and other accounts' searches wait seconds, not the whole save.
     for batch_refs in batched(refs, SAVE_BATCH_SIZE):
@@ -116,7 +116,7 @@ def live_run(run):
             for row in batch:
                 known, ranks = reusable.get(row["id"]), row["id"] in ranked
                 # Assessment identity can stay the same when a new board version changes the card.
-                if known and known["board_version"] == row["version"]:
+                if known and known["board_version"] == row["posting"][index_version.INDEX_BOARD_VERSION]:
                     matched_jobs.append(known["job_id"])
                     if ranks and not known["ranked"]:
                         newly_ranked.append(known["job_id"])

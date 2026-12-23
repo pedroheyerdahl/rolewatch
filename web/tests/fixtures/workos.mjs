@@ -41,17 +41,6 @@ function passwordAccount(email, password) {
   if (password === fixturePassword) return accounts.get(normalizeEmail(email));
 }
 
-function createAccount(email, first_name = 'Pilot', last_name = 'Tester', email_verified = false) {
-  const account = {
-    user: { id: `user_${randomUUID()}`, email, first_name, last_name, email_verified },
-    resendRequests: 0,
-  };
-  accounts.set(email, account);
-  return account;
-}
-
-createAccount('hosted@example.test', undefined, undefined, true);
-
 function authenticate(response, account, authentication_method) {
   const now = Math.floor(Date.now() / 1000);
   const payload = encode({
@@ -174,14 +163,28 @@ createServer(async (request, response) => {
         list_metadata: { before: null, after: null },
       });
     }
-    const { email: submittedEmail, password, first_name, last_name } = await json(request);
+    const {
+      email: submittedEmail,
+      password,
+      first_name = 'Pilot',
+      last_name = 'Tester',
+      email_verified,
+    } = await json(request);
     const email = normalizeEmail(submittedEmail);
     if (password === 'weak') return sendJson(response, { code: 'password_strength_error' }, 422);
     if (accounts.has(email)) return sendJson(response, { code: 'user_already_exists' }, 409);
     if (!email.endsWith('@example.test') || password !== fixturePassword) {
       return response.writeHead(422).end('{}');
     }
-    return sendJson(response, createAccount(email, first_name, last_name).user, 201);
+    const user = {
+      id: `user_${randomUUID()}`,
+      email,
+      first_name,
+      last_name,
+      email_verified: email_verified === true,
+    };
+    accounts.set(email, { user, resendRequests: 0 });
+    return sendJson(response, user, 201);
   }
   const resend = /^\/user_management\/users\/([^/]+)\/email_verification\/send$/.exec(url.pathname);
   if (request.method === 'POST' && resend) {

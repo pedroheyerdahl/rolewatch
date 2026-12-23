@@ -24,6 +24,7 @@ from .text import text_key
 
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
+MAX_ROLE_DUTIES = 40
 TEXT_LIMIT_MESSAGE = f"Use up to {MAX_RESUME_TEXT:,} characters of résumé text."
 MAX_LANGUAGE_LENGTH = 100
 REASONING_EFFORT = "none"
@@ -52,7 +53,7 @@ class WorkRole(BaseModel):
     company: str = Field(default="", max_length=200)
     location: str = Field(default="", max_length=200)
     period: str = Field(default="", max_length=100)
-    responsibilities: list[WorkStatement] = Field(default_factory=list, max_length=40)
+    responsibilities: list[WorkStatement] = Field(default_factory=list, max_length=MAX_ROLE_DUTIES)
 
 
 class Credential(BaseModel):
@@ -157,6 +158,7 @@ class Grounding:
 def ground_suggestions(text, suggestions):  # noqa: C901
     normalized = " ".join(text.split())
     grounding = Grounding()
+    work_duties = {}
 
     def grounded(value, limit, reason):
         value = " ".join(value.split())
@@ -173,7 +175,7 @@ def ground_suggestions(text, suggestions):  # noqa: C901
         for item in getattr(suggestions, section)[:40]:
             row = {key: grounded(value, 100 if key == "period" else 200, "field_not_found_count")
                    for key, value in item.model_dump(exclude={"responsibilities"}).items()}
-            duties = item.responsibilities[:40] if section == "work_history" else []
+            duties = item.responsibilities[:MAX_ROLE_DUTIES] if section == "work_history" else []
             if not row[anchor]:
                 # A record without its title or name is left out with everything it holds.
                 proposed_duties = sum(bool(entry.source.strip()) for entry in duties)
@@ -182,7 +184,10 @@ def ground_suggestions(text, suggestions):  # noqa: C901
                 continue
             row["id"] = resume_record_id(section, row)
             if section == "work_history":
-                responsibilities, sources = [], []
+                role_id = row["id"]
+                # Continued roles can repeat their headings and some of their duties.
+                grounded_duties = work_duties.setdefault(role_id, {})
+                row["location"] = row["location"] or rows.get(role_id, {}).get("location", "")
                 for entry in duties:
                     source = BULLET.sub("", " ".join(entry.source.split()))
                     grounding.proposed += 1
@@ -196,12 +201,13 @@ def ground_suggestions(text, suggestions):  # noqa: C901
                     if not 5 <= len(rewrite) <= 2000:
                         grounding.rewrites_replaced += 1
                         rewrite = source
-                    responsibilities.append(rewrite)
-                    sources.append(source)
-                row["responsibilities"] = responsibilities
-                grounding.sources[row["id"]] = sources
+                    grounded_duties.setdefault(source, rewrite)
             rows[row["id"]] = row
         grounding.sections[section] = list(rows.values())
+    for role in grounding.sections["work_history"]:
+        kept = list(work_duties[role["id"]].items())[:MAX_ROLE_DUTIES]
+        role["responsibilities"] = [rewrite for _, rewrite in kept]
+        grounding.sources[role["id"]] = [source for source, _ in kept]
     for name in suggestions.skills[:80]:
         skill = " ".join(name.split())
         grounding.proposed += 1

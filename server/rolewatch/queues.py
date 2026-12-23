@@ -83,3 +83,42 @@ SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"
 # Recommended order fuses two orders by rank: a job at place p of one adds 1/(RECOMMENDED_K + p). 60 is the usual constant.
 RECOMMENDED_K = 60
+
+
+# Grouping uses the assessed place names and work mode. Cards can also show the original board label.
+ASSESSED_LOCATION_JOIN = """
+    CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding) saved
+    CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
+        (SELECT mode FROM (SELECT CASE WHEN saved.finding IS NOT NULL THEN saved.finding->>'arrangement'
+                                       ELSE j.posting->>'workplace' END AS mode) stated
+         WHERE mode IN ('remote', 'hybrid', 'onsite')) AS mode) geo
+"""
+
+
+# One job an employer lists several times, once per country say, is one card in review: the same employer, role and text.
+# The role stays part of it, since one text can stand under a Senior and a Staff title. A remote job's copies differ only
+# in the place they are listed under. Any other job is a separate one in each place. The card shows a copy that hires
+# where the person lives, if one does. A decision keeps its own job, and takes the other copies out of review,
+# except that skipping a copy that does not hire there leaves one that does.
+def review_ads(*, same_text=False):
+    candidates = "AND j.description_digest=%(text)s" if same_text else ""
+    return f"""
+    SELECT *, CASE WHEN eligible THEN bool_and(undecided OR skipped AND NOT eligible) OVER (PARTITION BY group_key)
+                   ELSE bool_and(undecided) OVER (PARTITION BY group_key) END AS in_review
+    FROM (
+        SELECT j.id, j.url, {AWAITING_DECISION} AS undecided, {SKIPPED} AS skipped,
+               ({LOCATION_SCOPE}='eligible') IS TRUE AS eligible,
+               CASE WHEN j.restore_override IS NULL
+                    THEN jsonb_build_array(j.employer_key, listed.role_key, encode(j.description_digest,'hex'), geo.mode,
+                        CASE WHEN geo.mode IS DISTINCT FROM 'remote' THEN jsonb_build_array(j.posting->>'location',
+                            ARRAY(SELECT DISTINCT lower(name) FROM unnest(geo.names) AS name ORDER BY lower(name))) END)::text
+                    ELSE j.id END AS group_key
+        {JOBS} JOIN rolewatch_index.openings listed ON listed.id=j.opening_id {ASSESSED_LOCATION_JOIN}
+        WHERE j.employer_key<>'' AND listed.role_key<>'' AND j.description_digest<>sha256('') AND {SEEN} {candidates}
+          AND (({TO_REVIEW}) OR ({DECIDED}))
+    ) variants
+"""
+# Keep individual screened-out jobs in the combined queue totals.
+REVIEW_JOBS = f"{JOBS} LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
+REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
+INBOX_FILTER = f"{TO_REVIEW} AND review_ad.in_review IS DISTINCT FROM false"

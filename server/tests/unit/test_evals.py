@@ -146,28 +146,31 @@ DECISION_POSTING = {"key": "web:1", "url": "https://example.test/jobs/1", "title
                     "description": "Build things.", "raw": {}}
 
 
+def packed(text):
+    return base64.b64encode(zstandard.ZstdCompressor().compress(text.encode())).decode()
+
+
 def decision_answers(monkeypatch, tmp_path):
     """Production rows for a private decision set under tmp_path, and the form reads it makes."""
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     posting = DECISION_POSTING
     bare = {**posting, "description": ""}
-    jobs = [{"id": "applied", "status": "Submitted", "posting": posting},
-            {"id": "declined", "status": "Decided not to apply", "posting": posting},
-            {"id": "gone", "status": "Submitted", "posting": bare},
-            {"id": "imported", "status": "Submitted", "posting": bare},
-            {"id": "undone", "status": "Decided not to apply", "posting": posting},
-            {"id": "unclear", "status": "Decided not to apply", "posting": posting},
-            {"id": "clear", "status": "Decided not to apply", "posting": posting},
-            {"id": "skills", "status": "Decided not to apply", "posting": posting}]
+    jobs = [{"id": "applied", "status": "Submitted", "posting": posting, "indexed": None},
+            {"id": "declined", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "gone", "status": "Submitted", "posting": bare, "indexed": None},
+            {"id": "imported", "status": "Submitted", "posting": bare, "indexed": None},
+            {"id": "undone", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "unclear", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "clear", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "skills", "status": "Decided not to apply", "posting": posting, "indexed": None}]
     answers = {decision_set.JOBS: jobs, decision_set.SCOPES: [{"id": "unclear", "scope": "unknown"}, {"id": "clear", "scope": "eligible"}],
                decision_set.REASONS: [{"id": "declined", "decision": 1, "reason": "local-employer"},
                                       {"id": "unclear", "decision": 2, "reason": "country-restriction"},
                                       {"id": "clear", "decision": 3, "reason": "country-restriction"},
                                       {"id": "skills", "decision": 4, "reason": "missing-skills"}],
                decision_set.DICTIONARIES: [],
-               decision_set.INDEXED: [{"id": "imported", "posting": {k: v for k, v in posting.items() if k != "description"},
-                                       "description": base64.b64encode(zstandard.ZstdCompressor().compress(
-                                           posting["description"].encode())).decode()}],
+               decision_set.INDEXED: [{"id": "imported", "description": packed(posting["description"]), "indexed": packed(
+                   json.dumps({k: v for k, v in posting.items() if k != "description"}))}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
     monkeypatch.setattr(decision_set, "decided_jobs", lambda _workspace: answers[decision_set.JOBS])
@@ -780,10 +783,54 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert rewritten["quality"] == replayed["quality"]
     assert rewritten["header"] == changed["header"] | {"step_digests": replayed["header"]["step_digests"]}
 
+    # A runner failure must restore the model and replay mode.
+    def fail_run(*_args):
+        assert model == graph.FIT_MODEL
+        raise RuntimeError("Synthetic runner failure")
+
+    original_providers = config.replay_providers.get()
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "run_cases", fail_run)
+        with pytest.raises(RuntimeError, match="Synthetic runner failure"):
+            cli.main(replay_args)
+    assert graph.FIT_MODEL == "openai:unpriced"
+    assert config.replay_providers.get() is original_providers
+
     next((directory / "screening_fit").rglob("*.json")).unlink()
     before = baseline.read_bytes()
     assert cli.main(["screening", "--replay", str(directory), "--rewrite-report"]) == 2
     assert baseline.read_bytes() == before
+
+
+def test_rewrite_rejects_markdown_link_to_recorded_report(tmp_path, capsys):
+    report = tmp_path / "report.json"
+    original = b'{"header":{"target":"screening"},"items":[]}'
+    report.write_bytes(original)
+    markdown = tmp_path / "summary.md"
+    markdown.symlink_to(report)
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["screening", "--replay", str(tmp_path), "--rewrite-report", "--markdown", str(markdown)])
+
+    assert "--rewrite-report needs a different --markdown destination." in capsys.readouterr().err
+    assert report.read_bytes() == original
+    assert markdown.is_symlink()
+
+
+@pytest.mark.parametrize(("argv", "error"), [
+    (["--affected", "--replay", "tape"], "not allowed with argument"),
+    (["screening", "--rewrite-report"], "--rewrite-report requires --replay."),
+    (["screening", "--known-misses", "misses.json"], "--known-misses checks a --replay."),
+])
+def test_conflicting_eval_modes_fail_before_loading_inputs(argv, error, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Conflicting modes must be rejected before loading a target or reading inputs")
+
+    monkeypatch.setattr(cli, "import_module", unexpected)
+    monkeypatch.setattr(cli, "read_json", unexpected)
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(argv)
+    assert error in capsys.readouterr().err
 
 
 def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch, capsys):
@@ -1004,11 +1051,13 @@ def traffic_sample(tmp_path, monkeypatch):
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{shared}/report.json"],
     ["--workspace", TRAFFIC_WORKSPACE],
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{dataset}"],
+    ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json",
+     "--markdown", "{private}/sample/../candidate.json"],
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json", "--markdown", "{shared}/report.md"],
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json", "--cache", "{shared}/cache"],
     ["--out", "{private}/candidate.json"],
     ["--workspace", "00000000-0000-0000-0000-000000000002", "--out", "{private}/candidate.json"],
-], ids=["report-outside", "no-report", "report-over-dataset", "markdown-outside", "cache-outside", "no-workspace",
+], ids=["report-outside", "no-report", "report-over-dataset", "same-outputs", "markdown-outside", "cache-outside", "no-workspace",
         "other-workspace"])
 def test_a_frozen_sample_run_refuses_unsafe_outputs_and_other_workspaces(tmp_path, monkeypatch, unsafe):
     private, sample = traffic_sample(tmp_path, monkeypatch)

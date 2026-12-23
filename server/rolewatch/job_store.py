@@ -254,18 +254,17 @@ def with_board_facts(posting, *, conn=None):
     the index dropped that. Raises LookupError when the index holds neither."""
     board = posting.get("board_facts")
     if board is None:
-        columns = f"{index_version.BOARD_FACTS_COLUMNS},v.posting->>'key' AS source_key"
         params = {"version": posting.get(index_version.INDEX_BOARD_VERSION), "key": workday.native_key(posting)}
-        row = conn.execute(index_version.workspace_version(columns, "%(version)s", "%(key)s"), params).fetchone()
+        row = conn.execute(index_version.workspace_version("v.posting,v.facts", "%(version)s", "%(key)s"), params).fetchone()
         if row is None:
             raise LookupError(f"Index version {params['version']} of {posting['key']} not found")
-        source_key = row["source_key"]
-        if source_key and source_key.startswith("workday:") and source_key != posting["key"]:
+        source_key = index_text.unpack(conn, row["posting"])["key"]
+        if source_key.startswith("workday:") and source_key != posting["key"]:
             posting = {**posting, workday.SOURCE_POSTING_KEY: source_key}
         if row["board_version"] is None and workday.native_key(posting).startswith("workday:"):
             # Keep this snapshot identifiable as obsolete. Maintenance will rescreen the full current listing.
             return {**posting, "board_facts": PostingFacts().model_dump(mode="json")}
-        board = index_version.board_facts_of(row)
+        board = index_text.unpack(conn, row["facts"])
         posting = {**posting, index_version.INDEX_BOARD_VERSION: row["board_version"]}
     return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
 
@@ -474,7 +473,11 @@ def ingest_posting(conn, opening, profile, run_id, *, ranked=False):
     return job_id, queued
 
 
-def keep_one_job(conn, opening_ids):
+# The digest of the version an opening `o` shows, as a job names it.
+SHOWN_VERSION = f"(SELECT {index_version.VERSION} FROM rolewatch_index.posting_versions v WHERE v.id=o.current_version_id)"
+
+
+def keep_one_job(conn, opening_ids, *, shown=SHOWN_VERSION):
     """Leave each workspace one job for each of these openings: the one with a decision, else one a person acted on,
     else one already screened, on the posting the opening shows if it can. A copy no person acted on goes with its
     checks, and any other stays as history."""
@@ -488,7 +491,7 @@ def keep_one_job(conn, opening_ids):
                        j.status='Not applied yet',j.status='Decided not to apply',({UNTOUCHED}),NOT EXISTS (
                            SELECT FROM assessments a WHERE (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
                            AND a.state='complete'),
-                       j.posting->>'index_board_version' IS DISTINCT FROM o.current_version,j.id)=1 AS kept
+                       j.posting->>'index_board_version' IS DISTINCT FROM {shown},j.id)=1 AS kept
             FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id WHERE j.opening_id=ANY(%s)
         ), kept AS (
             UPDATE jobs j SET ranked=true FROM openings o

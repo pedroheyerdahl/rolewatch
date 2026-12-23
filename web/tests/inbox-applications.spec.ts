@@ -203,6 +203,15 @@ test('a pending application update refreshes the job list and open details after
 
 test('records an interview in Applications and keeps the stage when declined', async ({ page }) => {
   let job = pollingJob;
+  let failDetailRefresh = false;
+  const reads = { browse: 0, detail: 0, counts: 0 };
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/jobs/browse') reads.browse++;
+    if (url.pathname === `/api/jobs/${job.id}`) reads.detail++;
+    if (url.pathname === '/api/jobs/metadata' && url.searchParams.get('scope') === 'queues')
+      reads.counts++;
+  });
   await mockMatching(page);
   await page.route('**/api/jobs/browse?*', (route) => {
     const inInbox = new URL(route.request().url()).searchParams.get('queue') === 'review';
@@ -210,7 +219,13 @@ test('records an interview in Applications and keeps the stage when declined', a
       json: browseResponse(inInbox === (job.status === pollingJob.status) ? [job] : []),
     });
   });
-  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+  await page.route(`**/api/jobs/${job.id}`, (route) =>
+    route.fulfill(
+      failDetailRefresh
+        ? { status: 503, json: { detail: 'Details temporarily unavailable' } }
+        : { json: job },
+    ),
+  );
   await page.route(`**/api/jobs/${job.id}/application`, (route) => {
     const update = route.request().postDataJSON();
     if (job.status === pollingJob.status) expect(update.status).toBe('Submitted');
@@ -236,10 +251,24 @@ test('records an interview in Applications and keeps the stage when declined', a
   await page.getByRole('link', { name: 'Applications' }).click();
   await expect(status).toHaveText('Submitted');
   await expect(page.getByText('Location and compensation', { exact: true })).toBeVisible();
+  const before = { ...reads };
+  failDetailRefresh = true;
   await chooseOption(status, 'Technical interview');
-  await expect(page.getByText('Application status updated', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Application status updated')).toBeVisible();
+  await expect(detail.getByText('Details temporarily unavailable')).toBeVisible();
+  await expect(status).toHaveText('Submitted');
+  await expect(status).toBeDisabled();
   await expect(card).toContainText('Technical interview · Posting closed');
+  expect(reads).toEqual({
+    browse: before.browse + 1,
+    detail: before.detail + 1,
+    counts: before.counts + 1,
+  });
+
+  failDetailRefresh = false;
+  await detail.getByRole('button', { name: 'Retry' }).click();
   await expect(detail.getByText('Technical interview · Posting closed')).toBeVisible();
+  await expect(status).toBeEnabled();
   await chooseOption(status, 'Declined by you');
   const dialog = page.getByRole('dialog', { name: 'Declined by you' });
   const stage = dialog.getByRole('combobox', { name: 'Stage at close' });
