@@ -1068,7 +1068,50 @@ def quoted_pay_terms(quote, currency):
     return None
 
 
-def pay_range(reading: PayReading, quote):
+# Saved replies can be grounded again under the revised tier citation rules.
+PAY_TIER_CITATION_REVISION = 1
+
+
+def shared_pay_market(reading, readings, description):
+    """Recover a copied market line when the reader skipped intervening rows of the same pay table."""
+    lines = reading.quote.strip().splitlines()
+    if len(lines) != 2 or not reading.market or not (currency := currency_code(reading.currency or "")):
+        return None
+    market, tier = lines
+    source = description.splitlines()
+    headings = [i for i, line in enumerate(source) if line == market or line.endswith(f". {market}")]
+    if (len(headings) != 1 or not written(reading.market, market) or not states(PAY_HEADINGS, market)
+            or amount(market)):
+        return None
+    first = headings[0]
+    if source.count(tier) != 1 or (last := source.index(tier)) <= first + 1:
+        return None
+    # Only accept a run of consistently numbered rows of one kind. A new heading, a geographic label, or a
+    # row the reader omitted can change which market or cap applies.
+    label, _, _ = tier.partition(":")
+    stem, _, number = label.rpartition(" ")
+    if not number.isdecimal() or not stem or not one_label(stem, pay=True):
+        return None
+    cited_rows = {item.quote.strip() for item in readings
+                  if item.market == reading.market and item.currency == reading.currency}
+    for i, row in enumerate(source[first + 1:], first + 1):
+        label, _, _ = row.partition(":")
+        row_stem, _, row_number = label.rpartition(" ")
+        if row_stem != stem or not row_number.isdecimal():
+            if i <= last or pay_line(row):
+                return None
+            break
+        if MARKET_NAME.search(row) or f"{market}\n{row}" not in cited_rows:
+            return None
+        if not (terms := quoted_pay_terms(row, currency)):
+            return None
+        maximum, period, _ = terms
+        if not PERIOD_WORDS[period].fullmatch(row.rpartition(maximum)[2].strip().rstrip(".")):
+            return None
+    return tier, market
+
+
+def pay_range(reading: PayReading, quote, market_quote=None):
     """The range with the amounts written whole in the quote, or None when the quote names no currency code reads
     or the amounts are out of order.
 
@@ -1083,10 +1126,11 @@ def pay_range(reading: PayReading, quote):
         return None
     # A range is global only when its quote names no market. A market the model left out or copied wrongly, or one that
     # code cannot map, leaves the range unverified.
-    stated = written(reading.market, quote)
+    market_quote = market_quote or quote
+    stated = written(reading.market, market_quote)
     market = countries(stated)
-    known_market = not PARTIAL_PLACE.search(quote) and (
-        market is not None or (stated is None and not MARKET_NAME.search(quote)))
+    known_market = not PARTIAL_PLACE.search(market_quote) and (
+        market is not None or (stated is None and not MARKET_NAME.search(market_quote)))
     minimum = quoted_amount(reading.minimum, quote) if reading.minimum else None
     maximum = quoted_amount(reading.maximum, quote) if reading.maximum else None
     if minimum and maximum and minimum > maximum:
@@ -1097,12 +1141,20 @@ def pay_range(reading: PayReading, quote):
                     period=terms[1] if verified else None, market=market if isinstance(market, list) else None)
 
 
+def ground_pay(item, readings, description):
+    if quote := matching_posting_quote(item.quote, description):
+        return quote, pay_range(item, quote)
+    if (pair := shared_pay_market(item, readings, description)) and (
+            (value := pay_range(item, *pair)) is not None and value.period):
+        return PASSAGE_MARK.join(pair), value
+    return None, None
+
+
 # How each field's value is built from what the model returned and its grounded quote. None drops the claim.
 VALUES = {
     "application_requirements": lambda item, quote, description: requirement(item, quote),
     "employment_types": lambda item, quote, description: employment_type(item, quote),
     "local_payroll_only": lambda item, quote, description: payroll(item, quote),
-    "pay": lambda item, quote, description: pay_range(item, quote),
     "role_level": lambda item, quote, description: level_in(quote),
     "employer_hq_country": lambda item, quote, description: headquarters(item, quote),
 }
@@ -1143,10 +1195,13 @@ def ground(reading: LocationReading | DetailReading, description: str, board=(),
                 dropped[name] += 1
                 unverified.append(unsupported)
             continue
-        if not (quote := matching_posting_quote(item.quote, description)):
+        if name == "pay":
+            quote, value = ground_pay(item, reading.pay, description)
+        elif quote := matching_posting_quote(item.quote, description):
+            value = VALUES[name](item, quote, description)
+        if not quote:
             dropped[name] += 1
             continue
-        value = VALUES[name](item, quote, description)
         if value is not None:
             found[name].append(Claim(value=value, source="description", ref="description", quote=quote))
     # A missing quote may be the pay tier or work option that admits this applicant.

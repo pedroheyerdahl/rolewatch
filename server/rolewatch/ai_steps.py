@@ -58,6 +58,7 @@ STEPS = {
         "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
         "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
         "description_facts.HEADQUARTERS_WORDS", "description_facts.BARE_DOLLAR",
+        "description_facts.PAY_TIER_CITATION_REVISION",
         "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": (
@@ -154,6 +155,7 @@ GROUNDING_REFS = frozenset({
     "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
     "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
     "description_facts.HEADQUARTERS_WORDS", "description_facts.BARE_DOLLAR",
+    "description_facts.PAY_TIER_CITATION_REVISION",
     "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
 })
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"

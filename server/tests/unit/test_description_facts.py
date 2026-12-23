@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from pydantic import create_model
 
-from rolewatch import description_facts, paid_usage
+from rolewatch import description_facts, eligibility, paid_usage
 from rolewatch.boards.facts import board_facts
 from rolewatch.paid_usage import response_text
 from rolewatch.posting_facts import PASSAGE_MARK
@@ -385,6 +385,33 @@ def test_pay_keeps_the_period_only_when_code_finds_it_in_the_quote(claim, expect
         assert facts.pay.state == "unstated"
         return
     assert facts.pay.claims[0].value.model_dump() == expected
+
+
+@pytest.mark.parametrize(("market", "between", "after", "maximum", "label"), [
+    ("Salary tiers apply in Brazil.", "", "", "80000", "below_minimum"),
+    ("Salary tiers apply in Brazil.", "", "", "120000", "at_or_above_minimum"),
+    ("Salary tiers apply in Brazil.", "\nSalary tiers in the US:", "", "80000", "unknown"),
+    ("Salary tiers apply in Brazil.", "", " for London hires", "80000", "unknown"),
+    ("Salary tiers apply in Brazil.", "", "\nEngineer Level 3: USD 80000 - 140000 per year", "80000", "unknown"),
+    ("Salary tiers apply in Brazil.", "", "\nLead Engineer: USD 80000 - 140000 per year", "80000", "unknown"),
+    ("The role is remote in Brazil.", "", "", "80000", "unknown"),
+])
+def test_shared_pay_market_needs_a_salary_heading_and_complete_tiers(market, between, after, maximum, label):
+    first = "Engineer Level 1: USD 40000 - 60000 per year"
+    second = f"Engineer Level 2: USD 60000 - {maximum} per year"
+    text = f"Applicants in Brazil can work remotely. {market}\n{first}{between}\n{second}{after}"
+    second += after.partition("\n")[0]
+    facts, dropped = description_facts.ground(empty_reading(pay=[
+        pay(f"{market}\n{first}", minimum="40000", maximum="60000", currency="USD", market=["Brazil"]),
+        pay(f"{market}\n{second}", minimum="60000", maximum=maximum, currency="USD", market=["Brazil"]),
+    ]), text)
+    settings = eligibility.Settings(residence="BR", pay_currency="USD", salary_minimum=108000)
+    result = eligibility.check(facts, settings)
+    assert result.outcome == ("excluded" if label == "below_minimum" else "continue")
+    assert eligibility.pay_fit(facts, settings, result.criterion) == label
+    assert dropped == ({"pay": 1} if label == "unknown" else {})
+    if not dropped:
+        assert facts.pay.claims[-1].quote == PASSAGE_MARK.join((second, market))
 
 
 def places(codes, quote):
