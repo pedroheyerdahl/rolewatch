@@ -5,7 +5,7 @@ from threading import Event
 import pytest
 from fastapi.testclient import TestClient
 
-from rolewatch import api, application_stats, store
+from rolewatch import api, application_stats, job_store, store, workspace_store
 from rolewatch.content_hash import digest
 from tests.search_fixtures import stored_job
 
@@ -15,21 +15,21 @@ def add_job(conn, job_id, *, title="Data Engineer", status=None, description="Bu
         VALUES (%s,%s,'Example','https://example.test',%s,%s,%s,%s)""",
         (job_id, title, digest(job_id), *stored_job(conn, {"description": description}), status or "Not applied yet"))
     if status is None:
-        store.record_status(conn, job_id, "Submitted")
+        job_store.record_status(conn, job_id, "Submitted")
 
 
 def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, api_client):
     today = datetime.now(UTC)
     add_job(conn, "active")
-    store.record_status(conn, "active", "Technical interview")
-    store.record_status(conn, "active", "Not applied yet")
-    store.record_status(conn, "active", "Submitted")
+    job_store.record_status(conn, "active", "Technical interview")
+    job_store.record_status(conn, "active", "Not applied yet")
+    job_store.record_status(conn, "active", "Submitted")
     add_job(conn, "rejected")
-    store.record_status(conn, "rejected", "Rejected", closed_at_stage="Recruiter screen")
+    job_store.record_status(conn, "rejected", "Rejected", closed_at_stage="Recruiter screen")
     conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='active'", (today - timedelta(days=2),))
     conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='rejected'", (today - timedelta(days=1),))
     add_job(conn, "old")
-    store.record_status(conn, "old", "Offer")
+    job_store.record_status(conn, "old", "Offer")
     conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='old'", (today - timedelta(days=60),))
     add_job(conn, "imported", status="Stage unknown")
     add_job(conn, "skipped", status="Decided not to apply")
@@ -65,11 +65,11 @@ def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, a
 def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(conn, api_client, monkeypatch):
     facts = [{"id": "python", "text": "Built Python ingestion tools."},
              {"id": "k8s", "text": "Deployed internal tools with Kubernetes."}]
-    store.save_profile(conn, {"facts": facts, "languages": []})
+    workspace_store.save_profile(conn, {"facts": facts, "languages": []})
     add_job(conn, "j1", title="Senior Data Engineer",
             description="Build pipelines in Python. Deploy services to Kubernetes.")
     add_job(conn, "j2", title="sr. data engineer", description="Develop Python and administer K8s clusters.")
-    store.record_status(conn, "j2", "Interviewing")
+    job_store.record_status(conn, "j2", "Interviewing")
     add_job(conn, "empty", title="Sr Data Engineer", description="Work with our team.")
     add_job(conn, "undocumented", title="Senior Data Engineer", description="")
     add_job(conn, "ignored", status="Not applied yet")
@@ -120,7 +120,7 @@ def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(c
     assert kubernetes["suggestion"] == "Demonstrate cluster administration."
     assert api_client.post(url).json() == {"saved": 0, "more": False, "analysis_error": None}
     assert calls == [{"j1", "j2", "empty"}, {"j2"}]
-    store.save_profile(conn, {"facts": facts, "languages": [], "missing_skills": ["Python"]})
+    workspace_store.save_profile(conn, {"facts": facts, "languages": [], "missing_skills": ["Python"]})
     assert api_client.get(url).json()["all"]["analyzed"] == 0
     assert api_client.post(url).json() == {"saved": 3, "more": False, "analysis_error": None}
     python = next(skill for skill in api_client.get(url).json()["all"]["skills"] if skill["id"] == "python")
@@ -132,7 +132,7 @@ def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(c
 
 def test_undoing_a_skip_preserves_the_original_application_cohort(conn, api_client):
     add_job(conn, "undo-skip")
-    store.record_status(conn, "undo-skip", "Technical interview")
+    job_store.record_status(conn, "undo-skip", "Technical interview")
     conn.execute("UPDATE application_events SET recorded_at=now()-interval '60 days' WHERE job_id='undo-skip'")
     version = digest("undo-skip")
     skipped = api_client.post("/api/jobs/undo-skip/skip", json={"version": version, "expected_status": "Technical interview"})
@@ -163,7 +163,7 @@ def test_reopened_application_keeps_the_recorded_closing_stage(
 
 def test_overlapping_skill_reports_only_call_the_model_once(workspace_database, monkeypatch):
     with store.db() as conn:
-        store.save_profile(conn, {"facts": [{"id": "python", "text": "Built Python pipelines."}], "languages": []})
+        workspace_store.save_profile(conn, {"facts": [{"id": "python", "text": "Built Python pipelines."}], "languages": []})
         add_job(conn, "pending")
     entered = Event()
     finish = Event()

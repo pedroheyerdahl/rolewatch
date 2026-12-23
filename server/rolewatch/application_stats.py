@@ -17,8 +17,9 @@ from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS
 from .resume import contains_text, profile_facts
 from .posting_facts import matching_posting_quote
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, INTERVIEW_STAGES, UNKNOWN_APPLICATION_STAGE,
-                    current_workspace_id, database_url, profile_data)
+from .job_store import APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, INTERVIEW_STAGES, UNKNOWN_APPLICATION_STAGE
+from .store import current_workspace_id, database_url
+from .workspace_store import profile_data
 
 Days = Literal["30", "90", "all"]
 STAGE_GROUP = {stage: "Interview" if stage in INTERVIEW_STAGES else stage for stage in APPLICATION_STAGES}

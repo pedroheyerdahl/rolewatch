@@ -11,8 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 from openai import OpenAIError
 
-from rolewatch import (api, index_crawl, index_facts, index_match, index_store, index_version,
-                       paid_usage, store)
+from rolewatch import (api, index_crawl, index_facts, index_match, index_store, index_version, index_work, job_store,
+                       migrations, paid_usage, store)
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.eligibility import Settings, search_keys
 from rolewatch.evals.targets import index_match as match_target
@@ -99,7 +99,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
 
     opening_id = opening["id"]
     with store.db(control=True) as conn:
-        row, saved, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
+        row, saved, _ = next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))
         ref = {index_version.INDEX_BOARD_VERSION: row["version"], "key": conn.execute(
             "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
     old_revision = index_version.BOARD_FACTS_REVISION
@@ -109,24 +109,24 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     reader = Mock(return_value=replacement)
     monkeypatch.setattr(index_version, "board_facts", reader)
     reads_before = list(boards.reads)
-    store.migrate(provision_local=True)
+    migrations.migrate(provision_local=True)
     monkeypatch.setattr(api, "local_workspace_id", lambda: LOCAL_WORKSPACE_ID)
     with TestClient(api.app):
         reader.assert_not_called()
     with store.db(control=True) as conn:
         # Until the refresh reaches a version, its saved facts stay in use. One without any is read from its payload.
-        assert next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == saved
+        assert next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == saved
         reader.assert_not_called()
         conn.execute("DELETE FROM rolewatch_index.version_board_facts WHERE version=%s", (row["version"],))
-        assert next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == replacement
+        assert next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == replacement
         assert reader.call_args.args[2]["title"] == "Engineer 1"
-        matched = index_store.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
+        matched = index_work.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
         assert matched[index_version.INDEX_BOARD_VERSION] == row["version"]
         assert PostingFacts.model_validate(matched["board_facts"]) == replacement
-        assert PostingFacts.model_validate(store.with_board_facts(ref, conn=conn)["board_facts"]) == replacement
+        assert PostingFacts.model_validate(job_store.with_board_facts(ref, conn=conn)["board_facts"]) == replacement
         # A missing snapshot can borrow current fields but cannot cache them against an old version.
         for missing in (None, "gone"):
-            fallback = store.with_board_facts({**ref, index_version.INDEX_BOARD_VERSION: missing}, conn=conn)
+            fallback = job_store.with_board_facts({**ref, index_version.INDEX_BOARD_VERSION: missing}, conn=conn)
             assert PostingFacts.model_validate(fallback["board_facts"]) == replacement
             assert fallback[index_version.INDEX_BOARD_VERSION] is None
         conn.rollback()
@@ -137,12 +137,12 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert index_store.refresh_board_facts() == (3, 3)
     assert boards.reads == reads_before and reader.call_count == 3
     with store.db(control=True) as conn:
-        newer, board, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
+        newer, board, _ = next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))
         assert newer["version"] == row["version"] and board == replacement
-        assert store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
+        assert job_store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
         # One whose key the board no longer lists reads its version alone.
         unlisted = {**ref, "key": "greenhouse:fixture:unlisted"}
-        assert PostingFacts.model_validate(store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
+        assert PostingFacts.model_validate(job_store.with_board_facts(unlisted, conn=conn)["board_facts"]) == replacement
     collect_posts = index_crawl.collect
     monkeypatch.setattr(index_crawl, "collect",
                         lambda source: [{**posting, "workplace": "onsite"} for posting in collect_posts(source)])
@@ -151,7 +151,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     crawl(60)
     assert reader.call_count == 3
     with store.db(control=True) as conn:
-        newer, board, _ = next(index_store.match_facts(conn, [opening_id], index_match.fact_steps()))
+        newer, board, _ = next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))
         assert newer["version"] == row["version"] and board == replacement
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
 
@@ -317,7 +317,7 @@ def test_stale_key_lookup_starts_from_the_new_reads(disposable_database):
         steps = list(index_match.fact_steps())
 
         def plan(horizon):
-            return str(conn.execute("EXPLAIN " + index_store.STALE_KEY_OPENINGS,
+            return str(conn.execute("EXPLAIN " + index_work.STALE_KEY_OPENINGS,
                                     {"steps": steps, "horizon": horizon}).fetchall())
 
         conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP CONSTRAINT version_board_facts_opening_id_version_fkey")

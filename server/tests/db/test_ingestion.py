@@ -9,14 +9,16 @@ import pytest
 from openai import RateLimitError
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, job_posting, list_in_index,
-                                   process_next, record_absences, record_presence, screening_inputs, stored_job, version_posting)
+from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, expire_claims, ingest_fixture,
+                                   job_posting, list_in_index, process_next, record_absences, record_presence,
+                                   screening_inputs, stored_job, version_posting)
 
-from rolewatch import index_store, index_version, screening_runs, store
+from rolewatch import (index_openings, index_store, index_version, index_work, job_store, screening_runs)
 from rolewatch import worker
 from rolewatch.boards.facts import board_facts
 from rolewatch.index_text import MAX_DESCRIPTION_CHARS
-from rolewatch.store import enqueue_run, posting_id, record_status, review_fingerprint
+from rolewatch.job_store import posting_id, record_status, review_fingerprint
+from rolewatch.workspace_store import enqueue_run
 
 
 @pytest.mark.parametrize(("failure", "attempt", "delay"), [
@@ -260,8 +262,8 @@ def test_a_registry_name_change_reuses_the_assessment_by_the_saved_employer_key(
     assert saved["employer_key"] == "artefactlinkedin"
     # The index matches a posting with its board's saved facts and the registry's name for the employer.
     renamed = {**list_in_index(conn, posting)[0], "company": "LinkedIn Job Wrapping"}
-    assert not store.version_posting(conn, renamed, profile, run)
-    assert store.version_posting(conn, {**renamed, "company": "Other Co", "employer_key": "otherco"}, profile, run)
+    assert not job_store.version_posting(conn, renamed, profile, run)
+    assert job_store.version_posting(conn, {**renamed, "company": "Other Co", "employer_key": "otherco"}, profile, run)
 
 
 def test_board_team_change_updates_review_group_without_rescreening(conn, profile):
@@ -325,11 +327,11 @@ def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_c
 
 
 def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_client, monkeypatch, conn, profile):
-    from rolewatch import store
+    from rolewatch import job_store
 
     run = enqueue_run(conn, "search")
     with monkeypatch.context() as previous:
-        previous.setattr(store, "POLICY", "previous-screening-policy")
+        previous.setattr(job_store, "POLICY", "previous-screening-policy")
         assert version_posting(conn, POSTING, profile, run)
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
                     WHERE run_id=%s""", (run,))
@@ -419,7 +421,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
     from unittest.mock import Mock
 
     from langchain_openai import ChatOpenAI
-    from rolewatch import description_facts, graph, paid_usage, store
+    from rolewatch import description_facts, graph, paid_usage, workspace_store
     from rolewatch.posting_facts import PostingFacts
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
@@ -434,7 +436,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(saves_queue_no_search,
     }).status_code == 200
     posting = {**POSTING, "location": "Remote", "workplace": "remote", "countries": []}
     run = enqueue_run(conn, "search")
-    assert version_posting(conn, posting, store.profile_data(conn), run)
+    assert version_posting(conn, posting, workspace_store.profile_data(conn), run)
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
     job_id = posting_id(posting)
     record_presence(conn, [job_id])
@@ -578,7 +580,7 @@ def test_worker_recovers_from_an_unavailable_confirmation(monkeypatch, conn, pro
 def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, profile):
     """A new screening policy re-screens the opening in code. The fit step's reply to the unchanged posting and profile
     is reused instead of bought again; a profile change the fit step reads asks the model again."""
-    from rolewatch import description_facts, graph, store
+    from rolewatch import description_facts, graph, job_store, store
     from rolewatch.posting_facts import PostingFacts
 
     fact = {"id": "context", "text": "Built production agent systems."}
@@ -605,7 +607,7 @@ def test_a_rescreen_reuses_the_fit_reply_to_the_same_input(monkeypatch, conn, pr
     matcher = graph.build_graph()
 
     def screen(policy, screened_profile):
-        monkeypatch.setattr(store, "POLICY", policy)
+        monkeypatch.setattr(job_store, "POLICY", policy)
         run = enqueue_run(conn, "search")
         assert version_posting(conn, posting, screened_profile, run)
         record_presence(conn, [posting_id(posting)])
@@ -630,7 +632,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
 ):
     from concurrent.futures import ThreadPoolExecutor
 
-    from rolewatch import description_facts, graph, store
+    from rolewatch import description_facts, graph, workspace_store
     from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 
     criteria = {"residence": "BR", "skills": ["Build agent systems"], "work_arrangements": ["remote"]}
@@ -647,7 +649,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     onsite = {**POSTING, "key": "fixture:onsite", "title": "On-site engineer", "location": "São Paulo",
               "countries": [], "workplace": "onsite", "description": f"{duty} {quote}"}
     run = enqueue_run(conn, "search")
-    original = store.profile_data(conn)
+    original = workspace_store.profile_data(conn)
     for posting in (profile_posting, outside_role, onsite):
         assert version_posting(conn, posting, original, run)
     record_presence(conn, [posting_id(job) for job in (POSTING, outside_role, onsite)])
@@ -686,7 +688,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     )} == {posting_id(POSTING): "profile", posting_id(outside_role): "criteria", posting_id(onsite): "criteria"}
     profile["facts"][0]["text"] = "Built and operated agent systems."
     assert api_client.put("/api/profile", json=profile).status_code == 200
-    updated = store.profile_data(conn)
+    updated = workspace_store.profile_data(conn)
     refresh = enqueue_run(conn, "search")
     assert version_posting(conn, profile_posting, updated, refresh)
     assert not version_posting(conn, outside_role, updated, refresh)
@@ -801,7 +803,7 @@ def test_a_merge_leaves_one_job_and_keeps_what_a_person_decided(conn, profile):
 
     # A job that gave way comes back with its posting when the merge is reversed.
     conn.execute("RESET ROLE")
-    assert index_store.unmerge_opening(conn, openings[reopened])
+    assert index_openings.unmerge_opening(conn, openings[reopened])
     assert jobs() == {applied: openings[applied], reopened: openings[reopened]}
 
 
@@ -875,7 +877,7 @@ def test_employer_exclusions_suppress_without_blocking_tracked_refresh(conn, pro
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):
-    from rolewatch.store import posting_id
+    from rolewatch.job_store import posting_id
 
     posting = {**POSTING, "key": "fixture:recovery", "url": "https://example.test/recovery", "location": "Hong Kong"}
     job_id = posting_id(posting)
@@ -908,6 +910,6 @@ def test_oversized_posting_description_is_truncated_before_screening(conn):
     index_store._save_postings(conn, source, [{**POSTING, "raw": {}, "description": "Own production agent workflows. " + "x" * 200_000}])
     version = conn.execute("SELECT version FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["version"]
     assert version != listed[index_version.INDEX_BOARD_VERSION]
-    index_store._refresh_openings(conn, [opening_id])
-    matched, = index_store.match_postings(conn, [(opening_id, version)])
+    index_openings.refresh_openings(conn, [opening_id])
+    matched, = index_work.match_postings(conn, [(opening_id, version)])
     assert len(matched["posting"]["description"]) == MAX_DESCRIPTION_CHARS

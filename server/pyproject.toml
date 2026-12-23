@@ -74,8 +74,8 @@ paths = ["rolewatch", "vulture_allowlist.py"]
 exclude = ["rolewatch/api_responses.py"]
 min_confidence = 60
 ignore_names = ["cls", "model_config"]
-ignore_decorators = ["@app.get", "@app.post", "@app.put", "@app.patch", "@app.delete", "@app.exception_handler",
-                     "@app.middleware", "@field_validator", "@model_validator"]
+ignore_decorators = ["@app.get", "@router.get", "@router.post", "@router.put", "@router.patch", "@router.delete",
+                     "@app.exception_handler", "@app.middleware", "@field_validator", "@model_validator"]
 
 [tool.importlinter]
 root_package = "rolewatch"

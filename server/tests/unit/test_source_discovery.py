@@ -4,7 +4,7 @@ from datetime import date
 from types import SimpleNamespace
 
 
-from rolewatch import index_store, source_discovery
+from rolewatch import discovery_store, source_discovery
 
 
 def test_demand_is_weighted_by_workspace_and_preserves_hiring_preferences():
@@ -29,7 +29,7 @@ def test_only_the_planner_rotates_active_demand():
 
 def test_plan_accepts_only_fresh_queries_for_current_demand(monkeypatch):
     monkeypatch.setattr(source_discovery, "db", lambda **_: nullcontext(None))
-    monkeypatch.setattr(index_store, "recent_discovery_searches", lambda *_: [{"query": "Already searched"}])
+    monkeypatch.setattr(discovery_store, "recent_discovery_searches", lambda *_: [{"query": "Already searched"}])
     monkeypatch.setattr(source_discovery, "structured_model", lambda *_: None)
     plan = source_discovery.SourcePlan(queries=[
         {"demand_id": 0, "query": "Already  searched"},

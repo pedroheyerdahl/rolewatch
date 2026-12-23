@@ -1,6 +1,6 @@
 from psycopg.types.json import Jsonb
 
-from rolewatch import store
+from rolewatch import migrations, store
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from tests.index_fixtures import index_rows
 
@@ -9,10 +9,10 @@ OLD = {"key": "lever:acme:1", "title": "Engineer", "company": "Acme", "url": "ht
 
 
 def test_the_upgrade_keeps_decided_jobs_converts_listed_ones_and_deletes_the_rest(unmigrated_database, monkeypatch):
-    done = [migration for _, migration in store.MIGRATIONS].index(store._retire_old_jobs)
+    done = [migration for _, migration in migrations.MIGRATIONS].index(migrations._retire_old_jobs)
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", store.MIGRATIONS[:done])
-        store.migrate(provision_local=True)
+        before.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:done])
+        migrations.migrate(provision_local=True)
     with store.db(control=True) as conn:
         source = conn.execute("""INSERT INTO rolewatch_index.sources(kind,url,employer,origin) VALUES
             ('greenhouse','https://boards-api.greenhouse.io/v1/boards/acme/jobs','Acme','workspace') RETURNING id""").fetchone()["id"]
@@ -44,8 +44,8 @@ def test_the_upgrade_keeps_decided_jobs_converts_listed_ones_and_deletes_the_res
         frozen = conn.execute(kept).fetchall(), conn.execute(inputs).fetchall()
 
     with monkeypatch.context() as after:
-        after.setattr(store, "MIGRATIONS", store.MIGRATIONS[:done + 1])
-        store.migrate(provision_local=True)
+        after.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:done + 1])
+        migrations.migrate(provision_local=True)
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         assert (conn.execute(kept).fetchall(), conn.execute(inputs).fetchall()) == frozen
@@ -65,10 +65,10 @@ def test_the_upgrade_keeps_decided_jobs_converts_listed_ones_and_deletes_the_res
 
 
 def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch):
-    done = [migration for _, migration in store.MIGRATIONS].index(store._one_job_per_opening)
+    done = [migration for _, migration in migrations.MIGRATIONS].index(migrations._one_job_per_opening)
     with monkeypatch.context() as before:
-        before.setattr(store, "MIGRATIONS", store.MIGRATIONS[:done])
-        store.migrate(provision_local=True)
+        before.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:done])
+        migrations.migrate(provision_local=True)
     with store.db(control=True) as conn:
         source = conn.execute("""INSERT INTO rolewatch_index.sources(kind,url,employer,origin)
                                  VALUES ('lever','https://api.lever.co/v0/postings/acme','Acme','harvest') RETURNING id""").fetchone()["id"]
@@ -97,7 +97,7 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
                          (job_id, job_id == "copy", [openings[title] for title in titles]))
         conn.execute("INSERT INTO application_events(job_id,status) VALUES ('reopened','Not applied yet')")
 
-    store.migrate(provision_local=True)
+    migrations.migrate(provision_local=True)
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         jobs = {row.pop("id"): row for row in conn.execute("SELECT id,opening_id,ranked,posting FROM jobs")}

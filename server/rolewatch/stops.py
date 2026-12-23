@@ -9,11 +9,12 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import closure_audit, index_retention, index_store, source_discovery
+from . import closure_audit, index_retention, index_sources, source_discovery
 from .config import (INDEX_WORKSPACE_ID, backlog_allowance, source_discovery_daily_usd,
                      workday_feed_enabled)
 from .emails import send_stop_alert_email
-from .store import database_url, db, refresh_due_workspaces
+from .store import database_url, db
+from .workspace_store import refresh_due_workspaces
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context_fields
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -142,18 +143,18 @@ def watch():
             WHERE first_matches_email_due_at<now()-interval '1 hour' AND first_matches_emailed_at IS NULL
               AND blocked_at IS NULL AND email IS NOT NULL)""", ()),
         "index_crawl_overdue": (f"""NOT EXISTS (SELECT FROM rolewatch_index.crawl_runs
-            WHERE {index_store.FULL_BOARDS_CRAWL} AND finished_at>now()-interval '26 hours')""", ()),
+            WHERE {index_sources.FULL_BOARDS_CRAWL} AND finished_at>now()-interval '26 hours')""", ()),
         # The slow sites roll in their own run, whose end says nothing of how far it read, so a stall shows as a slow
         # site with no complete read for three days, more than enough slots to reach every one.
         "slow_sites_unread": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind=ANY(%s) AND state='active'
-            AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_store.SLOW_KINDS),)),
+            AND coalesce(last_complete_read,created_at)<now()-interval '3 days')""", (list(index_sources.SLOW_KINDS),)),
         # Workday runs read the sites the daily dataset leaves out, each at least daily, so one unread for three slots
         # since it was added or the dataset stopped covering it means the reads stalled. Cloudflare challenges most of
         # our Workday requests, so the name expects that block (docs/OPERATIONS.md says what else shows here).
         "workday_sites_blocked": ("""EXISTS (SELECT FROM rolewatch_index.sources WHERE kind='workday' AND state='active'
             AND NOT coalesce(feed_read_at>now()-%(covers)s,false)
             AND greatest(coalesce(last_complete_read,created_at),feed_read_at+%(covers)s)<now()-interval '36 hours')""",
-                                 {"covers": index_store.feed_covers()}),
+                                 {"covers": index_sources.feed_covers()}),
         # The closure audit is due weekly. One that keeps failing or keeps being cut short leaves the last scorecard
         # older than a week and a day.
         "closure_audit_overdue": ("""EXISTS (SELECT FROM rolewatch_index.coverage_scorecards WHERE sample=%(sample)s)
@@ -167,7 +168,7 @@ def watch():
     # Each hourly facts pass checks the unread locations with code and marks the latest full crawl settled,
     # so a crawl hours old without the mark means the pass keeps failing or being cut short.
     checks["index_facts_stalled"] = (f"""EXISTS (SELECT FROM (SELECT finished_at,summary FROM rolewatch_index.crawl_runs
-                WHERE {index_store.FULL_BOARDS_CRAWL}
+                WHERE {index_sources.FULL_BOARDS_CRAWL}
                 ORDER BY finished_at DESC LIMIT 1) latest
             WHERE latest.finished_at<now()-interval '3 hours' AND NOT coalesce(latest.summary ? 'description_facts',false))""", ())
     if workday_feed_enabled():
@@ -226,7 +227,7 @@ def _failing_platforms(conn):
 
 def _unmatched_refresh(conn, now):
     """The accounts still waiting for a search an hour after the latest index refresh, which queues one at once."""
-    refresh = index_store.latest_crawl(conn)
+    refresh = index_sources.latest_crawl(conn)
     if refresh is None or refresh["finished_at"] > now - MATCH_GRACE:
         return []
     return list(refresh_due_workspaces(conn, refresh["finished_at"]))

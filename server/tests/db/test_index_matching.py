@@ -13,10 +13,10 @@ from fastapi.testclient import TestClient
 from openai import APIStatusError, RateLimitError
 from psycopg.types.json import Jsonb
 
-from rolewatch import (
-    ai_route, api, description_facts, graph, index_cascade, index_match, index_store, index_version, paid_usage,
-    screening_runs, stops, store, worker,
-)
+from rolewatch.criteria import criteria_from
+from rolewatch import (ai_route, api, api_jobs, description_facts, graph, index_cascade, index_match, index_openings,
+                       index_sources, index_store, index_version, index_work, job_store, migrations, paid_usage,
+                       screening_runs, stops, store, worker, workspace_store)
 from rolewatch.ai_steps import digests, reading_digests
 from rolewatch.boards.application import Form
 from rolewatch.boards.facts import board_facts
@@ -34,7 +34,7 @@ from tests.index_fixtures import (
 
 def scan_keys(conn, opening_ids=None):
     with store.db(control=True) as registry:
-        scan_id = index_store.start_location_keys_scan(registry)
+        scan_id = index_work.start_location_keys_scan(registry)
     return index_facts.location_keys_scan(conn, scan_id, opening_ids)
 
 
@@ -97,7 +97,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
                    ref="description", quote=text)
     step = description_facts.LOCATION_STEP
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "ashby", ashby, "Acme", "workspace")
+        index_sources.register_source(conn, "ashby", ashby, "Acme", "workspace")
         excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
@@ -128,7 +128,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from
     # before a newer saved read are ignored until a scan recomputes them.
     with store.db(control=True) as conn:
-        assert index_store.save_location_keys(conn, settled_scan(conn, [excluded_id]))
+        assert index_work.save_location_keys(conn, settled_scan(conn, [excluded_id]))
         assert conn.execute("SELECT snapshot_xmin = '0'::xid8 AS partial FROM rolewatch_index.location_keys_scan"
                             ).fetchone()["partial"]
         assert without_embeddings(conn) == [tagged_id, unknown_id]
@@ -146,7 +146,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             # The page check, which reads the facts directly, decides it.
             assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)]) == kept
         with store.db(control=True) as conn:
-            index_store.save_location_keys(conn, settled_scan(conn))
+            index_work.save_location_keys(conn, settled_scan(conn))
             assert (excluded_id in without_embeddings(conn)) == kept
     # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
     with store.db(control=True) as conn:
@@ -157,12 +157,12 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         with store.db(control=True) as scan:
             stale = scan_keys(scan, [excluded_id])
             assert [row[0] for row in stale.rows] == [excluded_id]
-            index_store.save_location_keys(scan, stale)
+            index_work.save_location_keys(scan, stale)
     with store.db(control=True) as conn:
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
         keys = scan_keys(conn)
-        index_store.save_location_keys(conn, keys)
+        index_work.save_location_keys(conn, keys)
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
     # keys are discarded instead of hiding the opening.
@@ -178,15 +178,15 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
     for _ in range(2):
         with store.db(control=True) as conn:
-            assert index_store.save_location_keys(conn, scan_keys(conn))
+            assert index_work.save_location_keys(conn, scan_keys(conn))
     with store.db(control=True) as conn:
-        assert not index_store.save_location_keys(conn, slow)
+        assert not index_work.save_location_keys(conn, slow)
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
 
 
 @pytest.fixture
 def match_search(boards, monkeypatch):
-    store.migrate(provision_local=True)
+    migrations.migrate(provision_local=True)
     boards.rows[BOARD] = [listing(1), listing(2), listing(3)]
     crawl()
 
@@ -203,7 +203,7 @@ def match_search(boards, monkeypatch):
     def run(scheduled_for=None):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-            run_id = (store.enqueue_run(conn, "search") if scheduled_for is None else
+            run_id = (workspace_store.enqueue_run(conn, "search") if scheduled_for is None else
                       screening_runs.queue_match(conn, refreshed_at=scheduled_for))
         with store.db(control=True) as conn:
             claimed = screening_runs.claim_run(conn, uuid4())
@@ -380,11 +380,11 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
                               JOIN rolewatch_index.version_board_facts b USING (opening_id,version) ORDER BY o.id""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-        found = store.enqueue_run(conn, "search")
+        found = workspace_store.enqueue_run(conn, "search")
         with store.db(control=True) as index:
-            matched = index_store.match_postings(index, [(row["id"], row["version"]) for row in postings])
-        applied, restored, weak = [store.ingest_posting(conn, row, profile, found)[0] for row in matched]
-        store.record_status(conn, applied, "Submitted")
+            matched = index_work.match_postings(index, [(row["id"], row["version"]) for row in postings])
+        applied, restored, weak = [job_store.ingest_posting(conn, row, profile, found)[0] for row in matched]
+        job_store.record_status(conn, applied, "Submitted")
         conn.execute("""UPDATE jobs SET restore_override='{"restored_from":"screened"}' WHERE id=%s""", (restored,))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE job_id=%s""", (weak,))
@@ -400,13 +400,13 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         store.save_posting_facts(index_match.fact_steps()[0], postings[1]["location_digest"],
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
     with store.db(control=True) as conn:
-        index_store.save_location_keys(conn, settled_scan(conn))
+        index_work.save_location_keys(conn, settled_scan(conn))
         conn.execute("""DELETE FROM rolewatch_index.embeddings WHERE text_digest IN (
                         SELECT embedding_key FROM rolewatch_index.posting_versions WHERE opening_id=%s)""",
                      (postings[2]["id"],))
 
-    hydrate = Mock(wraps=index_store.match_postings)
-    monkeypatch.setattr(index_store, "match_postings", hydrate)
+    hydrate = Mock(wraps=index_work.match_postings)
+    monkeypatch.setattr(index_work, "match_postings", hydrate)
     with store.bind_workspace(INDEX_WORKSPACE_ID):
         report = match_target.audit(LOCAL_WORKSPACE_ID, labels)
         # A label beyond the checked cut is still audited, and a fetched but unchecked label counts in the pool.
@@ -430,7 +430,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     assert score["cuts"]["1000"]["recall"]["hits"] == 1
     assert [drop["opening_id"] for drop in score["positive_check_drops"]] == [postings[1]["id"]]
 
-    brief = store.criteria_from(profile)
+    brief = criteria_from(profile)
     settings = Settings(residence="BR")
     expected = [(postings[i]["id"], postings[i]["version"]) for i in (0, 2)]
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
@@ -482,7 +482,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     posting, = index_postings("""SELECT posting,description_digest FROM rolewatch_index.posting_versions
                                   WHERE posting->>'title'='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        board_run = store.enqueue_run(conn, "search")
+        board_run = workspace_store.enqueue_run(conn, "search")
         job_id, queued = ingest_fixture(conn, posting["posting"], profile, board_run)
         assert queued
         screening_runs.settle_run(conn, board_run, collected=True)
@@ -499,7 +499,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE jobs SET ranked=false WHERE id=%s", (job_id,))
     with monkeypatch.context() as reuse:
-        reuse.setattr(store, "ingest_posting", ingest := Mock(wraps=store.ingest_posting))
+        reuse.setattr(job_store, "ingest_posting", ingest := Mock(wraps=job_store.ingest_posting))
         run()
         ingest.assert_not_called()
     assert index_rows("SELECT ranked FROM jobs WHERE id=%s", job_id) == [{"ranked": True}]
@@ -512,7 +512,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert title_batches == [["Engineer 2", "Engineer 3"]]
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        store.record_status(conn, job_id, "Decided not to apply")
+        job_store.record_status(conn, job_id, "Decided not to apply")
     profile["criteria"]["residence"] = "CA"
     run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 5}]
@@ -526,7 +526,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert index_rows("SELECT * FROM rolewatch_control.daily_budgets") == []
     first, second = index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id LIMIT 2")
     with store.db(control=True) as conn:
-        assert index_store.merge_openings(conn, second["id"], first["id"], "model", {})
+        assert index_openings.merge_openings(conn, second["id"], first["id"], "model", {})
     assert index_rows(f"SELECT title FROM jobs j WHERE {ON_BOARD} ORDER BY title") == [
         {"title": "Engineer 1"}, {"title": "Engineer 3"},
     ]
@@ -535,7 +535,7 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
 def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, monkeypatch):
     run, _, _ = match_search
     monkeypatch.setattr(index_cascade, "SAVE_BATCH_SIZE", 1)
-    original, locked = store.ingest_posting, []
+    original, locked = job_store.ingest_posting, []
 
     def ingest(conn, opening, *args, **kwargs):
         # A crawl write to every other matched opening goes through while this batch saves.
@@ -544,7 +544,7 @@ def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, mo
                                                FOR UPDATE NOWAIT""", (opening["id"],)).fetchall()))
         return original(conn, opening, *args, **kwargs)
 
-    monkeypatch.setattr(store, "ingest_posting", ingest)
+    monkeypatch.setattr(job_store, "ingest_posting", ingest)
     run()
     assert locked == [2, 2, 2]
 
@@ -640,7 +640,7 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
     run()
     prior, = index_rows("SELECT id FROM jobs WHERE opening_id=%s", older)
     with store.db(control=True) as conn:
-        assert index_store.unmerge_opening(conn, newer)
+        assert index_openings.unmerge_opening(conn, newer)
     run()
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         links = {row["opening_id"]: row["id"] for row in conn.execute(
@@ -648,13 +648,13 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
         assert links[older] != links[newer]
         owned = newer if newer_representative else older
         assert links[owned] == prior["id"]
-        store.record_status(conn, links[owned], "Submitted")
-        assert index_store.decided_openings(conn) == [owned]
+        job_store.record_status(conn, links[owned], "Submitted")
+        assert index_work.decided_openings(conn) == [owned]
 
 
 def posting_status(job_id):
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        return conn.execute(f"SELECT {api.POSTING_STATUS} AS status, {ON_BOARD} AS open FROM jobs j WHERE id=%s",
+        return conn.execute(f"SELECT {api_jobs.POSTING_STATUS} AS status, {ON_BOARD} AS open FROM jobs j WHERE id=%s",
                             (job_id,)).fetchone()
 
 
@@ -663,7 +663,7 @@ def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_
     run()
     job, = index_rows("SELECT id FROM jobs WHERE title='Engineer 1'")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        store.record_status(conn, job["id"], "Submitted")
+        job_store.record_status(conn, job["id"], "Submitted")
     assert posting_status(job["id"]) == {"status": None, "open": True}
     boards.rows[BOARD] = [listing(2), listing(3)]
     crawl(12)
@@ -674,7 +674,7 @@ def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch
     _, profile, _ = match_search
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
         screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     monkeypatch.setattr(index_cascade, "live_run", matching := Mock())
     with store.db(control=True) as conn:

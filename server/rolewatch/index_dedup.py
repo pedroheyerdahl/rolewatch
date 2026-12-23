@@ -17,7 +17,7 @@ from openai import LengthFinishReasonError
 from pydantic import BaseModel
 from rapidfuzz.distance import LCSseq
 
-from . import employer_names, index_store, index_version
+from . import employer_names, index_openings, index_version
 from .boards.facts import _TITLE_PART, label_part, located, location_like, title_place
 from .countries import COUNTRIES, country_code, folded
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, model_configured
@@ -313,20 +313,20 @@ def sign_openings(check_claim, totals):
     while True:
         check_claim()
         with db(control=True) as conn:
-            rows = {row["id"]: row for row in index_store.unsigned_openings(conn, after, DEDUP_BATCH)}
+            rows = {row["id"]: row for row in index_openings.unsigned_openings(conn, after, DEDUP_BATCH)}
             if not rows:
                 return
             after = max(rows)
             claims = {opening_id: employer_names.name_claim(row["posting"], row["board_name"])
                       for opening_id, row in rows.items()}
             # A slug's own spelling is looked up in a few descriptions of each employer that has no better name yet.
-            for opening_id, description in index_store.opening_descriptions(
+            for opening_id, description in index_openings.opening_descriptions(
                     conn, employer_names.to_spell(conn, claims)).items():
                 row = rows[opening_id]
                 claims[opening_id] = employer_names.name_claim(
                     {**row["posting"], "description": description}, row["board_name"])
             employer_names.register(conn, [claim for claim in claims.values() if claim])
-            index_store.sign_openings(conn, [
+            index_openings.sign_openings(conn, [
                 {"id": opening_id, "version": row["version"],
                  "employer_key": claims[opening_id][0] if claims[opening_id] else None,
                  "role_key": role_key(row["posting"]["title"]),
@@ -349,22 +349,22 @@ def _decide_new(new, olders, postings, totals):
 def _postings(conn, ids):
     """Each opening's current posting as dedup compares it."""
     return {row["id"]: {**comparable(row["posting"], board_facts(row), row["sources"]), "opening_id": row["id"]}
-            for row in index_store.dedup_postings(conn, ids)} if ids else {}
+            for row in index_openings.dedup_postings(conn, ids)} if ids else {}
 
 
 def _dedup_batch(pending, check_claim, totals):
     """Compare a batch of pending openings with the older openings of their employer and role whose places agree."""
     with db(control=True) as conn:
-        pairs = index_store.dedup_pairs(conn, pending, timedelta(days=DEDUP_CLOSED_DAYS))
+        pairs = index_openings.dedup_pairs(conn, pending, timedelta(days=DEDUP_CLOSED_DAYS))
         postings = _postings(conn, sorted({opening_id for pair in pairs for opening_id in pair}))
-        apart = index_store.kept_apart(conn, pending)
+        apart = index_openings.kept_apart(conn, pending)
     olders = {}
     for new, old in pairs:
         olders.setdefault(new, []).append(old)
     # Openings with nothing to compare are done at once, so a pass cut short by its time still moves past them.
     checked = [new for new in pending if new not in olders]
     with db(control=True) as conn:
-        index_store.mark_dedup_checked(conn, checked)
+        index_openings.mark_dedup_checked(conn, checked)
     totals["dedup_checked"] += len(checked)
     merged = {}
 
@@ -400,10 +400,10 @@ def _dedup_batch(pending, check_claim, totals):
         check_claim()  # A stop or a lost claim during the model call writes nothing.
         try:
             with db(control=True) as conn:
-                index_store.record_dedup_decisions(conn, new, decisions)
-                merges = bool(into) and index_store.merge_repeat(conn, new, into, decisions[-1][2]["method"],
+                index_openings.record_dedup_decisions(conn, new, decisions)
+                merges = bool(into) and index_openings.merge_repeat(conn, new, into, decisions[-1][2]["method"],
                                                                     decisions[-1][2])
-                index_store.mark_dedup_checked(conn, [new])
+                index_openings.mark_dedup_checked(conn, [new])
         except Exception as error:
             # The write rolled back: this opening waits for the next pass, and later openings are still compared.
             event("index_dedup_failed", level="warn", reason=failure_reason(error))
@@ -430,7 +430,7 @@ def dedup_new_openings(check_claim):
             after = 0
             while True:
                 with db(control=True) as conn:
-                    pending = index_store.dedup_pending(conn, after, DEDUP_BATCH)
+                    pending = index_openings.dedup_pending(conn, after, DEDUP_BATCH)
                 if not pending:
                     break
                 after = pending[-1]

@@ -17,10 +17,12 @@ from openai import APIStatusError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import screening_runs, api, employer, exa_client, paid_usage, resume, source_http, stops, store, worker
+from rolewatch import (api_admin, employer, exa_client, migrations, paid_usage, resume, screening_runs, source_http,
+                       stops, store, worker, workspace_store)
 from rolewatch.config import INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID, OPENAI_MODEL
-from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit, background_work, bind_provider_claim_check, daily_budget,
-                                  invoke_openai, record_usage, reserve_call, shared_read)
+from rolewatch.paid_usage import (INFERENCE_CEILING, MONTHLY_BUDGET_SINCE, MONTHLY_PROVIDER_BUDGET, PaidUsageLimit,
+                                  background_work, bind_provider_claim_check, daily_budget, invoke_openai,
+                                  record_usage, reserve_call, shared_read)
 from rolewatch.telemetry import context, event
 from tests.search_fixtures import POSTING, ingest_fixture, record_presence, refresh_index
 
@@ -80,7 +82,7 @@ def test_existing_only_sign_in_never_creates_a_workspace(pilot_client, token):
 
     assert pilot_client.get(existing_only, headers=headers).status_code == 412
     assert pilot_client.get("/api/session", headers=token(email_verified=False)).status_code == 403
-    assert store.workspace_id_for_subject("user_alice") is None
+    assert workspace_store.workspace_id_for_subject("user_alice") is None
     assert pilot_client.get("/api/session", headers=headers).json()["open_signup_completed"] is True
     assert pilot_client.get(existing_only, headers=headers).json()["open_signup_completed"] is False
 
@@ -112,7 +114,7 @@ def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypat
 
     chris = token("user_chris", "chris@example.test")
     assert pilot_client.get("/api/session", headers=chris).status_code == 409
-    bob_id = store.workspace_id_for_subject("user_bob")
+    bob_id = workspace_store.workspace_id_for_subject("user_bob")
     assert pilot_client.patch(f"/api/admin/workspaces/{bob_id}", headers=token(),
                               json={"blocked": True, "reason": "Pilot abuse"}).status_code == 200
     overview = pilot_client.get("/api/admin/workspaces", headers=token()).json()
@@ -147,7 +149,7 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
 
     def finish_search(*, match):
         with store.db() as conn:
-            run_id = store.enqueue_run(conn, "search")
+            run_id = workspace_store.enqueue_run(conn, "search")
             if match:
                 job_id = f"job-{run_id}"
                 conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
@@ -163,7 +165,7 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
                 first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces
                 WHERE auth_subject='user_alice'""").fetchone()
 
-    with store.bind_workspace(store.workspace_id_for_subject("user_alice")):
+    with store.bind_workspace(workspace_store.workspace_id_for_subject("user_alice")):
         finish_search(match=False)
         assert email_state() == {"due": False, "emailed": False}
         finish_search(match=True)
@@ -199,7 +201,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         monkeypatch.setattr(stops, state, value)
     monkeypatch.setenv("SOURCE_DISCOVERY_DAILY_USD", "1.50")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
-    alice = store.workspace_id_for_subject("user_alice")
+    alice = workspace_store.workspace_id_for_subject("user_alice")
     sent, keys, tick = [], [], 0.0
     monkeypatch.setattr(stops, "monotonic", lambda: tick)
 
@@ -330,10 +332,10 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     bob = token("user_bob", "bob-updated@example.test")
     assert pilot_client.get("/api/session", headers=bob).status_code == 200
 
-    with store.bind_workspace(store.workspace_id_for_subject("user_alice")), store.db() as conn:
+    with store.bind_workspace(workspace_store.workspace_id_for_subject("user_alice")), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
             VALUES ('clicked-job','Untouched listing','Example','https://example.test/clicked','v1','{}')""")
-    workspace_id = store.workspace_id_for_subject("user_bob")
+    workspace_id = workspace_store.workspace_id_for_subject("user_bob")
     skipped_version = "d" * 64
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
@@ -342,9 +344,9 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
                    ('clicked-job','Clicked title','Example','https://example.test/clicked','v3','{}','Not applied yet'),
                    ('skipped-job','Skipped title','Example','https://example.test/skipped',%s,'{}','Not applied yet')""",
                      (skipped_version,))
-        first = store.enqueue_run(conn, "search")
+        first = workspace_store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))
-        queued = store.enqueue_run(conn, "search")
+        queued = workspace_store.enqueue_run(conn, "search")
         conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
               VALUES ('v1','private-job',%s,'complete','{}',%s)""",
                      (first, Jsonb({'outcome': 'plausible'})))
@@ -370,7 +372,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_control.workspaces SET last_activity_at=now()-interval '4 days' WHERE id=%s",
                      (workspace_id,))
-    monkeypatch.setattr(api, "ADMIN_ROWS", 0)
+    monkeypatch.setattr(api_admin, "ADMIN_ROWS", 0)
     crawls = pilot_client.get("/api/admin/crawls", headers=alice).json()
     assert crawls["index"]["open_openings"] == 0
     crawl, = crawls["crawls"]
@@ -524,8 +526,8 @@ def test_the_inference_ceiling_is_shared_and_admin_shows_reported_usage(
     ])
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.005}}'
 
-    alice_id = store.workspace_id_for_subject("user_alice")
-    bob_id = store.workspace_id_for_subject("user_bob")
+    alice_id = workspace_store.workspace_id_for_subject("user_alice")
+    bob_id = workspace_store.workspace_id_for_subject("user_bob")
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,input_tokens)
             VALUES (%s, '2026-01-01', 'openai', 1, 1000)""", (bob_id,))
@@ -575,7 +577,7 @@ def test_monthly_budget_counts_this_months_reported_and_unreported_calls(pilot_c
                                                                           exa_transport):
     headers = token()
     assert pilot_client.get("/api/session", headers=headers).status_code == 200
-    workspace = store.workspace_id_for_subject("user_alice")
+    workspace = workspace_store.workspace_id_for_subject("user_alice")
     month = datetime.now(UTC).date().replace(day=1)
     since = max(month, MONTHLY_BUDGET_SINCE)
     with store.db(control=True) as conn:
@@ -626,7 +628,7 @@ def test_a_shared_read_is_billed_to_the_index_and_keeps_the_share_background_wor
     """A posting read saved for every account is the index's spend, never the account's own, and a user waits on it, so
     only the whole ceiling stops it."""
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
-    workspace = store.workspace_id_for_subject("user_alice")
+    workspace = workspace_store.workspace_id_for_subject("user_alice")
     monkeypatch.setenv("INFERENCE_DAILY_USD", "0.10")  # Background work would stop at $0.075.
     checked = []
     with store.bind_workspace(workspace), bind_provider_claim_check(checked.append):
@@ -652,7 +654,7 @@ def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_c
                                                                          exa_transport):
     """The saved pages serve every account, so an account with no budget left still gets the search."""
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
-    workspace = store.workspace_id_for_subject("user_alice")
+    workspace = workspace_store.workspace_id_for_subject("user_alice")
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,estimated_dollars)
                         VALUES (%s,%s,'openai',1,%s)""", (workspace, datetime.now(UTC).date(), MONTHLY_PROVIDER_BUDGET))
@@ -668,12 +670,12 @@ def test_the_employer_search_every_account_shares_is_billed_to_the_index(pilot_c
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
-    store.migrate()
-    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
+    migrations.migrate()
+    workspace, _ = workspace_store.provision_workspace("user_alice", "alice@example.test")
     monkeypatch.setenv("DATABASE_URL", make_conninfo(store.database_url(), options="-clock_timeout=500ms"))
 
     with store.bind_workspace(workspace), store.db() as conn:
-        run = store.enqueue_run(conn, "search")
+        run = workspace_store.enqueue_run(conn, "search")
         assert ingest_fixture(conn, POSTING, profile, run)[1]
         assert reserve_call("openai", Decimal("0.01"))
 
@@ -683,8 +685,8 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert pilot_client.get("/api/session", headers=alice).status_code == 200
     assert pilot_client.get("/api/session", headers=bob).status_code == 200
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
-    alice_id = store.workspace_id_for_subject("user_alice")
-    bob_id = store.workspace_id_for_subject("user_bob")
+    alice_id = workspace_store.workspace_id_for_subject("user_alice")
+    bob_id = workspace_store.workspace_id_for_subject("user_bob")
     path = f"/api/admin/workspaces/{bob_id}"
     block = {"blocked": True, "reason": "  Pilot abuse  "}
     assert pilot_client.patch(path, headers=bob, json=block).status_code == 403
@@ -699,7 +701,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
 
     for workspace_id in (alice_id, bob_id):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            store.enqueue_run(conn, "search")
+            workspace_store.enqueue_run(conn, "search")
     with store.db(control=True) as conn:
         assert screening_runs.claim_run(conn, uuid4())["workspace_id"] == alice_id
         assert screening_runs.claim_run(conn, uuid4()) is None

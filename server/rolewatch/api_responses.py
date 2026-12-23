@@ -8,8 +8,8 @@ from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema
 
 from .application_stats import OUTCOMES, STAGE_GROUPS
-from .index_store import CRAWL_SCOPES
-from .store import APPLICATION_STAGES, STATUSES
+from .index_sources import CRAWL_SCOPES
+from .job_store import APPLICATION_STAGES, STATUSES
 
 Arrangement = Literal["remote", "hybrid", "onsite"]
 RoleLevelName = Literal["entry", "mid", "senior", "staff_principal"]

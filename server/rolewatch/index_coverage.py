@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, UTC
 from itertools import combinations
 from statistics import median
 
-from . import index_store, job_search_apis, posting_facts, store
+from .text import text_key
+from . import discovery_store, job_search_apis, job_store, posting_facts, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
 from .content_hash import digest
@@ -31,7 +32,7 @@ AUDIT_DAYS = 7  # Adzuna results posted within this many days.
 AUDIT_STEP = "audit_search"
 # A user find counts as found only when the index held the opening open within this long after per-user search found it.
 FOUND_WINDOW = timedelta(hours=24)
-MODE_PLACES = {store.text_key(word) for words in posting_facts.MODE_WORDS.values() for word in words}
+MODE_PLACES = {text_key(word) for words in posting_facts.MODE_WORDS.values() for word in words}
 NO_PLACE = {"", "not disclosed"}
 
 
@@ -48,14 +49,14 @@ def reference(sample, url, employer, title, location="", country=None, family=No
 
 def _reference_places(location):
     """The most specific place each listed location names. A work mode is no place, so "Remote, Canada" names Canada."""
-    return {next((part for part in map(store.text_key, listed.split(",")) if part not in MODE_PLACES), "")
+    return {next((part for part in map(text_key, listed.split(",")) if part not in MODE_PLACES), "")
             for listed in (location or "").split("|")} - NO_PLACE
 
 
 def reference_keys(ref):
     """Identity keys the index would hold for this opening, plus an employer, title, and place alias per place it
     names, or one with no place when it names none, so references that share any place pair."""
-    keys = store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
+    keys = job_store.identity_keys({"url": ref["url"], "company": ref["employer"], "title": ref["title"]})
     employer, title = ref["employer"].casefold(), ref["title"].casefold()
     return keys, ["et:" + digest([employer, title, place])
                   for place in sorted(_reference_places(ref["location"])) or [""]]
@@ -64,7 +65,7 @@ def reference_keys(ref):
 def _location_agrees(reference_location, posting_location):
     """A reference's place agrees with any place a posting lists, and a side that names no place agrees with any."""
     wanted = _reference_places(reference_location)
-    listed = {store.text_key(part) for place in (posting_location or "").split("|") for part in place.split(",")} - MODE_PLACES - NO_PLACE
+    listed = {text_key(part) for place in (posting_location or "").split("|") for part in place.split(",")} - MODE_PLACES - NO_PLACE
     return not wanted or not listed or bool(wanted & listed)
 
 
@@ -404,7 +405,7 @@ def audit_references(engines):
 def after_crawl(run_id):
     """Score the audit panel after a crawl when it is due and an engine is keyed and capped."""
     with store.db(control=True) as conn:
-        last = index_store.last_coverage_scorecard(conn, "audit")
+        last = discovery_store.last_coverage_scorecard(conn, "audit")
     due = last is None or last["created_at"] <= datetime.now(UTC) - AUDIT_INTERVAL
     if not due or not (engines := audit_engines(scheduled=True)):
         return
@@ -413,4 +414,4 @@ def after_crawl(run_id):
     if all("error" in cell for cell in notes["cells"]):
         return  # Nothing was measured, so the next crawl retries.
     with store.db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)
+        discovery_store.save_coverage_scorecard(conn, "audit", score_references(conn, references) | notes, run_id)

@@ -15,7 +15,7 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from . import index_store, source_http
+from . import index_sources, index_store, source_http
 from .boards import ADAPTERS, ats_lead, board_identity, board_name, jsonld, validate_source, watchable_board, workday
 from .boards.common import public_url, registrable_domain
 from .boards.feeds import PUBLIC_FEEDS
@@ -208,7 +208,7 @@ def boards_in(urls, label, *, tenants=None):
     for host, sites in workday.tenant_sites(url for host, url in host_urls.items() if host not in tenants):
         check_worker_stopping()
         with db(control=True) as conn:
-            index_store.renew_harvest(conn, label)  # Paced tenant reads can outlast the stale threshold.
+            index_sources.renew_harvest(conn, label)  # Paced tenant reads can outlast the stale threshold.
         tenants[host] = sites
     for host in host_urls:
         for url in tenants.get(host, ()):
@@ -247,14 +247,14 @@ def register_boards(label, boards, listed, origin):
 
     Every outcome is saved, so a run the worker restarts skips what it already decided."""
     with db(control=True) as conn:
-        known, rejected, decided = index_store.harvest_skips(conn, label)
+        known, rejected, decided = index_sources.harvest_skips(conn, label)
     report = defaultdict(Counter)
 
     def record(board, outcome):
         counts = report[board["kind"]]
         counts[outcome] += 1
         with db(control=True) as conn:
-            counts["new"] += len(index_store.record_harvested_board(conn, label, board, outcome, origin))
+            counts["new"] += len(index_sources.record_harvested_board(conn, label, board, outcome, origin))
 
     pending, retryable = [], [board for board in boards.values() if decided.get(board["url"]) == "failed"]
     for board in boards.values():
@@ -314,7 +314,7 @@ def run_labeled(label, work, event_name, extra=lambda report: {}, **fields):
 
     Returns work()'s report, or None when skipped, and records it under the label for the next check."""
     with db(control=True) as conn:
-        if not index_store.claim_harvest(conn, label):
+        if not index_sources.claim_harvest(conn, label):
             return None
     started = monotonic()
     try:
@@ -323,10 +323,10 @@ def run_labeled(label, work, event_name, extra=lambda report: {}, **fields):
         raise  # A stopped worker's run stays running until another process takes it over.
     except Exception:
         with db(control=True) as conn:
-            index_store.finish_harvest(conn, label, None)
+            index_sources.finish_harvest(conn, label, None)
         raise
     with db(control=True) as conn:
-        index_store.finish_harvest(conn, label, report)
+        index_sources.finish_harvest(conn, label, report)
     totals = sum((Counter(counts) for kind, counts in report.items() if kind != "searches"), Counter())
     event(event_name, duration_ms=round((monotonic() - started) * 1000), **fields, **extra(report), **totals)
     return report

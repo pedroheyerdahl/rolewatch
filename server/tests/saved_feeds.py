@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
 
-from rolewatch import collector, index_version, source_http, store
+from rolewatch import collector, index_version, job_store, source_http
 
 # Closed openings are absent from the feed, or listed with a status or detail that reports the opening closed.
 ATS_FEEDS = json.loads((Path(__file__).parent / "fixtures" / "ats_feeds.json").read_text())
@@ -24,4 +24,4 @@ def saved_feed(monkeypatch, case):
 def card(posting):
     """The work mode and pay a collected posting's card shows."""
     facts = index_version.validate_facts(index_version.read_board_facts(posting["key"].split(":", 1)[0], posting))
-    return store.card_workplace(facts), store.card_pay(posting, facts)
+    return job_store.card_workplace(facts), job_store.card_pay(posting, facts)

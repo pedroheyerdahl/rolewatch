@@ -10,13 +10,15 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, index_crawl, index_match, index_store, index_text, index_version,
-                       screening_runs, store, workday_feed, worker)
+from rolewatch import (api, api_jobs, description_facts, index_crawl, index_match, index_openings, index_sources,
+                       index_store, index_text, index_version, index_work, job_store, screening_runs, store,
+                       workday_feed, worker, workspace_store)
 from rolewatch.boards import workday
 from rolewatch.eligibility import Settings
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
-from tests.index_fixtures import BOARD, SLOT, WVU_SITES, claim, crawl, index_rows, list_posting, openings, workday_posting
+from tests.index_fixtures import (BOARD, SLOT, WVU_SITES, claim, crawl, index_rows, list_posting, openings,
+                                  workday_posting)
 
 
 def feed_row(requisition, title, seen, *, url_requisition=None, site="WVUH", listed=True):
@@ -44,12 +46,12 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
     listed = workday_feed.posting(site, row, "JR1")
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", site["url"], site["name"], "workday_feed")
+        index_sources.register_source(conn, "workday", site["url"], site["name"], "workday_feed")
         list_posting(conn, site["url"], listed, seen_at=SLOT)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     settings = Settings(residence="BR", work_arrangements=["remote"])
     match, = index_match.match(None, {}, settings)
-    posting = store.screening_posting(match["posting"])
+    posting = job_store.screening_posting(match["posting"])
     assert index_store.collected_posting(posting) is None
     assert index_store.collected_posting(posting) is None
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
@@ -76,9 +78,9 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
-        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        workspace_store.initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        page = store.screening_posting(match["posting"], conn=conn)[store.WORKDAY_PAGE]
+        page = job_store.screening_posting(match["posting"], conn=conn)[job_store.WORKDAY_PAGE]
     if not recovers:
         assert verified is None and page == "pending"
         return
@@ -95,7 +97,7 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     facts, _ = description_facts.facts_to_save(verified, reading, description_facts.LOCATION_STEP)
     store.save_posting_facts(location, key, facts)
     with store.db(control=True) as conn:
-        assert not index_store.unchecked_versions(conn, location, [match["id"]])
+        assert not index_work.unchecked_versions(conn, location, [match["id"]])
     assert not index_match.match(None, {}, settings)
     assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))
     with store.db(control=True) as conn:
@@ -109,7 +111,7 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
     site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         site["id"] = conn.execute("SELECT id FROM rolewatch_index.sources WHERE url=%s", (WVU_SITES[0],)).fetchone()["id"]
         crawled = {"nurse": workday_feed.posting(site, feed_row("JR26-51933", "Nurse", snapshot), "JR26-51933"),
                    "therapist": workday_feed.posting(site, feed_row("JR26-33311", "Therapist", snapshot), "JR26-33311"),
@@ -125,7 +127,7 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
                      (crawled["porter"]["key"],))
         conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=%s WHERE posting_key=%s",
                      (snapshot + timedelta(hours=1), crawled["cook"]["key"]))
-        index_store._refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
+        index_openings.refresh_openings(conn, [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings")])
         versions = conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"]
 
     # The file spells the registered site in lower case, which Workday ignores, so its rows save under that site.
@@ -315,10 +317,10 @@ def test_workday_crawl_reconciles_feed_candidates_with_one_board_read(disposable
     monkeypatch.setattr(index_crawl, "ADAPTERS", {"workday": SimpleNamespace(read_changes=None, fetch_detail=exact)})
     live = [workday_posting("JR1", "Nurse"), workday_posting("JR2", "Therapist")]
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         for posting in [*live, workday_posting("JR3", "Porter")]:
             list_posting(conn, WVU_SITES[0], posting)
-        index_store.register_source(conn, "workday", WVU_SITES[1], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[1], "WVU Medicine", "harvest")
         doctor = list_posting(conn, WVU_SITES[1], workday_posting("JR4", "Doctor", site="Careers"))
         conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=now() WHERE url=%s", (WVU_SITES[1],))
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now()")
@@ -343,7 +345,7 @@ def test_unreached_workday_board_gets_exact_checks_only_for_postings_still_due(d
     checked = Event()
     still_due, seen_again = workday_posting("JR1", "Nurse"), workday_posting("JR2", "Therapist")
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         for posting in (still_due, seen_again):
             list_posting(conn, WVU_SITES[0], posting)
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now(),check_due_at=now()")
@@ -380,7 +382,7 @@ def test_workday_board_read_and_exact_check_keep_the_newer_result(disposable_dat
     nurse, porter = workday_posting("JR1", "Nurse"), workday_posting("JR2", "Porter")
     also_close_an_unlisted_job = exact_live and order == "stale_board_last"
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         list_posting(conn, WVU_SITES[0], nurse)
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now(),check_due_at=now()")
         if also_close_an_unlisted_job:
@@ -412,17 +414,17 @@ def test_workday_board_read_and_exact_check_keep_the_newer_result(disposable_dat
 def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_until_then(disposable_database, monkeypatch):
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
         nurse = list_posting(conn, WVU_SITES[0], workday_posting("JR26-51933", "Nurse"))
         therapist = list_posting(conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist"))
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=%s", (snapshot,))
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
-        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        workspace_store.initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,opening_id)
                         VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}',%s)""", (nurse,))
-        assert api.job_detail(conn, "nurse")["may_be_closed"]
+        assert api_jobs.job_detail(conn, "nurse")["may_be_closed"]
     with store.db(control=True) as conn:
         index_store.request_closure_checks(conn)
     pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
@@ -463,10 +465,10 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"
                       ) == [{"n": 0}]
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        assert not api.job_detail(conn, "nurse")["may_be_closed"]
+        assert not api_jobs.job_detail(conn, "nurse")["may_be_closed"]
         # An application shows when its posting closed.
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id='nurse'")
-        assert api.job_detail(conn, "nurse")["posting_closed_at"] is not None
+        assert api_jobs.job_detail(conn, "nurse")["posting_closed_at"] is not None
 
 
 def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_results(workspace_database, monkeypatch):
@@ -477,16 +479,16 @@ def test_workday_hold_recovers_a_trimmed_listing_and_never_surfaces_unverified_r
     alias = "greenhouse:acme:42"
     workspace_posting = {key: value for key, value in listing.items() if key != "description"} | {
         "key": alias, index_version.INDEX_BOARD_VERSION: old}
-    job_id = store.posting_id(workspace_posting)
+    job_id = job_store.posting_id(workspace_posting)
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "harvest")
+        index_sources.register_source(conn, "workday", WVU_SITES[0], "WVU Medicine", "harvest")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "harvest")
         list_posting(conn, BOARD, {**listing, "key": alias, "url": "https://job-boards.greenhouse.io/acme/jobs/42"})
         opening = list_posting(conn, WVU_SITES[0], current)
         conn.execute("INSERT INTO rolewatch_index.workday_details(version) VALUES (%s)", (old,))
 
     with store.db() as conn:
-        store.save_profile(conn, {"facts": [], "languages": [],
+        workspace_store.save_profile(conn, {"facts": [], "languages": [],
                                   "criteria": {"residence": "BR", "work_arrangements": ["remote"]}})
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,opening_id,ranked)
                         SELECT id,%(title)s,%(company)s,%(url)s,id,%(posting)s,status,

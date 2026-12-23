@@ -19,8 +19,9 @@ from ...index_version import INDEX_BOARD_VERSION
 from ...posting_facts import Fact, PostingFacts
 from ...queues import APPLICATIONS, RECOMMENDED_K, SCREENING_INPUT, SCREENING_TEXT, SKIPPED
 from ...text import text_key
-from ...store import (APPLIED_STATUSES, POLICY, bind_workspace, db, profile_data, screening_inputs,
-                      with_board_facts)
+from ...job_store import APPLIED_STATUSES, POLICY, screening_inputs, with_board_facts
+from ...store import bind_workspace, db
+from ...workspace_store import profile_data
 from ..decision_set import BAD, FLAG, GOOD, LOCATION_REASONS, decision_rows
 from ..posting_facts_sample import posting_board_facts, stored_form, with_payload_facts
 from ..scorecard import VISIBLE_OUTCOMES, completed, exceeds_quality_allowance, impact_verdict, measured
@@ -738,4 +739,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

@@ -44,7 +44,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     from contextvars import Context
 
     from psycopg.types.json import Jsonb
-    from rolewatch import description_facts, graph, store
+    from rolewatch import description_facts, graph, job_store, store, workspace_store
     from rolewatch.evals import __main__ as cli, recordings
     from rolewatch.posting_facts import PostingFacts
     from rolewatch.evals.targets import screening
@@ -56,14 +56,14 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     raw = {**POSTING["raw"], "title": POSTING["title"], "jobUrl": POSTING["url"],
            "descriptionPlain": POSTING["description"]}
     posting = _normalize(board, raw)
-    assert version_posting(conn, posting, profile, store.enqueue_run(conn, "search"))
-    job_id = store.posting_id(posting)
+    assert version_posting(conn, posting, profile, workspace_store.enqueue_run(conn, "search"))
+    job_id = job_store.posting_id(posting)
     saved = {"outcome": "strong", "evidence": [{"quote": POSTING["description"], "fact_ids": ["agents"]}]}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({**saved, "profile_facts": profile["facts"]}), job_id))
-    store.record_status(conn, job_id, "Submitted")
+    job_store.record_status(conn, job_id, "Submitted")
     changed = _normalize(board, {**raw, "descriptionPlain": "Build a different platform."})
-    assert not version_posting(conn, changed, profile, store.enqueue_run(conn, "search"))
+    assert not version_posting(conn, changed, profile, workspace_store.enqueue_run(conn, "search"))
     assert job_posting(conn, job_id)["description"] == "Build a different platform."
 
     seen = []
@@ -92,10 +92,10 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     assert item["current"] == "needs_review"
 
     added = {**posting, "key": "fixture:new-decision", "url": "https://example.test/new-decision"}
-    assert version_posting(conn, added, profile, store.enqueue_run(conn, "search"))
-    added_id = store.posting_id(added)
+    assert version_posting(conn, added, profile, workspace_store.enqueue_run(conn, "search"))
+    added_id = job_store.posting_id(added)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(saved), added_id))
-    store.record_status(conn, added_id, "Submitted")
+    job_store.record_status(conn, added_id, "Submitted")
     monkeypatch.setattr("sys.argv", [*run, "--baseline", str(baseline_path), "--out", str(candidate_path)])
     Context().run(cli.main)
 
@@ -119,7 +119,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
 
     import pytest
     from psycopg.types.json import Jsonb
-    from rolewatch import screening_runs, store
+    from rolewatch import job_store, screening_runs, store
     from rolewatch.queues import PROFILE_DIGEST
     from rolewatch.evals import recordings
     from rolewatch.evals.targets import screening
@@ -172,14 +172,14 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     event("failed", "successful-retry", later, employer="Failed")
     unclaimed = event("first-after-cancel", "first-after-cancel", cancelled, employer="Cancelled", queued=True)
     screening_runs.cancel_run(conn, cancelled)
-    assert store.queue_assessment(conn, "first-after-cancel", "first-after-cancel", later, unclaimed)
+    assert job_store.queue_assessment(conn, "first-after-cancel", "first-after-cancel", later, unclaimed)
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded","model_calls":0}'
                     WHERE version='first-after-cancel'""")
     reviewed = event("reviewed", "reviewed", first, url="https://example.com/jobs?gh_jid=101")
     event("unreviewed", "unreviewed", first, url="https://example.com/jobs?gh_jid=102")
     reviewed_file = tmp_path / "reviewed.json"
     reviewed_file.write_text(json.dumps([{"version": "reviewed", "input": reviewed}]))
-    store.record_status(conn, "busy-0", "Decided not to apply")
+    job_store.record_status(conn, "busy-0", "Decided not to apply")
     conn.execute("UPDATE application_events SET recorded_at='2025-02-03' WHERE job_id='busy-0'")
     conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence,created_at)
                     VALUES ('busy-0','busy-0','skip','user','schedule','[]','2025-02-03')""")

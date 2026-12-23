@@ -17,7 +17,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from ... import config, index_crawl, index_dedup, index_store, source_discovery, store
+from ... import config, discovery_store, index_crawl, index_dedup, migrations, source_discovery, store
 from ...criteria import criteria_from, search_setup_error
 from ...index_coverage import lookup_all
 from ...index_dedup import role_key
@@ -80,7 +80,7 @@ def _disposable_database():
                   store.bind_connection_pool(pool), store.bind_workspace(config.LOCAL_WORKSPACE_ID)):
                 # Migrations can create the workspace role shared by every database on this server.
                 with _MIGRATION_LOCK:
-                    store.migrate(provision_local=True)
+                    migrations.migrate(provision_local=True)
                 yield
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
@@ -103,7 +103,7 @@ def _seed(conn, snapshot):
     conn.cursor().executemany("""INSERT INTO rolewatch_index.harvest_rejections (url,kind,reason,crawl,rejected_at)
                                  VALUES (%(url)s,%(kind)s,%(reason)s,'snapshot',%(rejected_at)s)
                                  ON CONFLICT DO NOTHING""", snapshot["rejections"])
-    index_store.save_coverage_scorecard(conn, "audit", {"misses": snapshot["misses"]})
+    discovery_store.save_coverage_scorecard(conn, "audit", {"misses": snapshot["misses"]})
 
 
 def _crawl(source_ids):

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import (index_coverage, index_crawl, index_dedup, index_store, index_version,
+from rolewatch import (index_coverage, index_crawl, index_dedup, index_sources, index_store, index_version,
                        job_search_apis, paid_usage, source_http, store)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.evals import __main__ as evals
@@ -45,7 +45,7 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1), listing(2), listing(5)]})
     monkeypatch.setattr(coverage_target, "MISSES_ROOT", tmp_path / "misses")
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
     index_crawl.crawl_tick(uuid4(), "boards", now=now)
     sign()
@@ -55,7 +55,7 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
             conn.execute("UPDATE rolewatch_index.openings SET first_seen=%s WHERE title=%s",
                          (PUBLISHED + timedelta(hours=hours), title))
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,estimated_dollars)
-                        VALUES (%s,%s,'openai',3,0.5)""", (INDEX_WORKSPACE_ID, index_store.due_slot(now).date()))
+                        VALUES (%s,%s,'openai',3,0.5)""", (INDEX_WORKSPACE_ID, index_sources.due_slot(now).date()))
     # The licensed and audit samples share Engineer 1 and the missing Engineer 3.
     write_sample(tmp_path / "samples", "licensed", [
         ref("licensed", f"{JOBS}/1", "Engineer 1"),
@@ -80,7 +80,7 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
         "overlap": 2, "estimated_total": 6.0, "index_share": 0.6,
     }]
     assert quality["freshness"] == {"greenhouse": {"openings": 3, "median_hours": 4.0, "p90_hours": 10.0}}
-    assert quality["spend"] == [{"slot": index_store.due_slot(now).isoformat(), "source_reads": 1, "provider_usd": 0.5}]
+    assert quality["spend"] == [{"slot": index_sources.due_slot(now).isoformat(), "source_reads": 1, "provider_usd": 0.5}]
     misses = sorted(path.relative_to(tmp_path / "misses").parts[0] for path in (tmp_path / "misses").rglob("*.json"))
     assert misses == ["audit", "licensed", "licensed"]
 
@@ -88,7 +88,7 @@ def test_coverage_reports_recall_freshness_spend_and_capture_recapture(disposabl
 def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_find(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     sign()
     with store.db(control=True) as conn:
@@ -112,7 +112,6 @@ def test_a_user_find_counts_only_if_the_index_held_it_open_within_a_day_of_the_f
                                                            "index_state": "open"}
 
 
-
 def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [listing(1)]})
     monkeypatch.setenv("SERPAPI_API_KEY", "test-key")
@@ -128,7 +127,7 @@ def test_worker_runs_the_audit_once_per_interval(disposable_database, monkeypatc
 
     monkeypatch.setattr(job_search_apis, "read_response", read_response)
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     now = datetime.now(UTC)
     index_crawl.crawl_tick(uuid4(), "boards", now=now)
     index_crawl.crawl_tick(uuid4(), "boards", now=now + timedelta(hours=12))
@@ -201,7 +200,7 @@ def test_a_fully_failed_audit_is_not_saved_so_the_next_crawl_retries(disposable_
 def test_a_find_matches_an_indexed_title_whose_case_folds_differently_in_python_and_postgres(disposable_database, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "title": "İş Analisti"}]})
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     sign()
     find = index_coverage.reference("audit", "https://aggregator.example/1", "Acme", "İş Analisti", "Remote")
@@ -215,7 +214,7 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
     monkeypatch.setattr(source_http, "fetch_json", lambda url, **_: {"jobs": [{**listing(1), "content": "This is a hybrid role."}]})
     monkeypatch.setattr(location_bench, "private_path", lambda path: path)
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
     index_crawl.crawl_tick(uuid4(), "boards", now=datetime.now(UTC))
     with store.db(control=True) as conn:
         posting = conn.execute("SELECT opening_id,read_digest FROM rolewatch_index.posting_versions").fetchone()
@@ -253,7 +252,7 @@ def test_workday_recall_splits_by_the_read_path_that_saw_each_find_in_time(dispo
                 "company": "Acme", "location": "Remote", "description": "Build things."}
 
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "workday", site, "Acme", "workday_feed")
+        index_sources.register_source(conn, "workday", site, "Acme", "workday_feed")
         source_id = conn.execute("SELECT id FROM rolewatch_index.sources").fetchone()["id"]
 
         def sighting(requisition, seen_at=None):

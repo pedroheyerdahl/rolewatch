@@ -7,7 +7,8 @@ from contextvars import copy_context
 from datetime import UTC, datetime
 from itertools import batched
 
-from . import ai_steps, description_facts, index_match, index_store, paid_usage, read_reuse, stops, store
+from . import (ai_steps, description_facts, index_match, index_sources, index_store, index_work, paid_usage,
+               read_reuse, stops, store)
 from .config import INDEX_WORKSPACE_ID, daily_ceilings, model_configured
 from .posting_facts import PostingFacts
 from .store import bind_connection_pool, connection_pool, db
@@ -56,7 +57,7 @@ def settle_silent(backlog):
     settled = 0
     for keys in batched(list(backlog), CARRY_PAGE):
         with db(control=True) as conn:
-            postings = index_store.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
+            postings = index_work.postings_for_facts(conn, (backlog[key] for key in keys), active=True, board=True)
             settled_keys = [key for key in keys if (posting := postings.get(backlog[key])) is not None
                             and description_facts.location_silent(posting)]
         for key in settled_keys:
@@ -77,14 +78,14 @@ def settle_locations():
     step = description_facts.LOCATION_STEP
     step_digest, _ = index_match.fact_steps()
     counts = Counter()
-    before = index_store.NEWEST_WORK
+    before = index_work.NEWEST_WORK
     try:
         with db(control=True) as conn:
-            index_store.queue_all_on_change(conn, "locations", step_digest)
+            index_work.queue_all_on_change(conn, "locations", step_digest)
         for _ in range(CHECK_PAGES):
             with db(control=True) as conn:
-                work = index_store.opening_work(conn, "locations", CHECK_PAGE, before)
-                rows = index_store.unchecked_versions(conn, step_digest, [entry["opening_id"] for entry in work])
+                work = index_work.opening_work(conn, "locations", CHECK_PAGE, before)
+                rows = index_work.unchecked_versions(conn, step_digest, [entry["opening_id"] for entry in work])
             if not work:
                 return False
             before = work[-1]["id"]
@@ -94,7 +95,7 @@ def settle_locations():
             counts["carried"] += carry_reads(step, backlog)
             counts["settled"] += settle_silent(backlog)
             with db(control=True) as conn:
-                index_store.finish_opening_work(conn, "locations", work)
+                index_work.finish_opening_work(conn, "locations", work)
             counts["waiting"] += sum(row["location_digest"] in backlog for row in rows)
         return True
     finally:
@@ -107,7 +108,7 @@ def read_details(detail, *, funded):
     if not funded:
         return
     with db(control=True) as conn:
-        postings = index_store.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
+        postings = index_work.detail_read_demand(conn, detail, DETAIL_READS_PER_SELECTION)
     if not postings:
         return
     reading_digest = ai_steps.reading_digests([description_facts.STEP])[description_facts.STEP]
@@ -138,25 +139,25 @@ def location_keys_scan(conn, scan_id, opening_ids=None, *, reads_before=None):
     location, _ = index_match.fact_steps()
     # Taken before the scan reads, so every read saved by an older transaction is in what it reads.
     horizon = conn.execute("SELECT pg_snapshot_xmin(pg_current_snapshot()) AS xmin").fetchone()["xmin"]
-    work = [] if opening_ids is not None else index_store.opening_work(conn, "location_keys", KEYS_PER_SCAN)
+    work = [] if opening_ids is not None else index_work.opening_work(conn, "location_keys", KEYS_PER_SCAN)
     due = []
     for page in batched(sorted({entry["opening_id"] for entry in work} if opening_ids is None else opening_ids), CHECK_PAGE):
         store.check_worker_stopping()
-        due += index_store.openings_with_location_read(conn, location, list(page))
+        due += index_work.openings_with_location_read(conn, location, list(page))
     emptied = opening_ids is None and len(work) < KEYS_PER_SCAN
-    return index_store.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), work,
+    return index_work.LocationKeys(scan_id, horizon, index_match.location_key_rows(conn, due), work,
                                     reads_before if emptied else None)
 
 
 def refresh_location_keys(opening_ids=None, *, reads_before=None):
     """Publish one scan's keys. Returns the published scan, or None when a newer scan superseded it."""
     with db(control=True) as conn:
-        scan_id = index_store.start_location_keys_scan(conn)
+        scan_id = index_work.start_location_keys_scan(conn)
     with db(control=True, read_snapshot=True) as conn:
         keys = location_keys_scan(conn, scan_id, opening_ids, reads_before=reads_before)
     with db(control=True) as conn:
-        if index_store.save_location_keys(conn, keys):
-            index_store.finish_location_keys_work(conn, keys)
+        if index_work.save_location_keys(conn, keys):
+            index_work.finish_location_keys_work(conn, keys)
             return keys
     event("location_keys_scan_discarded", horizon=str(keys.horizon), keys=len(keys.rows))
     return None
@@ -168,7 +169,7 @@ def catch_up_location_keys():
     an hour. Until then matching filters by the keys saved before."""
     try:
         with db(control=True) as conn:
-            reads_before = index_store.queue_saved_reads(conn, index_match.fact_steps(), index_match.location_keys_revision())
+            reads_before = index_work.queue_saved_reads(conn, index_match.fact_steps(), index_match.location_keys_revision())
         for _ in range(MAX_KEY_SCANS):
             # A scan another one superseded published nothing, so the next one reads again.
             if (keys := refresh_location_keys(reads_before=reads_before)) is not None and keys.reads_before:
@@ -182,13 +183,13 @@ def finish_detail_demand(step_digest, detail_digest):
     """Retire a page of the detail reads matching asked for, once each is saved and its location keys hold it."""
     try:
         with db(control=True) as conn:
-            page = index_store.detail_demand_page(conn, step_digest, detail_digest, DEMAND_PER_POLL)
+            page = index_work.detail_demand_page(conn, step_digest, detail_digest, DEMAND_PER_POLL)
         if not page:
             return
         ready = {row["opening_id"] for row in page if row["active"] and row["saved"] and not row["detail_pending"]}
         if not ready or refresh_location_keys(list(ready)):
             with db(control=True) as conn:
-                index_store.finish_detail_demand(conn, page, ready, step_digest, detail_digest)
+                index_work.finish_detail_demand(conn, page, ready, step_digest, detail_digest)
     except CancelledError:
         raise
     except Exception as exc:
@@ -211,9 +212,9 @@ def run_index_facts(*, select=False):
         event("index_reads_carried", step=description_facts.STEP, reads=carried)
     read_details(detail_digest, funded=model_configured() and daily_ceilings(datetime.now(UTC).date())[1] > 0)
     with db(control=True) as conn:
-        crawl = index_store.latest_crawl(conn)
+        crawl = index_sources.latest_crawl(conn)
         if crawl and not crawl["reported"]:
-            index_store.record_crawl_facts(conn, crawl["id"])
+            index_sources.record_crawl_facts(conn, crawl["id"])
 
 
 def check_open_postings():

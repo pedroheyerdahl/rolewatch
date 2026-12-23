@@ -6,8 +6,9 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import (api, description_facts, graph, index_cascade, index_store, index_text, index_version, screening_runs, source_http,
-                       store, title_triage, worker)
+from rolewatch import (api_admin, description_facts, graph, index_cascade, index_openings, index_store, index_text,
+                       index_version, job_store, screening_runs, source_http, store, title_triage, worker,
+                       workspace_store)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
@@ -23,7 +24,7 @@ def search_connections(monkeypatch, conn):
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
-    workspace, _ = store.provision_workspace(subject, email)
+    workspace, _ = workspace_store.provision_workspace(subject, email)
     return workspace
 
 
@@ -41,12 +42,12 @@ def cancel_search(run_id):
 def match_runs():
     """Every account's matching passes as the admin Matching passes tab lists them, newest first."""
     with store.db(control=True) as conn:
-        return conn.execute(api.ADMIN_MATCH_RUNS, (api.ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
+        return conn.execute(api_admin.ADMIN_MATCH_RUNS, (api_admin.ADMIN_ROWS, INDEX_WORKSPACE_ID)).fetchall()
 
 
 def run_issues(conn, run_id):
     """The failed checks the admin Matching passes tab shows for a matching pass."""
-    return conn.execute(f"SELECT {api.RUN_SOURCE_FAILURES} AS issues FROM runs r WHERE r.id=%s",
+    return conn.execute(f"SELECT {api_admin.RUN_SOURCE_FAILURES} AS issues FROM runs r WHERE r.id=%s",
                         (run_id,)).fetchone()["issues"]
 
 
@@ -104,14 +105,14 @@ def job_posting(conn, job_id):
     """What a job keeps of its posting."""
     row, = index_text.describe(conn, conn.execute(
         f"""SELECT j.posting || jsonb_build_object('title',j.title,'company',j.company,'url',j.url) AS posting,
-                   {store.JOB_TEXT} AS description_body FROM jobs j WHERE j.id=%s""", (job_id,)))
+                   {job_store.JOB_TEXT} AS description_body FROM jobs j WHERE j.id=%s""", (job_id,)))
     return row["posting"]
 
 
 def screening_inputs(conn, where, *values):
     """The saved inputs of the assessments `a` that `where` selects, whole and with their board facts, as the worker
     gives them to screening."""
-    return [{**row["input"], "posting": store.with_board_facts(row["input"]["posting"], conn=conn)} for row in store.screening_inputs(conn, conn.execute(
+    return [{**row["input"], "posting": job_store.with_board_facts(row["input"]["posting"], conn=conn)} for row in job_store.screening_inputs(conn, conn.execute(
         f"SELECT {SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body FROM assessments a WHERE {where}",
         values).fetchall())]
 
@@ -172,7 +173,7 @@ def refresh_index(finished_at=None):
 def ingest_fixture(conn, posting, profile, run_id):
     """List a posting in the index and save it as a workspace job, as matching does."""
     listed, opening_id = list_in_index(conn, posting)
-    return store.ingest_posting(conn, {"id": opening_id, "posting": listed}, profile, run_id, ranked=True)
+    return job_store.ingest_posting(conn, {"id": opening_id, "posting": listed}, profile, run_id, ranked=True)
 
 
 def list_in_index(conn, posting):
@@ -185,13 +186,13 @@ def list_in_index(conn, posting):
                               (kind, f"https://fixture.example/{kind}")).fetchone()["id"]
         version, facts = index_version.posting_version(kind, posting), index_version.read_board_facts(kind, posting)
         opening_id, _, _ = index_store.upsert_posting(conn, source, posting, version=version, facts=facts)
-        index_store._refresh_openings(conn, [opening_id])
+        index_openings.refresh_openings(conn, [opening_id])
     return {**posting, index_version.INDEX_BOARD_VERSION: version, "board_facts": facts}, opening_id
 
 
 def version_posting(conn, posting, profile, run_id):
     """Save an index posting as matching does, before it links the job (record_presence)."""
-    return store.version_posting(conn, list_in_index(conn, posting)[0], profile, run_id)
+    return job_store.version_posting(conn, list_in_index(conn, posting)[0], profile, run_id)
 
 
 def record_presence(conn, job_ids):

@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-from . import index_store, source_http, store
+from . import index_sources, index_store, source_http, store
 from .boards import ats_lead, board_identity, posting_key, url_identity_key, workday
 from .boards.common import opening_path, url_parts
 from .collector import _normalize
@@ -140,7 +140,7 @@ def _sources(conn, boards):
     """The index source of each site, by its identity, registering the sites the index lacks. boards maps each site
     to its URL as the file first spelled it and its employer."""
     for url, name in boards.values():
-        index_store.register_source(conn, "workday", url, name, "workday_feed")
+        index_sources.register_source(conn, "workday", url, name, "workday_feed")
     return _known(conn, boards)
 
 

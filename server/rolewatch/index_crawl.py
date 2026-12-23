@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import psycopg
 
-from . import index_coverage, index_match, index_store, paid_usage, source_http, store
+from . import discovery_store, index_coverage, index_match, index_sources, index_store, paid_usage, source_http, store
 from .boards import ADAPTERS, DETAIL_BOARDS, FEEDS, ats_lead, feeds, workday
 from .boards.facts import board_facts
 from .boards.common import opening_path, url_parts
@@ -64,7 +64,7 @@ def read_source(source, *, outcomes):
     if source.get("discovery_exact"):
         postings = collect(source)
         with _known_reads, db(control=True) as conn:
-            targets = index_store.discovery_exact_targets(conn, source["id"], [p["key"] for p in postings], ASHBY_EXACT_PER_READ)
+            targets = discovery_store.discovery_exact_targets(conn, source["id"], [p["key"] for p in postings], ASHBY_EXACT_PER_READ)
         for target in targets:
             key = target["posting_key"]
             try:
@@ -239,7 +239,7 @@ def run_crawl(run):  # noqa: C901
     checked = [0.0]
 
     def handed_over():
-        return index_store.due_slot(datetime.now(UTC)) > run["slot"]
+        return index_sources.due_slot(datetime.now(UTC)) > run["slot"]
 
     def stopped():
         return store.worker_draining() or (rolling and handed_over())
@@ -248,18 +248,18 @@ def run_crawl(run):  # noqa: C901
         store.check_worker_stopping()
         if monotonic() - checked[0] >= CLAIM_CHECK_SECONDS:
             with db(control=True) as conn:
-                index_store.check_crawl_claim(conn, run)
+                index_sources.check_crawl_claim(conn, run)
             checked[0] = monotonic()
 
     closure_checks = rolling and run["scope"] == "workday"
 
     with db(control=True) as conn:
         if run["scope"] == "boards":
-            index_store.register_feeds(conn)
+            index_sources.register_feeds(conn)
         if closure_checks:
             conn.execute("DELETE FROM rolewatch_index.workday_details WHERE expires_at<=now()")
             index_store.request_closure_checks(conn)
-        sources = index_store.crawl_sources(conn, run)
+        sources = index_sources.crawl_sources(conn, run)
     if closure_checks:
         collect_workday_details(check_cancelled, stopped)
         next_details = monotonic() + DETAIL_POLL_SECONDS
@@ -273,7 +273,7 @@ def run_crawl(run):  # noqa: C901
     outcomes = {source["id"]: {} for source in boards}
     totals = defaultdict(int)
     try:
-        with (paid_usage.bind_provider_claim_check(lambda conn: index_store.check_crawl_claim(conn, run)),
+        with (paid_usage.bind_provider_claim_check(lambda conn: index_sources.check_crawl_claim(conn, run)),
               ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers):
             # Due page checks progress even when a board read cannot start or finish in this slot.
             feed_closures = writers.submit(copy_context().run, check_closure_candidates, check_cancelled,
@@ -424,8 +424,8 @@ def crawl_tick(worker_id, scope, *, now=None):
     """Queue the latest slot's crawl of the scope (one of CRAWL_SCOPES) and run any one this worker can claim."""
     now = now or datetime.now(UTC)
     with db(control=True) as conn:
-        index_store.queue_crawl(conn, index_store.due_slot(now), scope)
-        run = index_store.claim_crawl(conn, worker_id, scope)
+        index_sources.queue_crawl(conn, index_sources.due_slot(now), scope)
+        run = index_sources.claim_crawl(conn, worker_id, scope)
     if run is not None:
         finish(run)
     elif scope == "workday":
@@ -444,7 +444,7 @@ def finish(run):
         totals = None
     try:
         with db(control=True) as conn:
-            index_store.finish_crawl(conn, run, "failed" if totals is None else "complete", totals)
+            index_sources.finish_crawl(conn, run, "failed" if totals is None else "complete", totals)
     except CancelledError:
         return None
     if totals is None:
@@ -466,7 +466,7 @@ def crawl_subset(*, kinds=(), hosts=(), source_ids=(), limit=None):
     resumes it if this process stops."""
     with store.own_work() as owner:
         with db(control=True) as conn:
-            run = index_store.start_crawl(conn, owner, kinds=kinds, hosts=hosts, source_ids=source_ids, limit=limit)
+            run = index_sources.start_crawl(conn, owner, kinds=kinds, hosts=hosts, source_ids=source_ids, limit=limit)
         if run is None:
             return None, None
         return run, finish(run)
@@ -490,7 +490,7 @@ def main(argv=None):
     if totals is None:
         raise SystemExit(f"Crawl run {run['id']} failed or was taken over. See the index_crawl events.")
     with db(control=True) as conn:
-        report = index_store.crawl_report(conn, run["id"])
+        report = index_sources.crawl_report(conn, run["id"])
     columns = ("sources", "failed", "postings", "new", "read_s", "slowest_read_s", "write_s")
     print(f"Crawl run {run['id']}: {len(run['source_ids'])} sources in {totals['duration_ms'] / 1000:.1f} s")
     print(f"{'kind':<16}" + "".join(f"{column:>16}" for column in columns))

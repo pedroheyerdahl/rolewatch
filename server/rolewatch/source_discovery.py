@@ -9,7 +9,7 @@ from langchain_core.exceptions import ModelRefusalError
 from openai import LengthFinishReasonError
 from pydantic import BaseModel, Field, ValidationError
 
-from . import exa_client, index_store
+from . import discovery_store, exa_client, index_sources
 from .employer_names import employer_key
 from .boards import ats_lead, board_identity, url_identity_key
 from .boards.common import host_of, public_url
@@ -17,8 +17,10 @@ from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL, exa_configured, model_conf
 from .content_hash import digest
 from .index_dedup import role_key
 from .index_harvest import boards_and_sites, candidate_board, register_boards, run_labeled, site_candidate
-from .paid_usage import PaidUsageLimit, daily_budget, invoke_openai, remaining_background, remaining_daily, structured_model
-from .store import active_discovery_criteria, bind_workspace, check_worker_stopping, db
+from .paid_usage import (PaidUsageLimit, daily_budget, invoke_openai, remaining_background, remaining_daily,
+                         structured_model)
+from .store import bind_workspace, check_worker_stopping, db
+from .workspace_store import active_discovery_criteria
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason
 from .text import text_key
 
@@ -118,7 +120,7 @@ def plan_queries(demand, slots):
     if not demand or not slots:
         return {}
     with db(control=True) as conn:
-        history = index_store.recent_discovery_searches(conn, timedelta(days=PLAN_HISTORY_DAYS), PLAN_HISTORY)
+        history = discovery_store.recent_discovery_searches(conn, timedelta(days=PLAN_HISTORY_DAYS), PLAN_HISTORY)
     payload = {"demand": demand, "max_queries": slots, "recent_searches": [dict(row) for row in history]}
     model = structured_model(PLANNER_MODEL, SourcePlan, PROMPT)
     try:
@@ -189,7 +191,7 @@ def _read_by_index(sources):
     """The URLs of the sources the index already reads an employer's own postings from: a board by its URL, a site by
     any job sitemap on its host that is not an aggregator's."""
     with db(control=True) as conn:
-        known = index_store.employer_source_urls(conn)
+        known = discovery_store.employer_source_urls(conn)
     hosts = {host_of(url) for url in known}  # Without www., since a site's sitemaps may be registered on either.
     return {source["url"] for source in sources
             if board_identity(source["kind"], source["url"]) in known or (source["kind"] == "jsonld" and host_of(source["url"]) in hosts)}
@@ -199,9 +201,9 @@ def due_employers():
     """Employers to look up, one each and outside backoff: companies to cover that no registered source names, first, then
     bench misses at employers whose board or site the index does not read."""
     with db(control=True) as conn:
-        wanted = index_store.uncovered_companies(conn)
-        misses = index_store.coverage_misses(conn, MISS_SAMPLES)
-        waiting = index_store.employers_waiting(conn)
+        wanted = discovery_store.uncovered_companies(conn)
+        misses = discovery_store.coverage_misses(conn, MISS_SAMPLES)
+        waiting = discovery_store.employers_waiting(conn)
     candidates = []
     for key, name in wanted:
         if key not in waiting:
@@ -265,8 +267,8 @@ def _register_paid_searches(label, pending, report):
     for board in _register(label, boards, listed, report):
         retryable[board["discovery_search_id"]].append(board)
     with db(control=True) as conn:
-        index_store.queue_discovery_exact(conn, exact)
-        index_store.record_discovery_validation(conn, counts, retryable)
+        discovery_store.queue_discovery_exact(conn, exact)
+        discovery_store.record_discovery_validation(conn, counts, retryable)
 
 
 def run_round(label, queries, report, *, scope, results, demand=None):
@@ -274,7 +276,7 @@ def run_round(label, queries, report, *, scope, results, demand=None):
     attempted, stop = 0, False
     receipts = []
     with db(control=True) as conn:
-        saved = index_store.saved_discovery_queries(conn, label, scope)
+        saved = discovery_store.saved_discovery_queries(conn, label, scope)
     for query in queries:
         check_worker_stopping()
         if query in saved:
@@ -297,7 +299,7 @@ def run_round(label, queries, report, *, scope, results, demand=None):
                 brief = {k: v for k, v in group.items() if k not in ("id", "weight")} if group else None
                 if brief is not None:
                     brief["key"] = demand_key(group)
-                receipts.append(index_store.save_discovery_search(conn, label, scope, query, urls, links, demand=brief))
+                receipts.append(discovery_store.save_discovery_search(conn, label, scope, query, urls, links, demand=brief))
             saved.add(query)
         attempted += 1
     _register_paid_searches(label, receipts, report)
@@ -319,7 +321,7 @@ def _agent_urls(cycle, feedback):
                    "input": {"exclusion": [{"posting_url": url} for url in dict.fromkeys(exclusions)]}}
         run_id = exa_client.post(exa_client.AGENT_ENDPOINT, request, step="source_discovery_agent")["id"]
         with db(control=True) as conn:
-            index_store.save_discovery_agent(conn, cycle["id"], run_id)
+            discovery_store.save_discovery_agent(conn, cycle["id"], run_id)
     deadline = monotonic() + AGENT_WAIT_SECONDS
     while True:
         check_worker_stopping()
@@ -343,8 +345,8 @@ def _follow_up(label, cycle, dollars):
         available = _available(conn, dollars) if not cycle["agent_run_id"] else None
         if available is not None and available < exa_client.AGENT_COST <= dollars:
             return None
-        index_store.renew_harvest(conn, label)
-        recent, indexed = index_store.discovery_feedback(conn, cycle, set(url_keys.values()), FEEDBACK_LIMIT)
+        index_sources.renew_harvest(conn, label)
+        recent, indexed = discovery_store.discovery_feedback(conn, cycle, set(url_keys.values()), FEEDBACK_LIMIT)
     open_keys = {key for row in indexed if row["state"] == "open" for key in row["identity_keys"]}
     closed_keys = {key for row in indexed if row["state"] == "closed" for key in row["identity_keys"]} - open_keys
     feedback = {
@@ -358,7 +360,7 @@ def _follow_up(label, cycle, dollars):
     if available is not None and available < exa_client.AGENT_COST:
         if dollars < exa_client.AGENT_COST:
             with db(control=True) as conn:
-                index_store.record_discovery_yield(conn, cycle["id"], len(recent))
+                discovery_store.record_discovery_yield(conn, cycle["id"], len(recent))
         return
     if wide:
         pages, links = search(cycle["query"], WIDE_RESULTS)
@@ -375,8 +377,8 @@ def _follow_up(label, cycle, dollars):
     pages = [url for url in dict.fromkeys(pages) if url not in excluded and url_identity_key(url) not in keys]
     links = [url for url in dict.fromkeys(links) if url not in excluded and url_identity_key(url) not in keys]
     with db(control=True) as conn:
-        index_store.record_discovery_yield(conn, cycle["id"], len(recent))
-        receipt = index_store.save_discovery_search(conn, label, "demand", cycle["query"], pages, links,
+        discovery_store.record_discovery_yield(conn, cycle["id"], len(recent))
+        receipt = discovery_store.save_discovery_search(conn, label, "demand", cycle["query"], pages, links,
                                                    parent=cycle["id"], result_count=result_count)
     event("source_discovery_followup", search_id=cycle["id"], method="wide" if wide else "agent",
           yielding_employers=len(recent), incremental_urls=len(pages))
@@ -385,18 +387,18 @@ def _follow_up(label, cycle, dollars):
 
 def _resume_demand(label, dollars, report, demand=None, *, public_roles=None):
     with db(control=True) as conn:
-        pending = index_store.pending_discovery_cycles(conn, FOLLOWUP_DAYS)
-        busy = index_store.discovery_groups_started(conn, label)
+        pending = discovery_store.pending_discovery_cycles(conn, FOLLOWUP_DAYS)
+        busy = discovery_store.discovery_groups_started(conn, label)
         cycles = []
         for followup in pending:
             if followup["parent_search_id"] is None:
                 cycles.append(followup)
             elif followup["ready"]:
-                recent, _ = index_store.discovery_feedback(conn, followup, (), FEEDBACK_LIMIT)
-                index_store.record_discovery_yield(conn, followup["id"], len(recent))
+                recent, _ = discovery_store.discovery_feedback(conn, followup, (), FEEDBACK_LIMIT)
+                discovery_store.record_discovery_yield(conn, followup["id"], len(recent))
             else:
                 busy.add(followup["demand"]["key"])
-        busy.update(index_store.discovery_cooled_groups(conn, FOLLOWUP_DAYS))
+        busy.update(discovery_store.discovery_cooled_groups(conn, FOLLOWUP_DAYS))
     if demand is None:
         if not any(cycle["ready"] for cycle in cycles):
             return busy
@@ -425,7 +427,7 @@ def _active_demand(public_roles=None):
         criteria = active_discovery_criteria(conn)
         if public_roles is None and criteria:
             keys = {role_key(title) for brief in criteria for title in brief["titles"]} - {""}
-            public_roles = index_store.public_discovery_roles(conn, keys)
+            public_roles = discovery_store.public_discovery_roles(conn, keys)
     return discovery_demand(criteria, public_roles or set())
 
 
@@ -464,7 +466,7 @@ def discover(label, dollars, *, include_demand=True, public_roles=None):
     Exa refusing searches for now ends the day as failed, so a later check resumes it within the remaining budget."""
     report = defaultdict(Counter)
     with db(control=True) as conn:
-        pending = index_store.pending_discovery_searches(conn)
+        pending = discovery_store.pending_discovery_searches(conn)
     _register_paid_searches(label, pending, report)
     employers = due_employers()
     for start in range(0, len(employers), EMPLOYERS_PER_ROUND):
@@ -478,7 +480,7 @@ def discover(label, dollars, *, include_demand=True, public_roles=None):
         searched, stop = run_round(label, (f"{employer['employer']} careers" for employer in unresolved), report,
                                    scope="employer", results=EMPLOYER_RESULTS)
         with db(control=True) as conn:
-            index_store.record_employer_lookups(
+            discovery_store.record_employer_lookups(
                 conn, [employer for employer in batch if employer not in unresolved] + unresolved[:searched],
                 EMPLOYER_BACKOFF_DAYS)
         if isinstance(stop, Exception):
@@ -504,9 +506,9 @@ def run_day(label, dollars, *, include_demand=True, public_roles=None):
 def resume_day(label, dollars, *, public_roles=None):
     """Revisit a complete day's receipts after source crawls have run."""
     with db(control=True) as conn:
-        if not index_store.harvest_complete(conn, label):
+        if not index_sources.harvest_complete(conn, label):
             return {}
-        pending = index_store.pending_discovery_searches(conn, new_only=True)
+        pending = discovery_store.pending_discovery_searches(conn, new_only=True)
     with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(BUDGET, dollars):
         report = defaultdict(Counter)
         _register_paid_searches(label, pending, report)

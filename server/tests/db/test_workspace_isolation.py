@@ -16,8 +16,10 @@ from psycopg.types.json import Jsonb
 from tests.search_fixtures import (ingest_fixture, list_in_index, new_workspace, record_absences, record_presence,
                                    refresh_index, version_posting)
 
+from rolewatch.criteria import SearchCriteria
 from rolewatch import screening_runs
-from rolewatch import api, index_crawl, pilot, store, worker
+from rolewatch import (api, api_jobs, api_matching, api_profile, index_crawl, job_store, migrations, pilot, store,
+                       worker, workspace_store)
 from rolewatch.config import INDEX_WORKSPACE_ID
 from rolewatch.employer_names import employer_key
 from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_READS_BUDGET, PaidUsageLimit,
@@ -25,7 +27,7 @@ from rolewatch.paid_usage import (BACKGROUND_CEILING, INFERENCE_CEILING, SHARED_
 from datetime import UTC
 
 def workspace_scope(subject):
-    workspace_id = store.workspace_id_for_subject(subject)
+    workspace_id = workspace_store.workspace_id_for_subject(subject)
     if workspace_id is None:
         raise store.WorkspaceNotFound(subject)
     return store.bind_workspace(workspace_id)
@@ -46,30 +48,30 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
         insert_job('existing', company)
         with store.db() as conn:
             conn.execute('UPDATE jobs SET employer_key=%s', (employer_key(company),))
-        alias = api.block_company(api.BlockCompanyRequest(name='Straße Labs', blocked=True))['name']
+        alias = api_matching.block_company(api_matching.BlockCompanyRequest(name='Straße Labs', blocked=True))['name']
         with store.db() as conn:
             assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-            assert store.employer_blocked(conn, [employer_key(company)])
-        api.block_company(api.BlockCompanyRequest(name=alias, blocked=False))
+            assert workspace_store.employer_blocked(conn, [employer_key(company)])
+        api_matching.block_company(api_matching.BlockCompanyRequest(name=alias, blocked=False))
         with store.db() as conn:
             assert conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-            assert not store.employer_blocked(conn, [employer_key(company)])
+            assert not workspace_store.employer_blocked(conn, [employer_key(company)])
         # Another spelling of the employer, with its legal form, blocks it too, and so does the name the inbox shows.
-        api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=True))
+        api_matching.block_company(api_matching.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=True))
         with store.db() as conn:
-            assert store.employer_blocked(conn, [employer_key(company)])
-        api.block_company(api.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=False))
+            assert workspace_store.employer_blocked(conn, [employer_key(company)])
+        api_matching.block_company(api_matching.BlockCompanyRequest(name='STRASSE-LABS GmbH', blocked=False))
         with store.db(control=True) as conn:
             conn.execute("INSERT INTO rolewatch_index.employers VALUES ('strasselabs','Strasse Laboratories',2)")
-        api.block_company(api.BlockCompanyRequest(name='strasse laboratories', blocked=True))
+        api_matching.block_company(api_matching.BlockCompanyRequest(name='strasse laboratories', blocked=True))
         with store.db() as conn:
             assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
-        assert api.companies()['blocked'] == ['strasse laboratories']
+        assert api_matching.companies()['blocked'] == ['strasse laboratories']
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])
 def test_entry_points_reject_a_database_for_the_other_auth_mode(unmigrated_database, token, monkeypatch, workos):
-    store.migrate(provision_local=workos)
+    migrations.migrate(provision_local=workos)
     if not workos:
         new_workspace("user_existing")
         monkeypatch.delenv("ROLEWATCH_AUTH_MODE")
@@ -81,31 +83,31 @@ def test_entry_points_reject_a_database_for_the_other_auth_mode(unmigrated_datab
             start()
     with pytest.raises(RuntimeError, match=match), TestClient(api.app):
         pytest.fail("API started")
-    store.require_database_schema(local=workos)
+    migrations.require_database_schema(local=workos)
 
 
 def test_a_starting_service_waits_for_the_deploys_migration(unmigrated_database, monkeypatch):
     with pytest.raises(RuntimeError, match="needs an upgrade"):
-        store.require_database_schema(local=False, wait_seconds=0)
+        migrations.require_database_schema(local=False, wait_seconds=0)
     # The pre-deploy migration finishes while the service polls.
-    monkeypatch.setattr(store, "sleep", lambda _: store.migrate())
-    store.require_database_schema(local=False, wait_seconds=60)
+    monkeypatch.setattr(migrations, "sleep", lambda _: migrations.migrate())
+    migrations.require_database_schema(local=False, wait_seconds=60)
 
 
 def test_a_deploys_migration_waits_for_the_old_worker_to_drain(unmigrated_database, monkeypatch):
     old_worker = ExitStack()
     assert old_worker.enter_context(store.worker_slot())
     with monkeypatch.context() as stuck:
-        stuck.setattr(store, "MIGRATION_DRAIN_SECONDS", 0)
+        stuck.setattr(migrations, "MIGRATION_DRAIN_SECONDS", 0)
         with pytest.raises(RuntimeError, match="still holds the worker slot"):
-            store.migrate()
-    monkeypatch.setattr(store, "sleep", lambda _: old_worker.close())
-    assert store.migrate() == len(store.MIGRATIONS)
+            migrations.migrate()
+    monkeypatch.setattr(migrations, "sleep", lambda _: old_worker.close())
+    assert migrations.migrate() == len(migrations.MIGRATIONS)
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_control.schema_migrations")
         conn.execute("INSERT INTO rolewatch_control.schema_migrations VALUES (77)")
     with pytest.raises(RuntimeError, match="older than the baseline"):
-        store.migrate()
+        migrations.migrate()
 
 
 def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, monkeypatch, profile):
@@ -119,16 +121,16 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
     # saving the same new text at once is the one case where the second waits for the first.
     with store.db(control=True) as conn:
         first_opening, other_opening = [
-            {'id': opening_id, 'posting': listed, 'identity_keys': store.identity_keys(listed)}
+            {'id': opening_id, 'posting': listed, 'identity_keys': job_store.identity_keys(listed)}
             for listed, opening_id in (list_in_index(conn, posting), list_in_index(conn, other))]
 
     with store.bind_workspace(alice), store.db() as first:
-        assert store.ingest_posting(first, first_opening, profile, store.enqueue_run(first, 'search'))[1]
+        assert job_store.ingest_posting(first, first_opening, profile, workspace_store.enqueue_run(first, 'search'))[1]
         with store.bind_workspace(bob), store.db() as second:
-            assert store.ingest_posting(second, first_opening, profile, store.enqueue_run(second, 'search'))[1]
+            assert job_store.ingest_posting(second, first_opening, profile, workspace_store.enqueue_run(second, 'search'))[1]
         assert reserve_call('openai', Decimal('0.01'))[0] == alice
         with pytest.raises(LockNotAvailable), store.db() as competing:
-            store.ingest_posting(competing, other_opening, profile, store.enqueue_run(competing, 'search'))
+            job_store.ingest_posting(competing, other_opening, profile, workspace_store.enqueue_run(competing, 'search'))
 
 
 def test_every_account_and_the_index_share_the_daily_inference_ceiling(disposable_database, monkeypatch):
@@ -170,10 +172,10 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
         assert not role['rolsuper'] and not role['rolbypassrls']
         return detail(conn, job_id)
 
-    detail = api.job_detail
+    detail = api_jobs.job_detail
     # Requests share the one-connection pool. The guest preview pool stays real.
     monkeypatch.setattr(api, 'connection_pool', lambda **guests: store.connection_pool(**guests) if guests else pool)
-    monkeypatch.setattr(api, 'job_detail', observe_role)
+    monkeypatch.setattr(api_jobs, "job_detail", observe_role)
     with TestClient(api.app) as client:
         for _ in range(6):
             assert client.get('/api/jobs/alice-job', headers=token()).status_code == 200
@@ -208,7 +210,7 @@ def test_workspace_role_blocks_private_registry_reads_and_cross_workspace_writes
     with store.bind_workspace(alice):
         insert_job('alice-job')
         with store.db() as conn:
-            run_id = store.enqueue_run(conn, 'search')
+            run_id = workspace_store.enqueue_run(conn, 'search')
     with store.bind_workspace(bob):
         insert_job('bob-job')
         with store.db() as conn:
@@ -229,9 +231,9 @@ def test_worker_claims_across_workspaces_on_reused_connections(disposable_databa
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
     with store.bind_workspace(bob), store.db() as conn:
-        run_id = store.enqueue_run(conn, 'search')
+        run_id = workspace_store.enqueue_run(conn, 'search')
         assert version_posting(conn, POSTING, profile, run_id)
-        record_presence(conn, [store.posting_id(POSTING)])
+        record_presence(conn, [job_store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
     with store.connection_pool() as pool, store.bind_connection_pool(pool):
@@ -258,11 +260,11 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     account = ('user_same', 'same@example.test')
     with ThreadPoolExecutor(max_workers=2) as pool:
         (first, first_created), (second, second_created) = pool.map(
-            lambda _: store.provision_workspace(*account), range(2),
+            lambda _: workspace_store.provision_workspace(*account), range(2),
         )
     assert first == second
     assert sorted((first_created, second_created)) == [False, True]
-    assert store.provision_workspace(*account) == (first, False)
+    assert workspace_store.provision_workspace(*account) == (first, False)
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
         assert conn.execute('SELECT count(*) FROM covered_companies').fetchone()['count'] == 0
@@ -331,7 +333,7 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
     assert not pilot_client.get('/api/profile', headers=bob).json().get('missing_skills')
     assert not pilot_client.get('/api/matching', headers=bob).json()['onboarding']['hidden']
     with workspace_scope('user_alice'), store.db() as conn:
-        run_id = store.enqueue_run(conn, 'search')
+        run_id = workspace_store.enqueue_run(conn, 'search')
         conn.execute("UPDATE runs SET state='complete', finished_at=now() WHERE id=%s", (run_id,))
     assert pilot_client.get('/api/matching', headers=alice).json()['latest_pass']['finished_at']
     assert pilot_client.get('/api/matching', headers=bob).json()['latest_pass'] is None
@@ -365,7 +367,7 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         with workspace_scope(subject):
             insert_job('same-opening')
             with store.db() as conn:
-                store.save_profile(conn, {**store.profile_data(conn), 'criteria': {'target_levels': [target_level]}})
+                workspace_store.save_profile(conn, {**workspace_store.profile_data(conn), 'criteria': {'target_levels': [target_level]}})
                 conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
                              VALUES ('v1','same-opening','complete','{}',%s)""",
                              (Jsonb({'role_level': {'level': 'senior', 'quote': 'Senior role.'}}),))
@@ -446,17 +448,17 @@ def test_inbox_visits_stay_in_their_workspace(pilot_client, pilot_accounts):
 def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_database):
     workspace_id = new_workspace('user_new')
     with store.bind_workspace(workspace_id):
-        defaults = api.get_criteria()
+        defaults = api_profile.get_criteria()
         assert defaults['titles'] == defaults['skills'] == []
-        summary = api.matching_status()
+        summary = api_matching.matching_status()
         assert not summary['matching']
         assert summary['onboarding'] == {
             'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
         }
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
-        assert api.matching_status()['onboarding']['brief_saved']
-        api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
-        assert api.matching_status()['onboarding']['has_evidence']
+        api_profile.update_criteria(SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
+        assert api_matching.matching_status()['onboarding']['brief_saved']
+        api_profile.update_profile(api_profile.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
+        assert api_matching.matching_status()['onboarding']['has_evidence']
 
 
 @pytest.mark.parametrize('finished_state', ['complete', 'partial'])
@@ -464,11 +466,11 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
     workspace_id = new_workspace('user_new')
 
     def overview():
-        return api.matching_status()
+        return api_matching.matching_status()
 
     def add_run(state, steps=()):
         with store.db() as conn:
-            run_id = store.enqueue_run(conn, 'search')
+            run_id = workspace_store.enqueue_run(conn, 'search')
             conn.execute("""
                 UPDATE runs SET state=%s,
                     finished_at=CASE WHEN %s IN ('complete','partial','error') THEN now() END
@@ -478,9 +480,9 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
                 screening_runs.save_run_step(conn, run_id, name=step["step_id"], **step)
 
     with store.bind_workspace(workspace_id):
-        defaults = api.get_criteria()
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
-        api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
+        defaults = api_profile.get_criteria()
+        api_profile.update_criteria(SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
+        api_profile.update_profile(api_profile.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
         checked = {'step_id': 'index_match'}
         failed = {'step_id': 'index_match', 'state': 'error'}
         for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed])]:
@@ -496,7 +498,7 @@ def test_onboarding_uses_saved_profile_and_search_history(disposable_database, f
         assert summary['updated_at'] == search_updated_at
         assert summary['onboarding']['search_completed']
         assert summary['onboarding']['hidden']
-        api.update_profile(api.Profile(facts=[], languages=[]))
+        api_profile.update_profile(api_profile.Profile(facts=[], languages=[]))
         assert overview()['onboarding']['hidden']
 
 
@@ -514,12 +516,12 @@ def test_worker_requires_migration_before_dispatching(unmigrated_database, monke
 def test_a_refresh_matches_each_workspace_without_waiting_on_a_locked_one(disposable_database):
     for subject in ('user_alice', 'user_bob'):
         with store.bind_workspace(new_workspace(subject)), store.db() as conn:
-            store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
+            workspace_store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
                 "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
             }})
     refreshed = refresh_index()
     with workspace_scope("user_alice"), store.db() as editor:
-        store.profile_data(editor, lock=True)
+        workspace_store.profile_data(editor, lock=True)
         worker.maintenance_tick()
     with workspace_scope("user_bob"), store.db() as conn:
         assert conn.execute("SELECT kind,scheduled_for FROM runs").fetchall() == [
@@ -540,7 +542,7 @@ def test_a_run_failure_the_worker_cannot_save_exits_it_after_settling_in_flight_
     expected = set()
     for workspace_id in (*workspaces, failing):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            expected.add(store.enqueue_run(conn, "search"))
+            expected.add(workspace_store.enqueue_run(conn, "search"))
     scheduler = new_workspace("user_scheduler")
     with store.bind_workspace(scheduler), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb({
@@ -673,12 +675,12 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
     busy, waiting = (new_workspace(f"user_{name}") for name in ("busy", "waiting"))
     for workspace_id, count in ((busy, screening_runs.CONCURRENT_ASSESSMENTS + 1), (waiting, 1)):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            run_id = store.enqueue_run(conn, "search")
+            run_id = workspace_store.enqueue_run(conn, "search")
             for index in range(count):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 job_id, _ = ingest_fixture(conn, posting, {"facts": [], "languages": []}, run_id)
                 conn.execute("UPDATE assessments SET run_id=NULL WHERE job_id=%s", (job_id,))
-                record_presence(conn, [store.posting_id(posting)])
+                record_presence(conn, [job_store.posting_id(posting)])
     first_worker, second_worker = uuid4(), uuid4()
     with store.db(control=True) as conn:
         first = screening_runs.claim_assessments(conn, first_worker)
@@ -696,7 +698,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
     finished = next(task for task in first if task["workspace_id"] == waiting)
     finish(finished)
     with store.bind_workspace(waiting), store.db() as conn:
-        run_id = store.enqueue_run(conn, "rescreen")
+        run_id = workspace_store.enqueue_run(conn, "rescreen")
         ordinary = {**POSTING, "key": "fixture:ordinary", "url": "https://example.test/jobs/ordinary"}
         assert version_posting(conn, ordinary, {"facts": [], "languages": []}, run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
@@ -705,7 +707,7 @@ def test_assessment_claims_share_capacity_and_final_attempts_are_isolated(dispos
         (requested,) = screening_runs.claim_assessments(conn, second_worker, slots=1)
         assert requested["version"] == behind
         (next_check,) = screening_runs.claim_assessments(conn, second_worker, slots=1)
-        assert next_check["job_id"] == store.posting_id(ordinary)
+        assert next_check["job_id"] == job_store.posting_id(ordinary)
     for task in [*first, requested, next_check]:
         if task is not finished:
             finish(task)
@@ -728,11 +730,11 @@ def test_assessment_batches_rotate_between_workspaces_after_quick_completions(di
     workspaces = [new_workspace(f"user_fair_{i}") for i in range(count + 1)]
     for age, workspace_id in enumerate(reversed(workspaces)):
         with store.bind_workspace(workspace_id), store.db() as conn:
-            run_id = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(minutes=age))
+            run_id = workspace_store.enqueue_run(conn, "search", created_at=datetime.now(UTC) - timedelta(minutes=age))
             for index in range(2):
                 posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
                 assert version_posting(conn, posting, profile, run_id)
-                record_presence(conn, [store.posting_id(posting)])
+                record_presence(conn, [job_store.posting_id(posting)])
             screening_runs.settle_run(conn, run_id, collected=True)
 
     with store.db(control=True) as conn:

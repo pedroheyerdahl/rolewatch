@@ -10,7 +10,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 
-from . import index_store, source_http, store
+from . import discovery_store, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
@@ -220,12 +220,12 @@ def audit(check_cancelled):
 def audit_tick():
     """Audit closures when the last completed audit is a week old. The worker retries a failed audit the next hour."""
     with db(control=True) as conn:
-        last = index_store.last_coverage_scorecard(conn, SAMPLE)
+        last = discovery_store.last_coverage_scorecard(conn, SAMPLE)
     if last is not None and last["created_at"] > datetime.now(UTC) - AUDIT_INTERVAL:
         return
     card = audit(store.check_worker_stopping)
     with db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, SAMPLE, card)
+        discovery_store.save_coverage_scorecard(conn, SAMPLE, card)
     event("closure_audit_saved", inbox=card["cells"].get("inbox/all"), open=card["cells"].get("open/all"),
           closed=card["cells"].get("closed/all"))
 

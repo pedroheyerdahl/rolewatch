@@ -19,13 +19,13 @@ from fastapi.testclient import TestClient
 from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, list_in_index, match_runs,
-                                   new_workspace,
-                                   process_next, record_presence, start_search, version_posting)
+from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, list_in_index,
+                                   match_runs, new_workspace, process_next, record_presence, start_search,
+                                   version_posting)
 
 from rolewatch import paid_usage, screening_runs
-from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_store, index_match, index_text, store,
-                       title_triage, worker)
+from rolewatch import (api, application_facts, description_facts, exa_client, graph, index_match, index_text,
+                       index_work, job_store, store, title_triage, worker, workspace_store)
 from rolewatch.boards.application import Form
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT, SCREENING_TEXT
@@ -36,7 +36,7 @@ from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_database):
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
     with store.own_work() as owner:
         with store.db(control=True) as conn:
             claim = screening_runs.claim_run(conn, owner)
@@ -56,7 +56,7 @@ def test_recovery_requeues_only_the_claims_of_an_owner_that_is_gone(workspace_da
 
 def test_a_worker_that_waits_too_long_for_a_connection_tries_again(workspace_database, monkeypatch):
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "live")
+        run_id = workspace_store.enqueue_run(conn, "live")
     monkeypatch.setattr(store, "_worker_draining", Event())
     claimed = []
     monkeypatch.setattr(worker, "run_claimed", lambda run: claimed.append(run["id"]))
@@ -78,7 +78,7 @@ def test_a_worker_that_waits_too_long_for_a_connection_tries_again(workspace_dat
 
 def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
     with store.db(control=True) as conn:
         claim = screening_runs.claim_run(conn, uuid4())  # An owner no session holds, as after its worker died.
     with store.bind_run_claim(claim["claim_id"]), store.db() as writing:
@@ -143,9 +143,9 @@ def test_two_worker_processes_claim_runs_assessments_and_emails_once(disposable_
                 first_matches_email_due_at=CASE WHEN id=%(id)s THEN now() END""", {"id": workspaces[0]})
     for workspace in workspaces:
         with store.bind_workspace(workspace), store.db() as conn:
-            run_id = store.enqueue_run(conn, "search")
+            run_id = workspace_store.enqueue_run(conn, "search")
             assert version_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
-            record_presence(conn, [store.posting_id(POSTING)])
+            record_presence(conn, [job_store.posting_id(POSTING)])
 
     code = """
 import os
@@ -215,9 +215,9 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
 
     def queue(workspace):
         with store.bind_workspace(workspace), store.db() as conn:
-            run_id = store.enqueue_run(conn, "search")
+            run_id = workspace_store.enqueue_run(conn, "search")
             assert version_posting(conn, POSTING, profile, run_id)
-            record_presence(conn, [store.posting_id(POSTING)])
+            record_presence(conn, [job_store.posting_id(POSTING)])
             screening_runs.settle_run(conn, run_id, collected=True)
 
     queue(slow)
@@ -256,9 +256,9 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
 
     workspace = new_workspace("user_drained")
     with store.bind_workspace(workspace), store.db() as conn:
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
         assert version_posting(conn, POSTING, profile, run_id)
-        record_presence(conn, [store.posting_id(POSTING)])
+        record_presence(conn, [job_store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
     monkeypatch.setattr(store, "_worker_draining", Event())
     monkeypatch.setattr(worker, "assess", lambda *_args: pytest.fail("A drained worker assessed"))
@@ -276,7 +276,7 @@ def test_a_draining_worker_starts_no_work_and_exits(disposable_database, monkeyp
 def test_sigterm_reports_the_search_handoff(workspace_database, monkeypatch, tmp_path, release_fails):
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "")
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
     first_log = tmp_path / "worker.log"
     claimed = tmp_path / "claimed"
     with worker_process(f"""
@@ -328,9 +328,9 @@ worker.main()
 
 def test_interrupted_final_assessment_is_claimable_without_losing_its_retry(workspace_database, profile):
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
         assert version_posting(conn, POSTING, profile, run_id)
-        record_presence(conn, [store.posting_id(POSTING)])
+        record_presence(conn, [job_store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
         conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
     with store.db(control=True) as conn:
@@ -403,9 +403,9 @@ def test_screening_nobody_waits_on_is_claimed_as_background_work(workspace_datab
 
     posting = {**POSTING, "url": f"https://jobs.lever.co/background-fixture/{uuid4()}"}
     with store.db() as conn:
-        run = store.enqueue_run(conn, "search")
+        run = workspace_store.enqueue_run(conn, "search")
         assert version_posting(conn, posting, profile, run)
-        record_presence(conn, [store.posting_id(posting)])
+        record_presence(conn, [job_store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
         conn.execute(change)
     with store.db(control=True) as conn:
@@ -419,9 +419,9 @@ def test_a_recovered_assessment_cannot_write_or_start_research(workspace_databas
 
     posting = {**POSTING, "url": f"https://jobs.lever.co/lease-fixture/{uuid4()}"}
     with store.db() as conn:
-        run = store.enqueue_run(conn, "search")
+        run = workspace_store.enqueue_run(conn, "search")
         assert version_posting(conn, posting, profile, run)
-        record_presence(conn, [store.posting_id(posting)])
+        record_presence(conn, [job_store.posting_id(posting)])
         screening_runs.settle_run(conn, run, collected=True)
     owner = uuid4()  # An owner no session holds, so recovery requeues its claim.
     with store.db(control=True) as conn:
@@ -464,9 +464,9 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     from tests.search_fixtures import POSTING
 
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "search")
         assert version_posting(conn, POSTING, profile, run_id)
-        record_presence(conn, [store.posting_id(POSTING)])
+        record_presence(conn, [job_store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run_id, collected=True)
     owner = uuid4()
     with store.db(control=True) as conn:
@@ -535,15 +535,15 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
                "company": "Fixture", "url": "https://fixture.com/jobs/route", "location": "Remote",
                "description": description, "salary": "Not disclosed", "raw": raw}
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "rescreen")
+        run_id = workspace_store.enqueue_run(conn, "rescreen")
         profile = HQ_PROFILE if path == "research" else DEMO_PROFILE
         assert version_posting(conn, posting, profile, run_id)
-        record_presence(conn, [store.posting_id(posting)])
+        record_presence(conn, [job_store.posting_id(posting)])
         screening_runs.settle_run(conn, run_id, collected=True)
 
     if path == "retain_cached_location":
         with store.db() as conn:
-            listed = store.screening_posting(list_in_index(conn, posting)[0])
+            listed = job_store.screening_posting(list_in_index(conn, posting)[0])
         from rolewatch.ai_steps import digests
         step = description_facts.LOCATION_STEP
         store.save_posting_facts(digests((step,))[step], description_facts.read_key(listed, step), PostingFacts())
@@ -648,7 +648,7 @@ def screening_replay(monkeypatch, postings, *, headers=None, profile=DEMO_PROFIL
     monkeypatch.setattr(title_triage, "read_titles", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
-            store.save_profile(conn, profile)
+            workspace_store.save_profile(conn, profile)
             for posting in postings:
                 list_in_index(conn, posting)
         worker.maintenance_tick()
@@ -657,21 +657,21 @@ def screening_replay(monkeypatch, postings, *, headers=None, profile=DEMO_PROFIL
 
 @pytest.mark.parametrize("retired_target", [None, "absent", 185000], ids=["null", "absent", "populated"])
 def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_database, monkeypatch, retired_target):
-    job_id = store.posting_id(POSTING)
-    current_profile = store.screening_profile(DEMO_PROFILE)
-    snapshot = store.screening_profile(DEMO_PROFILE)
+    job_id = job_store.posting_id(POSTING)
+    current_profile = job_store.screening_profile(DEMO_PROFILE)
+    snapshot = job_store.screening_profile(DEMO_PROFILE)
     if retired_target == "absent":
         del snapshot["criteria"]["salary_target"]
     else:
         snapshot["criteria"]["salary_target"] = retired_target
     with screening_replay(monkeypatch, []) as (_, pool):
         with store.db() as conn, monkeypatch.context() as old:
-            old.setattr(store, "POLICY", "previous-policy")
-            old.setattr(store, "screening_profile", lambda _: snapshot)
-            run_id = store.enqueue_run(conn, "rescreen")
+            old.setattr(job_store, "POLICY", "previous-policy")
+            old.setattr(job_store, "screening_profile", lambda _: snapshot)
+            run_id = workspace_store.enqueue_run(conn, "rescreen")
             assert version_posting(conn, POSTING, DEMO_PROFILE, run_id)
             record_presence(conn, [job_id])
-            prior, = store.screening_inputs(conn, conn.execute(
+            prior, = job_store.screening_inputs(conn, conn.execute(
                 f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body
                     FROM assessments a WHERE job_id=%s""", (job_id,)).fetchall())
             conn.execute("UPDATE assessments SET priority_requested=true WHERE job_id=%s", (job_id,))
@@ -687,11 +687,11 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert saved["state"] == "superseded"
             assert queued["state"] == "queued" and queued["run_id"] == run_id
             assert queued["priority_requested"]
-            assert queued["current_version"] == store.assessment_version(
-                store.with_board_facts(prior["input"]["posting"], conn=conn), current_profile, store.POLICY,
+            assert queued["current_version"] == job_store.assessment_version(
+                job_store.with_board_facts(prior["input"]["posting"], conn=conn), current_profile, job_store.POLICY,
             ) == queued["version"]
             assert queued["input"]["profile"] == current_profile
-            assert queued["input"]["policy"] == store.POLICY
+            assert queued["input"]["policy"] == job_store.POLICY
             assert queued["result"] is None
 
         assert process_next(pool)
@@ -699,7 +699,7 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT state FROM assessments WHERE version=%s",
                                 (queued["version"],)).fetchone()["state"] == "complete"
             assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
-            refresh = store.enqueue_run(conn, "search")
+            refresh = workspace_store.enqueue_run(conn, "search")
             assert ingest_fixture(conn, POSTING, DEMO_PROFILE, refresh) == (job_id, False)
             assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
                 "current_version": queued["version"]}
@@ -709,7 +709,7 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
 @pytest.mark.parametrize(("outcome", "change"), [("plausible", "target_levels"), ("excluded", "target_levels"),
                                                 ("plausible", "description")])
 def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch, outcome, change):
-    job_id = store.posting_id(POSTING)
+    job_id = job_store.posting_id(POSTING)
     decision = {"outcome": outcome, "reason": "Existing screening result", "location_scope": "eligible",
                 "requirements_fit": "gaps", "evidence": [], "model_calls": 2}
     rank = Mock(return_value=(78, 1))
@@ -717,12 +717,12 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     monkeypatch.setattr(graph, "assess_preference", rank)
     monkeypatch.setattr(graph, "board_stage", read_board)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    previous_run = store.enqueue_run(conn, "rescreen")
+    previous_run = workspace_store.enqueue_run(conn, "rescreen")
     assert version_posting(conn, POSTING, DEMO_PROFILE, previous_run)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(decision), job_id))
     record_presence(conn, [job_id])
     screening_runs.settle_run(conn, previous_run, collected=True)
-    run = store.enqueue_run(conn, "rescreen")
+    run = workspace_store.enqueue_run(conn, "rescreen")
     posting = {**POSTING, "description": "Applicants must live in France."} if change == "description" else POSTING
     new_profile = ({**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
                    if change == "target_levels" else DEMO_PROFILE)
@@ -757,7 +757,7 @@ def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_
         return {"parsed": {"score": 65}, "parsing_error": None}
 
     monkeypatch.setattr(graph, "invoke_openai", request)
-    profile = store.screening_profile(DEMO_PROFILE)
+    profile = job_store.screening_profile(DEMO_PROFILE)
     envelope = {"posting": POSTING, "profile": profile}
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(copy_context().run, graph.assess_preference, envelope)
@@ -815,7 +815,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
                        "url": f"https://fixture.com/jobs/{name}", "location": "Remote", "salary": "Not disclosed",
                        "description": f"{ROUTE_DUTY}\nTeam {name}.", "raw": {"workplaceType": "remote"}}
                 for name in ("saved", "reread")}
-    ids = {name: store.posting_id(posting) for name, posting in postings.items()}
+    ids = {name: job_store.posting_id(posting) for name, posting in postings.items()}
 
     def current():
         with store.db() as conn:
@@ -826,10 +826,10 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with monkeypatch.context() as old:
-            old.setattr(store, "POLICY", "previous-policy")
+            old.setattr(job_store, "POLICY", "previous-policy")
             with store.db() as conn:
-                store.save_profile(conn, DEMO_PROFILE)
-                run_id = store.enqueue_run(conn, "rescreen")
+                workspace_store.save_profile(conn, DEMO_PROFILE)
+                run_id = workspace_store.enqueue_run(conn, "rescreen")
                 for posting in postings.values():
                     assert version_posting(conn, posting, DEMO_PROFILE, run_id)
                 record_presence(conn, list(ids.values()))
@@ -842,7 +842,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
         # The new rules read the second description with a step nobody has read it with yet.
         step = description_facts.LOCATION_STEP
         with store.db() as conn:
-            reread_posting = store.screening_posting(list_in_index(conn, postings["reread"])[0])
+            reread_posting = job_store.screening_posting(list_in_index(conn, postings["reread"])[0])
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
                          (digests((step,))[step], description_facts.read_key(reread_posting, step)))
@@ -856,12 +856,12 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
         replayed = current()
         assert calls == []
         saved, reread = replayed[ids["saved"]], replayed[ids["reread"]]
-        assert (saved["state"], saved["policy"]) == ("complete", store.POLICY)
+        assert (saved["state"], saved["policy"]) == ("complete", job_store.POLICY)
         assert saved["result"]["outcome"] == first[ids["saved"]]["result"]["outcome"]
         assert saved["previous_assessment_version"] == first[ids["saved"]]["current_version"]
         # Sent back untouched: no attempt used, no error, and the earlier result still shown.
         assert (reread["state"], reread["policy"], reread["attempts"], reread["error"]) == (
-            "queued", store.POLICY, 0, None)
+            "queued", job_store.POLICY, 0, None)
         assert reread["previous_assessment_version"] == first[ids["reread"]]["current_version"]
 
         with store.db() as conn:
@@ -869,7 +869,7 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
                 "SELECT state FROM runs WHERE kind='rescreen' ORDER BY created_at")] == ["complete", "screening"]
 
         # Another deploy before the waiting check runs: it moves to that policy when claimed, keeping its employer key.
-        monkeypatch.setattr(store, "POLICY", "next-policy")
+        monkeypatch.setattr(job_store, "POLICY", "next-policy")
         while process_next(pool):
             pass
         assert (current()[ids["reread"]]["state"], current()[ids["reread"]]["policy"]) == ("complete", "next-policy")
@@ -930,7 +930,7 @@ def test_exa_billing_stop_in_eligibility_keeps_the_match(saves_queue_no_search,
             exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
 
         with store.db() as conn:
-            store.enqueue_run(conn, "search")
+            workspace_store.enqueue_run(conn, "search")
         assert process_next(pool)
         if kind == "rescreen":
             assert process_next(pool)
@@ -1019,22 +1019,22 @@ def test_a_replaced_check_drops_its_input_until_it_is_requeued(workspace_databas
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
             opening = conn.execute("SELECT id,current_version FROM rolewatch_index.openings").fetchone()
-            posting = index_store.match_postings(conn, [tuple(opening.values())])[0]["posting"]
+            posting = index_work.match_postings(conn, [tuple(opening.values())])[0]["posting"]
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
-            new_run = store.enqueue_run(conn, "search")
+            new_run = workspace_store.enqueue_run(conn, "search")
             changed = {**posting, "description": f"{posting['description']} Revised requirements."}
-            assert version_posting(conn, changed, store.profile_data(conn), new_run)
+            assert version_posting(conn, changed, workspace_store.profile_data(conn), new_run)
             assert conn.execute("SELECT input FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone()["input"] == old["input"]
             conn.execute("UPDATE jobs SET previous_assessment_version=NULL WHERE id=%s", (old["job_id"],))
             changed["description"] += " Revised again."
-            assert version_posting(conn, changed, store.profile_data(conn), new_run)
+            assert version_posting(conn, changed, workspace_store.profile_data(conn), new_run)
             assert conn.execute("SELECT run_id,state,input,description_digest FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone() == {
                 "run_id": old["run_id"], "state": "cancelled", "input": None, "description_digest": None,
             }
-            assert version_posting(conn, posting, store.profile_data(conn), new_run)
+            assert version_posting(conn, posting, workspace_store.profile_data(conn), new_run)
             assert conn.execute("SELECT state,input,description_digest FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone() == {
                 "state": "queued", "input": old["input"], "description_digest": index_text.digest(posting["description"]),
@@ -1046,8 +1046,8 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
     posting = next(job for job in screening_postings() if job["key"] == "data")
     other = {**posting, "key": "another-data", "company": "Another employer",
              "url": "https://example.test/jobs/another-data"}
-    job_id = store.posting_id(posting)
-    other_id = store.posting_id(other)
+    job_id = job_store.posting_id(posting)
+    other_id = job_store.posting_id(other)
     experience = "maintaining production APIs"
     question = {"experience": experience, "quote": posting["description"].splitlines()[0],
                 "fact_id": graph.experience_fact_id(experience)}
@@ -1116,7 +1116,7 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
         "descriptionPlain": "Build production agent systems.", "content": "Build production agent systems.",
     })
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
-    job_id = store.posting_id(posting)
+    job_id = job_store.posting_id(posting)
     inbox_path = "/api/jobs/browse?queue=review"
     if changed_form:
         form = Form(state="read", questions=[{"id": "office", "label": proof, "required": True, "options": ["Yes", "No"]}])
@@ -1127,9 +1127,9 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
                                                      "source": "application_form", "ref": "office", "quote": proof}]}}))
     with screening_replay(monkeypatch, []) as (client, pool):
         with store.db() as conn, monkeypatch.context() as old:
-            old.setattr(store, "POLICY", "previous-policy")
-            store.save_profile(conn, profile)
-            run_id = store.enqueue_run(conn, "search")
+            old.setattr(job_store, "POLICY", "previous-policy")
+            workspace_store.save_profile(conn, profile)
+            run_id = workspace_store.enqueue_run(conn, "search")
             assert version_posting(conn, posting, profile, run_id)
             record_presence(conn, [job_id])
             conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({
@@ -1153,10 +1153,10 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
 
 def test_a_policy_change_rechecks_open_results_and_keeps_application_history(workspace_database, monkeypatch):
     postings = [job for job in screening_postings() if job["key"] == "agent"]
-    submitted_id = store.posting_id(postings[0])
+    submitted_id = job_store.posting_id(postings[0])
     legacy = {**postings[0], "key": "web:example.test:legacy", "url": "https://example.test/legacy", "location": "San Francisco, United States",
               "salary_cap": {"currency": "USD", "annual_maximum": 150000}}
-    legacy_id = store.posting_id(legacy)
+    legacy_id = job_store.posting_id(legacy)
 
     with screening_replay(monkeypatch, postings) as (client, pool):
         def drain():
@@ -1167,7 +1167,7 @@ def test_a_policy_change_rechecks_open_results_and_keeps_application_history(wor
             return client.get(f"/api/jobs/{job_id}").json()
 
         with monkeypatch.context() as old:
-            old.setattr(store, "POLICY", "previous-policy")
+            old.setattr(job_store, "POLICY", "previous-policy")
             run_id = start_search()
             drain()
             with store.db() as conn:
@@ -1193,4 +1193,4 @@ def test_a_policy_change_rechecks_open_results_and_keeps_application_history(wor
         # Screening reads no pay cap or pay label, so a posting read again without one needs no new check.
         with store.db() as conn:
             reread = {**{key: value for key, value in legacy.items() if key != "salary_cap"}, "salary": "USD 150,000 per year"}
-            assert not version_posting(conn, reread, store.profile_data(conn), search_id)
+            assert not version_posting(conn, reread, workspace_store.profile_data(conn), search_id)
