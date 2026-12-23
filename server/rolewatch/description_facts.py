@@ -1041,9 +1041,14 @@ def _quoted_maximum(quote, currency):
     return amounts[-1][0], values[-1]
 
 
-# A rate that `check` does not compare, as in `$20-$22/hr plus annual bonus`. `40 hours per week` is no rate.
-_OTHER_RATE = re.compile(r"\b(?:hourly|daily|weekly)\b|(?:(?<!hours )(?<!hrs )\b(?:per|an?|each)\s+|/\s*)"
-                         r"(?:hours?|hrs?|h|day|week|wk)\b", re.I)
+# How a quote words a pay period, in the site's languages.
+PERIOD_WORDS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|por|al)\s+|/\s*)(?:{nouns})\b", re.I)
+                for period, adverbs, nouns in (
+                    ("annual", "annual(?:ly|i[sz]ed)?|yearly|anua(?:l|is|les)", "annum|year|yr|ano|año"),
+                    ("monthly", "monthly|mensa(?:l|is)|mensual(?:es)?", "month|mo|m[eê]s"),
+                    ("weekly", "weekly|semana(?:l|is|les)", "week|wk|semana"),
+                    ("daily", "daily|diári[ao]s?|diari[ao]s?", "day|d[ií]a"),
+                    ("hourly", "hourly", "hours?|hrs?|h|hora"))}
 # A smaller amount is no pay for the whole period: `$22.00 - $27.00 per year` is hourly, `$70-95 K / year` thousands.
 _LEAST_PAY = {"annual": 1000, "monthly": 100}
 
@@ -1055,7 +1060,8 @@ def quoted_pay_terms(quote, currency):
     periods = {"annual": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
                "monthly": r"\bmonth(?:ly)?\b|/\s*mo\b"}
     cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
-    if len(cadences) == 1 and not _OTHER_RATE.search(quote):
+    # A year or month beside another rate, as in `$20-$22/hr plus annual bonus`, may not be the pay's.
+    if len(cadences) == 1 and not any(PERIOD_WORDS[rate].search(quote) for rate in ("weekly", "daily", "hourly")):
         period, cadence = cadences[0]
         return (maximum[0], period, cadence) if maximum[1] >= _LEAST_PAY[period] else None
     return None

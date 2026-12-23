@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field
 from .boards.facts import PLACE_PIECE, located, names_mode
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
+from .description_facts import PERIOD_WORDS, names_currency
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
-from .description_facts import names_currency
 from .employer_names import employer_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
@@ -199,18 +199,9 @@ def currency_caps(caps):
     return [cap for claim, cap in caps if names_currency(claim.quote, claim.value.currency)]
 
 
-# How a quote words a pay period, in the site's languages. Display only: `check` trusts just the periods code verified.
-SHOWN_PERIODS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|por|al)\s+|/\s*)(?:{nouns})\b", re.I)
-                 for period, adverbs, nouns in (
-                     ("annual", "annual(?:ly|i[sz]ed)?|yearly|anua(?:l|is|les)", "annum|year|yr|ano|año"),
-                     ("monthly", "monthly|mensa(?:l|is)|mensual(?:es)?", "month|mo|m[eê]s"),
-                     ("weekly", "weekly|semana(?:l|is|les)", "week|wk|semana"),
-                     ("daily", "daily|diári[ao]s?|diari[ao]s?", "day|d[ií]a"),
-                     ("hourly", "hourly", "hours?|hrs?|h|hora"))}
-
-
 def shown_period(claim):
-    named = [period for period, words in SHOWN_PERIODS.items() if words.search(claim.quote)]
+    """The period to display. `check` trusts just the periods code verified."""
+    named = [period for period, words in PERIOD_WORDS.items() if words.search(claim.quote)]
     return claim.value.period or (named[0] if len(named) == 1 else None)
 
 
