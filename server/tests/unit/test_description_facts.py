@@ -346,8 +346,8 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     # A year or month beside an hourly rate, or beside an amount too small for it, is not the period of the pay.
     (pay("Pay: $20-$22/hr plus annual bonus", minimum="20", maximum="22", currency="$"),
      {"minimum": Decimal(20), "maximum": Decimal(22), "currency": "USD", "period": None, "market": None}),
-    (pay("Compensation $70-95 K / year.", minimum="70", maximum="95", currency="$"),
-     {"minimum": Decimal(70), "maximum": Decimal(95), "currency": "USD", "period": None, "market": None}),
+    (pay("$2,500 - $3,000 biweekly plus annual bonus.", minimum="2,500", maximum="3,000", currency="$"),
+     {"minimum": Decimal(2500), "maximum": Decimal(3000), "currency": "USD", "period": None, "market": None}),
     # A market that code cannot map to countries leaves the range unverified.
     (pay("For hires in DACH the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
          currency="USD", market=["DACH"]),

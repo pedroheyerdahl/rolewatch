@@ -1049,8 +1049,9 @@ PERIOD_WORDS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|por
                     ("weekly", "weekly|semana(?:l|is|les)", "week|wk|semana"),
                     ("daily", "daily|diári[ao]s?|diari[ao]s?", "day|d[ií]a"),
                     ("hourly", "hourly", "hours?|hrs?|h|hora"))}
-# A smaller amount is no pay for the whole period: `$22.00 - $27.00 per year` is hourly, `$70-95 K / year` thousands.
-_LEAST_PAY = {"annual": 1000, "monthly": 100}
+# A smaller amount is no pay for the whole period: `$22.00 - $27.00 per year` is hourly, `$70-95 K / year` thousands,
+# and `$2,500 - $3,000 biweekly plus annual bonus` takes its year from the bonus.
+_LEAST_PAY = {"annual": 10000, "monthly": 100}
 
 
 def quoted_pay_terms(quote, currency):
