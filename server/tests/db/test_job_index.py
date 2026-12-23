@@ -34,6 +34,14 @@ from tests.saved_feeds import ATS_FEEDS, saved_feed
 from tests.search_fixtures import ingest_fixture
 
 
+def sightings():
+    """When each opening's posting was last seen, and the transaction that last wrote its row."""
+    return {row.pop("title"): row for row in index_rows(f"""
+        SELECT o.title,{index_openings.LAST_SEEN} AS last_seen,p.xmin::text AS written
+        FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
+        JOIN rolewatch_index.openings o ON o.id=p.opening_id""")}
+
+
 def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     listed = listing(2, first_published="2026-11-01", data_compliance=[{"type": "gdpr"}])
     boards.rows[BOARD] = [listing(1), listed]
@@ -54,12 +62,12 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
                for row in (before, after))
 
     reads = boards.reads.count(BOARD)
-    sighting = """SELECT p.last_seen FROM rolewatch_index.posting_presence p
-                  JOIN rolewatch_index.openings o ON o.id=p.opening_id WHERE o.title='Engineer 2'"""
-    before = index_rows(sighting)[0]["last_seen"]
+    before = sightings()["Engineer 2"]
     crawl(24)
     assert boards.reads.count(BOARD) == reads + 1
-    assert index_rows(sighting)[0]["last_seen"] > before
+    seen = sightings()["Engineer 2"]
+    # One date on the source says the board still lists them all, so an unchanged posting is not written again.
+    assert seen["last_seen"] > before["last_seen"] and seen["written"] == before["written"]
 
     boards.rows[BOARD] = OSError("Board unavailable")
     crawl(36)
@@ -70,6 +78,7 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
     crawl(48)
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
+    assert sightings()["Engineer 2"]["last_seen"] == seen["last_seen"]
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
 
@@ -295,12 +304,18 @@ def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards)
     known = index_rows("SELECT v.posting FROM rolewatch_index.posting_versions v "
                        "JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 1'")[0]["posting"]
     partial = PartialBoardRead([known], TimeoutError("board unavailable"))
+    before = sightings()
     # Two new openings in the first drop must not dilute the guard.
     for hours, result in ((12, [listing(1), listing(4), listing(5)]), (24, [listing(1)]), (36, []), (48, partial)):
         boards.rows[BOARD] = result
         crawl(hours)
         assert set(openings().values()) == {"open"}
         assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "active"}]
+        # Only the postings a held or partial read lists are seen again.
+        after = sightings()
+        assert (after["Engineer 1"]["last_seen"] > before["Engineer 1"]["last_seen"]) == (hours != 36)
+        assert after["Engineer 2"] == before["Engineer 2"]
+        before = after
 
     boards.rows[BOARD] = []
     crawl(60)
@@ -945,6 +960,7 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
     crawl()
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=now()-interval '12 hours'")
+        conn.execute("UPDATE rolewatch_index.sources SET seen_through=now()-interval '12 hours'")
     boards.rows[BOARD] = [listing(1), listing(2), listing(4, **repost)]
     crawl(12)
     index_dedup.dedup_tick()
