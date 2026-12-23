@@ -352,25 +352,15 @@ def _output_versioned_facts(conn, _version):
                         EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
 
 
-def _cards_from_board_facts(conn, _version):
-    # The fill reads for some seconds, so it goes before the changes that lock the facts.
-    conn.execute("""-- A new card takes its work mode from the board facts (card_workplace). Fill the undecided jobs
-                    -- whose board states one the adapter missed.
-                    UPDATE jobs j SET posting=j.posting || jsonb_build_object('workplace',b.mode)
-                    FROM (SELECT f.version,stated.mode FROM rolewatch_index.version_board_facts f CROSS JOIN LATERAL (
-                              SELECT min(mode#>>'{}') AS mode
-                              FROM jsonb_path_query(f.facts,'$.work_options.claims[*].value.mode ? (@ != null)') mode
-                              HAVING count(DISTINCT mode)=1) stated) b
-                    WHERE b.version=j.posting->>'index_board_version'
-                      AND j.status='Not applied yet' AND j.posting->>'workplace' IS NULL;
-                    ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN revision;
+def _drop_revisions(conn, _version):
+    conn.execute("""ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN revision;
                     ALTER TABLE rolewatch_index.location_key_lists DROP COLUMN revision""")
 
 
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
-              (90, _output_versioned_facts), (91, _cards_from_board_facts))
+              (90, _output_versioned_facts), (91, _drop_revisions))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 FACT_READ_LOCK = 111931
