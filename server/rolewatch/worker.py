@@ -126,10 +126,9 @@ def process_run(run):
 def assess(task, graph, *, replay=False):
     """Screen one claimed check. A replay decides it from saved answers only: a check that needs a paid call, or whose
     read fails, goes back to the queue unchanged and runs there with paid calls and retries."""
-    attempt = ScreeningAttempt(final=not replay and task["attempt"] == screening_runs.MAX_ATTEMPTS,
-                               saved_facts=read_reuse.SAVED_FACTS)
+    attempt = ScreeningAttempt(final=task["final_attempt"], saved_facts=read_reuse.SAVED_FACTS)
     try:
-        if not replay and task["attempts"] < task["attempt"]:
+        if task["final_attempt"]:
             with db() as conn:
                 if not screening_runs.start_final_attempt(conn, task):
                     return
@@ -167,7 +166,7 @@ def assess(task, graph, *, replay=False):
     finally:
         if worker_stopping():
             with db() as conn:
-                screening_runs.requeue_claimed_assessment(conn, task, attempts=None if replay else task["attempt"] - 1)
+                screening_runs.requeue_claimed_assessment(conn, task)
 
 
 def maintain_workspace():
@@ -522,7 +521,7 @@ def worker_loop(worker_id, jobs, runs, assessments, *, stop_work):
                           background_work(task["background"])):
                         future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
                     active_assessments.add(future)
-                    if task["attempt"] == screening_runs.MAX_ATTEMPTS:
+                    if task["final_attempt"]:
                         final_attempt = future
         except PoolTimeout as exc:
             # A paused process or a busy pool. The slot session still owns the worker's claims, so the next pass retries.
