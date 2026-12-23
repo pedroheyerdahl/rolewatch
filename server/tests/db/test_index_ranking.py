@@ -293,6 +293,11 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         with monkeypatch.context() as paged:
             paged.setattr(index_match, "FIRST_DEPTH", 20)
             assert ranked_scores(conn, vectors, Settings()) == exact
+        # With fewer finalists than postings, the codes pick ones on the search's side.
+        with monkeypatch.context() as few:
+            few.setattr(index_match, "FIRST_DEPTH", 20)
+            few.setattr(index_match, "FINALISTS_PER_PLACE", 1)
+            assert all(score > 0 for _, score in ranked_scores(conn, vectors, Settings(), limit=20))
     # A five-job preview ranks once: every page compares the whole index again.
     with monkeypatch.context() as preview:
         bounded = Mock(wraps=index_match.bounded)

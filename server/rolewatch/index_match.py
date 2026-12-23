@@ -184,7 +184,8 @@ def _versions_to_embed(conn, work, model):
 
 
 def _finish_embedding(conn, work):
-    """Give these queued openings the code of an embedding saved after they were shown, then finish them."""
+    """Give these queued openings the code of an embedding saved after they were shown, then finish them.
+    A saved code stays, so a migration to another embedding model must clear the codes with the embeddings."""
     conn.execute("""UPDATE rolewatch_index.open_postings p SET code=rolewatch_index.embedding_code(e.embedding)
                     FROM rolewatch_index.embeddings e
                     WHERE p.opening_id=ANY(%s) AND p.code IS NULL AND e.text_digest=p.embedding_key""",
