@@ -24,8 +24,8 @@ def ranked_jobs(conn):
             ("primary_work", role), ("requirements_fit", requirements), ("location_scope", location), ("pay_fit", pay),
             ("preference_score", score),
         ) if value is not None}}
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,posting_published)
-            VALUES (%s,%s,'Assessment ranking fixture','',%s,'{}',%s)""", (job_id, job_id, job_id, f"2025-01-{day:02d}"))
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,posting_published,surfaced_at)
+            VALUES (%s,%s,'Assessment ranking fixture','',%s,'{}',%s,now())""", (job_id, job_id, job_id, f"2025-01-{day:02d}"))
         conn.execute("""INSERT INTO assessments(version,job_id,input,state,result)
             VALUES (%s,%s,'{}','complete',%s)""", (job_id, job_id, Jsonb(result)))
         record_presence(conn, [job_id])
@@ -134,6 +134,7 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
                           compared_posting=conn.execute("SELECT review_fingerprint FROM jobs WHERE id=%s", (job_id,)
                                                        ).fetchone()["review_fingerprint"])
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
+        conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (job_id,))
 
     params = {"queue": "review", "limit": 1}
     first = api_client.get("/api/jobs/browse", params=params).json()

@@ -5,13 +5,15 @@ from .eligibility import LOCATION_CRITERIA
 
 # JOBS exposes j for the job, a for the displayed result, and current_assessment for the desired check.
 # The worker supplies its own a when evaluating the current assessment.
+# No COALESCE in the join: row-level security keeps PostgreSQL from looking a row up by an expression that has one, and it
+# reads every assessment of the workspace instead.
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
     AND current_assessment.workspace_id = j.workspace_id
 LEFT JOIN assessments a ON a.version = CASE
     WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
     WHEN current_assessment.state IN ('queued', 'running', 'error', 'superseded')
-        THEN COALESCE(j.previous_assessment_version, j.current_version)
+        AND j.previous_assessment_version IS NOT NULL THEN j.previous_assessment_version
     ELSE j.current_version
 END AND a.workspace_id = j.workspace_id"""
 
@@ -37,6 +39,10 @@ APPLICATIONS = f"{DECIDED} AND NOT ({SKIPPED})"
 OPEN = f"{AWAITING_DECISION} AND {ON_BOARD}"
 INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
+# Screening marks a job the first time a result puts it in the inbox. Most jobs never get there, so the inbox starts from
+# the marked or restored ones, through the jobs_seen index, instead of reading every result.
+SURFACED = "(j.surfaced_at IS NOT NULL OR j.restore_override IS NOT NULL)"
+SEEN = f"({SURFACED} OR {DECIDED})"
 AUTOMATED = "j.restore_override IS NULL"
 LOCATION_SCOPE = "a.result->>'location_scope'"
 POSTING_UNVERIFIED = "(a.result ? 'detail_pending')"
@@ -68,7 +74,7 @@ SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT 
     OR COALESCE({LOCATION_SCOPE}='eligible', NOT EXISTS (
         SELECT FROM jsonb_array_elements(a.result->'unknowns') u
         WHERE u->>'criterion' IN {LOCATION_CRITERIA})))"""
-TO_REVIEW = f"""{UNACTED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
+TO_REVIEW = f"""{UNACTED} AND {SURFACED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
     AND {POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
     OR j.restore_override IS NOT NULL)"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'

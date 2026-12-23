@@ -14,8 +14,8 @@ from .api_responses import (ApplicationReport, ApplicationSaved, JobBrowse, JobD
                             Restored, ScreeningFeedback, SkillAnalysis, SkillReport, Skipped)
 from .config import model_configured
 from .queues import (APPLICATIONS, DECIDED, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE,
-                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, SCREENED_OUT, SKIPPED,
-                     TO_REVIEW, VISIBLE)
+                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, SCREENED_OUT, SEEN,
+                     SKIPPED, TO_REVIEW, VISIBLE)
 from .job_store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES, UNDONE_DECISION_EVENTS,
                         record_status)
 from .store import db
@@ -157,14 +157,7 @@ def saved_reason(job):
 
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
 def review_ads(*, same_fingerprint=False):
-    terms = "split_part(j.review_fingerprint,':',1)"
-    candidates = f"AND {terms}=%(terms)s" if same_fingerprint else f"""
-        AND {terms} IN (
-            SELECT split_part(review_fingerprint,':',1) FROM jobs
-            WHERE review_fingerprint IS NOT NULL
-            GROUP BY 1 HAVING count(*)>1
-        )
-    """
+    candidates = "AND split_part(j.review_fingerprint,':',1)=%(terms)s" if same_fingerprint else ""
     return f"""
     SELECT *, bool_and(undecided) OVER (PARTITION BY group_key) AS in_review
     FROM (
@@ -182,7 +175,7 @@ def review_ads(*, same_fingerprint=False):
                         {LOCATION_SCOPE})::text
                     ELSE j.id END AS group_key
         {JOBS} {WORK_LOCATION_JOIN}
-        WHERE j.review_fingerprint IS NOT NULL {candidates}
+        WHERE j.review_fingerprint IS NOT NULL AND {SEEN} {candidates}
           AND (({TO_REVIEW}) OR ({DECIDED}))
     ) variants
 """
