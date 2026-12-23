@@ -274,6 +274,19 @@ def test_unconfirmed_location_evidence_leaves_the_posting_at_both_filters(board,
     assert search.isdisjoint(confirmed)
 
 
+@pytest.mark.parametrize("address,area,outcome,scope", [
+    ("Remote from Romania", "RO", "excluded", "excluded"),
+    ("Any international location (remote)", "anywhere", "continue", "eligible"),
+])
+def test_an_address_field_can_state_a_remote_hiring_area(address, area, outcome, scope):
+    raw = {"jobPosting": {"jobLocationType": "TELECOMMUTE", "jobLocation": {"address": address}}}
+    option = remote(f"TELECOMMUTE\n{address}", area)
+    result, card, board_read, description, *_ = run("teamtailor", raw, "Type: Remote", [option], "BR", ["remote"])
+    assert (result.outcome, card["location_scope"]) == (outcome, scope)
+    facts = index_match.index_facts(board_read, description, PostingFacts())
+    assert graph.check(facts, Settings(residence="BR", work_arrangements=["remote"])).outcome == outcome
+
+
 @pytest.mark.parametrize("name", POSTINGS)
 def test_postings_once_misread(name):
     *posting, outcome = POSTINGS[name]

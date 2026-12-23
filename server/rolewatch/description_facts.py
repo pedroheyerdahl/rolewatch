@@ -404,21 +404,39 @@ def location_silent(posting):
     return True
 
 
+def disputed_postal_regions(claim: Claim[WorkOption]) -> set[str]:
+    """Countries an address's region names when it contradicts that address's explicit country."""
+    refs, quotes = claim.ref.split(", "), claim.quote.splitlines()
+    if len(refs) != len(quotes):
+        return set()
+    fields = dict(zip(refs, quotes, strict=True))
+    disputed = set()
+    for ref, value in fields.items():
+        if ref.startswith("jobPosting.jobLocation") and ref.endswith(".address.addressCountry"):
+            country = country_data.country_code(value)
+            region = country_data.region(fields.get(ref.removesuffix("Country") + "Region", ""))
+            if country and region and country not in region:
+                disputed.update(region)
+    return disputed
+
+
 def location_sources(board: PostingFacts, read: PostingFacts | None) -> tuple[PostingFacts, PostingFacts | None]:
     """Validate a location read before letting it replace the structured board options."""
     if read is None or not read.work_options.claims:
         return board, read
     options = read.work_options
-    # A structured postal address that did not place a remote offer cannot establish a hiring area on its own.
-    # Keep the board's remote option and accept a separately cited invitation in the description.
-    addresses = {claim.quote for claim in board.work_options.claims
-                 if claim.value.mode == "remote" and claim.value.worksites
-                 and not (claim.value.hiring_area or claim.value.worksite_countries)
-                 and "jobPosting.jobLocation" in claim.ref and ".address" in claim.ref}
+    # A region in an address that contradicts its explicit country cannot widen a remote hiring area.
+    addresses = {
+        claim.quote: disputed for claim in board.work_options.claims
+        if claim.value.mode == "remote" and claim.value.worksites
+        and not (claim.value.hiring_area or claim.value.worksite_countries)
+        and (disputed := disputed_postal_regions(claim))
+    }
     if addresses:
         claims = [claim for claim in options.claims
                   if not (claim.source == "board_field" and claim.quote in addresses
-                          and claim.value.mode == "remote" and claim.value.hiring_area)]
+                          and claim.value.mode == "remote" and isinstance(claim.value.hiring_area, list)
+                          and addresses[claim.quote].intersection(claim.value.hiring_area))]
         if len(claims) != len(options.claims):
             options = options.model_copy(update={"claims": claims})
             read = read.model_copy(update={"work_options": options})
