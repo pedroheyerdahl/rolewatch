@@ -448,8 +448,8 @@ that wants more than its first 4,000 openings reads every embedding. Triggers on
 open opening shows, and the code if its embedding is there. An embedding pass fills the
 other codes.
 Before each embedding pass the worker builds any missing index in
-`index_match.search_indexes`, `CONCURRENTLY` so crawls keep writing, rebuilds one an
-interrupted build left invalid. It logs
+`index_match.search_indexes` concurrently so crawls keep writing, and rebuilds any
+index that an interrupted build left invalid. It logs
 `index_search_index_building` and `index_search_index_built`, or
 `index_search_index_failed`, after which the next pass retries.
 
