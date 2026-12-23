@@ -18,9 +18,10 @@ from rolewatch.criteria import SearchCriteria
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
 Work History
-Staff Engineer | Example Company
+Staff Engineer | Example Company | Porto
 • Built production retrieval services and
   shipped a hybrid search API.
+Staff Engineer | Example Company
 • Led evaluation for deployed agent workflows.
 Education
 • Completed a technical course at Example University.
@@ -44,10 +45,15 @@ def resume_model(monkeypatch):
             return {"skills": ["Python", "SQL"]}
         return {
             "languages": ["English (C1) – fluent", "Spanish"],
-            "work_history": [{"title": "Staff Engineer", "company": "Example Company", "responsibilities": [
-                {"source": EVIDENCE[0], "rewrite": "Shipped a hybrid search API with production retrieval services."},
-                {"source": EVIDENCE[1], "rewrite": "Evaluated deployed agent workflows."},
-            ]}],
+            "work_history": [
+                {"title": "Staff Engineer", "company": "Example Company", "location": "Porto", "responsibilities": [
+                    {"source": EVIDENCE[0], "rewrite": "Shipped a hybrid search API with production retrieval services."},
+                ]},
+                {"title": "Staff Engineer", "company": "Example Company", "responsibilities": [
+                    {"source": EVIDENCE[0], "rewrite": "Created a hybrid search API."},
+                    {"source": EVIDENCE[1], "rewrite": "Evaluated deployed agent workflows."},
+                ]},
+            ],
         }
 
     monkeypatch.setattr(resume, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=suggest))
@@ -236,6 +242,7 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     drafted = response.json()
     assert drafted["languages"] == ["English", "Spanish"]
     role, = drafted["work_history"]
+    assert role["location"] == "Porto"
     assert role["responsibilities"] == [
         "Shipped a hybrid search API with production retrieval services.", "Evaluated deployed agent workflows.",
     ]
@@ -250,7 +257,7 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     assert api_client.get("/api/profile").json()["languages"] == [*manual_languages, "spanish"]
     assert drafted["work_source_quotes"] == {role["id"]: EVIDENCE}
     assert {fact["text"] for fact in first["facts"]} == {
-        "Work: Staff Engineer · Example Company", *role["responsibilities"],
+        "Work: Staff Engineer · Example Company · Porto", *role["responsibilities"],
     }
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
