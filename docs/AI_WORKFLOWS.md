@@ -367,6 +367,15 @@ latency, and provider spend. The private panel combines openings the owner
 applied to and screened openings that stayed visible. Only the synthetic panel
 and its provider recordings are committed.
 
+The synthetic replay checks each brief's per-title dense recall at 10
+against the 40% recall floor. Larger cuts can include the entire synthetic
+pool regardless of order. Headline errors count missed positives and admitted
+known negatives at 10. The synthetic check exercises per-title similarity.
+The joined-title dense and fused results are diagnostics. The synthetic
+snapshot has no confirmed-location boost. The private comparisons and paired
+[matching review](job-index-rollout/idx-8-matching-review.md) retain their own
+candidate cuts.
+
 Build the board-filtered matching panel from the local database that holds the
 frozen experiment. The panel freezes which openings the location, work
 arrangement, and eligibility rules keep. Openings with missing board facts
