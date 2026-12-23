@@ -96,6 +96,10 @@ STEPS = {
         "index_dedup.DEDUP_DIFFERENT", "index_dedup.DEDUP_CANDIDATE_LIMIT", "index_dedup.DEDUP_CLOSED_DAYS",
         "index_dedup.DEDUP_DESCRIPTION_CHARS",
     ),
+    "site_publisher": (
+        "site_publisher.PROMPT", "site_publisher.SitePublisher", "site_publisher.PUBLISHER_MODEL",
+        "site_publisher.PUBLISHER_DESCRIPTION_CHARS", "boards.jsonld.EMPLOYER_SAMPLE",
+    ),
     "source_discovery_planner": (
         "source_discovery.PROMPT", "source_discovery.SourcePlan", "source_discovery.PLANNER_MODEL",
         "source_discovery.PLAN_HISTORY", "source_discovery.PLAN_HISTORY_DAYS",

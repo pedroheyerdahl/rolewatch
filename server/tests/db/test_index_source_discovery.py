@@ -631,8 +631,11 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
 
 
 def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable_database, jsonld_site, monkeypatch):
-    from rolewatch import index_harvest
+    from rolewatch import index_harvest, site_publisher
 
+    judged = []
+    monkeypatch.setattr(site_publisher, "read_publisher", lambda host, _jobs: judged.append(host)
+                        or site_publisher.SitePublisher(reason="", publisher="employer"))
     jsonld_site.pages["https://geblokkeerd.nl/robots.txt"] = 403
     monkeypatch.setattr(index_harvest, "wdc_domains", lambda release: [
         "werkenbij.vanderzee.nl", "dewolffwerkt.nl", "geblokkeerd.nl", "indeed.co.uk", "myworkdayjobs.com", "co.uk"])
@@ -646,6 +649,7 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable
     # A registered site is validated again, so a job sitemap it adds is found, and its known ones are not repeated.
     assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "validated": 2, "new": 0,
                                                               "rejected_earlier": 1}
+    assert judged == ["werkenbij.vanderzee.nl"]  # Its first verdict stands, and the other site needed no read.
     # Until the harvest completes, a restart skips the sites it validated, whose sources are sitemap URLs.
     assert index_harvest.harvest("WDC-2024-12")["jsonld"] == {"candidates": 3, "decided_earlier": 2,
                                                               "rejected_earlier": 1}

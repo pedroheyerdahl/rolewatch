@@ -245,7 +245,7 @@ def _sample(pages, read):
     return [read[page] for page in pages]
 
 
-def _discover_host(host, robots=None):
+def _discover_host(host, robots, reposts):
     """The host's job sitemaps. A sitemap or sample page that fails is passed over, so one broken file elsewhere on
     the site does not hide the job sitemaps."""
     if robots is None:
@@ -270,13 +270,15 @@ def _discover_host(host, robots=None):
     jobs = [row["jobPosting"] for row in _sample(pages[:EMPLOYER_SAMPLE], read) if row]
     if not jobs:
         raise ValueError(f"{host} answered no JobPosting in its employer sample")
-    is_aggregator = aggregator(jobs)
+    is_aggregator = reposts(host, jobs)
     name = host if is_aggregator else Counter(organization(job) for job in jobs).most_common(1)[0][0]
     return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in found]
 
 
-def discover(domain, *, job_leads=()):
+def discover(domain, *, job_leads=(), reposts=lambda _host, jobs: aggregator(jobs)):
     """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register.
+
+    `reposts` decides from a host and its sampled postings whether the site is an aggregator.
 
     A site may serve its sitemaps only on the www host, because the bare domain has nothing to read, does not
     resolve, or has no certificate. A network or server error on both hosts is transient, so the harvest tries again."""
@@ -305,7 +307,7 @@ def discover(domain, *, job_leads=()):
     errors = []
     for host in dict.fromkeys((domain, "www." + domain.removeprefix("www."))):
         try:
-            return _discover_host(host, lead_robots.get(host))
+            return _discover_host(host, lead_robots.get(host), reposts)
         except (OSError, ValueError) as exc:
             if isinstance(exc, SiteBlocked) and not errors:
                 raise  # The main host refuses the crawler, so the site is blocked.
