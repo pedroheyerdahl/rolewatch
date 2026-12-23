@@ -94,18 +94,20 @@ export default function Workspace({
   const isPreferences = tab === SETTINGS_TABS.preferences;
   const isJobQueue = Object.values(JOB_VIEWS).some(({ href }) => pathname === href);
   const inInbox = pathname === JOB_VIEWS.review.href;
-  const inScreenedOut = pathname === JOB_VIEWS.screened_out.href;
+  const followsRevision = [JOB_VIEWS.screened_out.href, JOB_VIEWS.applications.href].some(
+    (href) => pathname === href,
+  );
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
-  const status = useMatchingStatus(inInbox, inInbox || inScreenedOut, waitingForBanner);
+  const status = useMatchingStatus(inInbox, inInbox || followsRevision, waitingForBanner);
   const { data: matching, refetch: refetchMatching } = status;
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    if (inScreenedOut || (!inInbox && waitingForBanner))
+    if (followsRevision || (!inInbox && waitingForBanner))
       void refetchMatching({ cancelRefetch: false });
-  }, [inInbox, inScreenedOut, pathname, refetchMatching, waitingForBanner]);
+  }, [inInbox, followsRevision, pathname, refetchMatching, waitingForBanner]);
   // Keep the banner once the first search completes, whichever page is open.
   if (matching?.onboarding.search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
   const countsQuery = useQuery(jobCountsQuery());

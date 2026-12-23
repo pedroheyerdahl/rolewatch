@@ -877,6 +877,36 @@ test('Screened out receives new results during an active search', async ({ page 
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
 });
 
+test('Applications refreshes the posting badge after a closure and reopening', async ({ page }) => {
+  await page.clock.install();
+  let revision = 0;
+  let closed = false;
+  const job = () => ({
+    ...pollingJob,
+    status: 'Submitted',
+    posting_status: closed ? 'Closed' : null,
+  });
+  await mockMatching(page, () => matchingStatus(false, String(revision)));
+  await mockBrowse(
+    page,
+    () => [job()],
+    () => String(revision),
+  );
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: job() }));
+  await page.goto('/applications');
+  await expect(page.getByRole('button', { name: /Data Engineer.*Submitted/ })).toBeVisible();
+
+  closed = true;
+  revision++;
+  await page.clock.fastForward(31_000);
+  await expect(page.getByRole('button', { name: /Data Engineer.*Closed/ })).toBeVisible();
+
+  closed = false;
+  revision++;
+  await page.clock.fastForward(31_000);
+  await expect(page.getByRole('button', { name: /Data Engineer.*Submitted/ })).toBeVisible();
+});
+
 test('focusing the inbox refreshes an application changed elsewhere', async ({ page }) => {
   let submitted = false;
   const job = { ...pollingJob, outcome: 'plausible' };

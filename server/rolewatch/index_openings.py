@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from .boards import FEEDS, ats_identity_key
 from . import employer_names, index_text, index_version
-from .job_store import identity_keys, keep_one_job
+from .job_store import identity_keys, keep_one_job, revise_inboxes
 
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
 DEDUP_PAIRS_PER_OPENING = 20
@@ -52,7 +52,7 @@ def merge_repeat(conn, opening_id, into_id, method, evidence):
     return merge_openings(conn, opening_id, into_id, method, evidence)
 
 
-def merge_openings(conn, opening_id, into_id, method, evidence):
+def merge_openings(conn, opening_id, into_id, method, evidence, *, revisions=None):
     """Move a newer opening's postings, sources, identity keys and workspace jobs to an older opening. Returns whether
     it merged."""
     rows = conn.execute("""SELECT id,state,identity_keys FROM rolewatch_index.openings
@@ -82,20 +82,24 @@ def merge_openings(conn, opening_id, into_id, method, evidence):
                     FROM rolewatch_index.openings n WHERE o.id=%s AND n.id=%s""", (into_id, opening_id))
     conn.execute("""UPDATE rolewatch_index.openings SET state='merged',merged_into=%s,
                         dedup_checked_at=COALESCE(dedup_checked_at,now()) WHERE id=%s""", (into_id, opening_id))
-    refresh_openings(conn, [into_id])
+    affected = set() if revisions is None else revisions
+    refresh_openings(conn, [into_id], revisions=affected)
     # Screening locks an account's jobs in this order too.
     conn.execute("SELECT 1 FROM jobs WHERE opening_id IN (%s,%s) ORDER BY workspace_id,id FOR UPDATE", (opening_id, into_id))
-    conn.execute("UPDATE jobs SET opening_id=%s WHERE opening_id=%s", (into_id, opening_id))
-    keep_one_job(conn, [into_id])
+    affected.update(row["workspace_id"] for row in conn.execute(
+        "UPDATE jobs SET opening_id=%s WHERE opening_id=%s RETURNING workspace_id", (into_id, opening_id)))
+    keep_one_job(conn, [into_id], revisions=affected)
     conn.execute("""INSERT INTO rolewatch_index.opening_merges
                         (opening_id,into_id,method,evidence,keys_added,posting_keys)
                     VALUES (%s,%s,%s,%s,%s,%s)""",
                  (opening_id, into_id, method, Jsonb(evidence),
                   sorted(set(opening["identity_keys"]) - set(into["identity_keys"])), posting_keys))
+    if revisions is None:
+        revise_inboxes(conn, affected)
     return True
 
 
-def refresh_openings(conn, opening_ids):
+def refresh_openings(conn, opening_ids, *, revisions=None):
     """Show the latest live posting, or retain the last observation for a closed opening.
 
     Writers save several sources at once. Each locks the openings first, so it decides from the postings the other
@@ -124,8 +128,16 @@ def refresh_openings(conn, opening_ids):
             )
         )
         WHERE o.id=old.id AND old.id=ANY(%s)
-        RETURNING o.state
+        RETURNING o.id,o.state,(old.state='open')<>(o.state='open') AS changed
     """, (opening_ids, list(FEEDS), opening_ids)).fetchall()
+    changed = [row["id"] for row in rows if row["changed"]]
+    if changed:
+        affected = {row["workspace_id"] for row in conn.execute(
+            "SELECT DISTINCT workspace_id FROM jobs WHERE opening_id=ANY(%s)", (changed,))}
+        if revisions is None:
+            revise_inboxes(conn, affected)
+        else:
+            revisions.update(affected)
     return sum(row["state"] == "closed" for row in rows)
 
 
@@ -151,9 +163,15 @@ def unmerge_opening(conn, opening_id):
     conn.execute("""UPDATE rolewatch_index.posting_presence SET opening_id=%s
                     WHERE opening_id=%s AND posting_key=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
     # A workspace job that started from a returned posting follows it, also one that gave way to another job.
-    conn.execute("""UPDATE jobs SET opening_id=%s WHERE (opening_id=%s OR opening_id IS NULL)
-                      AND posting->>'key'=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
-    keep_one_job(conn, [opening_id])
+    affected = {row["workspace_id"] for row in conn.execute(
+        """WITH returning_jobs AS (
+               SELECT workspace_id,id FROM jobs WHERE (opening_id=%s OR opening_id IS NULL)
+               AND posting->>'key'=ANY(%s) ORDER BY workspace_id,id FOR UPDATE
+           )
+           UPDATE jobs j SET opening_id=%s FROM returning_jobs r
+           WHERE (j.workspace_id,j.id)=(r.workspace_id,r.id) RETURNING j.workspace_id""",
+        (into_id, merge["posting_keys"], opening_id))}
+    keep_one_job(conn, [opening_id], revisions=affected)
     returned = {key for row in moved for key in posting_identity_keys(row["posting"])}
     held = [row["posting"] for row in conn.execute(
         "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,))]
@@ -166,8 +184,9 @@ def unmerge_opening(conn, opening_id):
     conn.execute("""UPDATE rolewatch_index.openings SET merged_into=NULL,
                         identity_keys=ARRAY(SELECT DISTINCT unnest(identity_keys || %s::text[]) ORDER BY 1)
                     WHERE id=%s""", (sorted(returned), opening_id))
-    refresh_openings(conn, [into_id, opening_id])
+    refresh_openings(conn, [into_id, opening_id], revisions=affected)
     conn.execute("UPDATE rolewatch_index.opening_merges SET reversed_at=now() WHERE id=%s", (merge["id"],))
+    revise_inboxes(conn, affected)
     return True
 
 

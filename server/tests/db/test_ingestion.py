@@ -907,7 +907,7 @@ def test_oversized_posting_description_is_truncated_before_screening(conn):
     listed, opening_id = list_in_index(conn, POSTING)
     conn.execute("RESET ROLE")
     source = conn.execute("SELECT * FROM rolewatch_index.sources WHERE url LIKE 'https://fixture.example/%'").fetchone()
-    index_store._save_postings(conn, source, [{**POSTING, "raw": {}, "description": "Own production agent workflows. " + "x" * 200_000}])
+    index_store._save_postings(conn, source, [{**POSTING, "raw": {}, "description": "Own production agent workflows. " + "x" * 200_000}], revisions=set())
     version = conn.execute("SELECT version FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["version"]
     assert version != listed[index_version.INDEX_BOARD_VERSION]
     index_openings.refresh_openings(conn, [opening_id])

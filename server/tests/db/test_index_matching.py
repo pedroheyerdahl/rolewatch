@@ -14,7 +14,7 @@ from openai import APIStatusError, RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch.criteria import criteria_from
-from rolewatch import (ai_route, api, api_jobs, description_facts, graph, index_cascade, index_match, index_openings,
+from rolewatch import (ai_route, api, api_jobs, api_matching, description_facts, graph, index_cascade, index_match, index_openings,
                        index_sources, index_store, index_version, index_work, job_store, migrations, paid_usage,
                        screening_runs, stops, store, worker, workspace_store)
 from rolewatch.ai_steps import digests, reading_digests
@@ -220,6 +220,35 @@ def match_search(boards, monkeypatch):
         return tasks
 
     return run, profile, screen
+
+
+def test_a_source_batch_invalidates_inboxes_once_for_closures_and_reopenings(match_search, boards, monkeypatch):
+    run, _, screen = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    run()
+    assert len(screen()) == 3
+    unrelated = new_workspace("user_unrelated")
+
+    def browse(workspace):
+        with store.bind_workspace(workspace):
+            jobs = api_jobs.browse_jobs(10, 0, "recommended",
+                                      api_jobs.job_filters(status=[], title=[], place=[], queue="review"))
+            status = api_matching.matching_status()
+        assert jobs["inbox_revision"] == status["inbox_revision"]
+        return int(status["inbox_revision"]), {job["title"] for job in jobs["jobs"]}
+
+    initial, _ = browse(LOCAL_WORKSPACE_ID)
+    unrelated_before = browse(unrelated)
+    boards.rows[BOARD] = [listing(2), listing(3)]
+    crawl(12)
+    assert browse(LOCAL_WORKSPACE_ID) == (initial + 1, {"Engineer 2", "Engineer 3"})
+    boards.rows[BOARD] = OSError("Board unavailable")
+    crawl(24)
+    assert browse(LOCAL_WORKSPACE_ID) == (initial + 1, {"Engineer 2", "Engineer 3"})
+    boards.rows[BOARD] = [listing(1), listing(3)]
+    crawl(36)
+    assert browse(LOCAL_WORKSPACE_ID) == (initial + 2, {"Engineer 1", "Engineer 3"})
+    assert browse(unrelated) == unrelated_before
 
 
 def test_saving_preferences_prioritizes_queued_rechecks_without_replaying_them(match_search, monkeypatch):

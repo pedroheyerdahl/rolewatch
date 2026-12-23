@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
-from rolewatch import (ai_steps, api, api_profile, closure_audit, description_facts, employer, employer_names, graph,
+from rolewatch import (ai_steps, api, api_jobs, api_profile, closure_audit, description_facts, employer, employer_names, graph,
                        guest_preview, index_crawl, index_dedup, index_match, index_openings, index_retention,
                        index_sources, index_store, index_text, index_version, index_work, job_store, paid_usage,
                        read_reuse, screening_runs, source_http, stops, store, workspace_store)
@@ -74,6 +74,29 @@ def test_crawl_opens_versions_and_closes_only_after_a_complete_read(boards):
     assert openings() == {"Engineer 1": "open", "Engineer 2": "closed"}
     source, = index_rows("SELECT consecutive_failures,last_yield FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "last_yield": 1}
+
+
+def test_concurrent_boards_advance_the_revision_only_when_the_last_posting_closes(boards):
+    workspace, _ = workspace_store.provision_workspace("user_reader", "reader@example.test")
+    with store.db(control=True) as conn:
+        opening = list_posting(conn, BOARD, index_posting(1))
+        alternate = list_posting(conn, OTHER_BOARD, index_posting(2))
+        assert index_openings.merge_openings(conn, alternate, opening, "model", {})
+        conn.execute("""INSERT INTO jobs(workspace_id,id,title,company,url,current_version,posting,opening_id)
+                        VALUES (%s,'job','Engineer','Acme','https://example.test','v1','{}',%s)""", (workspace, opening))
+
+    ready = Barrier(2, timeout=10)
+
+    def close(key):
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE posting_key=%s", (key,))
+            ready.wait()
+            return index_openings.refresh_openings(conn, [opening])
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(close, ("custom:1", "custom:2"))) == [0, 1]
+    with store.bind_workspace(workspace), store.db() as conn:
+        assert conn.execute("SELECT revision FROM inbox_revision").fetchone() == {"revision": 1}
 
 
 def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards):
@@ -1067,6 +1090,33 @@ def index_state(conn, opening_id):
 
 def dated_posting(number, day):
     return index_posting(number, raw={"publishedAt": f"2026-06-{day:02}T00:00:00+00:00"})
+
+
+def test_merge_and_unmerge_invalidate_the_workspace_with_only_the_moved_job(boards):
+    workspace, _ = workspace_store.provision_workspace("user_review", "review@example.test")
+    with store.db(control=True) as conn:
+        older = list_posting(conn, BOARD, index_posting(1))
+        moved = list_posting(conn, OTHER_BOARD, index_posting(2))
+        conn.execute("""INSERT INTO jobs(workspace_id,id,title,company,url,current_version,posting,opening_id,status)
+                        VALUES (%s,'job','Engineer','Acme','https://example.test','v1','{"key":"custom:2"}',%s,'Submitted')""",
+                     (workspace, moved))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (moved,))
+        index_openings.refresh_openings(conn, [moved])
+
+    def status():
+        with store.bind_workspace(workspace), store.db() as conn:
+            return (api_jobs.job_detail(conn, "job")["posting_status"],
+                    conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"])
+
+    before = status()
+    with store.db(control=True) as conn:
+        assert index_openings.merge_openings(conn, moved, older, "model", {})
+    after = status()
+    assert before == ("Closed", 1)
+    assert after == (None, 2)
+    with store.db(control=True) as conn:
+        assert index_openings.unmerge_opening(conn, moved)
+    assert status() == ("Closed", 3)
 
 
 def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn):

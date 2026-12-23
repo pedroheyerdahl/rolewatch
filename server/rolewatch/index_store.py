@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from .boards import FEEDS, ats_lead, is_jobgether_repost_board, workday
 from . import content_hash, description_facts, index_text, index_version
 from .index_text import MAX_DESCRIPTION_CHARS
-from .job_store import WORKDAY_PAGE, identity_keys, request_workday_pages
+from .job_store import WORKDAY_PAGE, identity_keys, request_workday_pages, revise_inboxes
 from .store import check_worker_stopping, db
 from .telemetry import event
 from .discovery_store import discovery_exact_presence, record_discovery_exact_checks
@@ -138,7 +138,7 @@ FIRST_BOARD_FACTS = """
 """
 
 
-def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
+def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None, revisions=None):
     """Store a posting as a version of the opening its identity keys resolve to. seen_at is when a daily dataset saw
     it; without it, our own read saw it now. A sighting settles a closure candidate.
 
@@ -162,7 +162,7 @@ def upsert_posting(conn, source_id, posting, *, version, facts, seen_at=None):
     for duplicate in matches[1:]:
         shared = set(duplicate["identity_keys"]) & set(keys) or page_identity_keys(
             posting, posting.get("application_url") if feed else posting["url"])
-        merge_openings(conn, duplicate["id"], opening["id"], "identity_key", {"keys": sorted(shared)})
+        merge_openings(conn, duplicate["id"], opening["id"], "identity_key", {"keys": sorted(shared)}, revisions=revisions)
     published = published_time(posting.get("raw") or {})
     new_opening = opening is None
     if new_opening:
@@ -221,7 +221,7 @@ def _listed_openings(conn, source_id, posting_keys):
         WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present""", (source_id, list(posting_keys)))}
 
 
-def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=(), complete_read=None):
+def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_keys=(), complete_read=None, revisions=None):
     """Close the postings whose own page this read found gone, and, when listed_keys holds what the source listed
     before a complete read, the ones the read no longer lists. Returns the count closed and whether the read's
     closures were held.
@@ -255,7 +255,7 @@ def close_absent(conn, source_id, listed_keys, present_ids, read_keys, *, gone_k
                          WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, gone_keys))
         absent = set()
     affected = sorted(absent | gone)
-    return refresh_openings(conn, affected), held
+    return refresh_openings(conn, affected, revisions=revisions), held
 
 
 def _pause(conn, source_id):
@@ -272,7 +272,7 @@ def _paused_reason(reason, kind, error=None):
     return f"{reason}: {kind}{cause}"
 
 
-def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
+def close_removed(conn, source_id, removed_keys, present_ids, read_keys, *, revisions):
     """Close the ads a change feed reports removed. Returns the count closed and whether the batch was held.
 
     A batch that would close most of what the source lists is held: the source is paused for review and closes
@@ -287,7 +287,7 @@ def close_removed(conn, source_id, removed_keys, present_ids, read_keys):
         _pause(conn, source_id)
         return 0, True
     # Every removed ad is marked absent, also when another ad keeps its opening open.
-    return close_absent(conn, source_id, [], present_ids, read_keys, gone_keys=removed)
+    return close_absent(conn, source_id, [], present_ids, read_keys, gone_keys=removed, revisions=revisions)
 
 
 def details_due(conn, source, age):
@@ -547,7 +547,7 @@ def _seen_versions(conn, source, postings, versions):
     return seen
 
 
-def _save_postings(conn, source, postings, fetched=None, seen_at=None):
+def _save_postings(conn, source, postings, fetched=None, seen_at=None, *, revisions):
     """Save a read's postings. Returns the openings they belong to now, the ones to refresh, their leads, and the
     counts for the step. fetched names the fresh details on a read that can reuse stored postings.
     None means this source returned full postings directly.
@@ -578,7 +578,7 @@ def _save_postings(conn, source, postings, fetched=None, seen_at=None):
             continue
         opening_id, opened, versioned = upsert_posting(conn, source["id"], posting, version=versions[posting["key"]],
                                                        facts=index_version.read_board_facts(kind, posting),
-                                                       seen_at=seen_at and seen_at.get(posting["key"]))
+                                                       seen_at=seen_at and seen_at.get(posting["key"]), revisions=revisions)
         saved.add(opening_id)
         counts["new_openings"] += opened
         counts["new_versions"] += versioned
@@ -629,7 +629,7 @@ def save_feed_rows(source, postings, seen_at):
     mark_feed_candidates reopens those the file lists without usable content. The rows save in one transaction, again if it deadlocked, and lock the postings they compare against, so a
     closure our read commits meanwhile wins over an older sighting. A site retired meanwhile, as a case twin, saves
     nothing: its board's other spelling gets the next file's rows."""
-    def save(conn):
+    def save(conn, revisions):
         if not _lock_unretired(conn, source["id"]):
             return {"seen": 0, "skipped": len(postings), "new_openings": 0, "new_versions": 0, "new_sources": 0}
         held = {row["posting_key"]: row for row in conn.execute("""
@@ -645,8 +645,8 @@ def save_feed_rows(source, postings, seen_at):
 
         fresh = [posting for posting in postings if (row := held.get(posting["key"])) is None
                  or is_fresh(row, seen_at[posting["key"]])]
-        present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at)
-        refresh_openings(conn, sorted(changed))
+        present, changed, _, counts = _save_postings(conn, source, fresh, seen_at=seen_at, revisions=revisions)
+        refresh_openings(conn, sorted(changed), revisions=revisions)
         return {"seen": len(present), "skipped": len(postings) - len(fresh), **counts}
 
     return _write(save)[0]
@@ -746,7 +746,7 @@ def _lock_unretired(conn, source_id):
 
 def record_closure_checks(source, candidates, checks):
     """Save page checks for postings still in the same missing-feed episode at the same version."""
-    def save(conn):
+    def save(conn, revisions):
         if not _lock_unretired(conn, source["id"]):
             return {}
         rows = conn.execute("""
@@ -763,17 +763,17 @@ def record_closure_checks(source, candidates, checks):
             if all(row[field] == candidates[key][field] for field in ("version", "feed_missing_since", "last_seen")):
                 current[key] = checks[key]
         live = {key: posting for key, (_, posting) in current.items() if posting is not None}
-        present, changed, _, _ = _save_postings(conn, source, list(live.values()))
+        present, changed, _, _ = _save_postings(conn, source, list(live.values()), revisions=revisions)
         conn.execute("""UPDATE rolewatch_index.posting_presence SET last_seen=now(),feed_missing_since=NULL,feed_misses=0,
                             check_due_at=NULL
                         WHERE source_id=%s AND posting_key=ANY(%s)""", (source["id"], list(live)))
         closed, _ = close_absent(conn, source["id"], [], present, [posting["key"] for posting in live.values()],
-                                 gone_keys=current.keys() - live.keys())
+                                 gone_keys=current.keys() - live.keys(), revisions=revisions)
         conn.execute("""UPDATE rolewatch_index.posting_presence p SET exact_checked_at=c.at
                         FROM unnest(%s::text[],%s::timestamptz[]) AS c(key,at)
                         WHERE p.source_id=%s AND p.posting_key=c.key""",
                      (list(current), [started for started, _ in current.values()], source["id"]))
-        refresh_openings(conn, sorted(changed))
+        refresh_openings(conn, sorted(changed), revisions=revisions)
         return {"checked_live": len(live), "checked_closed": closed}
 
     return _write(save)[0]
@@ -785,7 +785,7 @@ def _platform_down(conn, kind):
                         (PLATFORM_DOWN_BOARDS, kind)).fetchone()["down"]
 
 
-def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, board_gone=False):
+def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, board_gone=False, revisions=None):
     if step["state"] != "complete":
         # A source paused for review keeps its cleared count, so a read that started before the pause and fails after
         # it cannot make it look failure-paused.
@@ -803,7 +803,7 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, board
         if failures == SOURCE_FAILURE_LIMIT:
             event("index_source_paused", level="warn", reason=_paused_reason("repeated_failures", source["kind"], error))
         elif board_gone and failures >= SOURCE_RETIRE_FAILURES:
-            step = {**step, "closed": step["closed"] + _retire(conn, source)}
+            step = {**step, "closed": step["closed"] + _retire(conn, source, revisions=revisions)}
     # Lock the run only to commit, so a long write never holds it while the source's postings save.
     check_crawl_claim(conn, run, lock=True)
     conn.execute("""INSERT INTO rolewatch_index.crawl_steps
@@ -813,12 +813,12 @@ def _record_step(conn, run, source, step, error, duration_ms, write_ms, *, board
                   step["closed"], error, duration_ms, write_ms))
 
 
-def _retire(conn, source):
+def _retire(conn, source, *, revisions):
     """Stop reading a board its provider still answers as gone on the retries after its pause, and close what it
     listed, which no read would close otherwise. A retired source is never read again. Returns the count closed."""
     keys = [row["posting_key"] for row in conn.execute(
         "SELECT posting_key FROM rolewatch_index.posting_presence WHERE source_id=%s AND present", (source["id"],))]
-    closed, _ = close_absent(conn, source["id"], [], set(), [], gone_keys=keys)
+    closed, _ = close_absent(conn, source["id"], [], set(), [], gone_keys=keys, revisions=revisions)
     # No read is newer than infinity, so a read another run began before this one saves nothing either.
     conn.execute("""UPDATE rolewatch_index.sources SET state='retired',read_started_at='infinity',updated_at=now()
                     WHERE id=%s""", (source["id"],))
@@ -862,7 +862,9 @@ def _write(save):
     for attempt in range(DEADLOCK_ATTEMPTS):
         try:
             with db(control=True) as conn:
-                result = save(conn)
+                revisions = set()
+                result = save(conn, revisions)
+                revise_inboxes(conn, revisions)
             return result, round((monotonic() - started) * 1000)
         except DeadlockDetected:
             if attempt == DEADLOCK_ATTEMPTS - 1:
@@ -895,7 +897,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
     that the board itself no longer exists."""
     write_started = monotonic()
 
-    def save(conn):
+    def save(conn, revisions):
         closed, held, skipped = 0, False, set(without_posting)
         protected = set()
         empty = {"seen": 0, "new_openings": 0, "new_versions": 0, "closed": 0, "feed_leads": 0, "new_sources": 0}
@@ -925,7 +927,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             gone_keys = set(gone) - protected
             fresh = set(fetched) - protected if protected and fetched is not None else fetched
             with _crawl_write_phase(source, "save_postings"):
-                present, changed, leads, counts = _save_postings(conn, source, accepted, fresh)
+                present, changed, leads, counts = _save_postings(conn, source, accepted, fresh, revisions=revisions)
             counts["feed_leads"] = len(leads)
             with _crawl_write_phase(source, "close_absent"):
                 listed, exact = discovery_exact_presence(conn, source, listed)
@@ -933,9 +935,10 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                 preserved = _listed_openings(conn, source["id"], protected) if protected else set()
                 closed, held = close_absent(conn, source["id"], listed, present | preserved,
                                             [*keys, *protected, *(exact - gone_keys)],
-                                            gone_keys=gone_keys, complete_read=read if complete else None)
+                                            gone_keys=gone_keys, complete_read=read if complete else None,
+                                            revisions=revisions)
             with _crawl_write_phase(source, "refresh_openings"):
-                refresh_openings(conn, sorted(changed))
+                refresh_openings(conn, sorted(changed), revisions=revisions)
             seen = len(present)
         _record_pages_without_posting(conn, source["id"], skipped - protected, keys, set(retry) - protected)
         if complete:
@@ -951,7 +954,7 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             return {**step, "held_for_review": held}
         with _crawl_write_phase(source, "record_step"):
             _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
-                         board_gone=board_gone)
+                         board_gone=board_gone, revisions=revisions)
         return {**step, "held_for_review": held}
 
     with _crawl_write_phase(source, "transaction"):
@@ -968,19 +971,20 @@ def record_changes(run, source, postings, removed_keys, through, read):
     time advances the source to it, unless its closures were held for review."""
     batch_keys = [posting["key"] for posting in postings]
 
-    def save(conn):
+    def save(conn, revisions):
         listed = read["listed"] if removed_keys is None and "listed" in read else (
             _listed_keys(conn, source["id"]) if removed_keys is None else None)
         with _crawl_write_phase(source, "save_postings"):
-            present, changed, leads, counts = _save_postings(conn, source, postings)
+            present, changed, leads, counts = _save_postings(conn, source, postings, revisions=revisions)
         with _crawl_write_phase(source, "refresh_openings"):
-            refresh_openings(conn, sorted(changed))
+            refresh_openings(conn, sorted(changed), revisions=revisions)
         saved, keys = read.get("saved", set()) | present, read.get("keys", set()) | set(batch_keys)
         with _crawl_write_phase(source, "close_absent"):
             if removed_keys is None:
-                closed, held = (close_absent(conn, source["id"], listed, saved, sorted(keys)) if through else (0, False))
+                closed, held = (close_absent(conn, source["id"], listed, saved, sorted(keys),
+                                            revisions=revisions) if through else (0, False))
             else:
-                closed, held = close_removed(conn, source["id"], removed_keys, present, batch_keys)
+                closed, held = close_removed(conn, source["id"], removed_keys, present, batch_keys, revisions=revisions)
         if through is not None and not held:
             count = conn.execute("""SELECT count(*) AS n FROM rolewatch_index.posting_presence
                                     WHERE source_id=%s AND present""", (source["id"],)).fetchone()["n"]
