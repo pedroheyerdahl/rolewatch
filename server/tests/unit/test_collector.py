@@ -184,6 +184,8 @@ def test_a_card_shows_the_boards_own_pay_words_or_the_amounts_its_facts_state():
         (ashby(None, {"minValue": 150000}, {"maxValue": 19.5, "interval": "1 HOUR"}), "USD From 150,000 per year | USD Up to 19.5 per hour"),
         (lever("Base pay varies.", min=3000, max=4000, currency="USD", interval="per-month-salary"), "USD 3,000 – 4,000 per month"),
         (lever("$90k and equity"), "$90k and equity"),
+        (lever("Up to £45ph DOE", min=0, max=0, currency="GBP", interval="per-hour-wage"), "Up to £45ph DOE"),
+        (lever(min=1, max=1, currency="USD", interval="per-month-salary"), None),
         # Some employers fill the pay field with company boilerplate.
         (lever("About us. " * 60), None),
         (("rippling", {"payRangeDetails": [{"rangeStart": 165000, "rangeEnd": 165000, "currency": "USD", "location": "Remote (United States)"}]}),

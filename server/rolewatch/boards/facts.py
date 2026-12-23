@@ -60,6 +60,7 @@ _AREA_LIST = re.compile(r"/|&|\+|\band\b|(?-i:\bor\b)", re.I)
 # Labels, compared by their letters, that a board or the collector fills in when a posting names no place.
 _NO_PLACE = frozenset({"na", "none", "tbd", "tba", "unspecified", "notspecified", "notdisclosed", "unavailable",
                        "multiplelocations", "variouslocations", "nationwide", "fromjobrequisition"})
+# One period, such as `1 YEAR`, `per-month-salary` or `HOURLY`. A multiple, such as Ashby's `2 WEEK`, is no period.
 _PERIOD = re.compile(r"(?:1\s+|per[\s_-]+)?(year|annual|month|week|day|dai|hour)(?:ly)?(?:[\s_-]+(?:salary|wage))?",
                      re.I)
 # An explicit list of types, such as `Full Time / Contractor`.
@@ -696,7 +697,8 @@ def pay(low, high, currency, period=None, market=None):
     # A market is a place label, such as `Remote (United States)`.
     if market_label and not (countries := code(label_part(market_label)[1])):
         raise Unattributed(market[0])
-    if not re.fullmatch(r"[A-Z]{3}", currency_code) or not (minimum or maximum) or (minimum and maximum and minimum > maximum):
+    # An amount of 0 or 1 fills a field the employer left out.
+    if not re.fullmatch(r"[A-Z]{3}", currency_code) or (maximum or minimum or 0) <= 1 or (minimum and maximum and minimum > maximum):
         return []
     used = [field for field, number in ((low, minimum), (high, maximum)) if number]
     used += [currency, *([period] if match else []), *([market] if market_label else [])]

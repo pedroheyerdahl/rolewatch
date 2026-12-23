@@ -154,7 +154,10 @@ def _lever_places(raw):
 
 
 def _lever_pay_text(raw):
-    text = "" if raw.get("salaryRange") else plain(raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))
+    pay = raw.get("salaryRange")
+    # A range left at 0 or 1 is no pay, so the words count.
+    stated = isinstance(pay, dict) and pay.get("max") not in (None, 0, 1)
+    text = "" if stated else plain(raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))
     # Some employers fill the pay field with company boilerplate.
     return text if len(text) <= 300 else ""
 
