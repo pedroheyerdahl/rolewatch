@@ -23,12 +23,12 @@ jobs:
           version: '0.10.9'
       - name: Audit Python lockfile
         run: |
-          # orjson 3.13.0 (latest release, no fix published) has four memory-safety advisories.
-          # We never import orjson: it arrives through langsmith/langgraph-sdk, and LangSmith
-          # tracing is off in prod (docs/OBSERVABILITY.md). Time-boxed ignore: drop it as soon as
-          # a fixed orjson ships, and the audit fails again after the expiry date below.
+          # The locked orjson 3.13.0 has four advisories with no fixed release available.
+          # The API and worker load it through langgraph-sdk with LangSmith tracing disabled.
+          # Screening runs in-process, and Rolewatch does not call the SDK's remote client.
+          # Update the lockfile and remove these exceptions when a compatible fix is published.
           if [ "$(date -u +%F)" \> "2027-01-31" ]; then
-            echo "orjson advisory ignore expired: update orjson or renew the exception" >&2
+            echo "orjson advisory exceptions expired: update orjson or reassess the four advisories" >&2
             exit 1
           fi
           uv export --locked --directory server --no-emit-project --quiet --output-file "$RUNNER_TEMP/python-requirements.txt"
