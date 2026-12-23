@@ -845,12 +845,14 @@ projection drops. Versions stored earlier keep their whole payload; there is no 
 would write about 9 GB to reclaim about 1 GB. A later table reload applies it.
 
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
-only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
+only open openings, so a search embedding no open opening's current posting uses goes at the next weekly sweep. At 14 days closed, an
 opening loses the versions no source shows, the saved description reads no kept posting shares, and its description past
 the 2,000-character excerpt dedup compares (`trimmed='excerpt'`): the
 version then points at the excerpt, stored as a text of its own. At 30 days, the end of dedup's window, the excerpt
 goes and a small record without text stays (`'record'`). At 90 days the opening, the openings merged into it, and every
-row naming them are deleted. Each run then deletes the description texts no version, workspace job or saved assessment input names any more. Never trimmed: an opening a workspace job
+row naming them are deleted. The weekly sweep also deletes the description texts no version, workspace job or saved
+assessment input names any more. Those two steps look through a whole table, and Railway bills what they read as
+memory, so they don't run daily. Never trimmed: an opening a workspace job
 links to, with its merged openings, and the postings the location benchmark's labels
 name (the worker image carries the labels for this). A posting read again under the same version gets its full text
 back. Saved reads are kept while any kept posting shares their text.
