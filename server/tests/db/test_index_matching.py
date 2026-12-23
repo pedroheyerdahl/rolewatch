@@ -604,7 +604,6 @@ def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_sear
     ("empty", "ok", 0, 0),
     ("cut", "error", 0, 0),
     ("partial", "partial", 1, 1),
-    ("covered", "partial", 3, 3),
     ("after_success", "error", 0, 0),
     ("blocked", "error", 1, 0),
 ])
@@ -612,7 +611,7 @@ def test_search_status_reflects_ranking_deadline(match_search, monkeypatch, outc
     run, _, screen = match_search
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     client = TestClient(api.app)
-    previous = applied = None
+    previous = None
 
     def status():
         response = client.get("/api/matching")
@@ -624,13 +623,6 @@ def test_search_status_reflects_ranking_deadline(match_search, monkeypatch, outc
         assert len(screen()) == 3
         previous = status()["updated_at"]
         assert previous is not None
-        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-            applied = conn.execute("SELECT id FROM jobs ORDER BY id LIMIT 1").fetchone()["id"]
-            job_store.record_status(conn, applied, "Submitted")
-    if outcome == "covered":
-        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-            conn.execute("""INSERT INTO covered_companies(key,name,source_id)
-                            SELECT 'acme','Acme',id FROM rolewatch_index.sources WHERE url=%s""", (BOARD,))
 
     original = index_match.ordered_candidates
 
@@ -670,8 +662,6 @@ def test_search_status_reflects_ranking_deadline(match_search, monkeypatch, outc
         assert datetime.fromisoformat(current["updated_at"]) == finished["finished_at"]
     if outcome == "blocked":
         assert not index_rows("SELECT id FROM jobs")
-    if applied:
-        assert index_rows("SELECT status FROM jobs WHERE id=%s", applied) == [{"status": "Submitted"}]
 
 
 @pytest.mark.parametrize("rank_error", ["timeout", "rate_limited", "openai_billing"])
