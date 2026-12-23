@@ -42,6 +42,7 @@ INBOX_CANDIDATE = f"""{AWAITING_DECISION}
 # Screening marks a job the first time a result puts it in the inbox. Most jobs never get there, so the inbox starts from
 # the marked or restored ones, through the jobs_seen index, instead of reading every result.
 SURFACED = "(j.surfaced_at IS NOT NULL OR j.restore_override IS NOT NULL)"
+# The jobs_seen index's own condition. A query names it so PostgreSQL can use that index.
 SEEN = f"({SURFACED} OR {DECIDED})"
 AUTOMATED = "j.restore_override IS NULL"
 LOCATION_SCOPE = "a.result->>'location_scope'"

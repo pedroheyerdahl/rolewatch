@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.api_jobs import TITLE_CLOSENESS
 from rolewatch.evals.targets.screening import title_closeness
+from rolewatch.queues import AWAITING_DECISION, JOBS, SURFACED
 from rolewatch.workspace_store import profile_data, save_profile
 
 
@@ -153,3 +154,22 @@ def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(ap
     remaining = api_client.get("/api/jobs/browse", params=params).json()
     assert [card["id"] for card in remaining["jobs"]] == [ids[2]]
     assert conn.execute("SELECT status FROM jobs WHERE id=%s", (primary,)).fetchone()["status"] == "Not applied yet"
+
+
+def test_the_inbox_looks_its_jobs_and_results_up_by_index(conn):
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,surfaced_at)
+        SELECT 'planned-' || n,'Engineer','Example','','planned-' || n,'{}',CASE WHEN n<=20 THEN now() END
+        FROM generate_series(1,2000) n""")
+    conn.execute("""INSERT INTO assessments(version,job_id,input,state,result)
+        SELECT id,id,'{}','complete','{"outcome":"strong"}' FROM jobs WHERE id LIKE 'planned-%'""")
+    conn.execute("RESET ROLE")
+    conn.execute("ANALYZE jobs, assessments")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
+    # Tables this small are cheaper to read whole, so leave PostgreSQL only the lookups a large one needs.
+    for method in ("seqscan", "hashjoin", "mergejoin"):
+        conn.execute(f"SET LOCAL enable_{method}=off")
+    plan = "\n".join(row["QUERY PLAN"] for row in conn.execute(
+        f"EXPLAIN SELECT a.result {JOBS} WHERE {AWAITING_DECISION} AND {SURFACED}"))
+    assert "using jobs_seen on jobs j" in plan
+    # A join that row-level security can't trust becomes a filter over every result of the workspace.
+    assert any("Index Cond" in line and "version = CASE" in line for line in plan.splitlines()), plan
