@@ -69,7 +69,7 @@ KEY_LISTS = """
 # (eligibility.confirmed_keys) hold one of the search's keys; a confirmed posting is always a kept one.
 POOL = """
     rolewatch_index.open_postings p
-    LEFT JOIN rolewatch_index.location_keys k ON (k.opening_id, k.version) = (p.opening_id, p.version)
+    LEFT JOIN rolewatch_index.location_keys k ON (k.opening_id, k.version_id) = (p.opening_id, p.version_id)
         AND k.opening_id <> ALL(%(stale)s::bigint[])
 """
 KEPT = """
@@ -172,9 +172,9 @@ def vector_text(vector):
 def _versions_to_embed(conn, work, model):
     """The current versions of these queued openings that lack an embedding."""
     return index_text.describe(conn, conn.execute(f"""
-        SELECT o.id,v.embedding_key,v.posting,vt.body AS description_body
+        SELECT o.id,encode(v.embedding_key,'hex') AS embedding_key,v.posting,vt.body AS description_body
         FROM rolewatch_index.openings o
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
         {index_text.TEXT_JOIN}
         WHERE o.state='open' AND o.id = ANY(%(ids)s) AND NOT EXISTS (
             SELECT FROM rolewatch_index.embeddings e WHERE e.text_digest=v.embedding_key AND e.model=%(model)s
@@ -250,7 +250,7 @@ def _embed_page(page, work, model, check_cancelled):
         with db(control=True) as conn, conn.cursor() as cur:
             cur.executemany("""
                 INSERT INTO rolewatch_index.embeddings (text_digest, model, embedding)
-                VALUES (%s, %s, %s::halfvec)
+                VALUES (decode(%s,'hex'), %s, %s::halfvec)
                 ON CONFLICT DO NOTHING
             """, [(key, model, vector_text(vector))
                   # Pages that share a text insert the same keys, so insert in key order to never deadlock.
@@ -293,7 +293,7 @@ def _pool_params(conn, settings, *, excluded=()):
     # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
     scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
     stale = bounded(conn, index_work.STALE_KEY_OPENINGS, {
-        "steps": list(fact_steps()), "horizon": scan[0]["snapshot_xmin"],
+        "steps": [bytes.fromhex(step) for step in fact_steps()], "horizon": scan[0]["snapshot_xmin"],
     }) if scan else []
     return {"excluded": list(excluded), "excluded_lists": lists["excluded_lists"],
             "confirmed_lists": lists["confirmed_lists"], "stale": [row["opening_id"] for row in stale]}
@@ -343,9 +343,9 @@ def ordered_candidates(conn, vectors, settings, excluded=()):
         depth *= DEEPEN
 
 
-# Indexes on the index's big tables: the lookups from a read text to the versions that carry it, and dedup's lookups by
-# employer, role and places. Each builds CONCURRENTLY outside the migrations, since a build over millions of rows can
-# outlast their statement timeout and a plain build would block the crawl's writes.
+# Indexes on the index's big tables: dedup's lookups by employer, role and places. Each builds CONCURRENTLY outside the
+# migrations, since a build over millions of rows can outlast their statement timeout and a plain build would block the
+# crawl's writes.
 def search_indexes():
     return {
         "openings_role": sql.SQL("CREATE INDEX CONCURRENTLY openings_role ON rolewatch_index.openings "
@@ -360,12 +360,7 @@ def search_indexes():
         "opening_merges_into": sql.SQL("CREATE INDEX CONCURRENTLY opening_merges_into ON rolewatch_index.opening_merges "
                                        "(into_id)"),
         "openings_unsigned": sql.SQL("CREATE INDEX CONCURRENTLY openings_unsigned ON rolewatch_index.openings (id) "
-                                     "WHERE signed_version IS DISTINCT FROM current_version AND state<>'merged'"),
-        # Retention keeps a saved read while any kept posting has its text (index_retention).
-        "board_location_digest": sql.SQL(
-            "CREATE INDEX CONCURRENTLY board_location_digest ON rolewatch_index.version_board_facts (location_digest)"),
-        "posting_versions_read_digest": sql.SQL(
-            "CREATE INDEX CONCURRENTLY posting_versions_read_digest ON rolewatch_index.posting_versions (read_digest)"),
+                                     "WHERE signed_version_id IS DISTINCT FROM current_version_id AND state<>'merged'"),
     }
 
 
@@ -409,10 +404,10 @@ def index_facts(board, location, detail):
 
 
 def location_key_rows(conn, opening_ids):
-    """(opening ID, version, reads saved, keys, confirmed keys) for the openings' current
+    """(opening ID, version ID, reads saved, keys, confirmed keys) for the openings' current
     versions, from the same facts the check on ranked pages reads."""
     location, detail = fact_steps()
-    return [(row["id"], row["version"], row["saved"],
+    return [(row["id"], row["version_id"], row["saved"],
              *location_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
             for row, board, saved in index_work.match_facts(conn, page, (location, detail))
@@ -437,7 +432,7 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
         page_size = min(MATCH_PAGE, checked)
         for row, board, saved in index_work.match_facts(conn, page, steps):
             result = check(index_facts(board, saved.get(location), saved.get(detail)), settings)
-            ref = row["id"], row["version"]
+            ref = row["id"], row["version_id"]
             if (row["batchable"] and detail_candidates is not None and result.outcome == "continue" and detail not in saved
                     and description_facts.open_remote_hiring_area(board, saved.get(location))):
                 detail_candidates.add(ref)
@@ -512,7 +507,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
         postings = [row | {"ranked": row["id"] in found} for row in index_work.match_postings(conn, candidates)]
     if detail_candidates is not None:
         # A ranked remote posting with no stated hiring area may name applicant requirements that place it.
-        detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
+        detail_due = [ref for row in postings if (ref := (row["id"], row["version_id"])) in detail_candidates
                       and description_facts.needs_detail_read(row["posting"]["description"])]
         if detail_due:
             with db(control=True) as conn:

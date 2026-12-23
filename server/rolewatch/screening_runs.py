@@ -159,7 +159,8 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
             WHERE (a.workspace_id,a.version)=(b.workspace_id,b.version)
               AND ((%(idle)s AND b.position=1) OR GREATEST(b.attempts,b.first_attempts)<%(max_attempts)s-1)
             RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,
-                      b.attempts+1 AS attempt,{BACKGROUND} AS background,b.position
+                      b.attempts AS prior_attempts,b.attempts+1 AS attempt,
+                      b.attempts+1=%(max_attempts)s AS final_attempt,{BACKGROUND} AS background,b.position
         ), served AS (
             UPDATE rolewatch_control.workspaces SET last_assessment_claim_at=statement_timestamp()
             WHERE id IN (SELECT workspace_id FROM claimed)
@@ -237,10 +238,11 @@ def check_assessment_claim(conn, task):
 
 
 def start_final_attempt(conn, task):
-    if not _assessment_claim_valid(conn, task):
-        return False
-    return conn.execute("UPDATE assessments SET attempts=%s WHERE version=%s AND attempts=%s",
-                        (task["attempt"], task["version"], task["attempts"])).rowcount == 1
+    """Charge the reserved attempt while its claim is current. Commit before preparing the check."""
+    check_worker_stopping()
+    return conn.execute("""UPDATE assessments SET attempts=%s
+                           WHERE version=%s AND claim_id=%s AND state='running' AND attempts=%s""",
+                        (task["attempt"], task["version"], task["claim_id"], task["prior_attempts"])).rowcount == 1
 
 
 def mark_inbox_changed(conn):
@@ -359,11 +361,12 @@ def recheck_workday_pages(conn):
     held = f"""FROM assessments a
         JOIN jobs j ON (j.workspace_id,j.id,j.current_version)=(a.workspace_id,a.job_id,a.version)
         JOIN rolewatch_index.openings o ON o.id=j.opening_id
-        LEFT JOIN rolewatch_index.workday_details d ON d.version=o.current_version AND d.expires_at>now()
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
+        LEFT JOIN rolewatch_index.workday_details d ON d.version={index_version.VERSION} AND d.expires_at>now()
         WHERE a.state='complete' AND {POSTING_UNVERIFIED} AND {RECHECKABLE} AND {AUTOMATED}"""
-    changed = f"o.current_version IS DISTINCT FROM j.posting->>'{index_version.INDEX_BOARD_VERSION}'"
+    changed = f"{index_version.VERSION} IS DISTINCT FROM j.posting->>'{index_version.INDEX_BOARD_VERSION}'"
     due = f"({changed} OR d.page IS NOT NULL)"
-    ready = conn.execute(f"SELECT o.current_version AS version,{due} AS due {held} AND ({due} OR d.version IS NULL)").fetchall()
+    ready = conn.execute(f"SELECT {index_version.VERSION} AS version,{due} AS due {held} AND ({due} OR d.version IS NULL)").fetchall()
     if requests := [row["version"] for row in ready if not row["due"]]:
         with store.db(control=True) as control:
             job_store.request_workday_pages(control, requests)
@@ -417,16 +420,17 @@ def claim_replays(conn, run, tried, limit):
         )
         UPDATE assessments a SET state='running',worker_id=%s,claim_id=gen_random_uuid()
         FROM due WHERE (a.workspace_id,a.version)=(due.workspace_id,due.version)
-        RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,a.attempts+1 AS attempt
+        RETURNING a.*,{SCREENING_INPUT} AS screening_input,{SCREENING_TEXT} AS description_body,
+                  a.attempts AS prior_attempts,a.attempts+1 AS attempt,false AS final_attempt
     """, (run["id"], list(tried), limit, run["worker_id"])).fetchall())
 
 
-def requeue_claimed_assessment(conn, task, *, attempts=None):
-    """Release a stopped assessment while it still owns its claim, optionally restoring its retry count."""
+def requeue_claimed_assessment(conn, task):
+    """Release the current claim and restore its prior attempt count."""
     conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,
-                     attempts=LEAST(attempts,COALESCE(%s,attempts))
+                     attempts=LEAST(attempts,%s)
                     WHERE version=%s AND claim_id=%s AND state='running'""",
-                 (attempts, task["version"], task["claim_id"]))
+                 (task["prior_attempts"], task["version"], task["claim_id"]))
 
 
 def finish_rescreen(conn, run_id, seen):
@@ -442,8 +446,8 @@ def queue_jobs(conn, jobs, profile, run_id):
     # A merge moves a job to another opening. Its lock keeps the opening read here the job's own.
     openings = [row["opening_id"] for row in conn.execute(
         "SELECT opening_id FROM jobs WHERE id=ANY(%s) ORDER BY id FOR UPDATE", ([job["id"] for job in jobs],))]
-    current = [(row["id"], row["current_version"]) for row in conn.execute("""
-        SELECT o.id,o.current_version FROM unnest(%s::bigint[]) WITH ORDINALITY wanted(id,position)
+    current = [(row["id"], row["current_version_id"]) for row in conn.execute("""
+        SELECT o.id,o.current_version_id FROM unnest(%s::bigint[]) WITH ORDINALITY wanted(id,position)
         JOIN rolewatch_index.openings o USING (id) ORDER BY position""", (openings,))]
     return sum(job_store.ingest_posting(conn, opening, profile, run_id)[1]
                for opening in index_work.match_postings(conn, current))
@@ -626,8 +630,8 @@ def _defer_if_needed(conn, task, exc):
     else:
         return False
     conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,
-                    attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s WHERE version=%s""",
-                 (reason, retry_at, retry_at is not None, task["version"]))
+                    attempts=%s,error=%s,retry_at=%s,budget_deferred=%s WHERE version=%s""",
+                 (task["prior_attempts"], reason, retry_at, retry_at is not None, task["version"]))
     if reason == OPENAI_QUOTA_ERROR:
         # The account's other checks would meet the same refusal, so they wait with this one. A run still collecting
         # keeps its own, which it may decide from saved answers.
@@ -650,7 +654,7 @@ def _failed_attempt(task, exc, draft, categories):
     pending = limited and exc.reason == MONTHLY_RESERVATION_PENDING
     detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
     error = f"{type(exc).__name__}: {detail}"
-    if task["attempt"] < MAX_ATTEMPTS and (not limited or pending):
+    if not task["final_attempt"] and (not limited or pending):
         return None, error, _assessment_retry_delay(exc, task["attempt"])
 
     # Preserve what fit established before the last check failed.
@@ -673,7 +677,7 @@ def _verified_assessment_result(conn, task, outcome, result):
     version = posting.get(index_version.INDEX_BOARD_VERSION)
     if result and version and workday.needs_detail(posting, posting.get("board_facts", {})):
         # The listing can change while the screening model is running.
-        current = conn.execute(index_version.current_listing("v.version", "%(key)s", "%(version)s"),
+        current = conn.execute(index_version.current_listing("%(key)s", "%(version)s"),
                                {"key": workday.native_key(posting), "version": version}).fetchone()
         if current is None or current["version"] != version:
             outcome = None

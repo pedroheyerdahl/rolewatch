@@ -3,9 +3,9 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { jobCountsQuery } from '../lib/api-client';
-import { MatchingStatusContext, useMatchingStatus } from '../lib/matching';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { jobCountsQuery, refreshQueries } from '../lib/api-client';
+import { matchingBusy, MatchingStatusContext, useMatchingStatus } from '../lib/matching';
 import { BetaFeedback } from './product-feedback';
 import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
@@ -97,8 +97,12 @@ export default function Workspace({
   const inScreenedOut = pathname === JOB_VIEWS.screened_out.href;
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
-  const status = useMatchingStatus(inInbox, inInbox || inScreenedOut, waitingForBanner);
+  const followsMatching = inInbox || inScreenedOut;
+  const status = useMatchingStatus(inInbox, followsMatching, waitingForBanner);
   const { data: matching, refetch: refetchMatching } = status;
+  const checkingJobs = matching !== undefined && matchingBusy(matching);
+  const inboxRevision = matching?.inbox_revision;
+  const queryClient = useQueryClient();
   const previousPathname = useRef(pathname);
   useEffect(() => {
     if (previousPathname.current === pathname) return;
@@ -108,7 +112,30 @@ export default function Workspace({
   }, [inInbox, inScreenedOut, pathname, refetchMatching, waitingForBanner]);
   // Keep the banner once the first search completes, whichever page is open.
   if (matching?.onboarding.search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
-  const countsQuery = useQuery(jobCountsQuery());
+  const countsQuery = useQuery(jobCountsQuery);
+  const lastMatch = useRef<{ revision: bigint; busy: boolean; following: boolean } | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    const previous = lastMatch.current;
+    if (inboxRevision === undefined) return;
+    const revision = BigInt(inboxRevision);
+    lastMatch.current = { revision, busy: checkingJobs, following: followsMatching };
+    if (!previous) return;
+    const advanced = revision > previous.revision;
+    const settled = previous.busy && !checkingJobs;
+    // Leaving a matching view can stop polling before we see settlement.
+    const leavingActiveMatching = previous.following && !followsMatching && previous.busy;
+    const countsKey = jobCountsQuery.queryKey;
+    if (leavingActiveMatching || settled || (advanced && !checkingJobs)) {
+      void refreshQueries(queryClient, countsKey);
+    } else if (advanced) {
+      void queryClient.refetchQueries(
+        { queryKey: countsKey, type: 'active', stale: true },
+        { cancelRefetch: false },
+      );
+    }
+  }, [checkingJobs, followsMatching, inboxRevision, queryClient]);
   const [visitedProfile, setVisitedProfile] = useState(isProfile);
   const [visitedPreferences, setVisitedPreferences] = useState(isPreferences);
 

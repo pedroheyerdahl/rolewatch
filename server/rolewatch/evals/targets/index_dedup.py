@@ -86,9 +86,9 @@ def build(per_band, seed=0):
             boards = {row["opening_id"]: set(row["boards"]) for row in conn.execute(
                 """SELECT opening_id,array_agg(DISTINCT source_id) AS boards FROM rolewatch_index.posting_presence
                    WHERE opening_id=ANY(%s) GROUP BY opening_id""", (ids,))}
-            postings = {row["id"]: {**index_dedup.comparable(row["posting"], index_dedup.board_facts(row)),
+            postings = {row["id"]: {**index_dedup.comparable(row["posting"], row["board_facts"]),
                                     "opening_id": row["id"], "boards": boards.get(row["id"], set()),
-                                    "board_facts": index_dedup.board_facts(row)}
+                                    "board_facts": row["board_facts"]}
                         for row in index_openings.dedup_postings(conn, ids)} if ids else {}
             olders = {}
             for new, old in found:

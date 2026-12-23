@@ -91,7 +91,7 @@ def settle_locations():
             before = work[-1]["id"]
             backlog = {}
             for row in rows:
-                backlog.setdefault(row["location_digest"], (row["opening_id"], row["version"]))
+                backlog.setdefault(row["location_digest"], (row["opening_id"], row["version_id"]))
             counts["carried"] += carry_reads(step, backlog)
             counts["settled"] += settle_silent(backlog)
             with db(control=True) as conn:

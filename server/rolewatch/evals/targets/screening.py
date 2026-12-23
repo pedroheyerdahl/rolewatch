@@ -328,16 +328,15 @@ BOARD_POSTINGS = "SELECT a.version, j.posting FROM assessments a JOIN jobs j ON 
 def rows_with_board_facts(workspace, rows):
     """Envelopes save no board facts: an index posting's come from its version, and one from before the index has them
     read from its job's own board payload."""
-    missing = [row["version"] for row in rows if row["input"] and "board_facts" not in row["input"]["posting"]]
+    missing = [row for row in rows if row["input"] and "board_facts" not in row["input"]["posting"]]
     if not missing:
         return rows
     with bind_workspace(workspace), db() as conn:
-        jobs = {row["version"]: row["posting"] for row in conn.execute(BOARD_POSTINGS, (missing,))}
-        for row in rows:
-            if row["version"] not in missing:
-                continue
+        legacy = [row["version"] for row in missing if INDEX_BOARD_VERSION not in row["input"]["posting"]]
+        jobs = {row["version"]: row["posting"] for row in conn.execute(BOARD_POSTINGS, (legacy,))} if legacy else {}
+        for row in missing:
+            posting = row["input"]["posting"]
             try:
-                posting = row["input"]["posting"]
                 row["input"] = {**row["input"], "posting": with_board_facts(posting, conn=conn)
                                 if INDEX_BOARD_VERSION in posting else with_payload_facts(posting, jobs[row["version"]])}
             except LookupError:  # KeyError included: the job is gone, or its index version is
@@ -346,13 +345,14 @@ def rows_with_board_facts(workspace, rows):
 
 
 def cases(args):  # noqa: C901
-    if args.baseline_report is not None and not args.dataset:
+    dataset = args.dataset
+    if args.baseline_report is not None and not dataset:
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
                    for item in args.baseline_report["items"]):
             raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
-    workspace = None
-    decisions = bool(args.dataset and (args.dataset / "decisions.json").is_file())
-    sample = bool(args.dataset and args.dataset.is_dir()) and not decisions
+    workspace = panel = profile = None
+    decisions = bool(dataset and (dataset / "decisions.json").is_file())
+    sample = bool(dataset and dataset.is_dir()) and not decisions
     if decisions:
         if args.workspace is not None or args.current_brief:
             raise ValueError("The decision set uses its saved profile. Omit --workspace and --current-brief.")
@@ -360,23 +360,21 @@ def cases(args):  # noqa: C901
                                         for row in args.baseline_report["items"]):
             raise ValueError("Missing pre-ranking location measurements. Rerun the baseline with this evaluator "
                              "on the frozen decision set (docs/DEVELOPMENT.md).")
-        panel, profile, rows = None, None, decision_rows(args.dataset)
+        rows = decision_rows(dataset)
     elif sample:
         if args.current_brief:
             raise ValueError("The frozen sample uses its saved profiles.")
-        saved_workspace, rows = sample_rows(args.dataset)
+        saved_workspace, rows = sample_rows(dataset)
         workspace = UUID(saved_workspace)
         if args.workspace is None and args.mode != "replay":
             raise ValueError("Pass --workspace for paid runs on a frozen sample.")
         if args.workspace is not None and args.workspace != workspace:
             raise ValueError("--workspace does not match the frozen sample.")
         rows = rows_with_board_facts(workspace, rows)
-        panel, profile = None, None
-    elif args.dataset:
+    elif dataset:
         if args.current_brief or args.workspace is not None:
             raise ValueError("The fixture panel uses its own profiles. Omit --workspace and --current-brief.")
-        panel, rows = fixture_panel(args.dataset)
-        profile = None
+        panel, rows = fixture_panel(dataset)
     else:
         workspace = replay_workspace_id(args.workspace)
         with bind_workspace(workspace), db() as conn:
@@ -386,11 +384,11 @@ def cases(args):  # noqa: C901
         rows = [{**row, "private": True} for row in rows_with_board_facts(workspace, rows)]
         if not rows and not args.baseline:
             raise ValueError("No labeled decisions have a comparable screening.")
-        panel = None
 
     # A fixture holds its form and first-party pages. Saved traffic reads them again.
     steps, providers = (*FACT_STEPS, "screening_route", *FIT_STEPS, "preference_rank"), ("openai",)
-    if panel is None:
+    fixture = panel is not None
+    if not fixture:
         steps, providers = (*steps, *SEARCH_STEPS), ("openai", "ats_form", "workday")
         if exa_configured():
             providers = (*providers, "exa")
@@ -403,9 +401,9 @@ def cases(args):  # noqa: C901
             envelope = {"posting": posting, "profile": profile if profile is not None else envelope["profile"]}
             group = group or posting.get("company") or row["version"]
         yield {**row, "id": row["version"], "input": envelope,
-               "group": group, "split": row.get("split") or ("development" if panel else "history"),
+               "group": group, "split": row.get("split") or ("development" if fixture else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
-               "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": panel is not None,
+               "compiled": compiled, "workspace": workspace, "policy": POLICY, "fixture": fixture,
                "decisions": decisions,
                "report_fields": report_fields(row), **({"pairing_input": frozen(envelope)} if envelope else {})}
 
