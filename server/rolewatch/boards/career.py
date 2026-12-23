@@ -13,6 +13,8 @@ from .facts import no_place
 _TEAMTAILOR_DOMAIN = "teamtailor.com"
 _FLYLANCE_HOST = "careers.flylance.com"
 _TEAMTAILOR_HOST = re.compile(rf"(?:{TENANT}\.{re.escape(_TEAMTAILOR_DOMAIN)}|{re.escape(_FLYLANCE_HOST)})")
+# A job written in another language than the board's main one has the language first, as in `/fr/jobs/123-engineer`.
+_TEAMTAILOR_JOB = re.compile(r"(?:/[a-z]{2}(?:-[A-Za-z]{2,4})?)?/jobs/(\d+)(?:-[A-Za-z0-9-]+)?")
 _KEYRUS_BOARD_HOST = "keyrusbrazil.teamtailor.com"
 _KEYRUS_CAREERS_HOST = "jobs.keyrus.com.br"
 # The one employer each single-company careers host serves, named the same for its board and its job links.
@@ -37,7 +39,7 @@ def teamtailor_public_host(host):
 
 def _teamtailor_opening(parts, path):
     host = teamtailor_board_host(parts.hostname)
-    if _TEAMTAILOR_HOST.fullmatch(host) and (match := re.fullmatch(r"/jobs/(\d+)(?:-[A-Za-z0-9-]+)?", path)):
+    if _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_JOB.fullmatch(path)):
         return SITE_EMPLOYERS.get(host, host.split(".")[0]), f"https://{host}/jobs", match[1]
     return None
 
@@ -215,7 +217,10 @@ def _teamtailor_feed(source, *, requisitions=None):
                 raise ValueError("Invalid Teamtailor feed item")
             url = item.get("url")
             parts = url_parts(url)
-            if parts and not _TEAMTAILOR_HOST.fullmatch(teamtailor_board_host(parts.hostname)):
+            host = teamtailor_board_host(parts.hostname) if parts else board.hostname
+            if host != board.hostname:
+                if _TEAMTAILOR_HOST.fullmatch(host):
+                    continue  # A group's feed also lists its sister companies' jobs, which only their boards serve.
                 # The feed links to the company's own domain. The board's address redirects there and names the job
                 # the same whether or not the company has one.
                 url = parts._replace(netloc=board.netloc).geturl()

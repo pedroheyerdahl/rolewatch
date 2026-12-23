@@ -573,9 +573,11 @@ def test_a_teamtailor_board_that_links_to_the_companys_own_domain_keeps_its_job_
     posting, = collector.collect(board)
     assert posting["url"] == url
     assert collector.collect(board, exact_urls=[url]) == [posting]
-    items[0]["url"] = "https://other.teamtailor.com/jobs/123-engineer"
-    with pytest.raises(ValueError, match="Invalid teamtailor posting details"):
-        collector.collect(board)
+    # A job in another language keeps its address, and one of a sister company's board is left to that board.
+    items[0]["url"] = "https://acme.teamtailor.com/fr/jobs/123-engineer"
+    items.append({"url": "https://other.teamtailor.com/jobs/124-engineer", "_jobposting": job})
+    posting, = collector.collect(board)
+    assert posting["url"] == items[0]["url"] and ats_lead(posting["url"]) == ats_lead(url)
 
 
 @pytest.mark.parametrize("later_page_fails", [False, True])
