@@ -3,6 +3,7 @@ import dataclasses
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
+from datetime import UTC, datetime
 from itertools import islice
 from threading import Lock
 from time import monotonic
@@ -29,11 +30,65 @@ class PartialBoardRead(Exception):
         self.__cause__ = error
 
 
-def _board_result(future):
+@dataclasses.dataclass
+class BoardRead:
+    """One source's read, including evidence carried across a throttle retry."""
+    source: dict
+    postings: list[dict] = dataclasses.field(default_factory=list)
+    failure: Exception | None = None
+    started: datetime | None = None
+    duration_ms: int | None = None
+    gone: set[str] = dataclasses.field(default_factory=set)
+    without_posting: set[str] = dataclasses.field(default_factory=set)
+    retry: set[str] = dataclasses.field(default_factory=set)
+    unread_details: bool = False
+    # None means the listing supplied the postings. An empty dict means every detail was reused.
+    fetched: dict[str, dict] | None = None
+
+    @property
+    def stopped(self):
+        return isinstance(self.failure, source_http.ReadStopped)
+
+    @property
+    def complete(self):
+        return self.failure is None
+
+
+def _read_board(collect_board, read, options):
+    if read.started is None:
+        read.started = datetime.now(UTC)
+    return collect_board(read.source, read=read, **options)
+
+
+def _board_result(read, future):
     failure = future.exception()
-    if isinstance(failure, PartialBoardRead):
-        return failure.postings, failure
-    return ((), failure) if failure else (future.result(), None)
+    partial = isinstance(failure, PartialBoardRead)
+    postings = failure.postings if partial else [] if failure else future.result()
+    closed = set(failure.closed_keys) if partial and read.source["kind"] == "workday" else set()
+    if read.postings:
+        if isinstance(failure, (OSError, ValueError, PartialBoardRead)):
+            # Only the retry can confirm closures. It may see alternate pages the first attempt missed.
+            closed.difference_update(posting["key"] for posting in postings)
+            postings = list({posting["key"]: posting for posting in (*read.postings, *postings)
+                             if posting["key"] not in closed}.values())
+        if read.fetched:
+            # A retry can reuse a listing whose detail was fetched in the first attempt.
+            fetched = read.fetched
+            read.fetched = {}
+            for i, posting in enumerate(postings):
+                key = posting["key"]
+                if key in fetched:
+                    postings[i] = read.fetched[key] = fetched[key]
+    read.postings = postings
+    read.failure = failure.__cause__ if partial else failure
+    return closed
+
+
+def _finish_read(read, closed, started):
+    if not read.complete:
+        read.gone = closed
+    read.duration_ms = round((monotonic() - started) * 1000)
+    return read
 
 
 def _throttled(source, cause):
@@ -56,34 +111,27 @@ def collect_boards(checks, collect_board, *, check_cancelled, concurrency=4, wor
                     call_context = workday.request_context(check_cancelled, max_wait=workday_wait)
                 else:
                     call_context = copy_context()
-                future = pool.submit(call_context.run, collect_board, source, **options)
-                fetching[future] = source, options, monotonic()
+                read = BoardRead(source)
+                future = pool.submit(call_context.run, _read_board, collect_board, read, options)
+                fetching[future] = read, options, monotonic()
             if not fetching:
                 break
             # A slow board holds only its own slot, so the next board starts as soon as any read ends.
             for future in wait(fetching, return_when=FIRST_COMPLETED).done:
-                source, options, started = fetching.pop(future)
-                postings, failure = _board_result(future)
-                cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
-                if _throttled(source, cause):
-                    deferred.append((getattr(cause, "attempted", True), source, options, started, postings))
+                read, options, started = fetching.pop(future)
+                closed = _board_result(read, future)
+                if _throttled(read.source, read.failure):
+                    deferred.append((getattr(read.failure, "attempted", True), read, options, started))
                 else:
-                    yield source, round((monotonic() - started) * 1000), postings, failure
+                    yield _finish_read(read, closed, started)
 
         # The whole pass shares one wait, so retrying many boards, or one board's many requests, stays bounded.
         retry = workday.request_context(check_cancelled, max_wait=None, wait_in_all=workday.RETRY_WAIT)
         # Check boards that found their lane resting before retrying the boards that drew the 429.
-        for _, source, options, started, earlier in sorted(deferred, key=lambda item: item[0]):
+        for _, read, options, started in sorted(deferred, key=lambda item: item[0]):
             check_cancelled()
-            postings, failure = _board_result(pool.submit(retry.run, collect_board, source, **options))
-            if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
-                # Keep earlier postings. Only the retry can confirm a closure because it may see alternate pages.
-                closed = set(getattr(failure, "closed_keys", ())) - {posting["key"] for posting in postings}
-                failure = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
-                postings = list({posting["key"]: posting for posting in (*earlier, *postings)
-                                 if posting["key"] not in closed}.values())
-                failure = PartialBoardRead(postings, failure, closed_keys=closed)
-            yield source, round((monotonic() - started) * 1000), postings, failure
+            future = pool.submit(retry.run, _read_board, collect_board, read, options)
+            yield _finish_read(read, _board_result(read, future), started)
 
 
 @dataclasses.dataclass
@@ -94,10 +142,10 @@ class DetailHistory:
     pages: dict[str, bool] = dataclasses.field(default_factory=dict)
 
 
-def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None, outcomes=None) -> list[dict]:
+def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None, read: BoardRead | None = None) -> list[dict]:
     """Read a whole board, or read detail pages when requested or required by the adapter.
 
-    Detail reads reuse saved postings until refresh selects them. If supplied, outcomes records gone, empty,
+    Detail reads reuse saved postings until refresh selects them. If supplied, read records gone, empty,
     retry and deferred pages even when the read raises. PartialBoardRead carries verified or reused postings
     and any requisitions confirmed closed by their own pages."""
     kind = source.get("kind")
@@ -114,7 +162,7 @@ def collect(source: dict, *, exact_urls=(), history: DetailHistory | None = None
 
     routes = exact_routes(source, adapter, exact_urls, strict=True)
     exact = tuple(routes) if kind == "workday" else dict(routes)
-    return _read_detail_pages(source, adapter, exact, bool(exact_urls), history, outcomes if outcomes is not None else {})
+    return _read_detail_pages(source, adapter, exact, bool(exact_urls), history, read if read is not None else BoardRead(source))
 
 
 def _list_detail_pages(source, adapter, exact, exact_only, history):
@@ -135,7 +183,7 @@ def _list_detail_pages(source, adapter, exact, exact_only, history):
         return moving.targets, moving
 
 
-def _pages_to_read(source, adapter, targets, history, outcomes, forced):
+def _pages_to_read(source, adapter, targets, history, read, forced):
     """Select details to fetch and retain listed postings that can be reused."""
     if history is None and adapter.new_detail_limit is None:
         return targets, {}, {}
@@ -165,7 +213,7 @@ def _pages_to_read(source, adapter, targets, history, outcomes, forced):
         elif limit is not None:
             no_room = key not in retrying if retry else untried == limit - len(retrying)
             if no_room:
-                outcomes["unread_details"] = True
+                read.unread_details = True
                 continue
             untried += not retry
         unread.append(target)
@@ -207,11 +255,11 @@ def _fetch_details(source, fetch, selected):
     return zip(selected, results)
 
 
-def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  # noqa: C901
+def _read_detail_pages(source, adapter, exact, exact_only, history, read):  # noqa: C901
     kind = source["kind"]
     targets, listing_error = _list_detail_pages(source, adapter, exact, exact_only, history)
     forced = {workday._detail_path(path) for _, path in exact} if kind == "workday" else set()
-    selected, keys, reused = _pages_to_read(source, adapter, targets, history, outcomes, forced)
+    selected, keys, reused = _pages_to_read(source, adapter, targets, history, read, forced)
     known = history.postings if history else {}
     rows, error = [], listing_error
     missing_schema, failed_pages = {}, []
@@ -235,7 +283,7 @@ def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  
             if row is None and target in keys:
                 gone = keys[target] in known
                 if not gone or kind != "workday":
-                    outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
+                    (read.gone if gone else read.without_posting).add(keys[target])
         except career.MissingPostingSchema as exc:
             missing_schema[target] = exc
         except source_http.ReadStopped as exc:
@@ -246,7 +294,7 @@ def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  
                 # A known page that drops its markup, or serves a bot check, keeps its posting until
                 # that posting's own validThrough passes.
                 if adapter.expired(known[key]["raw"]):
-                    outcomes.setdefault("gone", set()).add(key)
+                    read.gone.add(key)
                 else:
                     reused[key] = known[key]
                 continue
@@ -279,9 +327,12 @@ def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  
         error = error or failed_pages[0][1]
     for key, exc in failed_pages:
         if key not in known:
-            outcome = "retry" if all_failed or source_http.transient(exc) else "without_posting"
-            outcomes.setdefault(outcome, set()).add(key)
-    reused.update((posting["key"], posting) for posting in normalize_board_rows(source, rows))
+            (read.retry if all_failed or source_http.transient(exc) else read.without_posting).add(key)
+    if read.fetched is None:
+        read.fetched = {}
+    for posting in normalize_board_rows(source, rows):
+        key = posting["key"]
+        read.fetched[key] = reused[key] = posting
     postings = list(reused.values())
     # A moving listing may have missed a gone page's live alternate.
     closed = (workday.confirmed_closures(source, targets, closed_targets, known.items())
@@ -290,8 +341,7 @@ def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  
         if not postings and not closed:
             raise error
         raise PartialBoardRead(postings, error, closed_keys=closed)
-    if closed:
-        outcomes.setdefault("gone", set()).update(closed)
+    read.gone.update(closed)
     return postings
 
 
