@@ -100,6 +100,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     browse.resolve();
     counts.resolve();
   }
+  await expect(page.getByRole('link', { name: 'Skipped 1' })).toBeVisible();
   const undo = moved.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeEnabled();
   await undo.focus();
@@ -107,6 +108,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await expect(undo).toBeFocused();
   await undo.click();
   await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Job inbox 1' })).toBeVisible();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await chooseOption(
     dialog.getByRole('combobox', { name: 'Reason' }),

@@ -428,6 +428,10 @@ def test_filtered_benchmark_ranks_survivors_and_counts_removed_positives(disposa
 
     assert evals.main([*args, "--out", str(report)]) == 0
     result = json.loads(report.read_text())
+    assert "failures" not in result["quality"]
+    assert result["quality"]["engine_gates"]["dense_per_title"] == {
+        "gain_at_1000": 0, "no_loss_at_300": True, "passed": False,
+    }
     item, = result["items"]
     assert item["after_check"] == {"pool_size": 1, "positives": 1, "excluded_by_rule": {"residence": 1},
                                    "excluded_positives": {"1": "residence"}}

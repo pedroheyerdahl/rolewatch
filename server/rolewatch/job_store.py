@@ -341,7 +341,7 @@ JOB_CHANGED = """(posting IS DISTINCT FROM %(posting)s OR description_digest IS 
     OR review_fingerprint IS DISTINCT FROM %(fingerprint)s)"""
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa: C901
+def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     facts = PostingFacts.model_validate(posting["board_facts"])
     pay = card_pay(posting, facts) or "Not disclosed"

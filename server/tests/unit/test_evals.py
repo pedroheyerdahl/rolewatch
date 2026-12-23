@@ -783,10 +783,54 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert rewritten["quality"] == replayed["quality"]
     assert rewritten["header"] == changed["header"] | {"step_digests": replayed["header"]["step_digests"]}
 
+    # A runner failure must restore the model and replay mode.
+    def fail_run(*_args):
+        assert model == graph.FIT_MODEL
+        raise RuntimeError("Synthetic runner failure")
+
+    original_providers = config.replay_providers.get()
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "run_cases", fail_run)
+        with pytest.raises(RuntimeError, match="Synthetic runner failure"):
+            cli.main(replay_args)
+    assert graph.FIT_MODEL == "openai:unpriced"
+    assert config.replay_providers.get() is original_providers
+
     next((directory / "screening_fit").rglob("*.json")).unlink()
     before = baseline.read_bytes()
     assert cli.main(["screening", "--replay", str(directory), "--rewrite-report"]) == 2
     assert baseline.read_bytes() == before
+
+
+def test_rewrite_rejects_markdown_link_to_recorded_report(tmp_path, capsys):
+    report = tmp_path / "report.json"
+    original = b'{"header":{"target":"screening"},"items":[]}'
+    report.write_bytes(original)
+    markdown = tmp_path / "summary.md"
+    markdown.symlink_to(report)
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["screening", "--replay", str(tmp_path), "--rewrite-report", "--markdown", str(markdown)])
+
+    assert "--rewrite-report needs a different --markdown destination." in capsys.readouterr().err
+    assert report.read_bytes() == original
+    assert markdown.is_symlink()
+
+
+@pytest.mark.parametrize(("argv", "error"), [
+    (["--affected", "--replay", "tape"], "not allowed with argument"),
+    (["screening", "--rewrite-report"], "--rewrite-report requires --replay."),
+    (["screening", "--known-misses", "misses.json"], "--known-misses checks a --replay."),
+])
+def test_conflicting_eval_modes_fail_before_loading_inputs(argv, error, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Conflicting modes must be rejected before loading a target or reading inputs")
+
+    monkeypatch.setattr(cli, "import_module", unexpected)
+    monkeypatch.setattr(cli, "read_json", unexpected)
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(argv)
+    assert error in capsys.readouterr().err
 
 
 def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch, capsys):
@@ -1007,11 +1051,13 @@ def traffic_sample(tmp_path, monkeypatch):
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{shared}/report.json"],
     ["--workspace", TRAFFIC_WORKSPACE],
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{dataset}"],
+    ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json",
+     "--markdown", "{private}/sample/../candidate.json"],
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json", "--markdown", "{shared}/report.md"],
     ["--workspace", TRAFFIC_WORKSPACE, "--out", "{private}/candidate.json", "--cache", "{shared}/cache"],
     ["--out", "{private}/candidate.json"],
     ["--workspace", "00000000-0000-0000-0000-000000000002", "--out", "{private}/candidate.json"],
-], ids=["report-outside", "no-report", "report-over-dataset", "markdown-outside", "cache-outside", "no-workspace",
+], ids=["report-outside", "no-report", "report-over-dataset", "same-outputs", "markdown-outside", "cache-outside", "no-workspace",
         "other-workspace"])
 def test_a_frozen_sample_run_refuses_unsafe_outputs_and_other_workspaces(tmp_path, monkeypatch, unsafe):
     private, sample = traffic_sample(tmp_path, monkeypatch)

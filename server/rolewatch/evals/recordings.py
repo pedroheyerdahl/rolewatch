@@ -140,7 +140,9 @@ class Recorder:
         if self.mode not in ("cache", "record"):
             yield
             return
-        directory = private_path(self.directory) if self.private else self.directory
+        if self.private:
+            self.directory = private_path(self.directory)
+        directory = self.directory
         with locked_directory(directory):
             if (directory / "cases.json").is_file():
                 raise ValueError(f"{directory} is a dataset directory. Store provider replies separately.")
