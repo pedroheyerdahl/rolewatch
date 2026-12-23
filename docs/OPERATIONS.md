@@ -414,7 +414,7 @@ The location check, the location keys and the embeddings each need something for
 opening is added, reopened, closed or shows a new version. Each job reads only its own entries and deletes them once
 the work is saved, so a pass that is cut short resumes. When a job's rules, reader or model change, the revision it
 keeps in `opening_work_revisions` no longer matches and it queues every open posting once. Entries that stay for many
-hours mean the job is failing or out of budget:
+hours warrant checking job progress and failures. Check the budget for paid work only:
 `SELECT job, count(*) FROM rolewatch_index.opening_work GROUP BY job`.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
@@ -529,12 +529,28 @@ The location keys used for matching follow the eligibility rules, the reader and
 description steps. When one of those changes, the hourly facts selection computes every
 open posting's keys again and writes only those that differ. The saved keys keep
 filtering until then, and ranked pages are always checked with the running rules, so for
-that time a search can only miss a posting the earlier rules left out. Each scan covers
-up to 50,000 queued openings, and every hourly reads selection publishes scans until the
-queue is empty before it starts the paid reads, which can run for an hour or fail. The
-scans and the location check run in a process of their own: inside the worker, one scan
-beside a crawl took about an hour, against two minutes alone. A catch-up that fails or
-does not finish records the urgent stop `index_location_keys_failed`.
+that time a search can miss a posting the earlier rules left out. Matching skips the
+key filter for an opening if its current version has no keys or if a newer saved read
+invalidated its keys. The hourly facts selection tries to catch up before paid
+reads, with up to 100 scans of up to 50,000 queued entries each. The scans and
+the location check run in a separate process. A failed or incomplete catch-up
+records the urgent stop `index_location_keys_failed`.
+
+For this stop, check the worker log for the failure reason and
+`location_keys_scan_discarded` events. Use [production read-only SQL](#production-read-only-sql)
+to check for pending work and compare the last completed catch-up horizon over time.
+
+```sql
+SELECT EXISTS (SELECT FROM rolewatch_index.opening_work WHERE job='location_keys') AS work_pending,
+       (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan) AS completed_horizon;
+```
+
+The horizon is a transaction ID captured when catch-up queues work. It is
+published when a scheduled scan finishes a batch smaller than the scan limit.
+Full batches can publish keys before the horizon advances. New work can still
+be queued, so check `work_pending` separately. A horizon of `0` or `NULL`
+means no catch-up has completed yet.
+
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
 candidates it already found and records the stop `index_match_cut` for the
 workspace; repeated cuts usually mean the location keys are behind.

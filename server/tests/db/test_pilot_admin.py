@@ -224,6 +224,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
         event("location_unread", level="warn", reason="Harbour Campus")
         event("stage_completed", level="error", reason="exa_billing")
         event("provider_failed", level="warn", provider="workday", reason="rate_limited")
+        event("index_location_keys_failed", level="warn", reason="not_caught_up")
         event("stage_completed", level="error", reason="parsing_failed")
     stops.record("location_unread", "JTC Summit", day=datetime.now(UTC).date() - timedelta(days=1))
     with store.db(control=True) as conn:
@@ -289,6 +290,7 @@ def test_stops_email_the_admin_right_away_or_in_the_daily_summary(pilot_client, 
     assert urgent["subject"] == "Rolewatch stopped: A provider refused paid calls for billing"
     assert "(exa_billing)" in urgent["text"] and "(first_matches_email_overdue)" in urgent["text"]
     assert "(index_facts_stalled)" in urgent["text"] and "source_discovery_idle" not in urgent["text"]
+    assert "Location keys could not catch up. Saved keys can still filter openings (not_caught_up)" in urgent["text"]
     assert "(slow_sites_unread)" in urgent["text"] and "(workday_sites_blocked)" in urgent["text"]
     assert "(closure_audit_overdue)" in urgent["text"]
     assert "(platform_failing breezy: HTTPError: 504)" in urgent["text"]
