@@ -712,18 +712,22 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. Sites never read in full
 have a lane of their own, so a batch of new sites holds up no known one.
 
-A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
-starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
-step, and the crawl stays running. The next worker takes the crawl over as soon as the old worker's session ends and reads those sites
-again, reusing the details they saved. Interrupted searches and assessments release their own claims when they stop,
-so the next worker can pick them up immediately. Within 90 seconds the worker logs `worker_drained` with outcome
-`saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
-needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
-killed at once and long site reads start over on every deploy.
+A deploy sends SIGTERM and gives the worker time to drain before SIGKILL. The worker starts no new work. Crawls save
+what their in-flight reads fetched without marking those source steps complete. The next worker rereads those sites
+and reuses the saved details. Interrupted searches and assessments release their claims during shutdown. The worker
+logs `worker_drained` with outcome `saved`, `failed` or `timed_out` when draining finishes or reaches its 90-second
+limit. Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120` so the old worker has time to save that progress.
+
+After a crash, recovery starts once the old worker's PostgreSQL session ends. Check
+[`worker_recovered` in the logs](OBSERVABILITY.md) for requeued searches and assessments. The next crawl pass can
+reclaim an abandoned crawl. See [Recovery and isolation](ARCHITECTURE.md#recovery-and-isolation) for how ownership,
+late writes and exhausted attempts are handled.
+An interrupted [Workday detail request](#workday-daily-file) can be retried once its lease expires.
 
 A failure that ends the worker (`worker_pass_failed`) stops crawl and harvest reads before their next request too, but
-saves nothing from the reads in flight, so the process exits soon and the platform restarts it. A worker that waits
-over 5 seconds for a database connection doesn't end: it logs `worker_pass_retried` and tries again.
+saves nothing from the reads in flight, so the process exits soon and the platform restarts it. An interrupted harvest
+still marked running can be reclaimed on a later pass once its heartbeat is over an hour old. A worker that waits over
+5 seconds for a database connection logs `worker_pass_retried` and tries again.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one
