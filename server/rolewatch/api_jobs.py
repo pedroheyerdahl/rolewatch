@@ -356,10 +356,7 @@ def job_detail(conn, job_id):
                    {JOB_TEXT} AS description,
                    j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
-                   CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
-                       SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.review_fingerprint IS NOT NULL
-                         AND split_part(other.review_fingerprint,':',1)=split_part(j.review_fingerprint,':',1)
-                   ) THEN j.review_fingerprint END AS review_fingerprint,
+                   CASE WHEN j.status='Not applied yet' THEN j.review_fingerprint END AS review_fingerprint,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,

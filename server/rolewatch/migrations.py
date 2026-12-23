@@ -326,7 +326,8 @@ def _drop_revisions(conn, _version):
 
 def _seen_jobs(conn, _version):
     conn.execute("""CREATE INDEX jobs_seen ON jobs (workspace_id)
-                    WHERE surfaced_at IS NOT NULL OR restore_override IS NOT NULL OR status<>'Not applied yet'""")
+                    WHERE surfaced_at IS NOT NULL OR restore_override IS NOT NULL OR status<>'Not applied yet';
+                    DROP INDEX jobs_with_review_fingerprint""")
 
 
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
