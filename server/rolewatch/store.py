@@ -1076,7 +1076,8 @@ def assessment_posting_metadata(posting):
     return set() if WORKDAY_PAGE in posting else ASSESSMENT_POSTING_METADATA
 
 
-# Fields saved with a posting that screening never reads. A change to one alone needs no new screening.
+# Fields saved with a posting that screening never reads, a pay cap among them in inputs saved before December 2026.
+# A change to one alone needs no new screening.
 CARD_ONLY = {"countries", "url", "application_url", "workplace", "salary", "salary_cap"}
 
 
@@ -1242,9 +1243,9 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-# What a job keeps of its posting beside its own columns: the fields its card shows. Its opening has the rest.
-JOB_POSTING_FIELDS = ("key", index_version.INDEX_BOARD_VERSION, "location", "location_evidence", "workplace", "salary",
-                      "application_url")
+# What a job keeps of its posting beside its own columns: what its card shows, with the work mode and pay
+# version_posting reads from the facts. Its opening has the rest.
+JOB_POSTING_FIELDS = ("key", index_version.INDEX_BOARD_VERSION, "location", "location_evidence", "application_url")
 PAY_PERIODS = {"annual": "year", "monthly": "month", "weekly": "week", "daily": "day", "hourly": "hour"}
 
 
