@@ -1082,6 +1082,30 @@ def test_enterprise_site_reads_listing_details_and_skips_closed_keys(
         assert [item["raw"]["id"] for item in keys.values()] == ["17737"]
 
 
+def test_oracle_reads_past_a_slow_detail_and_keeps_listing_order(monkeypatch):
+    from rolewatch.boards import oracle
+
+    requisitions = [str(req) for req in range(100, 108)]
+    later_page_started = Event()
+
+    def fetch(url, **_kwargs):
+        finder = parse_qs(urlsplit(url).query)["finder"][0]
+        if "findReqs" in finder:
+            offset = int(finder.split("offset=")[1].split(",")[0])
+            return {"items": [{"requisitionList": [{"Id": req} for req in requisitions[offset:offset + 2]]}]}
+        req = finder.split('Id="')[1].split('"')[0]
+        if req == requisitions[0]:
+            assert later_page_started.wait(5)
+        if req == requisitions[-1]:
+            later_page_started.set()
+        return {"items": [{"Id": req, "Title": f"Engineer {req}", "ExternalDescriptionStr": "Build pipelines."}]}
+
+    monkeypatch.setattr(oracle, "LISTING_PAGE_SIZE", 2)
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+    board = {"kind": "oracle", "url": _ORACLE, "name": "Employer"}
+    assert [row["raw"]["id"] for row in collector.collect(board)] == requisitions
+
+
 @pytest.mark.parametrize("kind, board, listing", [
     ("oracle", _ORACLE, "recruitingCEJobRequisitions?"), ("icims", _ICIMS, "/jobs/search?pr=0"),
     ("taleo", _TALEO, "jobsearch.ftl?lang=en"), ("successfactors", _SUCCESSFACTORS, "career_ns=job_listing_summary"),

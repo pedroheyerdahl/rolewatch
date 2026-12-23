@@ -1,8 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { fillSignupDetails, signIn, submitSignupPasswords } from './pilot';
 
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
+
+function registrationEmail(flow: string) {
+  return `${flow}-${randomUUID()}@example.test`;
+}
 
 test('pilot protects private pages and APIs before any browser session', async ({
   request,
@@ -156,28 +161,39 @@ test('limits concurrent résumé previews while serving other requests', async (
 });
 
 test('a new hosted password user finishes registration on Rolewatch', async ({ page }) => {
+  const email = registrationEmail('hosted');
+  const password = 'Fixture password 74!';
   await page.goto('/sign-in');
   await page.getByRole('link', { name: 'Continue with email' }).click();
-  await page.getByLabel('Email address').fill('hosted@example.test');
-  await page.getByLabel('Password').fill('Fixture password 74!');
+  // Seed the verified WorkOS account without creating a Rolewatch workspace for it.
+  const auth = new URL(page.url());
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(auth.hostname);
+  const created = await page.request.post(new URL('/user_management/users', auth).href, {
+    data: { email, password, email_verified: true },
+    maxRedirects: 0,
+  });
+  expect(created.status()).toBe(201);
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL('/sign-in?mode=register&problem=password-confirmation');
   expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
     false,
   );
-  await fillSignupDetails(page, 'hosted@example.test');
-  await submitSignupPasswords(page, 'Different password', 'Fixture password 74!');
+  await fillSignupDetails(page, email);
+  await submitSignupPasswords(page, 'Different password', password);
   await expect(page.getByRole('main').getByRole('alert')).toHaveText('Passwords must match.');
-  await submitSignupPasswords(page);
+  await submitSignupPasswords(page, password);
   await expect(page).toHaveURL('/inbox');
 });
 
 test('a new email user corrects a rejected password and verifies before signing in', async ({
   page,
 }) => {
+  const email = registrationEmail('signup');
   await page.goto('/sign-in?mode=register');
-  await fillSignupDetails(page, 'signup@example.test');
+  await fillSignupDetails(page, email);
   await submitSignupPasswords(page, 'weak');
   await expect(page.getByRole('main').getByRole('alert')).toHaveText(
     'Choose a stronger password and try again.',
@@ -186,7 +202,7 @@ test('a new email user corrects a rejected password and verifies before signing 
   await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible();
   expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
   await page.reload();
-  await expect(page.getByText('signup@example.test')).toBeVisible();
+  await expect(page.getByText(email)).toBeVisible();
   await page.getByLabel('Verification code').fill('000000');
   await page.getByRole('button', { name: 'Verify email' }).click();
   await expect(page.getByRole('main').getByRole('alert')).toHaveText(
@@ -200,7 +216,7 @@ test('a new email user corrects a rejected password and verifies before signing 
 
 test('email verification handles the WorkOS resend limit', async ({ page }) => {
   await page.goto('/sign-in?mode=register');
-  await fillSignupDetails(page, 'resend@example.test');
+  await fillSignupDetails(page, registrationEmail('resend'));
   await submitSignupPasswords(page);
   const resend = page.getByRole('button', { name: 'Send a new code' });
   await resend.click();

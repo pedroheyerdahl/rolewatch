@@ -10,7 +10,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react';
 import { LandingLink } from '../../../components/landing-analytics';
 import { TagList, toggleValue } from '../../../components/input-controls';
@@ -31,17 +33,9 @@ import { publicMessages } from '../public-messages';
 import '../../../components/settings.css';
 import './preview.css';
 
-type Step =
-  | 'start'
-  | 'resume'
-  | 'titles'
-  | 'where'
-  | 'work'
-  | 'pay'
-  | 'checking'
-  | 'failed'
-  | 'results'
-  | 'full';
+type DraftStep = 'start' | 'resume' | 'titles' | 'where' | 'work' | 'pay' | 'results';
+type MatchActivity = 'checking' | 'failed' | 'full';
+type Step = DraftStep | MatchActivity;
 type Arrangement = 'remote' | 'hybrid' | 'onsite';
 const messages = { ...previewMessages, ...resumeDropzoneMessages };
 type Message = keyof typeof previewMessages | ResumeFileError;
@@ -64,7 +58,7 @@ const arrangements = [
   ['hybrid', 'Hybrid'],
   ['onsite', 'On-site'],
 ] as const;
-const back: Partial<Record<Step, Step>> = {
+const back: Partial<Record<Step, DraftStep>> = {
   resume: 'start',
   titles: 'start',
   where: 'titles',
@@ -72,7 +66,11 @@ const back: Partial<Record<Step, Step>> = {
   pay: 'work',
   failed: 'pay',
 };
-const forward: Partial<Record<Step, Step>> = { titles: 'where', where: 'work', work: 'pay' };
+const forward: Partial<Record<Step, DraftStep>> = {
+  titles: 'where',
+  where: 'work',
+  work: 'pay',
+};
 
 function focusQuestion(node: HTMLHeadingElement | null) {
   node?.focus();
@@ -81,34 +79,45 @@ function focusQuestion(node: HTMLHeadingElement | null) {
 const previewStorageKey = 'rolewatch.guest-preview.v2';
 const previewLifetime = 24 * 60 * 60_000;
 
-const PreviewRevision = createContext<{
-  revision?: string;
-  setRevision: (revision: string | undefined) => void;
-}>({ setRevision: () => {} });
-
-export function GuestPreviewFlow({ children }: { children: ReactNode }) {
-  const [revision, setRevision] = useState<string>();
-  return (
-    <PreviewRevision.Provider value={{ revision, setRevision }}>
-      {children}
-    </PreviewRevision.Provider>
-  );
-}
-
-export function PreviewSignupLink({ href }: { href: string }) {
-  const { revision } = useContext(PreviewRevision);
-  const t = useT(publicMessages);
-  return <LandingLink href={withPreviewRevision(href, revision)}>{t('Sign up')}</LandingLink>;
-}
-
 type SavedPreview = {
-  step: Step;
+  step: DraftStep;
   answers: Answers;
   matches: GuestMatch[];
   revision?: string;
   resumeRevision?: string;
   expiresAt: number;
 };
+
+const initialDraft: SavedPreview = {
+  step: 'start',
+  answers: {
+    titles: [],
+    skills: [],
+    residence: '',
+    work_arrangements: ['remote'],
+    salary_minimum: null,
+    pay_currency: null,
+    pay_period: 'annual',
+  },
+  matches: [],
+  expiresAt: 0,
+};
+
+const PreviewDraft = createContext<{
+  draft: SavedPreview;
+  setDraft: Dispatch<SetStateAction<SavedPreview>>;
+}>({ draft: initialDraft, setDraft: () => {} });
+
+export function GuestPreviewFlow({ children }: { children: ReactNode }) {
+  const [draft, setDraft] = useState(initialDraft);
+  return <PreviewDraft.Provider value={{ draft, setDraft }}>{children}</PreviewDraft.Provider>;
+}
+
+export function PreviewSignupLink({ href }: { href: string }) {
+  const { draft } = useContext(PreviewDraft);
+  const t = useT(publicMessages);
+  return <LandingLink href={withPreviewRevision(href, draft.revision)}>{t('Sign up')}</LandingLink>;
+}
 
 type MatchReply = { status: number; matches?: GuestMatch[]; full?: boolean; revision?: string };
 
@@ -162,26 +171,16 @@ export function GuestPreview({
   const t = useT(messages);
   const router = useRouter();
   const locale = useLocale();
-  const [step, setStep] = useState<Step>('start');
-  const [answers, setAnswers] = useState<Answers>({
-    titles: [],
-    skills: [],
-    residence: '',
-    work_arrangements: ['remote'],
-    salary_minimum: null,
-    pay_currency: null,
-    pay_period: 'annual',
-  });
+  const { draft, setDraft } = useContext(PreviewDraft);
+  const { answers, matches, revision, resumeRevision } = draft;
+  const [activity, setActivity] = useState<MatchActivity>();
+  const step = activity ?? draft.step;
   const [resume, setResume] = useState<ResumeFile | null>(null);
   const [error, setError] = useState<Message>();
   const [pending, setPending] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
-  const [matches, setMatches] = useState<GuestMatch[]>([]);
-  const { revision, setRevision } = useContext(PreviewRevision);
-  const [resumeRevision, setResumeRevision] = useState<string>();
   const [restored, setRestored] = useState(false);
   const [checked, setChecked] = useState<number>();
-  const expiresAt = useRef(0);
   const token = useRef<string | null>(null);
   const widget = useRef<string | null>(null);
   const widgetBox = useRef<HTMLDivElement>(null);
@@ -195,17 +194,11 @@ export function GuestPreview({
           sessionStorage.getItem(previewStorageKey) ?? 'null',
         );
         if (saved && saved.expiresAt > Date.now()) {
-          expiresAt.current = saved.expiresAt;
-          setAnswers(saved.answers);
-          setMatches(saved.matches);
-          setRevision(saved.revision);
-          setResumeRevision(saved.resumeRevision);
           if (reviewAnswers && saved.answers.residence) {
-            setRevision(undefined);
-            setStep('pay');
+            setDraft({ ...saved, step: 'pay', matches: [], revision: undefined });
             setError('This preview changed. Check your answers and run it again.');
           } else {
-            setStep(saved.step);
+            setDraft(saved);
           }
         } else {
           sessionStorage.removeItem(previewStorageKey);
@@ -216,25 +209,23 @@ export function GuestPreview({
       setRestored(true);
     });
     return () => cancelAnimationFrame(restore);
-  }, [reviewAnswers, setRevision]);
+  }, [reviewAnswers, setDraft]);
 
   useEffect(() => {
-    if (!restored || step === 'start' || step === 'resume') return;
-    expiresAt.current ||= Date.now() + previewLifetime;
-    const saved: SavedPreview = {
-      step: step === 'checking' || step === 'failed' || step === 'full' ? 'pay' : step,
-      answers,
-      matches: step === 'results' ? matches : [],
-      revision,
-      resumeRevision,
-      expiresAt: expiresAt.current,
-    };
+    if (!restored || draft.step === 'start' || draft.step === 'resume') return;
     try {
-      sessionStorage.setItem(previewStorageKey, JSON.stringify(saved));
+      sessionStorage.setItem(previewStorageKey, JSON.stringify(draft));
     } catch {
       // Storage limits should never block a search.
     }
-  }, [answers, matches, restored, revision, resumeRevision, step]);
+  }, [draft, restored]);
+
+  function setAnswers(update: SetStateAction<Answers>) {
+    setDraft((current) => ({
+      ...current,
+      answers: typeof update === 'function' ? update(current.answers) : update,
+    }));
+  }
 
   const countryOptions = useMemo(() => {
     const names = new Intl.DisplayNames(locale, { type: 'region' });
@@ -247,16 +238,29 @@ export function GuestPreview({
   }, [countries, locale, t]);
   const country = countryOptions.find(({ value }) => value === answers.residence)?.label ?? '';
 
-  function go(next: Step) {
+  function go(
+    next: DraftStep,
+    changes: Partial<Omit<SavedPreview, 'step' | 'expiresAt'>> = {},
+    activity?: 'checking' | 'full',
+  ) {
     if (resumeRequest.current) {
       resumeRequest.current.abort();
       resumeRequest.current = null;
       setPending(false);
     }
-    if (next === 'titles' || next === 'resume' || next === 'start') setRevision(undefined);
     setError(undefined);
     setShowMissing(false);
-    setStep(next);
+    setActivity(activity);
+    const startingOver = next === 'start' || next === 'resume' || next === 'titles';
+    const expiresAt = next === 'start' || next === 'resume' ? 0 : Date.now() + previewLifetime;
+    setDraft((current) => ({
+      ...current,
+      ...changes,
+      step: next,
+      matches: changes.matches ?? [],
+      ...(startingOver && { revision: undefined }),
+      expiresAt: activity === 'checking' ? expiresAt : current.expiresAt || expiresAt,
+    }));
   }
 
   /** Each step's request carries a fresh Turnstile token until the server remembers this visitor. */
@@ -299,7 +303,7 @@ export function GuestPreview({
     setPending(false);
     if (!response?.ok || !result) {
       const status = response?.status;
-      if (result?.full) return go('full');
+      if (result?.full) return go('pay', {}, 'full');
       return setError(
         status === 413
           ? 'Choose a résumé that’s 5 MB or smaller.'
@@ -308,27 +312,22 @@ export function GuestPreview({
             : failure(status),
       );
     }
-    setAnswers((current) => ({
-      ...current,
-      titles: result.titles,
-      skills: result.skills ?? [],
-    }));
-    setResumeRevision(result.resume_revision);
-    go('titles');
+    go('titles', {
+      answers: { ...answers, titles: result.titles, skills: result.skills ?? [] },
+      resumeRevision: result.resume_revision,
+    });
     if (!result.titles.length)
       setError('We found no job titles in your résumé. Enter the ones you want.');
   }
 
   async function findMatches(next = answers, selectedResume = resumeRevision) {
     const selectedRevision = crypto.randomUUID();
-    setRevision(selectedRevision);
-    setAnswers(next);
-    expiresAt.current = Date.now() + previewLifetime;
     setChecked(undefined);
-    go('checking');
+    const resume = selectedResume || undefined;
+    go('pay', { revision: selectedRevision, answers: next, resumeRevision: resume }, 'checking');
     const prepared = await fetch('/preview/matches', { method: 'PUT' }).catch(() => null);
     if (!prepared?.ok) {
-      go('failed');
+      setActivity('failed');
       return setError(failure(prepared?.status));
     }
     const response = await send('matches', {
@@ -336,21 +335,20 @@ export function GuestPreview({
       body: JSON.stringify({
         answers: next,
         revision: selectedRevision,
-        resume_revision: selectedResume || undefined,
+        resume_revision: resume,
       }),
     });
     const result = await readMatches(response, setChecked);
     if (result.status === 200 && Array.isArray(result.matches)) {
-      setMatches(result.matches);
       if (reviewAnswers) {
         const url = new URL(window.location.href);
         url.searchParams.delete('review');
         window.history.replaceState(null, '', url);
       }
-      return go('results');
+      return go('results', { matches: result.matches });
     }
-    if (result.full) return go('full');
-    go('failed');
+    if (result.full) return setActivity('full');
+    setActivity('failed');
     setError(
       result.status === 412
         ? 'Upload your résumé again or continue without it.'
@@ -630,14 +628,7 @@ export function GuestPreview({
                 <button type="button" onClick={() => go('resume')}>
                   {t('Read my résumé')}
                 </button>
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => {
-                    setResumeRevision(undefined);
-                    void findMatches(answers, '');
-                  }}
-                >
+                <button type="button" className="quiet" onClick={() => findMatches(answers, '')}>
                   {t('Continue without my résumé')}
                 </button>
               </>

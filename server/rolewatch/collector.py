@@ -1,9 +1,10 @@
 """Collect and normalize postings from supported public boards."""
 import dataclasses
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from itertools import islice
+from threading import Lock
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlunsplit
@@ -17,6 +18,7 @@ from .boards.common import MovingListing, exact_routes, https_parts, plain
 RETRY_SHARE = 5
 # A read whose detail pages all failed, at least this many, failed as a whole.
 FAILED_PAGES_FLOOR = 5
+DETAIL_WORKERS = 3
 
 
 class PartialBoardRead(Exception):
@@ -170,6 +172,41 @@ def _pages_to_read(source, adapter, targets, history, outcomes, forced):
     return unread, keys, reused
 
 
+def _fetch_details(source, fetch, selected):
+    """Let three workers pull pages independently, then return their results in listing order."""
+    unread = iter(selected)
+    lock = Lock()
+    stopped = False
+    results = []
+    context = copy_context()
+
+    def read_pages(_):
+        nonlocal stopped
+        while True:
+            with lock:
+                if stopped or (target := next(unread, None)) is None:
+                    return
+                index = len(results)
+                results.append(None)
+            try:
+                result = context.copy().run(fetch, source, target)
+            except (OSError, ValueError) as failure:
+                result = failure
+            except BaseException:
+                with lock:
+                    stopped = True
+                raise
+            with lock:
+                results[index] = result
+                if isinstance(result, source_http.ReadStopped):
+                    stopped = True
+
+    with ThreadPoolExecutor(max_workers=DETAIL_WORKERS) as pool:
+        for _ in pool.map(read_pages, range(min(DETAIL_WORKERS, len(selected)))):
+            pass
+    return zip(selected, results)
+
+
 def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  # noqa: C901
     kind = source["kind"]
     targets, listing_error = _list_detail_pages(source, adapter, exact, exact_only, history)
@@ -187,48 +224,43 @@ def _read_detail_pages(source, adapter, exact, exact_only, history, outcomes):  
     if kind != "workday":
         targets = None
     closed_targets = set()
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in selected]
+    for target, row in _fetch_details(source, adapter.fetch_detail, selected):
         try:
-            for target, future in zip(selected, futures, strict=True):
-                try:
-                    row = future.result()
-                    if row is not None:
-                        rows.append(row)
-                    elif kind == "workday":
-                        closed_targets.add(target)
-                    if row is None and target in keys:
-                        gone = keys[target] in known
-                        if not gone or kind != "workday":
-                            outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
-                except career.MissingPostingSchema as exc:
-                    missing_schema[target] = exc
-                except source_http.ReadStopped as exc:
-                    error = exc  # The read ends with what it fetched, whatever else failed before the stop.
-                except (OSError, ValueError) as exc:
-                    key = keys.get(target)
-                    if isinstance(exc, career.PageWithoutPosting) and key in known:
-                        # A known page that drops its markup, or serves a bot check, keeps its posting until
-                        # that posting's own validThrough passes.
-                        if adapter.expired(known[key]["raw"]):
-                            outcomes.setdefault("gone", set()).add(key)
-                        else:
-                            reused[key] = known[key]
-                        continue
-                    if key is not None and keys_match and not _throttled(source, exc):
-                        # One broken ad preserves its last known posting. The crawl can still close unlisted ads.
-                        failed_pages.append((key, exc))
-                        if key in known:
-                            reused[key] = known[key]
-                        continue
-                    # Keep a throttle as the cause, so the board still gets its second pass, unless the read
-                    # was stopped, which keeps what it fetched instead.
-                    if error is None or (_throttled(source, exc) and not isinstance(error, source_http.ReadStopped)
-                                         and (getattr(exc, "attempted", False) or not _throttled(source, error))):
-                        error = exc
-        except CancelledError:
-            pool.shutdown(cancel_futures=True)
-            raise
+            if isinstance(row, Exception):
+                raise row
+            if row is not None:
+                rows.append(row)
+            elif kind == "workday":
+                closed_targets.add(target)
+            if row is None and target in keys:
+                gone = keys[target] in known
+                if not gone or kind != "workday":
+                    outcomes.setdefault("gone" if gone else "without_posting", set()).add(keys[target])
+        except career.MissingPostingSchema as exc:
+            missing_schema[target] = exc
+        except source_http.ReadStopped as exc:
+            error = exc  # Preserve what was fetched before the stop.
+        except (OSError, ValueError) as exc:
+            key = keys.get(target)
+            if isinstance(exc, career.PageWithoutPosting) and key in known:
+                # A known page that drops its markup, or serves a bot check, keeps its posting until
+                # that posting's own validThrough passes.
+                if adapter.expired(known[key]["raw"]):
+                    outcomes.setdefault("gone", set()).add(key)
+                else:
+                    reused[key] = known[key]
+                continue
+            if key is not None and keys_match and not _throttled(source, exc):
+                # One broken ad preserves its last known posting. The crawl can still close unlisted ads.
+                failed_pages.append((key, exc))
+                if key in known:
+                    reused[key] = known[key]
+                continue
+            # Keep a throttle as the cause, so the board still gets its second pass, unless the read
+            # was stopped, which keeps what it fetched instead.
+            if error is None or (_throttled(source, exc) and not isinstance(error, source_http.ReadStopped)
+                                 and (getattr(exc, "attempted", False) or not _throttled(source, error))):
+                error = exc
     if missing_schema and not isinstance(error, source_http.ReadStopped):
         unresolved = {req: missing_schema[path] for req, path in exact.items() if path in missing_schema}
         try:

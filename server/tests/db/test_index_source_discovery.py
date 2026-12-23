@@ -1,5 +1,5 @@
 import json
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -538,7 +538,10 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
     assert first[expiring]["valid_through"] == expiry
     assert first[expiring]["first_seen"] == first[expiring]["last_seen"] == first[expiring]["detail_read_at"]
 
-    # Expiry makes both a known posting and a known lead due. Other leads only advance their last sighting.
+    # Expiry makes both a known posting and a known lead due. Another lead only advances its last sighting, once that
+    # is days old.
+    with store.db(control=True) as conn:
+        conn.execute("UPDATE rolewatch_index.leads SET last_seen=now()-interval '4 days' WHERE url=%s", (unchanged,))
     Clock.current += timedelta(days=1)
     jsonld_site.reads.clear()
     crawl(12, "slow")
@@ -563,8 +566,7 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
     assert openings()["Heftruckchauffeur"] == "open"
     failed = leads()
     assert set(failed) == {unchanged}
-    assert failed[unchanged]["last_seen"] > reused[unchanged]["last_seen"]
-    assert failed[unchanged] | {"last_seen": reused[unchanged]["last_seen"]} == reused[unchanged]
+    assert failed[unchanged] == reused[unchanged]
 
     # A partial read saves the reappearing ad. The interrupted ad and the failed employer sitemap keep their state.
     jsonld_site.pages[careers_sitemap] = 503
@@ -633,6 +635,26 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
 def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable_database, jsonld_site, monkeypatch):
     from rolewatch import index_harvest, site_publisher
 
+    outstanding = 0
+    save = index_sources.record_harvested_board
+
+    class CountingExecutor(ThreadPoolExecutor):
+        def submit(self, *args, **kwargs):
+            nonlocal outstanding
+            outstanding += 1
+            # One active read and, during refill, its completed predecessor.
+            assert outstanding <= 2
+            return super().submit(*args, **kwargs)
+
+    def record(*args, **kwargs):
+        nonlocal outstanding
+        outstanding -= 1
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(index_harvest, "SITE_VALIDATION_CONCURRENCY", 1)
+    monkeypatch.setattr(index_harvest, "ThreadPoolExecutor", CountingExecutor)
+    monkeypatch.setattr(index_sources, "record_harvested_board", record)
+
     judged = []
     monkeypatch.setattr(site_publisher, "read_publisher", lambda host, _jobs: judged.append(host)
                         or site_publisher.SitePublisher(reason="", publisher="employer"))
@@ -641,6 +663,7 @@ def test_wdc_harvest_registers_job_sitemaps_and_records_blocked_sites(disposable
         "werkenbij.vanderzee.nl", "dewolffwerkt.nl", "geblokkeerd.nl", "indeed.co.uk", "myworkdayjobs.com", "co.uk"])
     assert index_harvest.run_harvest("WDC-2024-12") == {"jsonld": {
         "candidates": 3, "validated": 2, "new": 2, "blocked": 1}}
+    assert outstanding == 0
     assert index_rows("SELECT url,employer,aggregator FROM rolewatch_index.sources ORDER BY url") == [
         {"url": f"{AGGREGATOR}/job_listing-sitemap.xml", "employer": "dewolffwerkt.nl", "aggregator": True},
         {"url": f"{CAREERS}/vacature-sitemap.xml", "employer": "Van der Zee Logistiek", "aggregator": False}]

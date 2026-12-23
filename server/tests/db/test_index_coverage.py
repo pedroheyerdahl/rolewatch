@@ -223,7 +223,7 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
     if use_span:
         claim["quote_span"] = [0, len(claim.pop("quote"))]
     labels = tmp_path / "labels.json"
-    case = {"id": f"prod:{posting['opening_id']}", "text_digest": posting["read_digest"], "group": "g",
+    case = {"id": f"prod:{posting['opening_id']}", "text_digest": posting["read_digest"].hex(), "group": "g",
             "split": "prod", "expected_facts": {"work_options": {"claims": [claim]}}}
     labels.write_text(json.dumps({"version": "v", "steps": ["description_location"], "cases": [case]}))
     monkeypatch.setattr(location_bench, "LABELS", labels)
@@ -234,10 +234,10 @@ def test_the_location_panel_is_built_from_the_index_and_refuses_text_that_lost_i
         assert panel["cases"][0]["expected_facts"]["work_options"]["claims"][0]["quote"] == "This is a hybrid role"
         assert panel["private"] is True
         # A version rekey or a moved opening leaves the pinned text intact.
-        conn.execute("UPDATE rolewatch_index.posting_versions SET version='new-version-key'")
+        conn.execute("UPDATE rolewatch_index.posting_versions SET version='\\x00'")
         labels.write_text(json.dumps({"version": "v", "cases": [case | {"id": "prod:999999"}]}))
         assert location_bench.build(conn, tmp_path / "merged.json") == 1
-        labels.write_text(json.dumps({"version": "v", "cases": [case | {"text_digest": "an older text digest"}]}))
+        labels.write_text(json.dumps({"version": "v", "cases": [case | {"text_digest": "0" * 64}]}))
         with pytest.raises(ValueError, match="no saved posting with its labeled text"):
             location_bench.build(conn, tmp_path / "other.json")
 

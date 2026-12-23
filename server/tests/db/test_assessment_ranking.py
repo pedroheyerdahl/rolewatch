@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.api_jobs import TITLE_CLOSENESS
 from rolewatch.evals.targets.screening import title_closeness
-from rolewatch.queues import JOBS, TO_REVIEW
+from rolewatch.queues import INBOX_FILTER, REVIEW_JOBS
 from rolewatch.workspace_store import profile_data, save_profile
 
 
@@ -128,7 +128,7 @@ def test_an_opening_listed_several_times_is_one_card_and_records_the_selected_ap
             "work_location": {"arrangement": arrangement, "places": [place]}}), job_id))
         conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (job_id,))
     conn.execute("RESET ROLE")
-    conn.execute("UPDATE rolewatch_index.openings o SET role_key=lower(j.title) FROM jobs j WHERE j.opening_id=o.id")
+    conn.execute("UPDATE rolewatch_index.openings o SET role_key=lower(j.title), employer_key=j.employer_key FROM jobs j WHERE j.opening_id=o.id")
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
 
     def cards(**params):
@@ -139,8 +139,14 @@ def test_an_opening_listed_several_times_is_one_card_and_records_the_selected_ap
     primary, copy, staff, blumenau, sao_paulo = ids
     assert cards() == cards(sort="newest") == [primary, staff, blumenau, sao_paulo]
     assert cards(limit=1, offset=1) == [staff]
+    conn.execute("UPDATE rolewatch_control.workspaces SET previous_inbox_visit_at=now()-interval '1 hour'")
+    conn.execute("""INSERT INTO covered_companies(key,name)
+        SELECT employer_key,company FROM jobs WHERE id=%s""", (primary,))
     counted = api_client.get("/api/jobs/metadata", params={"queue": "review", "scope": "filtered"}).json()
     assert counted["total"] == api_client.get("/api/jobs/metadata", params={"scope": "queues"}).json()["totals"]["review"] == 4
+    assert api_client.get("/api/matching").json()["new_since_visit"] == 4
+    company, = api_client.get("/api/companies").json()["cover"]
+    assert company["inbox_jobs"] == 4
     alternate, = api_client.get(f"/api/jobs/{primary}").json()["alternate_postings"]
     assert alternate["id"] == copy
     # Skipping the copy that may not hire there says nothing about the one that does. Applying settles both.
@@ -164,7 +170,7 @@ def test_the_inbox_looks_its_jobs_and_results_up_by_index(conn):
     for method in ("seqscan", "hashjoin", "mergejoin"):
         conn.execute(f"SET LOCAL enable_{method}=off")
     plan = "\n".join(row["QUERY PLAN"] for row in conn.execute(
-        f"EXPLAIN SELECT a.result {JOBS} WHERE {TO_REVIEW}"))
+        f"EXPLAIN SELECT a.result {REVIEW_JOBS} WHERE {INBOX_FILTER}"))
     assert "using jobs_seen on jobs j" in plan
     # A join that row-level security can't trust becomes a filter over every result of the workspace.
     assert any("Index Cond" in line and "version = CASE" in line for line in plan.splitlines()), plan

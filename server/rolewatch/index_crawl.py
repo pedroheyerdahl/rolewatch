@@ -260,7 +260,7 @@ def run_crawl(run):  # noqa: C901
     closure_checks = rolling and run["scope"] == "workday"
 
     with db(control=True) as conn:
-        if run["scope"] == "boards":
+        if full and run["scope"] == "boards":
             index_sources.register_feeds(conn)
         if closure_checks:
             conn.execute("DELETE FROM rolewatch_index.workday_details WHERE expires_at<=now()")

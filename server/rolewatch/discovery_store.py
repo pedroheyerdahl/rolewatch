@@ -4,7 +4,7 @@ from datetime import timedelta
 from psycopg.types.json import Jsonb
 
 from .boards import ats_identity_key, board_identity, posting_key
-from . import index_version
+from . import index_text
 
 
 def save_coverage_scorecard(conn, sample, scorecard, crawl_run_id=None):
@@ -175,10 +175,19 @@ def record_discovery_exact_checks(conn, source_id, keys, retry, gone):
         WHERE source_id=%s AND posting_key=ANY(%s)""", (source_id, sorted(gone)))
 
 
+def _meets_demand(option, demand):
+    """Whether a board states a work option that hires where, and in the way, a discovery search asked for."""
+    if option.get("uncertain") or demand["work_arrangements"] and option.get("mode") not in demand["work_arrangements"]:
+        return False
+    if (area := option.get("hiring_area")) is None:
+        return option.get("mode") in ("onsite", "hybrid") and demand["residence"] in (option.get("worksite_countries") or ())
+    return area == "anywhere" or demand["residence"] in area
+
+
 def discovery_feedback(conn, cycle, url_keys, limit):
     # Read source-local posting presence first. Joining versions by their primary
     # key keeps the feedback read independent of the size of the shared index.
-    recent = conn.execute(f"""WITH observed AS (
+    found = conn.execute("""WITH observed AS (
         SELECT p.opening_id FROM unnest(%s::bigint[]) a(source_id)
         JOIN rolewatch_index.sources s ON s.id=a.source_id AND NOT s.aggregator
         JOIN rolewatch_index.posting_presence p ON p.source_id=s.id AND p.present
@@ -186,23 +195,20 @@ def discovery_feedback(conn, cycle, url_keys, limit):
         JOIN rolewatch_index.posting_presence p USING (source_id,posting_key)
         WHERE e.search_id=%s AND p.present
       )
-        SELECT DISTINCT ON (o.employer_key) o.employer_key,v.posting->>'url' AS url
+        SELECT o.employer_key,v.posting,v.facts AS board_facts
         FROM observed p JOIN rolewatch_index.openings o ON o.id=p.opening_id
-        JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
-        {index_version.BOARD_FACTS_JOIN}
-        WHERE o.state='open' AND o.first_seen>=%s AND o.role_key=%s AND o.employer_key IS NOT NULL AND EXISTS (
-            SELECT FROM jsonb_array_elements(b.facts#>'{{work_options,claims}}') c
-            CROSS JOIN LATERAL (SELECT c->'value' AS option) w
-            WHERE NOT COALESCE((w.option->>'uncertain')::boolean,false)
-              AND (cardinality(%s::text[])=0 OR w.option->>'mode'=ANY(%s::text[]))
-              AND (w.option->>'hiring_area'='anywhere' OR w.option->'hiring_area' ? %s
-                   OR (w.option->>'hiring_area' IS NULL AND w.option->>'mode' IN ('onsite','hybrid')
-                       AND w.option->'worksite_countries' ? %s))
-        )
-        ORDER BY o.employer_key,o.id LIMIT %s""",
-        (cycle["source_ids"], cycle["id"], cycle["searched_at"], cycle["demand"]["title"],
-         cycle["demand"]["work_arrangements"], cycle["demand"]["work_arrangements"],
-         cycle["demand"]["residence"], cycle["demand"]["residence"], limit)).fetchall()
+        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
+        WHERE o.state='open' AND o.first_seen>=%s AND o.role_key=%s AND o.employer_key IS NOT NULL
+        ORDER BY o.employer_key,o.id""",
+        (cycle["source_ids"], cycle["id"], cycle["searched_at"], cycle["demand"]["title"])).fetchall()
+    recent = {}
+    for row in found:
+        if len(recent) == limit:
+            break
+        claims = (index_text.unpack(conn, row["board_facts"]).get("work_options") or {}).get("claims", ())
+        if row["employer_key"] not in recent and any(_meets_demand(claim["value"], cycle["demand"]) for claim in claims):
+            recent[row["employer_key"]] = index_text.unpack(conn, row["posting"]).get("url")
+    recent = [{"employer_key": key, "url": url} for key, url in recent.items()]
     indexed = conn.execute("""SELECT identity_keys,state FROM rolewatch_index.openings
                             WHERE identity_keys && %s::text[] AND state IN ('open','closed')""",
                            (list(url_keys),)).fetchall() if url_keys else []
