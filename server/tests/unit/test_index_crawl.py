@@ -159,7 +159,6 @@ def test_memory_freed_but_kept_by_the_allocator_goes_back_to_the_system(capsys):
     before, after = (json.loads(line) for line in capsys.readouterr().out.splitlines())
     assert before["message"] == "worker_memory" and before["rss_mb"] > 57 and before["threads"] >= 1
     assert after["malloc_used_mb"] <= before["malloc_used_mb"] - 24
-    assert after["malloc_free_mb"] >= before["malloc_free_mb"] + 24
     assert after["rss_trimmed_mb"] <= after["rss_mb"] - 20
 
 

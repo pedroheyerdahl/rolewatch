@@ -547,7 +547,7 @@ def trim_memory():
     """Give the system back the memory the C allocator has freed but keeps, and log resident memory around it.
 
     The allocator keeps freed memory resident until told otherwise, and the host bills it. A large used figure means
-    live objects. The free figure still counts pages already given back, so only `rss_trimmed_mb` shows what is left.
+    live objects.
     Only Linux with glibc, the hosted image, has these calls, so a local macOS worker does nothing."""
     if sys.platform != "linux":
         return
@@ -557,8 +557,7 @@ def trim_memory():
     heap, rss = mallinfo(), _rss_mb()
     libc.malloc_trim(0)
     event("worker_memory", rss_mb=rss, rss_trimmed_mb=_rss_mb(), malloc_used_mb=heap.uordblks >> 20,
-          malloc_free_mb=heap.fordblks >> 20, malloc_mapped_mb=heap.hblkhd >> 20,
-          python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
+          malloc_mapped_mb=heap.hblkhd >> 20, python_blocks=sys.getallocatedblocks(), threads=threading.active_count())
 
 
 @contextmanager
