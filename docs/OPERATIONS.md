@@ -430,12 +430,14 @@ Check the worker log for `index_embedding_failed` and `index_embedding_deferred`
 The worker also merges repeated openings on its own schedule, apart from the
 crawls: hourly, and again at once while a pass compared some. A pass stops after
 10 minutes or 400 model calls and leaves the rest for the next pass, the longest
-waiting first. Its model calls count against the background share of the
+waiting first. Code decides every opening it can before the model is asked about
+any. Its model calls count against the background share of the
 [daily inference ceiling](#daily-inference-ceiling); when the share is spent,
-comparisons stop at the first pair that needs one, so the backlog waits. Check the worker log for
+the openings that need one wait. Check the worker log for
 `index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`. A failed comparison or
 pass waits for the next pass and shows in the daily digest. When three passes in a
-row leave a failure, the urgent stop `index_dedup_stalled` fires.
+row leave a failure, or 36 in a row (about six hours) run out of time before code has
+compared every new opening (`dedup_behind`), the urgent stop `index_dedup_stalled` fires.
 
 A search first compares the short codes in `open_postings`, a fifth of an embedding's
 size, then scores the best 32,000 by their embeddings. So `open_postings` and
