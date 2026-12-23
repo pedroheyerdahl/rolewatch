@@ -448,7 +448,7 @@ open opening shows, and the code if its embedding is there. An embedding pass fi
 other codes.
 Before each embedding pass the worker builds any missing index in
 `index_match.search_indexes`, `CONCURRENTLY` so crawls keep writing, rebuilds one an
-interrupted build left invalid, and drops the retired ones. It logs
+interrupted build left invalid. It logs
 `index_search_index_building` and `index_search_index_built`, or
 `index_search_index_failed`, after which the next pass retries.
 
@@ -598,6 +598,7 @@ first import. Without Sunday's archive it buys them all, about $20.
 Compare the restored schema version with the release you plan to start. If the archive is older than the target
 release, run [the upgrade](#schema-upgrades-and-backfills) before starting the API and worker; an archive older than
 schema 78 upgrades with commit 5d5975b first.
+Migration 94 removes retired search indexes that older archives may still contain.
 
 Verify an application transaction can switch to `rolewatch_workspace` and read
 and write in a workspace. Compare posting links and application history with

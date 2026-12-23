@@ -371,10 +371,18 @@ def _posting_codes(conn, _version):
                         END $$""")
 
 
+def _drop_retired_search_indexes(conn, _version):
+    # Older backups can still hold these indexes. The places index can reject long lists when dedup signs an opening.
+    conn.execute("""DROP INDEX IF EXISTS rolewatch_index.openings_role_places,
+                    rolewatch_index.embeddings_ann_2c3e65913803,
+                    rolewatch_index.posting_versions_embedding_key""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
-              (90, _output_versioned_facts), (91, _drop_revisions), (92, _seen_jobs), (93, _posting_codes))
+              (90, _output_versioned_facts), (91, _drop_revisions), (92, _seen_jobs), (93, _posting_codes),
+              (94, _drop_retired_search_indexes))
 SCHEMA_POLL_SECONDS = 2
 # Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
 # worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.
