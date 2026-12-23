@@ -244,14 +244,21 @@ test.describe('open signup', () => {
     });
   });
 
-  test('the daily budget screen reloads to the saved answers after midnight', async ({ page }) => {
+  test('the preview resumes at pay after reloading during matching or at the daily limit', async ({
+    page,
+  }) => {
     await page.clock.setFixedTime(new Date('2026-12-16T23:58:00Z'));
+    let interrupted = false;
     let full = true;
-    await page.route('**/preview/matches', (route) =>
-      route.request().method() === 'POST'
-        ? route.fulfill({ json: full ? { full: true } : { matches: [] } })
-        : route.continue(),
-    );
+    await page.route('**/preview/matches', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      // Leave the first request pending so reload interrupts it.
+      if (!interrupted) {
+        interrupted = true;
+        return;
+      }
+      return route.fulfill({ json: full ? { full: true } : { matches: [] } });
+    });
     await page.goto('/preview');
     await page.getByRole('button', { name: /Start with job titles/ }).click();
     const title = page.getByRole('textbox', { name: 'Add a job title' });
@@ -263,6 +270,22 @@ test.describe('open signup', () => {
     await next.click();
     await next.click();
     const show = page.getByRole('button', { name: 'Show my matches' });
+    const matchRequest = page.waitForRequest(
+      (request) => request.url().endsWith('/preview/matches') && request.method() === 'POST',
+    );
+    await show.click();
+    const { revision } = (await matchRequest).postDataJSON();
+    expect(revision).toMatch(/\S/);
+    const signup = page.getByRole('banner').getByRole('link', { name: 'Sign up' });
+    await page.reload();
+    await expect(show).toBeVisible();
+    await expect
+      .poll(async () =>
+        new URL((await signup.getAttribute('href'))!, page.url()).searchParams.get(
+          'preview_revision',
+        ),
+      )
+      .toBe(revision);
     await show.click();
     await expect(page.getByRole('heading', { name: 'Previews are full for today' })).toBeVisible();
     await page.clock.setFixedTime(new Date('2026-12-17T00:01:00Z'));
