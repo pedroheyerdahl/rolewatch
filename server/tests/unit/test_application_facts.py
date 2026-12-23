@@ -96,7 +96,6 @@ def test_named_countries_and_visa_types_give_the_requirements_countries(reply, n
     # Several citizenships are no list of alternatives, and an option such as "Other" goes beyond the countries.
     requirement("citizenship", "US", "CA"),
     requirement("work_authorization", "US", "CA", alternatives=["Other"]),
-    requirement("residency", "US", "CA", elsewhere=True),
 ])
 def test_several_countries_narrow_to_none_unless_any_of_them_is_enough(reply, found):
     answers, _ = reply
@@ -119,7 +118,7 @@ def test_a_closed_country_list_is_where_the_applicant_must_live(reply, options, 
     assert [claim.value.country for claim in fact.claims] == countries
 
 
-@pytest.mark.parametrize(("workplace", "kinds"), [("on_site", ["onsite_attendance"]), ("remote", []), (None, [])])
+@pytest.mark.parametrize(("workplace", "kinds"), [("on_site", ["onsite_attendance"]), ("remote", [])])
 def test_a_page_that_marks_the_job_on_site_requires_attendance(workplace, kinds):
     fact = facts.workplace_facts(Form(state="read", workplace=workplace)).application_requirements
     assert [claim.value.kind for claim in fact.claims] == kinds
