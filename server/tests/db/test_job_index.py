@@ -485,8 +485,11 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     boards.rows[BOARD] = [listing(1)]
     acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
     monkeypatch.setattr(index_sources, "PLATFORM_HOST_SOURCES", 2)  # Acme and Globex share Greenhouse's host.
+    register_feeds = Mock()
+    monkeypatch.setattr(index_sources, "register_feeds", register_feeds)
     run, totals = index_crawl.crawl_subset(source_ids=[acme["id"]])
     assert boards.reads == [BOARD] and totals["new_openings"] == 1
+    register_feeds.assert_not_called()
     report, = index_rows("SELECT state,write_ms FROM rolewatch_index.crawl_steps WHERE run_id=%s", run["id"])
     assert report["state"] == "complete" and report["write_ms"] is not None
     with store.db(control=True) as conn:
@@ -498,6 +501,7 @@ def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_c
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
+    register_feeds.assert_called_once()
     with store.db(control=True) as conn:
         resumed = index_sources.claim_crawl(conn, uuid4(), "boards")
     assert resumed["id"] == interrupted["id"]
