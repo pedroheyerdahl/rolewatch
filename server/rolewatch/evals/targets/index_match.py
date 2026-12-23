@@ -256,7 +256,7 @@ def _board_eligibility(conn, settings, positives):
                 ON (v.opening_id,v.version)=(o.id,o.current_version)
             {index_version.BOARD_FACTS_JOIN}
             WHERE o.state='open' ORDER BY o.id
-        """, {"board_revision": index_version.BOARD_FACTS_REVISION})
+        """)
         for row in cursor:
             facts = PostingFacts.model_validate(index_version.board_facts_of(row))
             for rule in BOARD_ELIGIBILITY_RULES:

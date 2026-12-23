@@ -193,13 +193,13 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     # Only open postings keep their embeddings, and its text keeps the saved read it shares.
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 11}]
     assert {row["read_digest"] for row in index_rows("SELECT read_digest FROM rolewatch_index.saved_facts")} >= {shared}
-    excerpt, = index_postings("""SELECT v.posting,v.description_digest,b.revision AS board_revision
+    excerpt, = index_postings("""SELECT v.posting,v.description_digest,b.facts AS board_facts
                              FROM rolewatch_index.posting_versions v
                              LEFT JOIN rolewatch_index.version_board_facts b USING (opening_id,version)
                              JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 2'""")
     assert len(excerpt["posting"]["description"]) == index_dedup.DEDUP_DESCRIPTION_CHARS
     assert "raw" not in excerpt["posting"] and excerpt["posting"]["title"] == "Engineer 2"
-    assert excerpt["board_revision"] is None
+    assert excerpt["board_facts"] is None
 
     # Past dedup's window only a record stays.
     record, = index_rows("""SELECT v.description_digest FROM rolewatch_index.posting_versions v

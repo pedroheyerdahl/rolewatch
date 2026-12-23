@@ -2,11 +2,9 @@
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import ContextVar, copy_context
 from functools import cache
-from hashlib import sha256
 from itertools import batched, islice
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 from time import monotonic
 
 from openai import OpenAIError
@@ -16,10 +14,10 @@ from psycopg.errors import QueryCanceled
 from . import description_facts, index_store, index_text, index_version
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID, daily_ceilings
-from .content_hash import digest
+from .content_hash import code_revision, digest
 from .criteria import stage_brief
 from .eligibility import check, location_keys, search_keys
-from .index_version import BOARD_FACTS_REVISION, embedding_input, posting_text as opening_text
+from .index_version import READER_FILES, embedding_input, posting_text as opening_text
 from .posting_facts import Fact, merge, with_location_read
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding, provider_observer
 from .store import bind_workspace, connect, current_conninfo, current_workspace_id, db, saved_reply, save_reply
@@ -49,35 +47,26 @@ _deadline = ContextVar("match_deadline", default=None)
 class RankingCut(Exception):
     """Ranking reached the match's deadline."""
 
-# Keys follow the rules and the facts they read: the saved board facts' revision, the rules and the reader helpers
-# the rules call on worksite labels (which change keys without changing saved facts).
-KEYS_CODE_REVISION = sha256("\n".join([
-    BOARD_FACTS_REVISION, *(sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                            for name in ("eligibility.py", "posting_facts.py", "boards/facts.py", "countries.py",
-                                         "countries.json", "city_countries.json", "utc_offsets.json")),
-]).encode()).hexdigest()
-
-
 @cache
 def location_keys_revision():
-    # Detail reads supply residence and attendance requirements. A new detail digest may remove the only cached
-    # evidence for one of those requirements, even when the location step and its saved facts are unchanged.
-    return sha256("\n".join([KEYS_CODE_REVISION, *fact_steps()]).encode()).hexdigest()
+    """What the keys are computed with: the rules, the reader helpers they call on worksite labels, and the steps whose
+    saved reads they hold. A change recomputes every open opening's keys and saves the ones that differ."""
+    return digest([code_revision("eligibility.py", "utc_offsets.json", *READER_FILES), *fact_steps()])
 
 
-# Keys count only while they match what the check sees in the same snapshot: the rules, the board reader, and every
-# saved location and detail read of the posting's text. A scan saw every read saved by a transaction older than
-# its snapshot horizon. A read beyond both the last complete scan and the key's own scan makes the key stale.
+# After a rules change the keys saved before it stay in use until the scans recompute them. The check on ranked pages
+# applies the new rules at once, so for that time a search can only miss an opening the earlier rules left out.
+# A new read of a posting's text makes its key stale at once: a scan saw every read saved by a transaction older than
+# its snapshot horizon, so one beyond both the last complete scan and the key's own scan is not in the key.
 # Postings share a few thousand key lists, so a search compares its own keys with each list once, before it ranks.
 KEY_LISTS = """
-    SELECT COALESCE(array_agg(id), '{}') AS current_lists,
-           COALESCE(array_agg(id) FILTER (WHERE NOT keys && %(search_keys)s::text[]), '{}') AS excluded_lists,
+    SELECT COALESCE(array_agg(id) FILTER (WHERE NOT keys && %(search_keys)s::text[]), '{}') AS excluded_lists,
            COALESCE(array_agg(id) FILTER (WHERE confirmed && %(search_keys)s::text[]), '{}') AS confirmed_lists
-    FROM rolewatch_index.location_key_lists WHERE revision = %(revision)s
+    FROM rolewatch_index.location_key_lists
 """
 # Every open opening the search may rank, best first by 1 minus the least distance from its text to any query vector.
-# A posting is kept unless its current keys, computed from the facts the check reads, leave out the search's keys, so
-# one with no current keys is always kept. One is confirmed when its current confirmed keys (eligibility.confirmed_keys)
+# A posting is kept unless its keys, computed from the facts the check reads, leave out the search's keys, so
+# one with no keys, or stale ones, is always kept. One is confirmed when its confirmed keys (eligibility.confirmed_keys)
 # hold one of the search's keys; a confirmed posting is always a kept one. Openings waiting for an embedding come last,
 # so a backlog does not hide them.
 # It compares every text, in one pass for all the query vectors. Over two million texts that takes about nine seconds,
@@ -271,11 +260,11 @@ def bounded(conn, query, params):
 
 
 def _pool_params(conn, settings, *, excluded=()):
-    lists, = bounded(conn, KEY_LISTS, {"search_keys": search_keys(settings), "revision": location_keys_revision()})
+    lists, = bounded(conn, KEY_LISTS, {"search_keys": search_keys(settings)})
     # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
     scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
     stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {
-        "steps": list(fact_steps()), "current_lists": lists["current_lists"], "horizon": scan[0]["snapshot_xmin"],
+        "steps": list(fact_steps()), "horizon": scan[0]["snapshot_xmin"],
     }) if scan else []
     return {"excluded": list(excluded), "excluded_lists": lists["excluded_lists"],
             "confirmed_lists": lists["confirmed_lists"], "stale": [row["opening_id"] for row in stale]}

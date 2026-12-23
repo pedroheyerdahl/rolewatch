@@ -16,7 +16,7 @@ MONTHLY_BUDGET_ERROR = 'account_monthly'
 
 _context = ContextVar('telemetry_context', default={})  # noqa: B039
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'opening_id', 'source_id', 'route', 'method', 'status',
-           'reason', 'stage', 'step', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
+           'reason', 'stage', 'step', 'outcome', 'duration_ms', 'seen', 'changed', 'attempt', 'cost_usd',
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
            'queued_runs', 'queued_assessments', 'last_successful_search_at',
            'workday_page_rechecks', 'sources', 'failed_sources', 'new_openings', 'new_versions', 'closed',

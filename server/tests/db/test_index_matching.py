@@ -125,20 +125,13 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
                      (location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged))))
-    # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from older rules,
-    # or from before a newer saved read, are ignored until a scan recomputes them.
-    revision = index_match.location_keys_revision()
+    # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from
+    # before a newer saved read are ignored until a scan recomputes them.
     with store.db(control=True) as conn:
-        assert index_store.save_location_keys(conn, settled_scan(conn, [excluded_id]), revision)
+        assert index_store.save_location_keys(conn, settled_scan(conn, [excluded_id]))
         assert conn.execute("SELECT snapshot_xmin = '0'::xid8 AS partial FROM rolewatch_index.location_keys_scan"
                             ).fetchone()["partial"]
         assert without_embeddings(conn) == [tagged_id, unknown_id]
-        # A detail-only revision also invalidates the prefilter keys.
-        with monkeypatch.context() as new_step:
-            new_step.setattr(description_facts, "DETAIL_PROMPT", "new details prompt")
-            new_step.setattr(index_match, "location_keys_revision", index_match.location_keys_revision.__wrapped__)
-            assert index_match.fact_steps()[0] == location
-            assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     brazil = Claim(value=WorkOption(mode="remote", hiring_area=["BR"]), source="description", ref="description",
                    quote=text)
     # Replacing the location read itself keeps the opening, in ranking and in the unranked tail, until a scan reads the
@@ -153,7 +146,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             # The page check, which reads the facts directly, decides it.
             assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)]) == kept
         with store.db(control=True) as conn:
-            index_store.save_location_keys(conn, settled_scan(conn), revision)
+            index_store.save_location_keys(conn, settled_scan(conn))
             assert (excluded_id in without_embeddings(conn)) == kept
     # A screening read adds Brazil while a concurrent scan, which cannot see it yet, saves keys from the older facts.
     with store.db(control=True) as conn:
@@ -164,12 +157,12 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         with store.db(control=True) as scan:
             stale = scan_keys(scan, [excluded_id])
             assert [row[0] for row in stale.rows] == [excluded_id]
-            index_store.save_location_keys(scan, stale, revision)
+            index_store.save_location_keys(scan, stale)
     with store.db(control=True) as conn:
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
         # The next scan sees the read and keeps the opening for Brazil.
         keys = scan_keys(conn)
-        index_store.save_location_keys(conn, keys, revision)
+        index_store.save_location_keys(conn, keys)
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
     # A slow scan reads the US-only facts. Newer scans start, see the Brazil read, and publish, so the slow scan's
     # keys are discarded instead of hiding the opening.
@@ -185,9 +178,9 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
                                  PostingFacts(work_options=Fact(claims=[brazil])), conn=conn)
     for _ in range(2):
         with store.db(control=True) as conn:
-            assert index_store.save_location_keys(conn, scan_keys(conn), revision)
+            assert index_store.save_location_keys(conn, scan_keys(conn))
     with store.db(control=True) as conn:
-        assert not index_store.save_location_keys(conn, slow, revision)
+        assert not index_store.save_location_keys(conn, slow)
         assert without_embeddings(conn) == sorted([excluded_id, tagged_id, unknown_id])
 
 
@@ -407,7 +400,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         store.save_posting_facts(index_match.fact_steps()[0], postings[1]["location_digest"],
                                  PostingFacts(work_options=Fact(claims=[us_only])), conn=conn)
     with store.db(control=True) as conn:
-        index_store.save_location_keys(conn, settled_scan(conn), index_match.location_keys_revision())
+        index_store.save_location_keys(conn, settled_scan(conn))
         conn.execute("""DELETE FROM rolewatch_index.embeddings WHERE text_digest IN (
                         SELECT embedding_key FROM rolewatch_index.posting_versions WHERE opening_id=%s)""",
                      (postings[2]["id"],))
@@ -468,7 +461,7 @@ def test_live_match_requeues_assessments_when_their_board_facts_change(match_sea
     revised = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field", ref="company", quote="Acme")]))
     monkeypatch.setattr(index_version, "board_facts", lambda *_: revised)
     index_store.activate_board_facts_reader()
-    assert index_store.refresh_board_facts() == 3
+    assert index_store.refresh_board_facts() == (3, 3)
     assert len(screen()) == 3
     assert index_rows("SELECT state,count(*) AS n FROM assessments GROUP BY state ORDER BY state") == [
         {"state": "queued", "n": 3}, {"state": "superseded", "n": 3},
