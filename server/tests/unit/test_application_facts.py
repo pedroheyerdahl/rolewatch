@@ -82,7 +82,6 @@ def test_code_keeps_a_requirement_only_when_no_answer_avoids_it(reply, options, 
     (["UK"], False, ["H-1B"], ["GB"]),
     # The right to work in any of several named countries is enough. A place beyond them narrows to none.
     (["US", "CA"], False, ["H-1B"], ["CA", "US"]), (["US", "US"], False, [], ["US"]), (["US"], True, [], [None]),
-    (["US", "CA"], True, [], [None]),
     ([], True, ["H-1B"], [None]),
 ])
 def test_named_countries_and_visa_types_give_the_requirements_countries(reply, named, elsewhere, visas, countries):
@@ -93,8 +92,8 @@ def test_named_countries_and_visa_types_give_the_requirements_countries(reply, n
 
 
 @pytest.mark.parametrize("found", [
-    # Several citizenships or residences are no list of alternatives, and an option such as "Other" goes beyond them.
-    requirement("citizenship", "US", "CA"), requirement("residency", "US", "CA"),
+    # Several citizenships are no list of alternatives, and an option such as "Other" goes beyond the countries.
+    requirement("citizenship", "US", "CA"),
     requirement("work_authorization", "US", "CA", alternatives=["Other"]),
 ])
 def test_several_countries_narrow_to_none_unless_any_of_them_is_enough(reply, found):

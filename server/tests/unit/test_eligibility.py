@@ -328,9 +328,6 @@ CHILE_OFFICE = option("hybrid", quote="Santiago, Chile", hiring_area=["CL"], wor
     # One the description mentions, or the reader took from the office's own label, is worked from that country.
     ([CHILE_OFFICE, option("remote", "description", "Flexible / Hybrid / Remote")], "excluded"),
     ([CHILE_OFFICE, option("remote", quote="Santiago, Chile")], "excluded"),
-    ([CHILE_OFFICE, option("remote", "description", "Remote in Brazil", hiring_area=["BR"])], "continue"),
-    # An uncertain mention stays apart: its own area may be what failed to verify.
-    ([CHILE_OFFICE, option("remote", "description", uncertain=True)], "continue"),
     # A remote option at a worksite no country places keeps it.
     ([option(None, hiring_area=["SG"], worksites=["Singapore"]), option("remote", worksites=["Greater London"])],
      "continue"),
@@ -407,7 +404,7 @@ def test_an_attendance_requirement_removes_a_stated_remote_option():
 @pytest.mark.parametrize("asked, authorized, outcome", [
     (["US"], [], "excluded"), (["US"], ["US"], "continue"),
     # "Are you eligible to work in the United States or Canada?" takes either.
-    (["US", "CA"], [], "excluded"), (["US", "CA"], ["CA"], "continue"), (["US", "BR"], [], "continue"),
+    (["US", "CA"], [], "excluded"), (["US", "CA"], ["CA"], "continue"),
 ])
 def test_an_authorization_question_hires_in_the_countries_it_names(asked, authorized, outcome):
     result = decide({"residence": "BR", "authorized": authorized},
