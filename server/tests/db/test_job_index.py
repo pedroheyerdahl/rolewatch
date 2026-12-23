@@ -967,9 +967,7 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
     repost = {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."}
     boards.rows[BOARD] = [listing(1), listing(2), listing(3, **repost)]
     crawl()
-    with store.db(control=True) as conn:
-        conn.execute("UPDATE rolewatch_index.posting_presence SET last_seen=now()-interval '12 hours'")
-        conn.execute("UPDATE rolewatch_index.sources SET seen_through=now()-interval '12 hours'")
+    # The next read finds the repost in its place, seconds after the original was last seen.
     boards.rows[BOARD] = [listing(1), listing(2), listing(4, **repost)]
     crawl(12)
     index_dedup.dedup_tick()

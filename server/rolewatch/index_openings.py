@@ -17,12 +17,14 @@ DEDUP_ONE_READ = timedelta(hours=6)
 # lists dates them all at once (sources.seen_through), so their own last_seen stays behind until one changes or closes.
 LAST_SEEN = "CASE WHEN p.present THEN GREATEST(p.last_seen,s.seen_through) ELSE p.last_seen END"
 # Whether one board lists or once listed both a newer opening `n` and an older one `o`. They are two roles then, also
-# after one of them closes.
+# after one of them closes. An opening that closed by the time the newer one appeared was replaced, however recent its
+# last sighting: the read that first listed the newer one no longer listed it.
 _LISTED_TOGETHER = f"""EXISTS (SELECT FROM rolewatch_index.posting_presence a
     JOIN rolewatch_index.posting_presence p ON p.source_id=a.source_id
     JOIN rolewatch_index.sources s ON s.id=p.source_id
     WHERE a.opening_id=n.id AND p.opening_id=o.id
-    AND (a.present AND p.present OR {LAST_SEEN}>=n.first_seen-%(one_read)s))"""
+    AND (a.present AND p.present
+         OR {LAST_SEEN}>=n.first_seen-%(one_read)s AND (o.closed_at<=n.first_seen) IS NOT TRUE))"""
 
 
 def published_time(raw):
