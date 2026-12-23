@@ -245,14 +245,37 @@ def replay_settings(args):
     return metadata or header
 
 
-def run(args, target, baseline, evidence):  # noqa: C901
+def validate_private_run(args, *, replaying):
+    """Require a private report destination and, outside replay, a spending cap."""
+    if not replaying and args.max_usd is None:
+        raise ValueError("Pass --max-usd for paid runs on a private set.")
+    if args.out is None and not args.rewrite_report:
+        raise ValueError("A private set's report requires --out under data/evals/.")
+    if args.rewrite_report:
+        private_path(Path(args.baseline))
+    args.out = private_path(args.out) if args.out is not None else None
+    args.markdown = private_path(args.markdown) if args.markdown is not None else None
+    inputs = {Path(value).resolve() for value in (args.baseline, args.promotion_evidence)
+              if value is not None and value != "-"}
+    if args.dataset is not None:
+        dataset = args.dataset.resolve()
+        inputs.add(dataset)
+        if dataset.is_dir():
+            inputs.update((dataset / name).resolve() for name in DATASET_FILES)
+    if inputs.intersection((args.out, args.markdown)) or (args.out is not None and args.out == args.markdown):
+        raise ValueError("Each report output must differ from the input files and other outputs.")
+
+
+def run(args, target, baseline, evidence):
     dataset_name = str(args.dataset) if args.dataset is not None else getattr(target, "DEFAULT_DATASET", None)
     if args.dataset is None and dataset_name is not None:
         args.dataset = Path(__file__).resolve().parents[2] / dataset_name
     if (args.workspace is not None or args.current_brief) and not getattr(target, "ACCEPTS_WORKSPACE", False):
         raise ValueError(f"{args.target} runs on frozen inputs. Omit --workspace and --current-brief.")
     thresholds = scorecard.promotion_thresholds(evidence)
-    recorded = replay_settings(args) if args.mode == "replay" else {}
+    replaying = args.mode == "replay"
+    writing_replies = args.mode in ("record", "cache")
+    recorded = replay_settings(args) if replaying else {}
     if configure := getattr(target, "configure", None):
         configure(args, recorded)
     shared = args.mode == "cache" or shared_replies(recorded)
@@ -261,7 +284,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         raise ValueError("Repeated runs need one reply per run. Repeat with --record or a live run, not a reply cache.")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
-        if args.mode == "replay":
+        if replaying:
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
@@ -275,35 +298,13 @@ def run(args, target, baseline, evidence):  # noqa: C901
                 raise ValueError("The baseline ran another sample. Pass the same --sample to both runs.")
         if args.sample:
             cases = sampled(cases, args.sample)
-        traffic = bool(cases and cases[0].get("traffic"))
+        first = cases[0] if cases else {}
+        traffic = bool(first.get("traffic"))
         # Traffic samples, the decision set and other workspace data stay private.
-        private = traffic or bool(cases and cases[0].get("private"))
+        private = traffic or bool(first.get("private"))
         if private:
-            if args.mode != "replay" and args.max_usd is None:
-                raise ValueError("Pass --max-usd for paid runs on a private set.")
-            if args.out is None and not args.rewrite_report:
-                raise ValueError("A private set's report requires --out under data/evals/.")
-            if args.rewrite_report:
-                private_path(Path(args.baseline))
-            if args.out:
-                args.out = private_path(args.out)
-            if args.markdown:
-                args.markdown = private_path(args.markdown)
-            inputs = set()
-            if args.dataset is not None:
-                dataset = args.dataset.resolve()
-                inputs.add(dataset)
-                if dataset.is_dir():
-                    inputs.update((dataset / name).resolve() for name in DATASET_FILES)
-            if args.baseline and args.baseline != "-":
-                inputs.add(Path(args.baseline).resolve())
-            if args.promotion_evidence:
-                inputs.add(args.promotion_evidence.resolve())
-            if args.out in inputs or args.markdown in inputs or (args.out and args.out == args.markdown):
-                raise ValueError("Each report output must differ from the input files and other outputs.")
-            if args.mode in ("record", "cache"):
-                args.directory = private_path(args.directory)
-        panel = cases[0].get("panel") if cases else None
+            validate_private_run(args, replaying=replaying)
+        panel = first.get("panel")
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
@@ -319,7 +320,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         models = {step: found for step in steps
                   if (found := sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")}))}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared, private=private and args.mode in ("record", "cache"))
+                            shared_replies=shared, private=private and writing_replies)
         with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
             rows = run_cases(target, cases, args, baseline, recorder)
 
@@ -332,7 +333,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         ),
         "split": sorted({case["split"] for case in cases}), "mode": args.mode,
         "route": args.target,
-        "policy": cases[0].get("policy") if cases else None,
+        "policy": first.get("policy"),
         "models": models, "overrides": overrides,
         "step_digests": step_digests, "providers": sorted(providers),
         "pricing_date": PRICING_DATE, "budget": {"max_usd": float(args.max_usd) if args.max_usd is not None else None,
@@ -340,7 +341,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         "repeat": args.repeat, "shared_replies": shared, "traffic": traffic, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    review_workspace = cases[0]["workspace"] if traffic else None
+    review_workspace = first["workspace"] if traffic else None
     return scorecard.build_report(header, panel, rows, recorder, target, args.baseline_report, baseline,
                                   evidence, review_workspace=review_workspace)
 
