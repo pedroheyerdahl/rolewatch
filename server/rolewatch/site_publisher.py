@@ -63,5 +63,5 @@ def reposts(host, jobs):
         return False
     with bind_workspace(INDEX_WORKSPACE_ID), daily_budget(PUBLISHER_BUDGET):
         verdict = read_publisher(host, jobs)
-    event("site_publisher_read", host=host, publisher=verdict.publisher, reason=verdict.reason)
+    event("site_publisher_read", host=host, outcome=verdict.publisher, reason=verdict.reason)
     return verdict.publisher == "job_board"

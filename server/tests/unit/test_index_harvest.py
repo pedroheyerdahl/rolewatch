@@ -1,3 +1,4 @@
+import json
 from datetime import date
 
 import pytest
@@ -145,10 +146,12 @@ def test_a_failed_validation_frees_what_its_frames_held_without_a_full_collectio
     (ModelRefusalError(raw_message=AIMessage(content="")), False, "Van der Zee Logistiek"),
 ])
 def test_harvest_reads_who_publishes_a_site_that_puts_one_name_on_every_posting(
-        jsonld_site, monkeypatch, reply, aggregator, name):
+        jsonld_site, monkeypatch, capsys, reply, aggregator, name):
     board = site_board(monkeypatch, reply)
     assert index_harvest._read_outcome(board) == "validated"
     assert [(source["name"], source["aggregator"]) for source in board["sources"]] == [(name, aggregator)]
+    logged = json.loads(capsys.readouterr().out)
+    assert logged["outcome"] == ("unclear" if isinstance(reply, Exception) else reply)
 
 
 def test_a_spent_ceiling_stops_the_harvest_and_a_failed_publisher_read_leaves_the_site_for_a_later_one(
