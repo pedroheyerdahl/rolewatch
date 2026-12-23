@@ -13,9 +13,9 @@ from . import application_stats, index_text, screening_runs
 from .api_responses import (ApplicationReport, ApplicationSaved, JobBrowse, JobDetail, JobMetadata, JobQueueCounts,
                             Restored, ScreeningFeedback, SkillAnalysis, SkillReport, Skipped)
 from .config import model_configured
-from .queues import (APPLICATIONS, DECIDED, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE,
-                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, SCREENED_OUT, SEEN,
-                     SKIPPED, TO_REVIEW, VISIBLE)
+from .queues import (APPLICATIONS, ASSESSED_LOCATION_JOIN, CURRENT_PROFILE_QUESTION, DECIDED, INBOX_CANDIDATE, INBOX_FILTER,
+                     JOBS, LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
+                     REVIEW_GROUP_KEY, REVIEW_JOBS, SCREENED_OUT, SKIPPED, VISIBLE, review_ads)
 from .job_store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES, UNDONE_DECISION_EVENTS,
                         record_status)
 from .store import db
@@ -111,12 +111,7 @@ RECOMMENDED = f"""1.0 / ({RECOMMENDED_K} + rank() OVER (ORDER BY {PREFERENCE_SCO
 # A JSON null records that screening rejected the posting's options. A missing key still allows board labels.
 # The card carries the arrangement and place names; the web words them. `posted` marks names taken from the board's
 # own label where screening placed none. A place filter is `arrangement|place`, with `|` alone for an unknown location.
-WORK_LOCATION_JOIN = """
-    CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding) saved
-    CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
-        (SELECT mode FROM (SELECT CASE WHEN saved.finding IS NOT NULL THEN saved.finding->>'arrangement'
-                                       ELSE j.posting->>'workplace' END AS mode) stated
-         WHERE mode IN ('remote', 'hybrid', 'onsite')) AS mode) geo
+WORK_LOCATION_JOIN = f"""{ASSESSED_LOCATION_JOIN}
     CROSS JOIN LATERAL (SELECT
         CASE WHEN saved.finding IS DISTINCT FROM 'null'::jsonb AND cardinality(geo.names)=0 THEN ARRAY(
             SELECT trim(place) FROM unnest(string_to_array(translate(j.posting->>'location', ';', '|'), '|')) AS place
@@ -154,33 +149,6 @@ def saved_reason(job):
     return {"reason": result.get("reason") or "", "screening_criterion": job["screening_criterion"],
             "avoided_duty": (result.get("preference_conflict") or {}).get("preference")}
 
-
-# One job an employer lists several times, once per country say, is one card in review: the same employer, role and text.
-# The role stays part of it, since one text can stand under a Senior and a Staff title. A remote job's copies differ only
-# in the place they are listed under. Any other job is a separate one in each place. The card shows a copy that hires
-# where the person lives, if one does. A decision keeps its own job, and takes the other copies out of review,
-# except that skipping a copy that does not hire there leaves one that does.
-def review_ads(*, same_text=False):
-    candidates = "AND j.description_digest=%(text)s" if same_text else ""
-    return f"""
-    SELECT *, CASE WHEN eligible THEN bool_and(undecided OR skipped AND NOT eligible) OVER (PARTITION BY group_key)
-                   ELSE bool_and(undecided) OVER (PARTITION BY group_key) END AS in_review
-    FROM (
-        SELECT j.id, j.url, j.status='Not applied yet' AS undecided, {SKIPPED} AS skipped,
-               ({LOCATION_SCOPE}='eligible') IS TRUE AS eligible,
-               CASE WHEN j.restore_override IS NULL
-                    THEN jsonb_build_array(j.employer_key, listed.role_key, encode(j.description_digest,'hex'), geo.mode,
-                        CASE WHEN geo.mode IS DISTINCT FROM 'remote' THEN jsonb_build_array(j.posting->>'location',
-                            ARRAY(SELECT DISTINCT lower(name) FROM unnest(geo.names) AS name ORDER BY lower(name))) END)::text
-                    ELSE j.id END AS group_key
-        {JOBS} JOIN rolewatch_index.openings listed ON listed.id=j.opening_id {WORK_LOCATION_JOIN}
-        WHERE j.employer_key<>'' AND listed.role_key<>'' AND j.description_digest<>sha256('') AND {SEEN} {candidates}
-          AND (({TO_REVIEW}) OR ({DECIDED}))
-    ) variants
-"""
-REVIEW_AD_JOIN = f"LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
-REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
-INBOX_FILTER = f"{TO_REVIEW} AND review_ad.in_review IS DISTINCT FROM false"
 
 POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) AND {POSTING_CLOSED}
     THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
@@ -230,7 +198,7 @@ def job_choices(params, *, ordered: bool = False):
     """ if ordered else ""
     review = params["queue"] == "review"
     group_key = REVIEW_GROUP_KEY if review else "j.id"
-    review_join = REVIEW_AD_JOIN if review else ""
+    jobs = REVIEW_JOBS if review else JOBS
     eligible = "review_ad.eligible" if review else "NULL::boolean"
     queue_filter = INBOX_FILTER if review else QUEUE_FILTERS[params["queue"]]
     return f"""
@@ -244,7 +212,7 @@ def job_choices(params, *, ordered: bool = False):
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
                 {entry_date}{order_columns}
-            {JOBS} {review_join} {WORK_LOCATION_JOIN} WHERE ({queue_filter})
+            {jobs} {WORK_LOCATION_JOIN} WHERE ({queue_filter})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'eligible' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
@@ -296,7 +264,7 @@ JOB_QUEUE_COUNTS = f"""
     FROM (
         SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER}) AS review,
                count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out
-        {JOBS} {REVIEW_AD_JOIN}
+        {REVIEW_JOBS}
         WHERE {INBOX_CANDIDATE}
     ) inbox
     CROSS JOIN (

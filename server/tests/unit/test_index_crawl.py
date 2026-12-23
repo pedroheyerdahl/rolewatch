@@ -1,7 +1,9 @@
 import json
 import sys
 from concurrent.futures import CancelledError
+from contextlib import closing
 from datetime import UTC, datetime
+from queue import Full, Queue
 from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -97,27 +99,40 @@ def test_platform_hosts_workday_proxy_ips_and_first_reads_have_lanes_of_their_ow
 
 def test_a_failing_consumer_stops_every_lane(proxies, monkeypatch):
     reads = []
+    full = Event()
+
+    class ObservedQueue(Queue):
+        def put(self, item, *args, **kwargs):
+            try:
+                return super().put(item, *args, **kwargs)
+            except Full:
+                full.set()
+                raise
 
     def read(source, **_):
         reads.append(source["id"])
         return []
 
+    monkeypatch.setattr(index_crawl, "Queue", ObservedQueue)
+    monkeypatch.setattr(index_crawl, "CRAWL_CONCURRENCY", 2)
     monkeypatch.setattr(index_crawl, "read_source", read)
-    sources = tenants(200) + tenants(200, "greenhouse")
-    results = index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, lambda: None)
-    next(results)
-    results.close()  # The consumer failed while writing a result.
+    sources = [source | {"id": number}
+               for number, source in enumerate(tenants(20) + tenants(20, "greenhouse"))]
+    with closing(index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, lambda: None)) as results:
+        next(results)
+        assert full.wait(5), "A lane should wait when the consumer stops taking results"
     assert len(reads) < len(sources) // 2
 
 
-def test_a_lost_crawl_claim_stops_the_crawl(proxies, monkeypatch):
+@pytest.mark.parametrize("failure", [CancelledError, RuntimeError], ids=["lost-claim", "failed-producer"])
+def test_a_lane_producer_failure_reaches_the_consumer(proxies, monkeypatch, failure):
     monkeypatch.setattr(index_crawl, "read_source", lambda source, **_: [])
 
-    def lost():
-        raise CancelledError
+    def check():
+        raise failure("lane stopped")
 
-    with pytest.raises(CancelledError):
-        read_all(tenants(5), lost)
+    with pytest.raises(failure, match="lane stopped"):
+        read_all(tenants(1), check)
 
 
 def test_crawl_scopes_can_be_narrowed_to_pause_one_and_reject_unknown_names(monkeypatch):
