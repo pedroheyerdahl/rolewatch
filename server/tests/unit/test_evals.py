@@ -786,6 +786,37 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     assert baseline.read_bytes() == before
 
 
+def test_rewrite_rejects_markdown_link_to_recorded_report(tmp_path, capsys):
+    report = tmp_path / "report.json"
+    original = b'{"header":{"target":"screening"},"items":[]}'
+    report.write_bytes(original)
+    markdown = tmp_path / "summary.md"
+    markdown.symlink_to(report)
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["screening", "--replay", str(tmp_path), "--rewrite-report", "--markdown", str(markdown)])
+
+    assert "--rewrite-report needs a different --markdown destination." in capsys.readouterr().err
+    assert report.read_bytes() == original
+    assert markdown.is_symlink()
+
+
+@pytest.mark.parametrize(("argv", "error"), [
+    (["--affected", "--replay", "tape"], "not allowed with argument"),
+    (["screening", "--rewrite-report"], "--rewrite-report requires --replay."),
+    (["screening", "--known-misses", "misses.json"], "--known-misses checks a --replay."),
+])
+def test_conflicting_eval_modes_fail_before_loading_inputs(argv, error, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Conflicting modes must be rejected before loading a target or reading inputs")
+
+    monkeypatch.setattr(cli, "import_module", unexpected)
+    monkeypatch.setattr(cli, "read_json", unexpected)
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(argv)
+    assert error in capsys.readouterr().err
+
+
 def test_affected_lists_only_recordings_with_changed_steps(tmp_path, monkeypatch, capsys):
     fixtures = tmp_path / "fixtures"
     digest_file = fixtures / "ai_step_digests.json"
