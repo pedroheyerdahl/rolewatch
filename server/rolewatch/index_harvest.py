@@ -32,7 +32,9 @@ WDC_DOMAINS = ("https://data.dws.informatik.uni-mannheim.de/structureddata/{}/qu
 WDC_PREFIX = "WDC-"
 # Job sites the crawler never reads, under any country domain.
 # Feeds already index the public employment services, so their own sites are not crawled as employers.
-OUT_OF_SCOPE_SITES = frozenset({"linkedin", "indeed", "glassdoor", "arbetsformedlingen", "jobtechdev", "leforem"})
+# pragatishilclasses.org reposts other sites' jobs under its own name, on pages of ads, so no check of its markup finds it.
+OUT_OF_SCOPE_SITES = frozenset({"linkedin", "indeed", "glassdoor", "arbetsformedlingen", "jobtechdev", "leforem",
+                                "pragatishilclasses"})
 INDEX_REQUEST_DELAY_SECONDS = 1
 INDEX_RETRY_SECONDS = (10, 30, 90, 270)
 INDEX_TIMEOUT_SECONDS = 300
