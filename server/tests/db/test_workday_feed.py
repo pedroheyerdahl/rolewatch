@@ -107,7 +107,9 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     assert index_match.match(None, {}, settings)
 
 
-def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(disposable_database, tmp_path):
+def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(
+        disposable_database, monkeypatch, tmp_path):
+    monkeypatch.setattr(workday_feed, "BATCH", 1)
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
     site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
     with store.db(control=True) as conn:

@@ -2,6 +2,7 @@ import pytest
 
 from rolewatch.eligibility import (INDEX_LOCATION_CRITERIA, MODE_SETS, Settings, check, location_keys,
                                   search_keys)
+from rolewatch.evals import scorecard
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
 from rolewatch.evals.targets import index_match as match_target
 
@@ -9,6 +10,26 @@ from rolewatch.evals.targets import index_match as match_target
 def test_rank_fusion_keeps_lexical_only_hits_and_breaks_ties_by_id():
     assert match_target.fuse_ranks([1, 2, 11], [2, 10], 4) == [2, 1, 10, 11]
     assert match_target.fuse_ranks([11], [10], 1) == [10]
+
+
+@pytest.mark.parametrize(("ranking", "misses", "negatives", "fails"), [
+    pytest.param(range(1, 21), 0, 0, False, id="best-first"),
+    pytest.param(range(20, 0, -1), 5, 2, True, id="same-pool-reversed"),
+    pytest.param([1, 2], 3, 0, False, id="short-result-at-floor"),
+    pytest.param([1], 4, 0, True, id="short-result-below-floor"),
+])
+def test_synthetic_replay_checks_each_briefs_per_title_recall(ranking, misses, negatives, fails):
+    case = {"id": "brief", "split": "synthetic", "board_eligibility": None, "postings": range(1, 21),
+            "expected": {"positives": [1, 2, 3, 4, 5], "applied": [1], "negatives": [19, 20]}}
+    rankings = dict.fromkeys(match_target.ENGINES, case["postings"])
+    latency = dict.fromkeys(rankings, [])
+    good = match_target.score(case, (rankings, latency))
+    row = match_target.score(case, (rankings | {"dense_per_title": ranking}, latency))
+    # Include a good brief so a passing average cannot hide an individual failure.
+    quality = match_target.summary([{**case, **good, "id": "other"}, {**case, **row}])
+    assert (quality["primary_errors"], quality["primary_denominator"]) == (misses, 10)
+    assert (quality["secondary_errors"], quality["secondary_denominator"]) == (negatives, 4)
+    assert bool(scorecard.miss_changes({"quality": quality}, {})) is fails
 
 
 def test_audit_scores_the_same_strong_labels_at_each_cut(monkeypatch):

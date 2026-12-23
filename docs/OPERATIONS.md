@@ -114,18 +114,16 @@ immediately and retry after midnight UTC. Provider credit refusals are separate.
 `spend_spike <step>` flags a step when yesterday's spend plus open holds is at
 least $1 and over twice its median settled spend for the prior seven UTC days.
 
-The index buys no location read ahead of a screening. Every hour, independent
-of crawls, the worker checks each new or changed open version that has no location read with
-code alone: it carries an earlier read the reader still holds or saves a clear
-location, and leaves the rest until their read key or the location step changes. The
-pass needs no budget or model key and resumes where a restart cut it. It logs
-`index_locations_checked` with the versions carried, settled and left waiting.
-A waiting version is read by the first screening that reaches it, charged to
-`shared_reads`, and saved for every workspace. Location reads share a key
-across postings with the same title, board labels, clipped description and
-placement status. A placed option has a clear hiring area or worksite
-countries. Uncertain offers, unread modes and inferred sites still require the
-reader.
+#### Index facts
+
+Every hour, independent of crawls, the worker checks new or changed open
+versions that have no location read. This pass uses code to carry a compatible
+saved read or settle a clear location. Versions still waiting become eligible
+for another code check when their read key or the location step changes. The
+pass needs no budget or model key and resumes after a restart.
+`index_locations_checked` logs the versions carried, settled and left waiting.
+Paid [screening location reads](AI_WORKFLOWS.md#33-the-funnel) are charged to
+`shared_reads`.
 
 Matching queues a detail read for a ranked remote posting whose hiring area is
 still open. The worker reads up to 200 of them an hour, charged to
@@ -143,9 +141,12 @@ Anyone with a verified email address can sign up. To cap total workspaces, set
 includes existing workspaces, and **Admin** shows it under **Workspaces**. Paid
 calls share the [daily inference ceiling](#daily-inference-ceiling).
 
-Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
-operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
-and open **Admin** from the workspace menu.
+Set `ROLEWATCH_ADMIN_SUBJECT` on the API and hosted worker to the operator's
+immutable WorkOS user ID (`user_…`). Sign in with that WorkOS account to a
+registered workspace and open **Admin** from the workspace menu. See
+[Hosted setup](#hosted-setup) for the worker's required email and callback settings.
+See [Schema upgrades and backfills](#schema-upgrades-and-backfills) for database
+setup and upgrades.
 
 For launch links, tag the homepage or guide with `utm_source`. Umami's
 signup events carry it.
@@ -414,7 +415,7 @@ The location check, the location keys and the embeddings each need something for
 opening is added, reopened, closed or shows a new version. Each job reads only its own entries and deletes them once
 the work is saved, so a pass that is cut short resumes. When a job's rules, reader or model change, the revision it
 keeps in `opening_work_revisions` no longer matches and it queues every open posting once. Entries that stay for many
-hours mean the job is failing or out of budget:
+hours warrant checking job progress and failures. Check the budget for paid work only:
 `SELECT job, count(*) FROM rolewatch_index.opening_work GROUP BY job`.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
@@ -454,10 +455,12 @@ interrupted build left invalid, and drops the retired ones. It logs
 
 ### Index matching
 
-Every run matches the shared index as the last crawl left it.
-`MATCH_CANDIDATES` (default 2,000) sets how many best-ranked openings that pass
-the saved settings a run keeps, and `INDEX_TITLE_TRIAGE=0` sends new candidates
-straight to screening. Only candidates without a current assessment cost money.
+Set `MATCH_CANDIDATES` to change the ranked candidate cap. The
+[code default](../server/rolewatch/index_match.py) applies when it is unset.
+The same cap applies separately to additional candidates from covered
+companies. Set `INDEX_TITLE_TRIAGE=0` to send candidates that need assessment
+straight to screening. See [index matching](ARCHITECTURE.md#index-matching) for
+the matching sequence.
 
 From the repository root, run the offline backtest against a local restore:
 
@@ -538,12 +541,28 @@ The location keys used for matching follow the eligibility rules, the reader and
 description steps. When one of those changes, the hourly facts selection computes every
 open posting's keys again and writes only those that differ. The saved keys keep
 filtering until then, and ranked pages are always checked with the running rules, so for
-that time a search can only miss a posting the earlier rules left out. Each scan covers
-up to 50,000 queued openings, and every hourly reads selection publishes scans until the
-queue is empty before it starts the paid reads, which can run for an hour or fail. The
-scans and the location check run in a process of their own: inside the worker, one scan
-beside a crawl took about an hour, against two minutes alone. A catch-up that fails or
-does not finish records the urgent stop `index_location_keys_failed`.
+that time a search can miss a posting the earlier rules left out. Matching skips the
+key filter for an opening if its current version has no keys or if a newer saved read
+invalidated its keys. The hourly facts selection tries to catch up before paid
+reads, with up to 100 scans of up to 50,000 queued entries each. The scans and
+the location check run in a separate process. A failed or incomplete catch-up
+records the urgent stop `index_location_keys_failed`.
+
+For this stop, check the worker log for the failure reason and
+`location_keys_scan_discarded` events. Use [production read-only SQL](#production-read-only-sql)
+to check for pending work and compare the last completed catch-up horizon over time.
+
+```sql
+SELECT EXISTS (SELECT FROM rolewatch_index.opening_work WHERE job='location_keys') AS work_pending,
+       (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan) AS completed_horizon;
+```
+
+The horizon is a transaction ID captured when catch-up queues work. It is
+published when a scheduled scan finishes a batch smaller than the scan limit.
+Full batches can publish keys before the horizon advances. New work can still
+be queued, so check `work_pending` separately. A horizon of `0` or `NULL`
+means no catch-up has completed yet.
+
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
 candidates it already found and records the stop `index_match_cut` for the
 workspace; repeated cuts usually mean the location keys are behind.
@@ -725,18 +744,22 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. Sites never read in full
 have a lane of their own, so a batch of new sites holds up no known one.
 
-A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
-starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
-step, and the crawl stays running. The next worker takes the crawl over as soon as the old worker's session ends and reads those sites
-again, reusing the details they saved. Interrupted searches and assessments release their own claims when they stop,
-so the next worker can pick them up immediately. Within 90 seconds the worker logs `worker_drained` with outcome
-`saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
-needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
-killed at once and long site reads start over on every deploy.
+A deploy sends SIGTERM and gives the worker time to drain before SIGKILL. The worker starts no new work. Crawls save
+what their in-flight reads fetched without marking those source steps complete. The next worker rereads those sites
+and reuses the saved details. Interrupted searches and assessments release their claims during shutdown. The worker
+logs `worker_drained` with outcome `saved`, `failed` or `timed_out` when draining finishes or reaches its 90-second
+limit. Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120` so the old worker has time to save that progress.
+
+After a crash, recovery starts once the old worker's PostgreSQL session ends. Check
+[`worker_recovered` in the logs](OBSERVABILITY.md) for requeued searches and assessments. The next crawl pass can
+reclaim an abandoned crawl. See [Recovery and isolation](ARCHITECTURE.md#recovery-and-isolation) for how ownership,
+late writes and exhausted attempts are handled.
+An interrupted [Workday detail request](#workday-daily-file) can be retried once its lease expires.
 
 A failure that ends the worker (`worker_pass_failed`) stops crawl and harvest reads before their next request too, but
-saves nothing from the reads in flight, so the process exits soon and the platform restarts it. A worker that waits
-over 5 seconds for a database connection doesn't end: it logs `worker_pass_retried` and tries again.
+saves nothing from the reads in flight, so the process exits soon and the platform restarts it. An interrupted harvest
+still marked running can be reclaimed on a later pass once its heartbeat is over an hour old. A worker that waits over
+5 seconds for a database connection logs `worker_pass_retried` and tries again.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one
@@ -966,13 +989,3 @@ activity.
 
 Autovacuum usually makes freed space reusable inside PostgreSQL. Filesystem
 usage can stay flat after rows are removed and vacuumed.
-
-## Workspaces
-
-To approve the first admin before anyone can reach the Admin page, point
-`DATABASE_URL` to the pilot database and run this command. Upgrade an
-existing pilot database before running it with a new release.
-
-```sh
-python -m rolewatch.pilot allow person@example.com
-```

@@ -15,7 +15,11 @@ Decide from live index matching how many candidates each first run screens, repo
 
 ## Read first
 
-- The [matching backtest and current screening cap](../OPERATIONS.md#index-matching), post-cutover `index_coverage` scorecards, and the index workspace’s spend ledger.
+- The [matching backtest and current screening cap](../OPERATIONS.md#index-matching),
+  post-cutover `index_coverage` scorecards, and the index workspace’s spend ledger.
+  Use the offline backtest to cross-check recall at 1,000 and 2,000 on the
+  post-cutover cohort. Its recall denominator includes only positives with
+  ranking evidence. Use the paired benchmark below for the rollout decision.
 - The [shadow backtest](results/idx-5.md) and [cutover measurements](results/idx-6.md) for the pre-cutover baseline.
 - The [deferred matching items and their conditions](matching-design.md#deferred-with-the-condition-that-brings-each-back) and the [cadence and budget measurements](results/idx-7.md) from [idx-7](https://github.com/pedroheyerdahl/rolewatch/pull/405).
 

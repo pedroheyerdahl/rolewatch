@@ -88,4 +88,4 @@ Cache reads averaged 3,613 input tokens per posting for `medium`, 1,988 for `low
 
 Compare `medium`, `low`, and `none` on the 6c scorecard and a representative set of labeled index postings, with the full description, prompt, and schema fixed. Report missed and unsupported facts, with particular attention to work modes, hiring areas, and required time zones. Record input tokens read from and written to the cache, and split output tokens into reasoning and other output. Use the same expected production cache conditions to price each setting, then report cost per read and compare the projected reread cost with the rollout budget. [6c scorecard](https://github.com/pedroheyerdahl/rolewatch/blob/8b842797a0c745e6bb2670507da4e3657894bffd/docs/ai-workflow-rollout/results/6c.md)
 
-The [operations guide](../../OPERATIONS.md#index-location-backlog) owns the current backlog procedure.
+The [archived operations guide](https://github.com/pedroheyerdahl/rolewatch/blob/a1eeae744c5cac149e7043e39d04aa0f39ca4cba/docs/OPERATIONS.md#index-location-backlog) documents the rollout’s backlog procedure.
