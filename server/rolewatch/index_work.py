@@ -34,8 +34,10 @@ def match_postings(conn, refs, *, lock=False):
     if not refs:
         return []
     ids, versions = zip(*refs)
+    # Crawl writers lock by opening ID. Restore ranking order after taking the same locks.
+    order = "o.id FOR SHARE OF o" if lock else "wanted.position"
     rows = conn.execute(f"""
-        SELECT o.id,v.version,v.posting,vt.body AS description_body,{index_version.BOARD_FACTS_COLUMNS},
+        SELECT o.id,v.version,v.posting,wanted.position,vt.body AS description_body,{index_version.BOARD_FACTS_COLUMNS},
                -- Workspaces show the employer by its registry name, whichever board's spelling the posting has, and
                -- find it by its key, once dedup has signed this version; until then by its own company.
                COALESCE(e.name,v.posting->>'company') AS company,
@@ -46,8 +48,10 @@ def match_postings(conn, refs, *, lock=False):
         {index_text.TEXT_JOIN}
         {index_version.BOARD_FACTS_JOIN}
         LEFT JOIN rolewatch_index.employers e ON e.key=o.employer_key AND o.signed_version=o.current_version
-        WHERE o.state='open' ORDER BY wanted.position
-    """ + (" FOR SHARE OF o" if lock else ""), {"ids": list(ids), "versions": list(versions)}).fetchall()
+        WHERE o.state='open' ORDER BY {order}
+    """, {"ids": list(ids), "versions": list(versions)}).fetchall()
+    if lock:
+        rows.sort(key=lambda row: row["position"])
     index_text.describe(conn, rows)
     return [{"id": row["id"], "version": row["version"],
              "posting": row["posting"] | {"company": row["company"], "employer_key": row["employer_key"],

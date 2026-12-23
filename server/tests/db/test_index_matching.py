@@ -2,6 +2,7 @@ from tests.search_fixtures import ingest_fixture, new_workspace
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock
 from uuid import uuid4
@@ -547,6 +548,31 @@ def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, mo
     monkeypatch.setattr(job_store, "ingest_posting", ingest)
     run()
     assert locked == [2, 2, 2]
+
+
+def test_a_save_batch_locks_openings_in_crawl_order_and_preserves_rank(match_search, monkeypatch):
+    run, _, _ = match_search
+    ingest = Mock(wraps=job_store.ingest_posting)
+    monkeypatch.setattr(job_store, "ingest_posting", ingest)
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    with ThreadPoolExecutor(max_workers=1) as pool, store.db(control=True) as writer:
+        first, second = [row["id"] for row in writer.execute(
+            "SELECT id FROM rolewatch_index.openings ORDER BY id LIMIT 2")]
+        monkeypatch.setattr(index_match, "ordered_candidates", lambda *_: iter(((second, None), (first, None))))
+        writer.execute("SELECT id FROM rolewatch_index.openings WHERE id=%s FOR UPDATE", (first,))
+        saved = pool.submit(run)
+        with psycopg.connect(store.database_url(), autocommit=True) as observer:
+            deadline = monotonic() + 5
+            while not observer.execute("""SELECT EXISTS (SELECT FROM pg_stat_activity
+                WHERE datname=current_database() AND %s=ANY(pg_blocking_pids(pid)))""",
+                (writer.info.backend_pid,)).fetchone()[0]:
+                assert not saved.done() and monotonic() < deadline, "Matching did not reach the held opening"
+                sleep(0.02)
+        # The matching batch must be waiting on the first opening without holding the second.
+        writer.execute("SELECT id FROM rolewatch_index.openings WHERE id=%s FOR UPDATE NOWAIT", (second,))
+    assert index_rows("SELECT state,seen FROM run_steps WHERE run_id=%s AND step_id='index_match'", saved.result()) == [
+        {"state": "ok", "seen": 2}]
+    assert [call.args[1]["id"] for call in ingest.call_args_list] == [second, first]
 
 
 @pytest.mark.parametrize("covered_by", ["key", "board"])
