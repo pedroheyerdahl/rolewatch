@@ -69,7 +69,8 @@ def decode(conn, body) -> str:
 
 
 def _jsonb_order(value):
-    """The key order jsonb prints, which the dictionaries were trained on: keys in another order take a sixth more."""
+    """The key order jsonb prints, which the dictionaries were trained on: in another order a posting
+    takes a sixth more, and board facts half as much again."""
     if isinstance(value, dict):
         return {key: _jsonb_order(value[key]) for key in sorted(value, key=lambda key: (len(key.encode()), key.encode()))}
     return [_jsonb_order(item) for item in value] if isinstance(value, list) else value
