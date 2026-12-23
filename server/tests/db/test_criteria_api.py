@@ -407,6 +407,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE run_id=%s""", (run_id,))
+        conn.execute("UPDATE jobs SET surfaced_at=now()")
 
     preparing, resume = Event(), Event()
     save_posting = job_store.version_posting

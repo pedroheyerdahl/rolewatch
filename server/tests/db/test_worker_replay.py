@@ -1135,6 +1135,7 @@ def test_a_policy_change_moves_saved_location_conflict_out_of_the_inbox(
             conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({
                 "outcome": "strong", "primary_work": "target", "requirements_fit": "met", "location_scope": "eligible" if changed_form else "unknown",
             }), job_id))
+            conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (job_id,))
             conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (run_id,))
 
         assert [job_id] == [job["id"] for job in client.get(inbox_path).json()["jobs"]]

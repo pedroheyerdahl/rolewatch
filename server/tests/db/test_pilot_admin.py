@@ -152,8 +152,8 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
             run_id = workspace_store.enqueue_run(conn, "search")
             if match:
                 job_id = f"job-{run_id}"
-                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                    VALUES (%s,'Engineer','Example','https://example.test/job',%s,'{}')""", (job_id, job_id))
+                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,surfaced_at)
+                    VALUES (%s,'Engineer','Example','https://example.test/job',%s,'{}',now())""", (job_id, job_id))
                 record_presence(conn, [job_id])
                 conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
                     VALUES (%s,%s,%s,'complete','{}','{"outcome":"strong"}')""", (job_id, job_id, run_id))
