@@ -324,10 +324,52 @@ def _drop_revisions(conn, _version):
                     ALTER TABLE rolewatch_index.location_key_lists DROP COLUMN revision""")
 
 
+def _posting_codes(conn, _version):
+    # Each open posting carries a short code of its embedding, so matching compares every text without reading the
+    # embeddings. Three signs per dimension: of the value, and of the value .03 lower and higher. On 58,000 production
+    # embeddings and 29 briefs that kept 99.8% of a match's candidates, where one sign kept 97.9% (2026-12-23).
+    conn.execute("SET LOCAL statement_timeout = '15min'")
+    conn.execute("SET LOCAL max_parallel_workers_per_gather = 0")  # The hosted container's shared memory is too small.
+    conn.execute("SET LOCAL work_mem = '512MB'")
+    conn.execute("""CREATE FUNCTION rolewatch_index.embedding_code(embedding public.halfvec) RETURNS bit varying
+                        LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+                        RETURN public.binary_quantize(embedding)
+                            || public.binary_quantize(embedding OPERATOR(public.-) array_fill(.03::real,ARRAY[public.vector_dims(embedding)])::public.halfvec)
+                            || public.binary_quantize(embedding OPERATOR(public.+) array_fill(.03::real,ARRAY[public.vector_dims(embedding)])::public.halfvec);
+                    LOCK TABLE rolewatch_index.open_postings IN ACCESS EXCLUSIVE MODE;
+                    ALTER TABLE rolewatch_index.open_postings RENAME TO open_postings_uncoded;
+                    CREATE TABLE rolewatch_index.open_postings AS
+                        SELECT p.opening_id,p.version,p.embedding_key,rolewatch_index.embedding_code(e.embedding) AS code
+                        FROM rolewatch_index.open_postings_uncoded p
+                        LEFT JOIN rolewatch_index.embeddings e ON e.text_digest=p.embedding_key;
+                    DROP TABLE rolewatch_index.open_postings_uncoded;
+                    ALTER TABLE rolewatch_index.open_postings ADD PRIMARY KEY (opening_id),
+                        ALTER version SET NOT NULL, ALTER embedding_key SET NOT NULL;
+                    CREATE INDEX open_postings_embedding_key ON rolewatch_index.open_postings (embedding_key);
+                    GRANT SELECT ON rolewatch_index.open_postings TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.open_postings;
+                    CREATE OR REPLACE FUNCTION rolewatch_index.show_open_posting() RETURNS trigger LANGUAGE plpgsql
+                        SECURITY DEFINER SET search_path = pg_catalog AS $$
+                        BEGIN
+                            DELETE FROM rolewatch_index.open_postings p WHERE p.opening_id=COALESCE(NEW.id,OLD.id)
+                                AND NOT EXISTS (SELECT FROM rolewatch_index.openings o WHERE o.id=p.opening_id AND o.state='open');
+                            INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key,code)
+                            SELECT v.opening_id,v.version,v.embedding_key,rolewatch_index.embedding_code(e.embedding)
+                            FROM rolewatch_index.openings o
+                            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                            LEFT JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key
+                            WHERE o.id=NEW.id AND o.state='open'
+                            ON CONFLICT (opening_id) DO UPDATE
+                                SET version=EXCLUDED.version,embedding_key=EXCLUDED.embedding_key,code=EXCLUDED.code;
+                            RETURN NULL;
+                        END $$""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
-              (90, _output_versioned_facts), (91, _drop_revisions))
+              (90, _output_versioned_facts), (91, _drop_revisions),
+              (92, _posting_codes))
 SCHEMA_POLL_SECONDS = 2
 # Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
 # worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.
