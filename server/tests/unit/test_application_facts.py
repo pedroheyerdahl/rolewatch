@@ -4,6 +4,7 @@ import pytest
 
 from rolewatch import application_facts as facts
 from rolewatch.boards.application import Form
+from rolewatch.countries import COUNTRIES
 
 
 def form(*questions):
@@ -95,12 +96,31 @@ def test_named_countries_and_visa_types_give_the_requirements_countries(reply, n
     # Several citizenships are no list of alternatives, and an option such as "Other" goes beyond the countries.
     requirement("citizenship", "US", "CA"),
     requirement("work_authorization", "US", "CA", alternatives=["Other"]),
+    requirement("residency", "US", "CA", elsewhere=True),
 ])
 def test_several_countries_narrow_to_none_unless_any_of_them_is_enough(reply, found):
     answers, _ = reply
     answers["q0"] = [found]
     fact = facts.application_facts(form(("Question", True, ["Other"]))).application_requirements
     assert not [claim for claim in fact.claims if claim.value.country]
+
+
+@pytest.mark.parametrize(("options", "countries"), [
+    (["Argentina", "Uruguay"], ["AR", "UY"]),
+    # An answer that is no country leaves the list open, and a list of every country restricts nothing.
+    (["Argentina", "Uruguay", "Other"], []), (sorted(COUNTRIES), []), ([], []),
+])
+def test_a_closed_country_list_is_where_the_applicant_must_live(reply, options, countries):
+    answers, _ = reply
+    answers["q0"] = [requirement("residency", stated=False)]
+    fact = facts.application_facts(form(("Which country will you work from?", True, options))).application_requirements
+    assert [claim.value.country for claim in fact.claims] == countries
+
+
+@pytest.mark.parametrize(("workplace", "kinds"), [("on_site", ["onsite_attendance"]), ("remote", []), (None, [])])
+def test_a_page_that_marks_the_job_on_site_requires_attendance(workplace, kinds):
+    fact = facts.workplace_facts(Form(state="read", workplace=workplace)).application_requirements
+    assert [claim.value.kind for claim in fact.claims] == kinds
 
 
 @pytest.mark.parametrize(("read", "state", "cause"), [

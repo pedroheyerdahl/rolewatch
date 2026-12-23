@@ -852,12 +852,16 @@ FORM_QUESTIONS = {
         ("cards[abc][field1]", "Are you a US citizen?", False, []),
         ("cards[abc][field2]", "What is your name?", False, []),
     ],
+    "apply.workable.com": [
+        ("firstname", "First name", True, []),
+        ("QA_1", "Which country will you work from?", True, ["Argentina", "Uruguay"]),
+    ],
 }
 
 
 @pytest.mark.parametrize("host", FORM_QUESTIONS)
 def test_read_form_keeps_every_visible_question_with_its_options(monkeypatch, host):
-    path = "jobs/123" if host == "job-boards.greenhouse.io" else FORM_JOB_ID
+    path = {"job-boards.greenhouse.io": "jobs/123", "apply.workable.com": "j/A1B2C3D4E5"}.get(host, FORM_JOB_ID)
     slug = "Example%20Careers" if host == "jobs.ashbyhq.com" else "example"
     posting = f"https://{host}/{slug}/{path}"
     if host == "job-boards.greenhouse.io":
@@ -898,6 +902,16 @@ def test_read_form_keeps_every_visible_question_with_its_options(monkeypatch, ho
             ]}}}}).encode()
 
         monkeypatch.setattr(application, "read_response", read)
+    elif host == "apply.workable.com":
+        pages = {
+            f"https://{host}/api/v1/jobs/A1B2C3D4E5/form": [
+                {"name": "Personal information", "fields": [{"id": "firstname", "label": "First name", "required": True}]},
+                {"name": "Details", "fields": [
+                    {"id": "QA_1", "label": "Which country will you work from?", "required": True,
+                     "options": [{"name": "1", "value": "Argentina"}, {"name": "2", "value": "Uruguay"}]}]}],
+            f"https://{host}/api/v2/accounts/example/jobs/A1B2C3D4E5": {"workplace": "on_site"},
+        }
+        monkeypatch.setattr(application, "fetch_json", lambda url, **_kwargs: pages[url])
     else:
         def fetch(url, accept, **kwargs):
             assert url == f"{posting}/apply"
@@ -910,8 +924,20 @@ def test_read_form_keeps_every_visible_question_with_its_options(monkeypatch, ho
 
         monkeypatch.setattr(application, "fetch", fetch)
 
+    form = application.read_form(posting)
     assert [(question.id, question.label, question.required, question.options)
-            for question in application.read_form(posting).questions] == FORM_QUESTIONS[host]
+            for question in form.questions] == FORM_QUESTIONS[host]
+    assert form.workplace == ("on_site" if host == "apply.workable.com" else None)
+
+
+def test_a_workable_opening_is_applied_to_on_its_accounts_page():
+    """Workable's own links leave out the account, and the page that says where the job is worked needs it."""
+    posting = {"key": "workable:apply.workable.com:example:A1B2C3D4E5", "url": "https://apply.workable.com/j/A1B2C3D4E5",
+               "application_url": "https://apply.workable.com/j/A1B2C3D4E5/apply"}
+    page = application.application_page(posting)
+    assert application.form_target(page) == ("apply.workable.com", "example", "A1B2C3D4E5")
+    lever = {"key": "lever:api.lever.co:example:1", "url": "https://example.test/1", "application_url": "https://example.test/1/apply"}
+    assert application.application_page(lever) == lever["application_url"]
 
 
 @pytest.mark.parametrize(("url", "cause", "level"), [

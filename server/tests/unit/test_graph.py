@@ -206,6 +206,32 @@ def test_a_board_location_conflict_stands_when_a_spending_limit_defers_the_descr
     assert (result["outcome"], result["screening_criterion"]) == ("excluded", "residence")
 
 
+PERK = "Work from anywhere in the world."
+
+
+@pytest.mark.parametrize(("place", "invited", "asked", "outcome"), [
+    # The board hires in Germany alone, so whether the passage invites applicants decides the job.
+    ("Germany", [], 1, "excluded"), ("Germany", [1], 1, "strong"),
+    # The board already admits the candidate, so nothing is asked.
+    ("Brazil", [], 0, "strong"),
+])
+def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, model, reads, place, invited, asked,
+                                                                 outcome):
+    questions = []
+
+    def invoke(_model, _prompt, payload, *, step):
+        questions.append((step, [passage["text"] for passage in payload["passages"]]))
+        return description_facts.Invitations(passages=invited)
+
+    monkeypatch.setattr(description_facts, "structured_model", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(description_facts, "invoke_openai", invoke)
+    reads["facts"] = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": "anywhere"}, PERK)})
+    board = {"workplaceType": "remote", "categories": {"location": place}}
+    result = screen(opening(board, description=f"{PERK} {DUTY}"))["result"]
+    assert result["outcome"] == outcome
+    assert questions == [(description_facts.INVITATION_STEP, [PERK])] * asked
+
+
 def test_saved_facts_only_reuses_location_and_skips_a_missing_detail_read(model, reads):
     quote = "Work remotely from Brazil."
     location = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": ["BR"]}, quote)})

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import index_text, index_version, job_store, store
 from ..boards import ats_lead
-from ..boards.application import Form, read_form as read_application_form
+from ..boards.application import Form, application_page, read_form as read_application_form
 from ..boards.facts import board_facts
 from ..countries import COUNTRIES
 from ..posting_facts import PostingFacts
@@ -78,7 +78,7 @@ def read_form(url):
     form = read_application_form(url)
     if form.state != "read":
         return {"state": "unread", "cause": form.state, "url": form.url}
-    return {"state": "read", "url": form.url, "questions": [
+    return {"state": "read", "url": form.url, "workplace": form.workplace, "questions": [
         {"text": question.label, "required": question.required, "options": question.options}
         for question in form.questions]}
 
@@ -87,7 +87,7 @@ def stored_form(application):
     """The Form a saved form stands for. The incident set cites a question by its position, so that is its ID."""
     if application["state"] != "read":
         return Form(state=application["cause"])
-    return Form(state="read", questions=[
+    return Form(state="read", workplace=application.get("workplace"), questions=[
         {"id": f"questions[{index}]", "label": question["text"], "required": question["required"],
          "options": question["options"]}
         for index, question in enumerate(application["questions"])])
@@ -169,7 +169,7 @@ def build(conn, destination, *, workspaces, size, seed):
             "id": row["version"][:16], "workspace": row["workspace"], "job_id": row["job_id"],
             "board_kind": row["kind"], "title": row["title"], "employer": row["company"], "url": row["url"],
             "posting": row["posting"], "board_payload": row["raw"],
-            "form": read_form(row["posting"].get("application_url") or row["url"]),
+            "form": read_form(application_page(row["posting"] | {"url": row["url"]})),
             "production_result": result,
             # Production saves no authorization country, so that column starts empty.
             "prefill": {"modes_offered": offered_modes(row), "remote_hiring_area": remote_hiring_area(row),
