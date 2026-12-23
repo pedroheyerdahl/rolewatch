@@ -59,13 +59,28 @@ def compressor(conn, kind=DESCRIPTION):
     return zstandard.ZstdCompressor(level=LEVEL, dict_data=_dictionary(conn, row["id"]))
 
 
-def decode(conn, body) -> str:
-    dictionary_id = zstandard.get_frame_parameters(body).dict_id
+def decode_all(conn, bodies) -> list[str]:
+    """Each body's text, in order. The bodies of one dictionary are decompressed in one call: every call lets the
+    process's other threads run, and in a busy worker the thread then waits up to 5 ms for each of them before it goes
+    on, so a call per body made a batch of a thousand postings take minutes."""
+    texts, frames = [""] * len(bodies), {}
+    for index, body in enumerate(bodies):
+        # zstandard's batch call corrupts memory when it has nothing to write, so an empty text never reaches it.
+        if zstandard.frame_content_size(body):
+            frames.setdefault(zstandard.get_frame_parameters(body).dict_id, []).append(index)
     ready = _decompressors.__dict__.setdefault("ready", {})
-    if dictionary_id not in ready:
-        ready[dictionary_id] = zstandard.ZstdDecompressor(
-            dict_data=_dictionary(conn, dictionary_id) if dictionary_id else None)
-    return ready[dictionary_id].decompress(body).decode()
+    for dictionary_id, indexes in frames.items():
+        if dictionary_id not in ready:
+            ready[dictionary_id] = zstandard.ZstdDecompressor(
+                dict_data=_dictionary(conn, dictionary_id) if dictionary_id else None)
+        decoded = ready[dictionary_id].multi_decompress_to_buffer([bodies[index] for index in indexes])
+        for index, text in zip(indexes, decoded, strict=True):
+            texts[index] = text.tobytes().decode()
+    return texts
+
+
+def decode(conn, body) -> str:
+    return decode_all(conn, [body])[0]
 
 
 def _jsonb_order(value):
@@ -116,12 +131,13 @@ def describe(conn, rows):
     """Decode each row's packed `posting` and `board_facts`, and fill its posting with the description decoded from
     `description_body` (TEXT_JOIN). A trimmed record names no text and keeps none."""
     rows = list(rows)
+    packed = [(row, column) for row in rows for column in ("posting", "board_facts", "description_body")
+              if isinstance(row.get(column), bytes)]
+    for (row, column), text in zip(packed, decode_all(conn, [row[column] for row, column in packed]), strict=True):
+        row[column] = text if column == "description_body" else json.loads(text)
     for row in rows:
-        for column in ("posting", "board_facts"):
-            if isinstance(row.get(column), bytes):
-                row[column] = unpack(conn, row[column])
-        if (body := row.pop("description_body", None)) is not None:
-            row["posting"] = {**row.get("posting", {}), "description": decode(conn, bytes(body))}
+        if (description := row.pop("description_body", None)) is not None:
+            row["posting"] = {**row.get("posting", {}), "description": description}
     return rows
 
 

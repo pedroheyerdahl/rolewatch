@@ -3,6 +3,7 @@ import re
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, UTC
+from itertools import batched
 from time import monotonic
 
 from psycopg.errors import DeadlockDetected
@@ -50,12 +51,12 @@ def known_postings(conn, source):
         return {row["key"]: {"key": row["key"], "raw": {"jobPosting": {"validThrough": row["valid_through"]}}}
                 for row in rows}
     jsonld, known = source.get("kind") == "jsonld", {}
-    for row in conn.execute("""
+    for row in index_text.describe(conn, conn.execute("""
         SELECT p.posting_key AS key,v.posting FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
         WHERE p.source_id=%s AND p.present
-    """, (source["id"],)):
-        posting = index_text.unpack(conn, row["posting"])
+    """, (source["id"],))):
+        posting = row["posting"]
         expiry = ((posting.get("raw") or {}).get("jobPosting") or {}).get("validThrough") if jsonld else None
         known[row["key"]] = {"key": row["key"], "url": posting.get("url"), "title": posting.get("title"),
                              "raw": {"jobPosting": {"validThrough": expiry}}}
@@ -361,12 +362,14 @@ def posting_hosts(conn):
     # Streamed, since every open posting is decoded for its URL.
     hosts = {}
     with conn.cursor(name="posting_hosts") as cursor:
-        for row in cursor.execute("""SELECT v.posting FROM rolewatch_index.openings o
-                                     JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
-                                     WHERE o.state='open'"""):
-            url = index_text.unpack(conn, row["posting"]).get("url") or ""
-            if host := _HOST.match(url):
-                hosts.setdefault(host[1].lower(), url)
+        cursor.execute("""SELECT v.posting FROM rolewatch_index.openings o
+                          JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
+                          WHERE o.state='open'""")
+        for rows in batched(cursor, 1000):
+            for row in index_text.describe(conn, rows):
+                url = row["posting"].get("url") or ""
+                if host := _HOST.match(url):
+                    hosts.setdefault(host[1].lower(), url)
     return [{"host": host, "url": url} for host, url in sorted(hosts.items())]
 
 
