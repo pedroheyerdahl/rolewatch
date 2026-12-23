@@ -194,6 +194,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
         result = {"outcome": outcome, "unknowns": [{"criterion": "residence", "state": "unstated", "fact": "work_options"}]}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
                  (Jsonb(result), initial_run))
+    conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (job_id,))
     conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial_run,))
 
     # A search with the restored preferences reuses the older match.
@@ -348,6 +349,7 @@ def preset_jobs(conn, profile):
         job_id = job_store.posting_id(posting)
         record_presence(conn, [job_id])
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
+        conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (job_id,))
         record_status(conn, job_id, status)
         jobs[name] = (job_id, locations[name])
     return jobs

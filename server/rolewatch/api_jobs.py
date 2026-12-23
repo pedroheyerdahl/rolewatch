@@ -14,8 +14,8 @@ from .api_responses import (ApplicationReport, ApplicationSaved, JobBrowse, JobD
                             Restored, ScreeningFeedback, SkillAnalysis, SkillReport, Skipped)
 from .config import model_configured
 from .queues import (APPLICATIONS, DECIDED, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE,
-                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, SCREENED_OUT, SKIPPED,
-                     TO_REVIEW, VISIBLE)
+                     NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K, SCREENED_OUT, SEEN,
+                     SKIPPED, TO_REVIEW, VISIBLE)
 from .job_store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES, UNDONE_DECISION_EVENTS,
                         record_status)
 from .store import db
@@ -157,14 +157,7 @@ def saved_reason(job):
 
 # Keep inferred equivalents together only in review. A decision keeps its original job ID.
 def review_ads(*, same_fingerprint=False):
-    terms = "split_part(j.review_fingerprint,':',1)"
-    candidates = f"AND {terms}=%(terms)s" if same_fingerprint else f"""
-        AND {terms} IN (
-            SELECT split_part(review_fingerprint,':',1) FROM jobs
-            WHERE review_fingerprint IS NOT NULL
-            GROUP BY 1 HAVING count(*)>1
-        )
-    """
+    candidates = "AND split_part(j.review_fingerprint,':',1)=%(terms)s" if same_fingerprint else ""
     return f"""
     SELECT *, bool_and(undecided) OVER (PARTITION BY group_key) AS in_review
     FROM (
@@ -182,7 +175,7 @@ def review_ads(*, same_fingerprint=False):
                         {LOCATION_SCOPE})::text
                     ELSE j.id END AS group_key
         {JOBS} {WORK_LOCATION_JOIN}
-        WHERE j.review_fingerprint IS NOT NULL {candidates}
+        WHERE j.review_fingerprint IS NOT NULL AND {SEEN} {candidates}
           AND (({TO_REVIEW}) OR ({DECIDED}))
     ) variants
 """
@@ -363,10 +356,7 @@ def job_detail(conn, job_id):
                    {JOB_TEXT} AS description,
                    j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
-                   CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
-                       SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.review_fingerprint IS NOT NULL
-                         AND split_part(other.review_fingerprint,':',1)=split_part(j.review_fingerprint,':',1)
-                   ) THEN j.review_fingerprint END AS review_fingerprint,
+                   CASE WHEN j.status='Not applied yet' THEN j.review_fingerprint END AS review_fingerprint,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,

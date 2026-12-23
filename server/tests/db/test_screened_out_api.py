@@ -33,6 +33,7 @@ def screened_jobs(conn):
                        "screening_criterion": "residence", "screening_stage": "board_facts"})
     add("offboard", result={"outcome": "excluded"}, on_board=False)
     add("uncertain", result={"outcome": "needs_review", "reason": "Check the requirements.", "evidence": []})
+    conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id='uncertain'")
     return add
 
 

@@ -324,6 +324,12 @@ def _drop_revisions(conn, _version):
                     ALTER TABLE rolewatch_index.location_key_lists DROP COLUMN revision""")
 
 
+def _seen_jobs(conn, _version):
+    conn.execute("""CREATE INDEX jobs_seen ON jobs (workspace_id)
+                    WHERE surfaced_at IS NOT NULL OR restore_override IS NOT NULL OR status<>'Not applied yet';
+                    DROP INDEX jobs_with_review_fingerprint""")
+
+
 def _posting_codes(conn, _version):
     # Each open posting carries a short code of its embedding, so matching compares every text without reading the
     # embeddings. Three signs per dimension: of the value, and of the value .03 lower and higher. On 58,000 production
@@ -368,8 +374,7 @@ def _posting_codes(conn, _version):
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
-              (90, _output_versioned_facts), (91, _drop_revisions),
-              (92, _posting_codes))
+              (90, _output_versioned_facts), (91, _drop_revisions), (92, _seen_jobs), (93, _posting_codes))
 SCHEMA_POLL_SECONDS = 2
 # Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
 # worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.
