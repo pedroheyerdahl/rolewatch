@@ -73,22 +73,35 @@ def test_code_keeps_a_requirement_only_when_no_answer_avoids_it(reply, options, 
     assert fact.state == ("stated" if kept else "unstated")
 
 
-@pytest.mark.parametrize(("named", "elsewhere", "visas", "country"), [
-    ([], False, ["H-1B"], "US"), ([], False, ["Tier 2"], "GB"), ([], False, ["other"], None),
-    ([], False, ["H-1B", "OPT"], "US"),
+@pytest.mark.parametrize(("named", "elsewhere", "visas", "countries"), [
+    ([], False, ["H-1B"], ["US"]), ([], False, ["Tier 2"], ["GB"]), ([], False, ["other"], [None]),
+    ([], False, ["H-1B", "OPT"], ["US"]),
     # Visa types of different countries, or one the table lacks, name no single country.
-    ([], False, ["H-1B", "Tier 2"], None), ([], False, ["H-1B", "other"], None),
+    ([], False, ["H-1B", "Tier 2"], [None]), ([], False, ["H-1B", "other"], [None]),
     # A country the question names wins over the visa table.
-    (["UK"], False, ["H-1B"], "GB"),
-    # A question that names several countries, or accepts places beyond the one it names, narrows to none.
-    (["US", "CA"], False, ["H-1B"], None), (["US", "US"], False, [], "US"), (["US"], True, [], None),
-    ([], True, ["H-1B"], None),
+    (["UK"], False, ["H-1B"], ["GB"]),
+    # The right to work in any of several named countries is enough. A place beyond them narrows to none.
+    (["US", "CA"], False, ["H-1B"], ["CA", "US"]), (["US", "US"], False, [], ["US"]), (["US"], True, [], [None]),
+    (["US", "CA"], True, [], [None]),
+    ([], True, ["H-1B"], [None]),
 ])
-def test_named_countries_and_visa_types_give_the_requirements_country(reply, named, elsewhere, visas, country):
+def test_named_countries_and_visa_types_give_the_requirements_countries(reply, named, elsewhere, visas, countries):
     answers, _ = reply
     answers["q0"] = [requirement("work_authorization", *named, elsewhere=elsewhere, visas=visas)]
     fact = facts.application_facts(form(("Will you require sponsorship for a visa?", True, []))).application_requirements
-    assert [claim.value.country for claim in fact.claims] == [country]
+    assert [claim.value.country for claim in fact.claims] == countries
+
+
+@pytest.mark.parametrize("found", [
+    # Several citizenships or residences are no list of alternatives, and an option such as "Other" goes beyond them.
+    requirement("citizenship", "US", "CA"), requirement("residency", "US", "CA"),
+    requirement("work_authorization", "US", "CA", alternatives=["Other"]),
+])
+def test_several_countries_narrow_to_none_unless_any_of_them_is_enough(reply, found):
+    answers, _ = reply
+    answers["q0"] = [found]
+    fact = facts.application_facts(form(("Question", True, ["Other"]))).application_requirements
+    assert not [claim for claim in fact.claims if claim.value.country]
 
 
 @pytest.mark.parametrize(("read", "state", "cause"), [

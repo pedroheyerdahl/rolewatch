@@ -357,11 +357,17 @@ def inside(country, utc_range):
 
 
 def supporting_places(group, options):
-    """An unplaced mode inherits a complete set of posting locations. An office mentioned in prose
-    alongside remote work is not a separate remote hiring area. A board's remote label with its own
-    site, a time-zone boundary or an uncertain option from a pay passage stays independent."""
-    # Only an independent office statement can explain a board city as an office.
-    # Repeating the board's own location is not evidence of another option.
+    """The posting's places that say where an option without one of its own is worked from. The board's place holds for
+    a mode the description mentions, whatever mode the board gives that place: "Hybrid, Pune" beside "Flexible / Hybrid
+    / Remote" is a job in India, not also a remote job without borders. An option the board itself lists, as `Remote`
+    beside `Santiago`, one with its own site, one with a time-zone boundary and an uncertain one stay independent."""
+    board = [claim for claim in options if claim.source == "board_field"]
+    offices = [claim for claim in board if claim.value.mode in ("hybrid", "onsite") and claim.value.worksites]
+    # A remote option read from the office's own label is the board's only when the label says so in words.
+    listed = any(claim in board and claim.value.mode == "remote"
+                 and (names_mode(claim.quote) or all(claim.quote != office.quote for office in offices))
+                 for claim in group)
+    # A board city without a mode is only an office when the description says so on its own.
     office_sites = {site_city(site) for c in options if c.source == "description"
                     and c.value.mode in ("onsite", "hybrid") for site in c.value.worksites}
     places = []
@@ -373,12 +379,12 @@ def supporting_places(group, options):
             if option.worksite_countries and not option.hiring_area:
                 continue
             places.append(claim)
-        elif claim.source != "board_field" or not option.worksites:
+        elif claim not in board or not option.worksites:
             continue
+        elif claim in offices and claim not in group and not listed:
+            places.append(claim)
         if not (option.worksite_countries if option.worksites else option.hiring_area):
             return []
-    if not places:
-        return []
     for claim in group:
         option = claim.value
         if option.located_utc_range or (option.uncertain and claim.source != "board_field"):
