@@ -208,6 +208,22 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     requestAnimationFrame(() => (card ?? jobList.current)?.focus());
   }
 
+  function retireMissingSelection() {
+    if (!activeSelection || !browseQuery.isSuccess || browseQuery.isFetching) return;
+    if (
+      inboxRevision !== undefined &&
+      BigInt(browseQuery.data.inbox_revision) < BigInt(inboxRevision)
+    )
+      return;
+    if (!browseQuery.data.jobs.some((job) => job.id === cardId)) {
+      closeDetails();
+    } else if (cardId && cardId !== activeSelection.id) {
+      // The group still has a card. Only the alternate we were viewing is gone.
+      clearError();
+      setSelection({ viewKey, id: cardId });
+    }
+  }
+
   function updateFilterUrl(href: string) {
     clearSelection();
     window.history.pushState(null, '', href);
@@ -595,6 +611,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 }
                 actionError={action?.target === activeSelection.id ? error : ''}
                 onClose={closeDetails}
+                onMissing={retireMissingSelection}
                 onSelectPosting={(id) => {
                   clearError();
                   setSelection({ viewKey, id, cardId });

@@ -719,6 +719,99 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
   }
 });
 
+for (const mobile of [false, true]) {
+  test(`a removed selected job loses its actions${mobile ? ' @mobile' : ''}`, async ({ page }) => {
+    await page.clock.install();
+    let revision = '0';
+    let missing = false;
+    const next = { ...pollingJob, id: 'next-job', title: 'Analytics Engineer' };
+    await mockMatching(page, () => matchingStatus(true, revision));
+    await mockBrowse(
+      page,
+      () => (revision === '0' ? [pollingJob, next] : [next]),
+      () => revision,
+    );
+    await page.route(`**/api/jobs/${pollingJob.id}`, (route) =>
+      missing
+        ? route.fulfill({ status: 404, json: { detail: 'Job not found' } })
+        : route.fulfill({ json: pollingJob }),
+    );
+    await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
+    const writes: string[] = [];
+    await page.route(`**/api/jobs/${pollingJob.id}/**`, (route) => {
+      if (route.request().method() !== 'GET') writes.push(route.request().url());
+      return route.abort();
+    });
+
+    await page.goto('/inbox');
+    const card = page.getByRole('button', { name: new RegExp(pollingJob.title) });
+    const detail = page.getByRole('complementary', { name: 'Job details' });
+    if (mobile) await card.click();
+    await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+    await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: 'Skip this role?' });
+    await expect(confirm).toBeVisible();
+
+    revision = '1';
+    await page.clock.fastForward(4_000);
+    await expect(card).toHaveCount(0);
+    await expect(confirm).toBeVisible(); // A valid detail can outlive its position in the list.
+
+    missing = true;
+    revision = '2';
+    await page.clock.fastForward(4_000);
+    await expect(confirm).toHaveCount(0);
+    await expect(detail.getByRole('heading', { name: pollingJob.title })).toHaveCount(0);
+    expect(writes).toEqual([]);
+    if (mobile) {
+      await expect(page.getByRole('region', { name: 'Job inbox' })).toBeFocused();
+      await expect(detail).toHaveCount(0);
+    } else {
+      await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
+      await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+    }
+  });
+}
+
+test('a missing alternate restores focus in the surviving job detail @mobile', async ({ page }) => {
+  await page.clock.install();
+  let revision = '0';
+  const alternate = { ...pollingJob, id: 'alternate', title: 'Data Engineer II' };
+  const original = {
+    ...pollingJob,
+    alternate_postings: [{ id: alternate.id, title: alternate.title, location: 'Managua' }],
+  };
+  await mockMatching(page, () => matchingStatus(true, revision));
+  await mockBrowse(
+    page,
+    () => [pollingJob],
+    () => revision,
+  );
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) =>
+    route.fulfill({ json: revision === '0' ? original : pollingJob }),
+  );
+  await page.route(`**/api/jobs/${alternate.id}`, (route) =>
+    revision === '0'
+      ? route.fulfill({ json: alternate })
+      : route.fulfill({ status: 404, json: { detail: 'Job not found' } }),
+  );
+  await page.goto('/inbox');
+  await page.getByRole('button', { name: /Data Engineer/ }).click();
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await chooseOption(
+    detail.getByRole('combobox', { name: 'Job posting' }),
+    'Data Engineer II (Managua)',
+  );
+  await expect(detail.getByRole('heading', { name: alternate.title, exact: true })).toBeVisible();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Skip this role?' })).toBeVisible();
+  revision = '1';
+  await page.clock.fastForward(4_000);
+  await expect(detail.getByRole('heading', { name: pollingJob.title, exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+  await expect(detail).toBeFocused();
+});
+
 test('inbox pages load independently of counts and details during polling', async ({ page }) => {
   await page.clock.install();
   const cards = Promise.withResolvers<void>();

@@ -4,6 +4,15 @@ import type { JobCounts, JobMetadata } from './types';
 // A lapsed session or a blocked workspace can't be retried, so the request ends on the sign-in page.
 const signInProblems: Record<number, string> = { 401: '/sign-in', 423: '/sign-in?problem=blocked' };
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/${url}`, {
     ...init,
@@ -13,7 +22,7 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const problem: { detail?: unknown } | null = await response.json().catch(() => null);
     const detail = problem?.detail;
-    if (typeof detail === 'string' && detail) throw new Error(detail);
+    if (typeof detail === 'string' && detail) throw new ApiError(detail, response.status);
     const messages = Array.isArray(detail)
       ? detail.flatMap((issue: unknown) =>
           issue && typeof issue === 'object' && 'msg' in issue && typeof issue.msg === 'string'
@@ -21,7 +30,10 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
             : [],
         )
       : [];
-    throw new Error(messages.join('. ') || `Request failed (${response.status})`);
+    throw new ApiError(
+      messages.join('. ') || `Request failed (${response.status})`,
+      response.status,
+    );
   }
   return response.json() as Promise<T>;
 }
