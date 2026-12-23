@@ -203,7 +203,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
 
   function closeDetails() {
     const card = jobList.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    const focused = document.activeElement;
     selectJob(null);
+    // A background refresh can close the details while the person types in search.
+    if (focused && focused !== document.body && !focused.closest('.job-detail')) return;
     // The card becomes focusable after the phone layout shows the queue again.
     requestAnimationFrame(() => (card ?? jobList.current)?.focus());
   }

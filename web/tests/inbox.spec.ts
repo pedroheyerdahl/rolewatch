@@ -748,6 +748,8 @@ for (const mobile of [false, true]) {
     await expect(card).toHaveCount(0);
     await expect(detail.getByRole('heading', { name: pollingJob.title })).toBeVisible();
 
+    const search = page.getByRole('searchbox', { name: 'Search titles or companies' });
+    if (!mobile) await search.fill('Ana');
     missing = true;
     revision = '2';
     await page.clock.fastForward(4_000);
@@ -758,6 +760,7 @@ for (const mobile of [false, true]) {
     } else {
       await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
       await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+      await expect(search).toBeFocused();
     }
   });
 }
