@@ -92,15 +92,14 @@ def lookup_all(conn, refs, *, include_openings=False):
     titled = defaultdict(list)
     if wanted:
         employers, titles = zip(*wanted)
-        for row in conn.execute("""
+        for row in index_text.describe(conn, conn.execute("""
             SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting,w.e AS employer,w.t AS title
             FROM unnest(%s::text[],%s::text[]) AS w(e,t)
             JOIN rolewatch_index.openings o ON (o.employer_key,o.role_key)=(w.e,w.t)
             JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
             WHERE o.state<>'merged' ORDER BY o.id
-        """, (list(employers), list(titles))):
-            titled[row["employer"], row["title"]].append(
-                row | {"location": index_text.unpack(conn, row["posting"]).get("location")})
+        """, (list(employers), list(titles)))):
+            titled[row["employer"], row["title"]].append(row | {"location": row["posting"].get("location")})
     results = []
     for ref, found in zip(refs, matches):
         if not found or ref.get("found_at"):
