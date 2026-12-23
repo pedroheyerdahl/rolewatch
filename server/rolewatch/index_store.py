@@ -3,6 +3,7 @@ import re
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, UTC
+from itertools import batched
 from time import monotonic
 from urllib.error import HTTPError
 
@@ -51,12 +52,12 @@ def known_postings(conn, source):
         return {row["key"]: {"key": row["key"], "raw": {"jobPosting": {"validThrough": row["valid_through"]}}}
                 for row in rows}
     jsonld, known = source.get("kind") == "jsonld", {}
-    for row in conn.execute("""
+    for row in index_text.describe(conn, conn.execute("""
         SELECT p.posting_key AS key,v.posting FROM rolewatch_index.posting_presence p
         JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
         WHERE p.source_id=%s AND p.present
-    """, (source["id"],)):
-        posting = index_text.unpack(conn, row["posting"])
+    """, (source["id"],))):
+        posting = row["posting"]
         expiry = ((posting.get("raw") or {}).get("jobPosting") or {}).get("validThrough") if jsonld else None
         known[row["key"]] = {"key": row["key"], "url": posting.get("url"), "title": posting.get("title"),
                              "raw": {"jobPosting": {"validThrough": expiry}}}
@@ -362,12 +363,14 @@ def posting_hosts(conn):
     # Streamed, since every open posting is decoded for its URL.
     hosts = {}
     with conn.cursor(name="posting_hosts") as cursor:
-        for row in cursor.execute("""SELECT v.posting FROM rolewatch_index.openings o
-                                     JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
-                                     WHERE o.state='open'"""):
-            url = index_text.unpack(conn, row["posting"]).get("url") or ""
-            if host := _HOST.match(url):
-                hosts.setdefault(host[1].lower(), url)
+        cursor.execute("""SELECT v.posting FROM rolewatch_index.openings o
+                          JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
+                          WHERE o.state='open'""")
+        for rows in batched(cursor, 1000):
+            for row in index_text.describe(conn, rows):
+                url = row["posting"].get("url") or ""
+                if host := _HOST.match(url):
+                    hosts.setdefault(host[1].lower(), url)
     return [{"host": host, "url": url} for host, url in sorted(hosts.items())]
 
 
@@ -654,8 +657,9 @@ def mark_feed_candidates(conn, source_id, listed, snapshot_at, read_at):
         FROM rolewatch_index.posting_presence p JOIN rolewatch_index.sources s ON s.id=p.source_id
         JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
         WHERE p.source_id=%s AND p.present""", (source_id,)).fetchall()
-    missing = [row for row in present if row["last_seen"] < snapshot_at and row["posting_key"] not in listed
-               and not listed.intersection(identity_keys({"url": index_text.unpack(conn, row["posting"]).get("url")}))]
+    unlisted = index_text.describe(conn, (row for row in present if row["last_seen"] < snapshot_at
+                                          and row["posting_key"] not in listed))
+    missing = [row for row in unlisted if not listed.intersection(identity_keys({"url": row["posting"].get("url")}))]
     if missing and len(missing) > MAX_CLOSURE_SHARE * len(present):
         return None
     # An older file imported by hand never moves coverage back.
@@ -721,7 +725,7 @@ def unresolved_closure_candidates(conn, source_id, posting_keys):
         WHERE p.source_id=%s AND p.posting_key=ANY(%s) AND p.present
           AND p.feed_missing_since IS NOT NULL AND p.check_due_at IS NOT NULL
         ORDER BY p.check_due_at,p.posting_key""", (source_id, posting_keys)).fetchall()
-    return [row | {"url": index_text.unpack(conn, row.pop("posting")).get("url")} for row in rows]
+    return [row | {"url": row.pop("posting").get("url")} for row in index_text.describe(conn, rows)]
 
 
 def _lock_unretired(conn, source_id):

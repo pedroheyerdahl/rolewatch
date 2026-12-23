@@ -93,10 +93,10 @@ def match_facts(conn, opening_ids, step_digests):
         ) reads ON true
         ORDER BY ranked.position
     """, {"ids": list(opening_ids), "step": location, "detail": detail})
-    for row in rows:
+    for row in index_text.describe(conn, rows):
         fields = row["verified_facts"]
         if fields is None:
-            fields = index_text.unpack(conn, row["board_facts"])
+            fields = row["board_facts"]
         board = index_version.validate_facts(fields)
         saved = {step: facts for step, value in (row["facts"] or {}).items()
                  if (facts := index_version.saved_facts(value)) is not None}

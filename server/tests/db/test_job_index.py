@@ -254,7 +254,7 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
     texts = [f"Role {n}: build pipelines in Python and SQL for team {n % 37}. Remote in Brazil, pay {n * 7} BRL."
              for n in range(index_text.TRAINING_MIN)]
     with store.db(control=True) as conn, conn.transaction(force_rollback=True):
-        plain, = index_text.save(conn, ["Written before any dictionary."])
+        plain, empty = index_text.save(conn, ["Written before any dictionary.", ""])
         dictionary = index_text.train(conn, texts)
         digests = index_text.save(conn, texts[:50])
         bodies = {bytes(row["digest"]): bytes(row["body"]) for row in conn.execute(
@@ -263,9 +263,10 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
         index_text._dictionaries.clear()
         index_text._decompressors.__dict__.clear()  # As a fresh process: the dictionary comes from the database.
         stored = conn.execute("""SELECT digest,'{}'::jsonb AS posting,body AS description_body
-                                 FROM rolewatch_index.texts WHERE digest=ANY(%s)""", ([plain, *digests],)).fetchall()
+                                 FROM rolewatch_index.texts WHERE digest=ANY(%s)""", ([plain, empty, *digests],)).fetchall()
+        assert index_text.decode(conn, next(row["description_body"] for row in stored if row["digest"] == empty)) == ""
         assert {bytes(row["digest"]): row["posting"]["description"] for row in index_text.describe(conn, stored)} == {
-            plain: "Written before any dictionary.", **dict(zip(digests, texts[:50], strict=True))}
+            plain: "Written before any dictionary.", empty: "", **dict(zip(digests, texts[:50], strict=True))}
 
 
 def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards, monkeypatch):
