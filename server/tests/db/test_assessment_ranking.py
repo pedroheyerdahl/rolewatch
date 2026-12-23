@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.api_jobs import TITLE_CLOSENESS
 from rolewatch.evals.targets.screening import title_closeness
-from rolewatch.queues import AWAITING_DECISION, JOBS, SURFACED
+from rolewatch.queues import JOBS, TO_REVIEW
 from rolewatch.workspace_store import profile_data, save_profile
 
 
@@ -169,7 +169,7 @@ def test_the_inbox_looks_its_jobs_and_results_up_by_index(conn):
     for method in ("seqscan", "hashjoin", "mergejoin"):
         conn.execute(f"SET LOCAL enable_{method}=off")
     plan = "\n".join(row["QUERY PLAN"] for row in conn.execute(
-        f"EXPLAIN SELECT a.result {JOBS} WHERE {AWAITING_DECISION} AND {SURFACED}"))
+        f"EXPLAIN SELECT a.result {JOBS} WHERE {TO_REVIEW}"))
     assert "using jobs_seen on jobs j" in plan
     # A join that row-level security can't trust becomes a filter over every result of the workspace.
     assert any("Index Cond" in line and "version = CASE" in line for line in plan.splitlines()), plan
