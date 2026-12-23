@@ -11,10 +11,10 @@ from .employer_names import employer_key
 from .discovery_store import EMPLOYER_SOURCES
 from .index_sources import latest_crawl, register_board
 from .index_work import COMPANY_OPENINGS
-from .queues import COVERS, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NOT_BLOCKED, ON_BOARD, SCREENED_OUT
+from .queues import (COVERS, INBOX_FILTER, JOBS, LOCATION_SCOPE, MATCH, NOT_BLOCKED, ON_BOARD, REVIEW_GROUP_KEY,
+                     REVIEW_JOBS, SCREENED_OUT)
 from .store import db
 from .workspace_store import inbox_onboarding, employer_blocked, employer_keys, USEFUL_FINISHED_SEARCH
-from .api_jobs import INBOX_FILTER, REVIEW_AD_JOIN, REVIEW_GROUP_KEY
 
 router = APIRouter()
 
@@ -60,7 +60,7 @@ MATCHING_STATUS = f"""
            inbox.*
     FROM pending CROSS JOIN (
         SELECT count(DISTINCT {REVIEW_GROUP_KEY}) AS new_since_visit
-        {JOBS} {REVIEW_AD_JOIN} CROSS JOIN visit
+        {REVIEW_JOBS} CROSS JOIN visit
         WHERE j.surfaced_at>visit.previous AND {INBOX_FILTER}
     ) inbox
 """
@@ -130,9 +130,9 @@ def record_inbox_visit():
 COVERED_COMPANIES = f"""
     WITH inbox AS (
         SELECT c.key, count(DISTINCT {REVIEW_GROUP_KEY}) AS jobs
-        {JOBS} {REVIEW_AD_JOIN} JOIN rolewatch_index.openings o ON o.id=j.opening_id
+        {REVIEW_JOBS} JOIN rolewatch_index.openings o ON o.id=j.opening_id
         JOIN covered_companies c ON {COVERS.format(employer_key="o.employer_key", opening_id="o.id")}
-        WHERE {INBOX_CANDIDATE} AND {INBOX_FILTER}
+        WHERE {INBOX_FILTER}
         GROUP BY 1
     )
     SELECT c.key, c.name,
