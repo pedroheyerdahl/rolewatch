@@ -365,13 +365,8 @@ def search_indexes():
     }
 
 
-# Search indexes a later definition replaced. openings_role_places held whole place lists, and a posting naming
-# hundreds of stores made its row too big to save, which failed every dedup signing pass.
-RETIRED_SEARCH_INDEXES = ("openings_role_places", "embeddings_ann_2c3e65913803", "posting_versions_embedding_key")
-
-
 def ensure_search_indexes():
-    """Drop retired search indexes, then build each missing one, replacing one an interrupted build left invalid.
+    """Build each missing search index, replacing one an interrupted build left invalid.
     Returns the names built. One process builds at a time; another finds the lock held and leaves the build to it."""
     built = []
     with connect(current_conninfo(), autocommit=True) as conn:
@@ -380,8 +375,6 @@ def ensure_search_indexes():
         # Parallel builds need the host's small /dev/shm.
         conn.execute("SET statement_timeout = 0")
         conn.execute("SET max_parallel_maintenance_workers = 0")
-        for name in RETIRED_SEARCH_INDEXES:
-            conn.execute(sql.SQL("DROP INDEX CONCURRENTLY IF EXISTS rolewatch_index.{}").format(sql.Identifier(name)))
         for name, create in search_indexes().items():
             row = conn.execute("""SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
                                   WHERE c.relname = %s AND c.relnamespace = 'rolewatch_index'::regnamespace""",
