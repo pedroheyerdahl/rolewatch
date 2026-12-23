@@ -260,7 +260,7 @@ def remaining_daily(conn, workspace, day, name, dollars):
     return dollars - (row["dollars"] if row else 0)
 
 
-def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):  # noqa: C901
+def reserve_call(provider, maximum_cost: Decimal, *, count=1, conn=None):
     refuse_during_replay(provider)
     check_worker_stopping()
     workspace = current_workspace_id()
