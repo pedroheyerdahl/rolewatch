@@ -336,49 +336,69 @@ def card_workplace(facts):
 
 JOB_TEXT = index_text.body_of("j.description_digest")
 # The publish date a board payload states, kept on the job row: an index posting's payload stays with its version.
-PUBLISHED_AT = "COALESCE(%(raw)s::jsonb->>'publishedAt', %(raw)s::jsonb->>'first_published')"
-PUBLISHED = f"posting_published=COALESCE({PUBLISHED_AT},posting_published)"
-JOB_CHANGED = """(posting IS DISTINCT FROM %(posting)s OR description_digest IS DISTINCT FROM %(description)s
-    OR review_fingerprint IS DISTINCT FROM %(fingerprint)s)"""
+PUBLISHED_AT = "COALESCE(%(dates)s::jsonb->>'publishedAt', %(dates)s::jsonb->>'first_published')"
 
 
-def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa: C901
-    """Insert one assessment per material version and profile/policy context."""
+def _save_job_card(conn, current, card, *, job_id, version, dates):
+    """Refresh the card independently of the assessment. Return the version the job currently names."""
+    if current and current["posting_published"] == current["next_published"] and all(
+            current[key] == value for key, value in card.items()):
+        return current["current_version"]
+    return conn.execute(
+        f"""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,description_digest,
+                             posting_published,review_fingerprint)
+           VALUES (%(id)s,%(title)s,%(company)s,%(employer_key)s,%(url)s,%(version)s,%(posting)s,
+                   %(description_digest)s,{PUBLISHED_AT},%(review_fingerprint)s)
+           ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
+           employer_key=excluded.employer_key,url=excluded.url,posting=excluded.posting,
+           description_digest=excluded.description_digest,
+           posting_published=COALESCE(excluded.posting_published,jobs.posting_published),
+           review_fingerprint=excluded.review_fingerprint
+           RETURNING current_version""",
+        {**card, "id": job_id, "version": version, "posting": Jsonb(card["posting"]), "dates": dates},
+    ).fetchone()["current_version"]
+
+
+def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
+    """Refresh the job card and queue screening when the current assessment cannot be reused."""
+    job_id = posting_id(posting)
+    raw = posting.get("raw") or {}
+    dates = Jsonb({key: raw.get(key) for key in ("publishedAt", "first_published")})
+    current = conn.execute(f"""SELECT current_version,previous_assessment_version,status,title,company,employer_key,
+                                      url,posting,description_digest,review_fingerprint,posting_published,
+                                      COALESCE({PUBLISHED_AT},posting_published) AS next_published
+                               FROM jobs WHERE id=%(id)s FOR UPDATE""", {"id": job_id, "dates": dates}).fetchone()
+    decided = current is not None and current["status"] != "Not applied yet"
+    if decided and current["posting"].get("tracker_import") is True:
+        return False
     facts = PostingFacts.model_validate(posting["board_facts"])
     pay = card_pay(posting, facts) or "Not disclosed"
-    job_id = posting_id(posting)
-    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
-                                     posting->>'index_board_version' AS index_board_version,
-                                     review_fingerprint,previous_assessment_version
-                              FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     fingerprint = review_fingerprint(posting, facts, pay)
     employer = posting_employer_key(posting)
-    if current and current["status"] != "Not applied yet":
-        posting = posting | {"url": current["url"], "application_url": current["application_url"]}
+    if decided:
+        # Keep both links that belonged to the posting the person acted on.
+        posting = posting | {"url": current["url"], "application_url": current["posting"].get("application_url")}
+        version = current["current_version"]
+    else:
+        envelope = screening_envelope(posting, profile, conn=conn)
+        material, profile = envelope["posting"], envelope["profile"]
+        version = assessment_version(material, profile, POLICY)
+        if fingerprint:
+            envelope["review_fingerprint"] = fingerprint
+        envelope["employer_key"] = employer
     stored = ({key: posting[key] for key in JOB_POSTING_FIELDS if key in posting}
               | {"workplace": card_workplace(facts), "salary": pay})
-    description, = index_text.save(conn, [posting["description"]])
-    job = {"id": job_id, "title": posting["title"], "company": posting["company"], "employer": employer,
-           "url": posting["url"], "posting": Jsonb(stored), "description": description,
-           "raw": Jsonb(posting.get("raw")), "fingerprint": fingerprint}
-    if current and current["status"] != "Not applied yet":
-        conn.execute(f"""UPDATE jobs SET title=%(title)s,company=%(company)s,employer_key=%(employer)s,
-                             posting=%(posting)s,description_digest=%(description)s,{PUBLISHED},
-                             review_fingerprint=%(fingerprint)s
-                         WHERE id=%(id)s AND {JOB_CHANGED} AND NOT (posting @> '{{"tracker_import":true}}')""", job)
+    description = index_text.digest(posting["description"])
+    # The locked job already protects this text through its foreign key.
+    if not current or current["description_digest"] != description:
+        index_text.save(conn, [posting["description"]])
+    card = {"title": posting["title"], "company": posting["company"], "employer_key": employer,
+            "url": posting["url"], "posting": stored, "description_digest": description,
+            "review_fingerprint": fingerprint}
+    current_version = _save_job_card(conn, current, card, job_id=job_id, version=version, dates=dates)
+    if decided:
         return False
-    envelope = screening_envelope(posting, profile, conn=conn)
-    material, profile = envelope["posting"], envelope["profile"]
-    version = assessment_version(material, profile, POLICY)
-    if fingerprint:
-        envelope["review_fingerprint"] = fingerprint
-    envelope["employer_key"] = employer
-    if current and current["current_version"] == version:
-        updates = {key: posting.get(key) for key in ("application_url", index_version.INDEX_BOARD_VERSION)
-                   if current[key] != posting.get(key)}
-        if updates or current["url"] != posting["url"] or current["review_fingerprint"] != fingerprint:
-            conn.execute(f"""UPDATE jobs SET url=%(url)s,posting=posting || %(updates)s,{PUBLISHED},
-                                 review_fingerprint=%(fingerprint)s WHERE id=%(id)s""", job | {"updates": Jsonb(updates)})
+    if current and current_version == version:
         existing = conn.execute(f"""SELECT state,({WORKDAY_READY_RETRY}) AS detail_retry
             FROM assessments WHERE version=%(version)s""",
             {"version": version, "page_ready": workday_page_ready(material)}).fetchone()
@@ -386,15 +406,13 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
             return ((existing["detail_retry"] or existing["state"] in RETRYABLE_ASSESSMENT_STATES)
                     and queue_assessment(conn, version, job_id, run_id, envelope))
     if current:
-        current_version = current["current_version"]
-        previous_version = current["previous_assessment_version"]
         previous = conn.execute(f"""SELECT version,{SCREENING_INPUT} AS input,{SCREENING_TEXT} AS description_body,
                                            state,result FROM assessments a
                                     WHERE job_id=%s AND version IN (%s,%s)
                                     AND input->>'policy'=%s
                                     AND state IN ('queued','running','complete')
                                     ORDER BY (version=%s) DESC LIMIT 1""",
-                                (job_id, current_version, previous_version, POLICY, current_version)).fetchone()
+                                (job_id, current_version, current["previous_assessment_version"], POLICY, current_version)).fetchone()
         if previous:
             screening_inputs(conn, [previous])
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
@@ -417,27 +435,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
                 if (previous["version"] == current_version and reusable
                         and screening_content(old_posting, previous["input"].get("employer_key"))
                         == screening_content(material, employer)):
-                    conn.execute(f"""UPDATE jobs SET company=%(company)s,url=%(url)s,posting=%(posting)s,{PUBLISHED},
-                                         review_fingerprint=%(fingerprint)s
-                                     WHERE id=%(id)s AND {JOB_CHANGED}""", job)
                     return False
-    previous = conn.execute(
-        f"""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,description_digest,
-                             posting_published,review_fingerprint)
-           VALUES (%(id)s,%(title)s,%(company)s,%(employer)s,%(url)s,%(version)s,%(posting)s,%(description)s,
-                   {PUBLISHED_AT},%(fingerprint)s)
-           ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
-           employer_key=excluded.employer_key,
-           url=excluded.url,posting=excluded.posting,
-           description_digest=excluded.description_digest,
-           posting_published=COALESCE(excluded.posting_published,jobs.posting_published),
-           review_fingerprint=excluded.review_fingerprint
-           RETURNING current_version""",
-        job | {"version": version},
-    ).fetchone()["current_version"]
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
-    if previous != version:
-        replace_assessment(conn, job_id, previous, version)
+    if current_version != version:
+        replace_assessment(conn, job_id, current_version, version)
     return inserted
 
 

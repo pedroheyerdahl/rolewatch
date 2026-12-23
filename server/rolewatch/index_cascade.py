@@ -64,7 +64,8 @@ def _reusable_assessments(candidates, snapshot):
         return {}
     with store.db() as conn:
         jobs = conn.execute("""
-            SELECT j.opening_id,j.id AS job_id,j.ranked,j.current_version,j.posting->>'key' AS key
+            SELECT j.opening_id,j.id AS job_id,j.ranked,j.current_version,j.posting->>'key' AS key,
+                   j.posting->>'index_board_version' AS board_version
             FROM jobs j JOIN assessments a ON (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
             WHERE j.opening_id=ANY(%s) AND a.state IN ('complete','queued','running') AND j.status='Not applied yet'
         """, (list(postings),)).fetchall()
@@ -114,12 +115,13 @@ def live_run(run):
             newly_ranked, matched_jobs, queued, saved_jobs = [], [], 0, False
             for row in batch:
                 known, ranks = reusable.get(row["id"]), row["id"] in ranked
-                if known:
+                # Assessment identity can stay the same when a new board version changes the card.
+                if known and known["board_version"] == row["version"]:
                     matched_jobs.append(known["job_id"])
                     if ranks and not known["ranked"]:
                         newly_ranked.append(known["job_id"])
                     continue
-                if row["posting"]["title"] in skipped:
+                if not known and row["posting"]["title"] in skipped:
                     continue
                 job_id, inserted = job_store.ingest_posting(conn, row, profile, run["id"], ranked=ranks)
                 if job_id:
