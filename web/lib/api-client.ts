@@ -43,7 +43,7 @@ export function jobMetadataQuery(filtersQuery: string) {
   return {
     ...apiQuery<JobMetadata>(`jobs/metadata?scope=filtered&${filtersQuery}`, [
       'jobs',
-      'counts',
+      'facets',
       filtersQuery,
     ]),
     ...countRefreshOptions,
@@ -57,9 +57,14 @@ export async function refreshQueries(queryClient: QueryClient, queryKey: readonl
   return queryClient.invalidateQueries(filter);
 }
 
-export function invalidateJobs(queryClient: QueryClient) {
-  void refreshQueries(queryClient, ['jobs', 'counts']);
+export function invalidateJobLists(queryClient: QueryClient) {
+  void refreshQueries(queryClient, ['jobs', 'facets']);
   return refreshQueries(queryClient, ['jobs', 'browse']);
+}
+
+export function invalidateJobs(queryClient: QueryClient) {
+  void refreshQueries(queryClient, jobCountsQuery().queryKey);
+  return invalidateJobLists(queryClient);
 }
 
 export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {

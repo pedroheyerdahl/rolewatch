@@ -719,6 +719,66 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
   }
 });
 
+test('matching refreshes the list during a burst and refreshes sidebar totals when it settles', async ({
+  page,
+}) => {
+  await page.clock.install();
+  let busy = true;
+  let revision = '0';
+  let queueRequests = 0;
+  const focusCountStarted = Promise.withResolvers<void>();
+  const releaseFocusCount = Promise.withResolvers<void>();
+  let holdFocusCount = false;
+  let visibleJobs = [pollingJob];
+  const sidebarInbox = page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: /Job inbox/ });
+  await mockMatching(page, () => matchingStatus(busy, revision));
+  await mockBrowse(
+    page,
+    () => visibleJobs,
+    () => revision,
+  );
+  await mockMetadata(page, async (params) => {
+    if (params.get('scope') === 'filtered') return filteredMetadata(visibleJobs.length);
+    queueRequests++;
+    if (holdFocusCount) {
+      holdFocusCount = false;
+      focusCountStarted.resolve();
+      await releaseFocusCount.promise;
+      return queueMetadata({ review: 1 });
+    }
+    return queueMetadata({ review: visibleJobs.length });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
+  await page.goto('/inbox');
+  await expect(sidebarInbox).toHaveText(/Job inbox\s*1/);
+  await expect(page.getByText('Checking new jobs', { exact: true })).toBeVisible();
+
+  for (const number of [1, 2, 3]) {
+    revision = String(number);
+    const title = `New role ${number}`;
+    visibleJobs = [...visibleJobs, { ...pollingJob, id: title, title }];
+    await page.clock.runFor(4000);
+    await expect(page.getByRole('button', { name: new RegExp(title) })).toBeVisible();
+  }
+  expect(queueRequests).toBe(1);
+
+  try {
+    holdFocusCount = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await focusCountStarted.promise;
+
+    // Settlement can arrive with the same revision and an older count request still in flight.
+    busy = false;
+    await page.clock.runFor(4000);
+    await expect(sidebarInbox).toHaveText(/Job inbox\s*4/);
+    expect(queueRequests).toBe(3);
+  } finally {
+    releaseFocusCount.resolve();
+  }
+});
+
 test('inbox pages load independently of counts and details during polling', async ({ page }) => {
   await page.clock.install();
   const cards = Promise.withResolvers<void>();
