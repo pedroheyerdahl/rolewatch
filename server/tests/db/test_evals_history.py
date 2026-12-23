@@ -1,5 +1,7 @@
 from datetime import UTC
 
+import pytest
+
 from tests.search_fixtures import job_posting, stored_input, stored_job, version_posting
 
 
@@ -38,7 +40,8 @@ def test_replay_selects_the_latest_retained_screening_before_each_decision(conn)
     }
 
 
-def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "legacy"])
+def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatch, capsys, tmp_path, indexed):
     import json
     from contextlib import nullcontext
     from contextvars import Context
@@ -61,6 +64,10 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     saved = {"outcome": "strong", "evidence": [{"quote": POSTING["description"], "fact_ids": ["agents"]}]}
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({**saved, "profile_facts": profile["facts"]}), job_id))
+    if not indexed:
+        # Historical assessments read board facts from the job payload.
+        conn.execute("UPDATE assessments SET input=input #- '{posting,index_board_version}' WHERE job_id=%s",
+                     (job_id,))
     job_store.record_status(conn, job_id, "Submitted")
     changed = _normalize(board, {**raw, "descriptionPlain": "Build a different platform."})
     assert not version_posting(conn, changed, profile, workspace_store.enqueue_run(conn, "search"))
