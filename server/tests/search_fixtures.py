@@ -209,8 +209,8 @@ def record_presence(conn, job_ids):
                 Jsonb({index_version.INDEX_BOARD_VERSION: listed[index_version.INDEX_BOARD_VERSION]}), job_id))
         else:
             with _as_control(conn):
-                opening_id = conn.execute("""INSERT INTO rolewatch_index.openings(identity_keys,title,current_version)
-                                             VALUES ('{}','Fixture','fixture') RETURNING id""").fetchone()["id"]
+                opening_id = conn.execute("""INSERT INTO rolewatch_index.openings(identity_keys,title,current_version_id)
+                                             VALUES ('{}','Fixture',0) RETURNING id""").fetchone()["id"]
         conn.execute("UPDATE jobs SET opening_id=%s,ranked=true WHERE id=%s", (opening_id, job_id))
 
 

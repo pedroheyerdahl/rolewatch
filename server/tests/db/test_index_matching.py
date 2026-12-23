@@ -59,7 +59,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     }
     location, detail = index_match.fact_steps()
     key = description_facts.read_key(posting)
-    previous = "f" * 64, reading_digests([step])[step] if compatible_reading else "old"
+    previous = "f" * 64, reading_digests([step])[step] if compatible_reading else "0" * 64
     if not compatible_reading:
         monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept("f" * 64),))
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
@@ -77,7 +77,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     with store.db(control=True) as conn:
         assert read_reuse.uncarried(conn, step) == {}
         row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                           (detail, key)).fetchone()
+                           (bytes.fromhex(detail), bytes.fromhex(key))).fetchone()
     assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
     assert index_match.match(None, {}, settings) == []
 
@@ -101,7 +101,8 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         excluded_id = list_posting(conn, BOARD, excluded)
         tagged_id = list_posting(conn, ashby, tagged)
         unknown_id = list_posting(conn, BOARD, index_posting(3, title="Engineer 3"))
-        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
+        conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) "
+                     "VALUES (decode(%s,'hex'),decode(%s,'hex'),%s)",
                      (digests([step])[step], index_store.location_digest(excluded, index_version.read_board_facts("greenhouse", excluded)),
                       Jsonb(PostingFacts(work_options=Fact(claims=[quoted])).model_dump(mode="json"))))
 
@@ -123,7 +124,8 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
         assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
-        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
+        conn.execute("DELETE FROM rolewatch_index.saved_facts "
+                     "WHERE step_digest=decode(%s,'hex') AND read_digest=decode(%s,'hex')",
                      (location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged))))
     # Once the facts scan saves location keys, the read opening is left out before ranking. Keys from
     # before a newer saved read are ignored until a scan recomputes them.
@@ -169,7 +171,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     detail = index_match.fact_steps()[1]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys")
-        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (detail,))
+        conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s", (bytes.fromhex(detail),))
     with store.db(control=True) as conn:
         slow = scan_keys(conn, [excluded_id])
     assert [row[0] for row in slow.rows] == [excluded_id]
@@ -317,7 +319,7 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     crawl(hours=24)
     index_facts.settle_locations()
     assert len(index_rows("SELECT 1 FROM rolewatch_index.saved_facts WHERE step_digest=%s",
-                          index_match.fact_steps()[0])) == 2
+                          bytes.fromhex(index_match.fact_steps()[0]))) == 2
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(title_triage, "read_titles", lambda *_: (set(), {}))
     monkeypatch.setattr(worker, "SCREENING_GRAPH", graph.build_graph())
@@ -375,14 +377,13 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
             SELECT DISTINCT embedding_key,%s,%s::halfvec FROM rolewatch_index.posting_versions""",
             (index_match.embedding_model(), index_match.vector_text(vector)))
-    postings = index_rows("""SELECT o.id,v.version,v.posting,b.location_digest FROM rolewatch_index.openings o
-                              JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
-                              JOIN rolewatch_index.version_board_facts b USING (opening_id,version) ORDER BY o.id""")
+    postings = index_rows("""SELECT o.id,v.id AS version_id,v.posting,encode(v.location_digest,'hex') AS location_digest FROM rolewatch_index.openings o
+                              JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id ORDER BY o.id""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
         found = workspace_store.enqueue_run(conn, "search")
         with store.db(control=True) as index:
-            matched = index_work.match_postings(index, [(row["id"], row["version"]) for row in postings])
+            matched = index_work.match_postings(index, [(row["id"], row["version_id"]) for row in postings])
         applied, restored, weak = [job_store.ingest_posting(conn, row, profile, found)[0] for row in matched]
         job_store.record_status(conn, applied, "Submitted")
         conn.execute("""UPDATE jobs SET restore_override='{"restored_from":"screened"}' WHERE id=%s""", (restored,))
@@ -432,12 +433,12 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
 
     brief = criteria_from(profile)
     settings = Settings(residence="BR")
-    expected = [(postings[i]["id"], postings[i]["version"]) for i in (0, 2)]
+    expected = [(postings[i]["id"], postings[i]["version_id"]) for i in (0, 2)]
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         for workspace, refs in ((LOCAL_WORKSPACE_ID, expected[1:]), (None, expected)):
             hydrate.reset_mock()
             rows = index_match.match(workspace, brief, settings, limit=2)
-            assert [(row["id"], row["version"]) for row in rows] == refs
+            assert [(row["id"], row["version_id"]) for row in rows] == refs
             hydrate.assert_called_once_with(ANY, refs)
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == []
 
@@ -479,8 +480,8 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         raise TimeoutError
 
     monkeypatch.setattr(title_triage, "read_titles", unavailable)
-    posting, = index_postings("""SELECT posting,description_digest FROM rolewatch_index.posting_versions
-                                  WHERE posting->>'title'='Engineer 1'""")
+    posting, = index_postings("""SELECT v.posting,v.description_digest FROM rolewatch_index.posting_versions v
+                                  JOIN rolewatch_index.openings o ON o.id=v.opening_id WHERE o.title='Engineer 1'""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         board_run = workspace_store.enqueue_run(conn, "search")
         job_id, queued = ingest_fixture(conn, posting["posting"], profile, board_run)
@@ -504,8 +505,8 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
         ingest.assert_not_called()
     assert index_rows("SELECT ranked FROM jobs WHERE id=%s", job_id) == [{"ranked": True}]
     with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
-        conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}','"gone"')
-                        WHERE input->'posting' ? 'index_board_version'""")
+        conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}',%s)
+                        WHERE input->'posting' ? 'index_board_version'""", (Jsonb("0" * 64),))
     profile["criteria"]["pay_period"] = "monthly"
     run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
@@ -634,9 +635,9 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
     with store.db(control=True) as conn:
         assert list_posting(conn, BOARD, bridge) == older
         if newer_representative:
-            conn.execute("""UPDATE rolewatch_index.openings SET current_version=(
-                SELECT version FROM rolewatch_index.posting_versions WHERE opening_id=%s AND posting->>'url'=%s
-            ) WHERE id=%s""", (older, ACME_JOB + "2", older))
+            conn.execute("""UPDATE rolewatch_index.openings o SET current_version_id=p.version_id
+                            FROM rolewatch_index.posting_presence p
+                            WHERE o.id=%s AND p.opening_id=o.id AND p.posting_key LIKE '%%:2'""", (older,))
     run()
     prior, = index_rows("SELECT id FROM jobs WHERE opening_id=%s", older)
     with store.db(control=True) as conn:

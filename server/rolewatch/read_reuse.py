@@ -78,17 +78,19 @@ def carried(step, saved: list[Saved], posting: dict[str, Any]) -> Carried | None
 
 # The earlier reads of the given read keys that the step's current digest may carry.
 EARLIER = """FROM rolewatch_index.saved_facts
-    WHERE read_digest=ANY(%(keys)s) AND step_digest<>%(step)s AND (step_digest=ANY(%(digests)s) OR reading_digest=%(reading)s)"""
+    WHERE read_digest=ANY(%(keys)s) AND step_digest<>decode(%(step)s,'hex') AND (step_digest=ANY(%(digests)s) OR reading_digest=decode(%(reading)s,'hex'))"""
 
 
 def earlier(step, keys):
     digests, reading_digest = lookup(step)
-    return {"keys": list(keys), "step": ai_steps.digests([step])[step], "digests": digests, "reading": reading_digest}
+    return {"keys": [bytes.fromhex(key) for key in keys], "step": ai_steps.digests([step])[step],
+            "digests": [bytes.fromhex(digest) for digest in digests], "reading": reading_digest}
 
 
 def saved(conn, step, keys) -> dict[str, list[Saved]]:
     found = {}
-    for row in conn.execute(f"SELECT read_digest,step_digest,facts,reading_digest,reading {EARLIER}",
+    for row in conn.execute(f"""SELECT encode(read_digest,'hex') AS read_digest,encode(step_digest,'hex') AS step_digest,
+                                       facts,encode(reading_digest,'hex') AS reading_digest,reading {EARLIER}""",
                             earlier(step, keys)):
         if (facts := index_version.saved_facts(row["facts"])) is not None:
             found.setdefault(row["read_digest"], []).append(
@@ -125,20 +127,20 @@ UNCARRIED = """
         SELECT prior.read_digest
         FROM (
             SELECT read_digest FROM rolewatch_index.saved_facts
-            WHERE step_digest=ANY(%(digests)s) AND step_digest<>%(step)s
+            WHERE step_digest=ANY(%(digests)s) AND step_digest<>decode(%(step)s,'hex')
             UNION
             SELECT read_digest FROM rolewatch_index.saved_facts
-            WHERE reading_digest=%(reading)s AND step_digest<>%(step)s
+            WHERE reading_digest=decode(%(reading)s,'hex') AND step_digest<>decode(%(step)s,'hex')
         ) prior
         WHERE NOT EXISTS (
             SELECT FROM rolewatch_index.saved_facts c
-            WHERE c.step_digest=%(step)s AND c.read_digest=prior.read_digest
+            WHERE c.step_digest=decode(%(step)s,'hex') AND c.read_digest=prior.read_digest
         )
     )
-    SELECT missing.read_digest, active.opening_id, active.version
+    SELECT encode(missing.read_digest,'hex') AS read_digest, active.opening_id, active.version_id
     FROM missing CROSS JOIN LATERAL (
-        SELECT v.opening_id,v.version FROM rolewatch_index.posting_versions v
-        JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(v.opening_id,v.version) AND o.state='open'
+        SELECT v.opening_id,v.id AS version_id FROM rolewatch_index.posting_versions v
+        JOIN rolewatch_index.openings o ON (o.id,o.current_version_id)=(v.opening_id,v.id) AND o.state='open'
         WHERE v.read_digest=missing.read_digest
         LIMIT 1
     ) active
@@ -147,7 +149,7 @@ UNCARRIED = """
 
 def uncarried(conn, step) -> dict[str, tuple]:
     """The open versions, by read key, whose earlier read of the step has not been carried to its current digest."""
-    return {row["read_digest"]: (row["opening_id"], row["version"])
+    return {row["read_digest"]: (row["opening_id"], row["version_id"])
             for row in conn.execute(UNCARRIED, earlier(step, ()))}
 
 
@@ -155,7 +157,7 @@ def carry_versions(conn, step, refs: dict[str, tuple]) -> dict[str, PostingFacts
     """Carry earlier reads to these index versions, keyed by read key. Only versions with an earlier read load their
     text."""
     candidates = {row["read_digest"]: refs[row["read_digest"]]
-                  for row in conn.execute(f"SELECT DISTINCT read_digest {EARLIER}", earlier(step, refs))}
+                  for row in conn.execute(f"SELECT DISTINCT encode(read_digest,'hex') AS read_digest {EARLIER}", earlier(step, refs))}
     if not candidates:
         return {}
     postings = index_work.postings_for_facts(conn, candidates.values(), active=True, board=step == description_facts.LOCATION_STEP)

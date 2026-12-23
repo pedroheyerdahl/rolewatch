@@ -107,7 +107,9 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     assert index_match.match(None, {}, settings)
 
 
-def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(disposable_database, tmp_path):
+def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(
+        disposable_database, monkeypatch, tmp_path):
+    monkeypatch.setattr(workday_feed, "BATCH", 1)
     snapshot = datetime(2026, 12, 9, 1, tzinfo=UTC)
     site = {"kind": "workday", "url": WVU_SITES[0], "name": "WVU Medicine"}
     with store.db(control=True) as conn:
@@ -219,18 +221,17 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     therapist = feed_row("JR26-33311", "Therapist", snapshot) | {"description": "Treat patients at home."}
     assert workday_feed.import_file(day(3.5, [cook]))["feed_reopened"] == 0
     # Nor does a row without text reopen it while retention has trimmed its saved text.
-    trim = """UPDATE rolewatch_index.posting_versions v SET posting=CASE WHEN %s THEN posting||'{"trimmed":"excerpt"}'
-              ELSE posting-'trimmed' END FROM rolewatch_index.openings o WHERE o.title='Cook'
-              AND (v.opening_id,v.version)=(o.id,o.current_version)"""
+    trim = """UPDATE rolewatch_index.posting_versions v SET trimmed=%s FROM rolewatch_index.openings o
+              WHERE o.title='Cook' AND v.id=o.current_version_id"""
     with store.db(control=True) as conn:
-        conn.execute(trim, (True,))
+        conn.execute(trim, ("excerpt",))
     assert workday_feed.import_file(day(4.5, [cook]))["feed_reopened"] == 0
     with store.db(control=True) as conn:
-        conn.execute(trim, (False,))
+        conn.execute(trim, (None,))
     assert workday_feed.import_file(day(5, [cook, therapist]))["feed_reopened"] == 1
     assert misses() == {"jr26-33311": (True, 0), "jr26-2": (True, 0)}
     assert index_rows("""SELECT v.description_digest FROM rolewatch_index.posting_presence p
-                         JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+                         JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
                          JOIN rolewatch_index.sources s ON s.id=p.source_id
                          WHERE s.url=%s AND p.posting_key ~ '33311$'""", WVU_SITES[0]) == [
         {"description_digest": index_text.digest("Treat patients at home.")}]

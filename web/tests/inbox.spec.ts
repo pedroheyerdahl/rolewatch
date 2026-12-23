@@ -291,14 +291,17 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
     ...pollingJob,
     id: 'other-role',
     title: 'Analytics Engineer',
-    company: 'Other employer',
+    company: pollingJob.company,
   };
+  const alias = { ...pollingJob, id: 'alias', title: 'Platform Engineer', company: 'Example LLC' };
   let avoided = false;
   await mockMatching(page);
   const refresh = Promise.withResolvers<void>();
   await page.route('**/api/jobs/browse?*', async (route) => {
     if (avoided) await refresh.promise;
-    await route.fulfill({ json: browseResponse(avoided ? [otherRole] : [pollingJob, otherRole]) });
+    await route.fulfill({
+      json: browseResponse(avoided ? [otherRole] : [pollingJob, otherRole, alias]),
+    });
   });
   for (const job of [pollingJob, otherRole]) {
     await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
@@ -353,12 +356,12 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
     await expect(
       page.getByRole('status').filter({ hasText: 'Jobs from Example are now hidden' }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: /Analytics Engineer.*Other employer/ }),
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Analytics Engineer.*Example/ })).toBeVisible();
   } finally {
     refresh.resolve();
   }
+
+  await expect(page.getByRole('button', { name: /Platform Engineer.*Example LLC/ })).toHaveCount(0);
 
   for (const [queue, status] of [
     ['applications', 'Submitted'],
@@ -615,7 +618,16 @@ test('asks about reusable experience only in the job details', async ({ page }) 
     quote: 'Production APIs are required.',
   };
   let answered = false;
-  await mockMatching(page);
+  const matchingRefreshStarted = Promise.withResolvers<void>();
+  const releaseMatching = Promise.withResolvers<void>();
+  await page.route('**/api/matching/visit', (route) => route.fulfill({ json: {} }));
+  await page.route('**/api/matching', async (route) => {
+    if (answered) {
+      matchingRefreshStarted.resolve();
+      await releaseMatching.promise;
+    }
+    await route.fulfill({ json: matchingStatus(false) });
+  });
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({ json: { ...job, profile_question: answered ? null : question } }),
@@ -634,9 +646,15 @@ test('asks about reusable experience only in the job details', async ({ page }) 
     name: 'Do you have experience with maintaining production APIs?',
   });
   await expect(prompt).toBeVisible();
-  await prompt.getByRole('button', { name: 'No', exact: true }).click();
-  await expect(detail.getByText('Profile updated')).toBeVisible();
-  await expect(prompt).toHaveCount(0);
+  try {
+    await prompt.getByRole('button', { name: 'No', exact: true }).click();
+    await matchingRefreshStarted.promise;
+    await expect(detail.getByText('Profile updated')).toBeVisible();
+    await expect(prompt).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+  } finally {
+    releaseMatching.resolve();
+  }
 });
 
 test('a job being checked again says its result is the previous one', async ({ page }) => {
@@ -716,6 +734,139 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
     await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
   } finally {
     releaseBrowse.resolve();
+  }
+});
+
+for (const mobile of [false, true]) {
+  test(`a removed selected job loses its actions${mobile ? ' @mobile' : ''}`, async ({ page }) => {
+    await page.clock.install();
+    let revision = '0';
+    let missing = false;
+    const next = { ...pollingJob, id: 'next-job', title: 'Analytics Engineer' };
+    await mockMatching(page, () => matchingStatus(true, revision));
+    await mockBrowse(
+      page,
+      () => (revision === '0' ? [pollingJob, next] : [next]),
+      () => revision,
+    );
+    await page.route(`**/api/jobs/${pollingJob.id}`, (route) =>
+      missing
+        ? route.fulfill({ status: 404, json: { detail: 'Job not found' } })
+        : route.fulfill({ json: pollingJob }),
+    );
+    await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
+
+    await page.goto('/inbox');
+    const card = page.getByRole('button', { name: new RegExp(pollingJob.title) });
+    const detail = page.getByRole('complementary', { name: 'Job details' });
+    if (mobile) await card.click();
+    await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+    revision = '1';
+    await page.clock.fastForward(4_000);
+    await expect(card).toHaveCount(0);
+    await expect(detail.getByRole('heading', { name: pollingJob.title })).toBeVisible();
+
+    const search = page.getByRole('searchbox', { name: 'Search titles or companies' });
+    if (!mobile) await search.fill('Ana');
+    missing = true;
+    revision = '2';
+    await page.clock.fastForward(4_000);
+    await expect(detail.getByRole('heading', { name: pollingJob.title })).toHaveCount(0);
+    if (mobile) {
+      await expect(page.getByRole('region', { name: 'Job inbox' })).toBeFocused();
+      await expect(detail).toHaveCount(0);
+    } else {
+      await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
+      await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+      await expect(search).toBeFocused();
+    }
+  });
+}
+
+test('a missing alternate restores focus in the surviving job detail @mobile', async ({ page }) => {
+  await page.clock.install();
+  let revision = '0';
+  const alternate = { ...pollingJob, id: 'alternate', title: 'Data Engineer II' };
+  const original = {
+    ...pollingJob,
+    alternate_postings: [{ id: alternate.id, title: alternate.title, location: 'Managua' }],
+  };
+  await mockMatching(page, () => matchingStatus(true, revision));
+  await mockBrowse(
+    page,
+    () => [pollingJob],
+    () => revision,
+  );
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) =>
+    route.fulfill({ json: revision === '0' ? original : pollingJob }),
+  );
+  await page.route(`**/api/jobs/${alternate.id}`, (route) =>
+    revision === '0'
+      ? route.fulfill({ json: alternate })
+      : route.fulfill({ status: 404, json: { detail: 'Job not found' } }),
+  );
+  await page.goto('/inbox');
+  await page.getByRole('button', { name: /Data Engineer/ }).click();
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await chooseOption(
+    detail.getByRole('combobox', { name: 'Job posting' }),
+    'Data Engineer II (Managua)',
+  );
+  await expect(detail.getByRole('heading', { name: alternate.title, exact: true })).toBeVisible();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Skip this role?' })).toBeVisible();
+  revision = '1';
+  await page.clock.fastForward(4_000);
+  await expect(detail.getByRole('heading', { name: pollingJob.title, exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+  await expect(detail).toBeFocused();
+});
+
+test('sidebar totals settle after a burst of matching revisions', async ({ page }) => {
+  await page.clock.install();
+  let busy = true;
+  let revision = '0';
+  let queueRequests = 0;
+  const releaseCount = Promise.withResolvers<void>();
+  const sidebarInbox = page.getByRole('link', { name: /^Job inbox/ });
+  await mockMatching(page, () => matchingStatus(busy, revision));
+  await mockBrowse(
+    page,
+    () => (revision === '0' ? [] : [pollingJob]),
+    () => revision,
+  );
+  await mockMetadata(page, async (params) => {
+    if (params.get('scope') === 'filtered') return filteredMetadata();
+    if (++queueRequests === 2) {
+      await releaseCount.promise;
+      return queueMetadata();
+    }
+    return queueMetadata({ review: revision === '0' ? 0 : 1 });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
+  await page.goto('/inbox');
+  await expect(page.getByText('Checking new jobs', { exact: true })).toBeVisible();
+  await expect.poll(() => queueRequests).toBe(1);
+
+  for (const next of ['1', '2', '3']) {
+    revision = next;
+    const browse = page.waitForResponse('**/api/jobs/browse?*');
+    await page.clock.runFor(4000);
+    await browse;
+  }
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  expect(queueRequests).toBe(1);
+
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect.poll(() => queueRequests).toBe(2);
+    // Settlement keeps the same revision but must replace the in-flight count.
+    busy = false;
+    await page.clock.runFor(4000);
+    await expect(sidebarInbox).toHaveAccessibleName('Job inbox 1');
+    expect(queueRequests).toBe(3);
+  } finally {
+    releaseCount.resolve();
   }
 });
 
@@ -865,6 +1016,12 @@ test('Screened out receives new results during an active search', async ({ page 
     () => (screened ? '1' : '0'),
   );
 
+  await mockMetadata(page, (params) =>
+    params.get('scope') === 'queues'
+      ? queueMetadata({ screened_out: Number(screened) })
+      : filteredMetadata(Number(screened)),
+  );
+  const screenedOutLink = page.getByRole('link', { name: /^Screened out/ });
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   watching = true;
@@ -875,6 +1032,10 @@ test('Screened out receives new results during an active search', async ({ page 
   screened = true;
   await page.clock.runFor(4000);
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  await expect(screenedOutLink).toHaveAccessibleName('Screened out');
+  await page.getByRole('link', { name: /^Applications/ }).click();
+  await expect(page).toHaveURL('/applications');
+  await expect(screenedOutLink).toHaveAccessibleName('Screened out 1');
 });
 
 test('focusing the inbox refreshes an application changed elsewhere', async ({ page }) => {

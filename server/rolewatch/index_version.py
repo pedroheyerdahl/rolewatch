@@ -20,50 +20,40 @@ READER_FILES = ("boards/facts.py", "boards/common.py", "posting_facts.py", "text
 # An edit to the reader makes the worker read every version again and save the facts that changed
 # (index_store.refresh_board_facts). Until that reaches a version, everything uses the facts saved for it.
 BOARD_FACTS_REVISION = code_revision(*READER_FILES)
-# A version's saved board facts, if any, as `b`, beside `v`, its posting_versions row. A version without a row has
-# no facts yet (a trimmed one never gets them).
-BOARD_FACTS_JOIN = """LEFT JOIN rolewatch_index.version_board_facts b
-    ON (b.version,b.opening_id)=(v.version,v.opening_id)"""
-# A version's saved board facts, or the posting and source kind to read them from when it has none (see board_facts_of).
-# Needs BOARD_FACTS_JOIN.
-BOARD_FACTS_COLUMNS = """b.facts AS board_facts,CASE WHEN b.version IS NULL THEN v.posting END AS board_posting,
-     CASE WHEN b.version IS NULL THEN (SELECT s.kind FROM rolewatch_index.sources s WHERE s.id=v.source_id) END AS board_kind"""
+# A version's digest as every posting outside the index names it. The index's own rows point at `posting_versions.id`.
+VERSION = "encode(v.version,'hex')"
 
 
 def version_by_digest(columns, version):
-    return f"""SELECT {columns} FROM rolewatch_index.version_board_facts b
-        JOIN rolewatch_index.posting_versions v USING (version,opening_id) WHERE b.version={version}"""
+    return f"SELECT {columns} FROM rolewatch_index.posting_versions v WHERE v.version=decode({version},'hex')"
 
 
 def workspace_version(columns, version, key):
     """A query for `columns` of the index version a workspace posting names by `version` and `key` (SQL expressions),
-    as `v` with its saved board facts `b`: the key's opening finds the version's row by primary key, and a version
-    moved to another opening by a merge, or whose key the board no longer lists, by the version alone. A posting
-    saved without a version, or whose version is gone, reads the version the key now shows, as `board_version`
-    NULL."""
+    as `v`: the one the key's opening holds, and a version moved to another opening by a merge, or whose key the board
+    no longer lists, by the version alone. A posting saved without a version, or whose version is gone, reads the
+    version the key now shows, as `board_version` NULL."""
     return f"""SELECT * FROM (
-        SELECT {columns}, 0 AS rank, v.version AS board_version
+        SELECT {columns}, 0 AS rank, {VERSION} AS board_version
         FROM rolewatch_index.posting_presence p
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,{version})
-        {BOARD_FACTS_JOIN}
+        JOIN rolewatch_index.posting_versions v ON (v.version,v.opening_id)=(decode({version},'hex'),p.opening_id)
         WHERE p.posting_key={key}
         UNION ALL
-        {version_by_digest(f"{columns}, 1, v.version", version)}
+        {version_by_digest(f"{columns}, 1, {VERSION}", version)}
         UNION ALL
         SELECT {columns}, 2, NULL FROM rolewatch_index.posting_presence p
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
-        {BOARD_FACTS_JOIN}
+        JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
         WHERE p.posting_key={key}) found
     ORDER BY rank LIMIT 1"""
 
 
-def current_listing(columns, key, preferred):
-    """Resolve a native posting key to a live source version, preferring the version already in use."""
-    return f"""SELECT {columns}
+def current_listing(key, preferred):
+    """The live source version a native posting key resolves to, preferring the version already in use."""
+    return f"""SELECT {VERSION} AS version
         FROM rolewatch_index.posting_presence p
-        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)
+        JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
         WHERE p.posting_key={key} AND p.present
-        ORDER BY (p.version={preferred}) DESC NULLS LAST, p.source_id
+        ORDER BY (v.version=decode({preferred},'hex')) DESC NULLS LAST, p.source_id
         LIMIT 1"""
 
 
@@ -100,14 +90,6 @@ def saved_facts(value):
         return validate_facts(value)
     except ValidationError:
         return None
-
-
-def board_facts_of(row):
-    """The board facts of a row selected with BOARD_FACTS_COLUMNS. Board facts are code, so a version saved without
-    them is read here."""
-    if row["board_posting"] is None:
-        return row["board_facts"]
-    return read_board_facts(row["board_kind"], row["board_posting"])
 
 
 def read_board_facts(kind, posting):

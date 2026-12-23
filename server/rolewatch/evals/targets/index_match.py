@@ -33,6 +33,8 @@ DEPTHS = (5, 10, 50, 300, 600, *RECALL_CUTS)
 MATCH_P95_SECONDS = 10
 MIN_GAIN = .03
 RECALL_FLOOR = .40
+SYNTHETIC_DEPTH = 10
+SYNTHETIC_ENGINE = "dense_per_title"
 WILSON_95_Z = 1.959963984540054
 QUERY_REPEATS = 5
 RATE_LIMIT_DELAYS = (5, 10, 20, 40)
@@ -207,11 +209,20 @@ def summary(rows):
             }
         engines[name] = {"depths": depths, "query_latency": percentiles(ms for row in rows for ms in row["query_latency_ms"][name])}
     quality["engines"] = engines
-    baseline = engines["dense"]["depths"]
-    at_1000 = baseline["1000"]
-    quality.update(primary_errors=at_1000["total"] - at_1000["hits"], primary_denominator=at_1000["total"],
-                   secondary_errors=at_1000["known_negatives"],
+    synthetic = all(row["split"] == "synthetic" for row in rows)
+    engine, depth = (SYNTHETIC_ENGINE, str(SYNTHETIC_DEPTH)) if synthetic else ("dense", "1000")
+    measured = engines[engine]["depths"][depth]
+    quality.update(primary_errors=measured["total"] - measured["hits"], primary_denominator=measured["total"],
+                   secondary_errors=measured["known_negatives"],
                    secondary_denominator=sum(len(row["expected"]["negatives"]) for row in rows))
+    if synthetic:
+        # A strong brief cannot offset a failed brief. The replay runner reads this failures map.
+        quality["failures"] = {
+            row["id"]: ["synthetic_recall"] for row in rows
+            if (row["engines"][engine]["depths"][depth]["recall"] or 0) < RECALL_FLOOR
+        }
+        return quality
+    baseline = engines["dense"]["depths"]
     gates = {}
     for name in ENGINES[1:]:
         candidate = engines[name]["depths"]
@@ -228,6 +239,10 @@ def markdown_details(report, _amount, _whole):
     if not quality["engines"]:
         return []
     lines = []
+    if report["header"]["split"] == ["synthetic"]:
+        lines.extend(["", f"Synthetic check: each brief must keep at least {RECALL_FLOOR:.0%} of its labeled "
+                          f"positives in the first {SYNTHETIC_DEPTH} per-title dense results. "
+                          "Primary errors count misses at that depth. Secondary errors count known negatives kept."])
     for item in report["items"]:
         if after := item.get("after_check"):
             lines.extend(["", f"Board eligibility kept {after['pool_size']:,} of {item['pool_in']:,} openings "
@@ -250,15 +265,13 @@ def _board_eligibility(conn, settings, positives):
     """Freeze the board-only eligibility check from the same snapshot as the opening texts and labels."""
     opening_ids, excluded_positives, excluded_by_rule = [], {}, Counter()
     with conn.cursor(name="index_match_board_facts") as cursor:
-        cursor.execute(f"""
-            SELECT o.id,{index_version.BOARD_FACTS_COLUMNS}
-            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                ON (v.opening_id,v.version)=(o.id,o.current_version)
-            {index_version.BOARD_FACTS_JOIN}
+        cursor.execute("""
+            SELECT o.id,v.facts
+            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
             WHERE o.state='open' ORDER BY o.id
         """)
         for row in cursor:
-            facts = PostingFacts.model_validate(index_version.board_facts_of(row))
+            facts = PostingFacts.model_validate(index_text.unpack(conn, row["facts"]))
             for rule in BOARD_ELIGIBILITY_RULES:
                 evidence, _ = rule(facts, settings)
                 if evidence:
@@ -288,9 +301,9 @@ def build(workspace, *, filtered=False):
         # Streamed and clipped a page at a time: whole descriptions of every open posting don't fit in memory.
         with conn.cursor("open_postings") as rows:
             rows.execute(f"""
-                SELECT o.id,jsonb_build_object('title',v.posting->'title') AS posting,vt.body AS description_body
+                SELECT o.id,v.posting,vt.body AS description_body
                 FROM rolewatch_index.openings o
-                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
                 {index_text.TEXT_JOIN}
                 WHERE o.state='open' ORDER BY o.id""")
             for page in batched(rows, 1000):

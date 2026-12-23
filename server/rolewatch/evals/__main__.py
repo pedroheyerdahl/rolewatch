@@ -245,14 +245,37 @@ def replay_settings(args):
     return metadata or header
 
 
-def run(args, target, baseline, evidence):  # noqa: C901
+def validate_private_run(args, *, replaying):
+    """Require a private report destination and, outside replay, a spending cap."""
+    if not replaying and args.max_usd is None:
+        raise ValueError("Pass --max-usd for paid runs on a private set.")
+    if args.out is None and not args.rewrite_report:
+        raise ValueError("A private set's report requires --out under data/evals/.")
+    if args.rewrite_report:
+        private_path(Path(args.baseline))
+    args.out = private_path(args.out) if args.out is not None else None
+    args.markdown = private_path(args.markdown) if args.markdown is not None else None
+    inputs = {Path(value).resolve() for value in (args.baseline, args.promotion_evidence)
+              if value is not None and value != "-"}
+    if args.dataset is not None:
+        dataset = args.dataset.resolve()
+        inputs.add(dataset)
+        if dataset.is_dir():
+            inputs.update((dataset / name).resolve() for name in DATASET_FILES)
+    if inputs.intersection((args.out, args.markdown)) or (args.out is not None and args.out == args.markdown):
+        raise ValueError("Each report output must differ from the input files and other outputs.")
+
+
+def run(args, target, baseline, evidence):
     dataset_name = str(args.dataset) if args.dataset is not None else getattr(target, "DEFAULT_DATASET", None)
     if args.dataset is None and dataset_name is not None:
         args.dataset = Path(__file__).resolve().parents[2] / dataset_name
     if (args.workspace is not None or args.current_brief) and not getattr(target, "ACCEPTS_WORKSPACE", False):
         raise ValueError(f"{args.target} runs on frozen inputs. Omit --workspace and --current-brief.")
     thresholds = scorecard.promotion_thresholds(evidence)
-    recorded = replay_settings(args) if args.mode == "replay" else {}
+    replaying = args.mode == "replay"
+    writing_replies = args.mode in ("record", "cache")
+    recorded = replay_settings(args) if replaying else {}
     if configure := getattr(target, "configure", None):
         configure(args, recorded)
     shared = args.mode == "cache" or shared_replies(recorded)
@@ -261,7 +284,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         raise ValueError("Repeated runs need one reply per run. Repeat with --record or a live run, not a reply cache.")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
-        if args.mode == "replay":
+        if replaying:
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
@@ -275,35 +298,13 @@ def run(args, target, baseline, evidence):  # noqa: C901
                 raise ValueError("The baseline ran another sample. Pass the same --sample to both runs.")
         if args.sample:
             cases = sampled(cases, args.sample)
-        traffic = bool(cases and cases[0].get("traffic"))
+        first = cases[0] if cases else {}
+        traffic = bool(first.get("traffic"))
         # Traffic samples, the decision set and other workspace data stay private.
-        private = traffic or bool(cases and cases[0].get("private"))
+        private = traffic or bool(first.get("private"))
         if private:
-            if args.mode != "replay" and args.max_usd is None:
-                raise ValueError("Pass --max-usd for paid runs on a private set.")
-            if args.out is None and not args.rewrite_report:
-                raise ValueError("A private set's report requires --out under data/evals/.")
-            if args.rewrite_report:
-                private_path(Path(args.baseline))
-            if args.out:
-                args.out = private_path(args.out)
-            if args.markdown:
-                args.markdown = private_path(args.markdown)
-            inputs = set()
-            if args.dataset is not None:
-                dataset = args.dataset.resolve()
-                inputs.add(dataset)
-                if dataset.is_dir():
-                    inputs.update((dataset / name).resolve() for name in DATASET_FILES)
-            if args.baseline and args.baseline != "-":
-                inputs.add(Path(args.baseline).resolve())
-            if args.promotion_evidence:
-                inputs.add(args.promotion_evidence.resolve())
-            if args.out in inputs or args.markdown in inputs or (args.out and args.out == args.markdown):
-                raise ValueError("Each report output must differ from the input files and other outputs.")
-            if args.mode in ("record", "cache"):
-                args.directory = private_path(args.directory)
-        panel = cases[0].get("panel") if cases else None
+            validate_private_run(args, replaying=replaying)
+        panel = first.get("panel")
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
@@ -319,7 +320,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         models = {step: found for step in steps
                   if (found := sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")}))}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared, private=private and args.mode in ("record", "cache"))
+                            shared_replies=shared, private=private and writing_replies)
         with recorder.capture(providers, overrides=overrides, allow_recording_seed=True):
             rows = run_cases(target, cases, args, baseline, recorder)
 
@@ -332,7 +333,7 @@ def run(args, target, baseline, evidence):  # noqa: C901
         ),
         "split": sorted({case["split"] for case in cases}), "mode": args.mode,
         "route": args.target,
-        "policy": cases[0].get("policy") if cases else None,
+        "policy": first.get("policy"),
         "models": models, "overrides": overrides,
         "step_digests": step_digests, "providers": sorted(providers),
         "pricing_date": PRICING_DATE, "budget": {"max_usd": float(args.max_usd) if args.max_usd is not None else None,
@@ -340,23 +341,52 @@ def run(args, target, baseline, evidence):  # noqa: C901
         "repeat": args.repeat, "shared_replies": shared, "traffic": traffic, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    review_workspace = cases[0]["workspace"] if traffic else None
+    review_workspace = first["workspace"] if traffic else None
     return scorecard.build_report(header, panel, rows, recorder, target, args.baseline_report, baseline,
                                   evidence, review_workspace=review_workspace)
+
+
+def read_baseline(args):
+    """Read the ordinary baseline or the recording whose report a replay will rewrite."""
+    if args.rewrite_report:
+        destination = args.directory / "report.json"
+        resolved = destination.resolve()
+        if args.baseline is not None and (args.baseline == "-" or Path(args.baseline).resolve() != resolved):
+            raise ValueError("--rewrite-report uses the replay directory's report.json as its baseline.")
+        if args.markdown and args.markdown.resolve() == resolved:
+            raise ValueError("--rewrite-report needs a different --markdown destination.")
+        if args.out and args.out.resolve() == resolved:
+            args.out = None
+        args.baseline = str(destination)
+
+    if args.baseline is None:
+        return None
+    saved = read_json(sys.stdin if args.baseline == "-" else args.baseline)
+    if not args.rewrite_report:
+        return saved
+    header = saved["header"]
+    if header["target"] != args.target:
+        raise ValueError("--rewrite-report requires the recording's original target.")
+    if args.dataset is None and header.get("dataset"):
+        args.dataset = Path(header["dataset"])
+    if args.repeat is None:
+        args.repeat = header.get("repeat", 1)
+    return saved
 
 
 def main(argv=None):  # noqa: C901
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?")
-    parser.add_argument("--affected", action="store_true", help="List recordings with stale step digests.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--affected", action="store_true", help="List recordings with stale step digests.")
+    recording_modes = ("record", "replay", "cache")
+    for mode in recording_modes:
+        modes.add_argument(f"--{mode}", type=Path, metavar="DIR")
     parser.add_argument("--dataset", type=Path)
     parser.add_argument("--workspace", type=UUID)
     parser.add_argument("--current-brief", action="store_true")
     parser.add_argument("--baseline", help="Earlier JSON report, or - to read it from stdin.")
     parser.add_argument("--set", action="append", default=[], metavar="MODULE.CONSTANT=VALUE")
-    modes = parser.add_mutually_exclusive_group()
-    for mode in ("record", "replay", "cache"):
-        modes.add_argument(f"--{mode}", type=Path, metavar="DIR")
     parser.add_argument("--max-usd", type=dollars)
     parser.add_argument("--max-calls", type=positive)
     parser.add_argument("--repeat", type=positive)
@@ -370,18 +400,20 @@ def main(argv=None):  # noqa: C901
     parser.add_argument("--promotion-evidence", type=Path, help="JSON with adjudicated traffic quality, fresh traffic cost and live p95.")
     args = parser.parse_args(argv)
     if args.affected:
-        if args.target or args.rewrite_report or any(getattr(args, mode) for mode in ("record", "replay", "cache")):
+        if args.target or args.rewrite_report:
             parser.error("Run --affected on its own.")
         try:
             print_affected()
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         return 0
-    if args.rewrite_report and not args.replay:
+    args.mode = next((mode for mode in recording_modes if getattr(args, mode)), "live")
+    args.directory = getattr(args, args.mode, None)
+    if args.rewrite_report and args.mode != "replay":
         parser.error("--rewrite-report requires --replay.")
     if args.rewrite_report and args.set:
         parser.error("--rewrite-report uses the recording's saved overrides.")
-    if args.known_misses and (not args.replay or args.rewrite_report):
+    if args.known_misses and (args.mode != "replay" or args.rewrite_report):
         parser.error("--known-misses checks a --replay.")
     if args.promotion_evidence and args.baseline is None:
         parser.error("--promotion-evidence requires --baseline.")
@@ -394,28 +426,8 @@ def main(argv=None):  # noqa: C901
         if exc.name != name:
             raise
         parser.error(f"Unknown target {args.target!r}.")
-    args.mode = next((mode for mode in ("record", "replay", "cache") if getattr(args, mode) is not None), "live")
-    args.directory = getattr(args, args.mode) if args.mode != "live" else None
     try:
-        if args.rewrite_report:
-            destination = args.replay / "report.json"
-            resolved = destination.resolve()
-            if args.baseline is not None and (args.baseline == "-" or Path(args.baseline).resolve() != resolved):
-                raise ValueError("--rewrite-report uses the replay directory's report.json as its baseline.")
-            if args.out and args.out.resolve() == resolved:
-                args.out = None
-            if args.markdown and args.markdown.resolve() == resolved:
-                raise ValueError("--rewrite-report needs a different --markdown destination.")
-            args.baseline = str(destination)
-        args.baseline_report = read_json(sys.stdin if args.baseline == "-" else args.baseline) if args.baseline is not None else None
-        if args.rewrite_report:
-            header = args.baseline_report["header"]
-            if header["target"] != args.target:
-                raise ValueError("--rewrite-report requires the recording's original target.")
-            if args.dataset is None and header.get("dataset"):
-                args.dataset = Path(header["dataset"])
-            if args.repeat is None:
-                args.repeat = header.get("repeat", 1)
+        args.baseline_report = read_baseline(args)
         args.repeat = args.repeat or 1
         baseline = scorecard.index_cases(args.baseline_report.get("items")) if args.baseline_report is not None else None
         evidence = read_json(args.promotion_evidence) if args.promotion_evidence else None
@@ -427,7 +439,7 @@ def main(argv=None):  # noqa: C901
         if args.markdown:
             markdown = scorecard.markdown(report, target)
             write_atomic(args.markdown, lambda file: file.write(markdown))
-        if args.rewrite_report and rewrite_report(destination, args.baseline_report, baseline, report):
+        if args.rewrite_report and rewrite_report(Path(args.baseline), args.baseline_report, baseline, report):
             return 2
         if report.get("gate", {}).get("reason") in ("unstable_decisions", "decision_regression"):
             return 2

@@ -55,7 +55,7 @@ def crawl(hours=0, scope="boards"):
 
 def index_rows(sql, *args):
     with store.db(control=True) as conn:
-        return conn.execute(sql, args).fetchall()
+        return index_text.describe(conn, conn.execute(sql, args))
 
 
 def index_postings(sql, *args):

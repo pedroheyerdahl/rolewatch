@@ -125,17 +125,20 @@ def test_pdf_text_refuses_pdfs_it_cannot_read(content, error):
         pdf_text(content)
 
 
-def test_resume_preview_keeps_responsibilities_across_roles(monkeypatch):
-    first_role = [f"Validated records for source system {index}." for index in range(1, 21)]
+def test_resume_preview_combines_continued_roles_without_mixing_roles(monkeypatch):
+    first_role = [f"Validated records for source system {index}." for index in range(1, 42)]
     second_role = [f"Built reports for department {index}." for index in range(1, 22)]
-    text = "\n".join(["Staff Engineer", *first_role, "Data Analyst", *second_role])
+    text = "\n".join(["Staff Engineer", *first_role[:39], "Staff Engineer", *first_role[39:],
+                      "Data Analyst", *second_role])
 
     stub_resume_model(monkeypatch, work_history=[
-        {"title": "Staff Engineer", "responsibilities": [{"source": bullet} for bullet in first_role]},
+        {"title": "Staff Engineer", "responsibilities": [{"source": bullet} for bullet in first_role[:39]]},
+        {"title": "Staff Engineer", "responsibilities": [{"source": bullet} for bullet in
+                                                        [first_role[0], *first_role[39:]]]},
         {"title": "Data Analyst", "responsibilities": [{"source": bullet} for bullet in second_role]},
     ])
     draft = preview(PROFILE, text, "cv.txt")
-    assert [role["responsibilities"] for role in draft["work_history"]] == [first_role, second_role]
+    assert [role["responsibilities"] for role in draft["work_history"]] == [first_role[:40], second_role]
 
 
 @pytest.mark.parametrize("rewrite", [None, "", pytest.param("A" * 2001, id="too-long")])

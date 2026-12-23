@@ -114,18 +114,16 @@ immediately and retry after midnight UTC. Provider credit refusals are separate.
 `spend_spike <step>` flags a step when yesterday's spend plus open holds is at
 least $1 and over twice its median settled spend for the prior seven UTC days.
 
-The index buys no location read ahead of a screening. Every hour, independent
-of crawls, the worker checks each new or changed open version that has no location read with
-code alone: it carries an earlier read the reader still holds or saves a clear
-location, and leaves the rest until their read key or the location step changes. The
-pass needs no budget or model key and resumes where a restart cut it. It logs
-`index_locations_checked` with the versions carried, settled and left waiting.
-A waiting version is read by the first screening that reaches it, charged to
-`shared_reads`, and saved for every workspace. Location reads share a key
-across postings with the same title, board labels, clipped description and
-placement status. A placed option has a clear hiring area or worksite
-countries. Uncertain offers, unread modes and inferred sites still require the
-reader.
+#### Index facts
+
+Every hour, independent of crawls, the worker checks new or changed open
+versions that have no location read. This pass uses code to carry a compatible
+saved read or settle a clear location. Versions still waiting become eligible
+for another code check when their read key or the location step changes. The
+pass needs no budget or model key and resumes after a restart.
+`index_locations_checked` logs the versions carried, settled and left waiting.
+Paid [screening location reads](AI_WORKFLOWS.md#33-the-funnel) are charged to
+`shared_reads`.
 
 Matching queues a detail read for a ranked remote posting whose hiring area is
 still open. The worker reads up to 200 of them an hour, charged to
@@ -143,9 +141,12 @@ Anyone with a verified email address can sign up. To cap total workspaces, set
 includes existing workspaces, and **Admin** shows it under **Workspaces**. Paid
 calls share the [daily inference ceiling](#daily-inference-ceiling).
 
-Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
-operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
-and open **Admin** from the workspace menu.
+Set `ROLEWATCH_ADMIN_SUBJECT` on the API and hosted worker to the operator's
+immutable WorkOS user ID (`user_…`). Sign in with that WorkOS account to a
+registered workspace and open **Admin** from the workspace menu. See
+[Hosted setup](#hosted-setup) for the worker's required email and callback settings.
+See [Schema upgrades and backfills](#schema-upgrades-and-backfills) for database
+setup and upgrades.
 
 For launch links, tag the homepage or guide with `utm_source`. Umami's
 signup events carry it.
@@ -410,11 +411,11 @@ before its first migration, since the application login cannot. The image must a
 provide `pg_trgm`, which a migration installs.
 
 The location check, the location keys and the embeddings each need something for every open posting. Triggers on
-`openings` and `version_board_facts` add an entry to `rolewatch_index.opening_work` for each of these jobs when an
+`openings` and `posting_versions` add an entry to `rolewatch_index.opening_work` for each of these jobs when an
 opening is added, reopened, closed or shows a new version. Each job reads only its own entries and deletes them once
 the work is saved, so a pass that is cut short resumes. When a job's rules, reader or model change, the revision it
 keeps in `opening_work_revisions` no longer matches and it queues every open posting once. Entries that stay for many
-hours mean the job is failing or out of budget:
+hours warrant checking job progress and failures. Check the budget for paid work only:
 `SELECT job, count(*) FROM rolewatch_index.opening_work GROUP BY job`.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
@@ -454,10 +455,12 @@ interrupted build left invalid, and drops the retired ones. It logs
 
 ### Index matching
 
-Every run matches the shared index as the last crawl left it.
-`MATCH_CANDIDATES` (default 2,000) sets how many best-ranked openings that pass
-the saved settings a run keeps, and `INDEX_TITLE_TRIAGE=0` sends new candidates
-straight to screening. Only candidates without a current assessment cost money.
+Set `MATCH_CANDIDATES` to change the ranked candidate cap. The
+[code default](../server/rolewatch/index_match.py) applies when it is unset.
+The same cap applies separately to additional candidates from covered
+companies. Set `INDEX_TITLE_TRIAGE=0` to send candidates that need assessment
+straight to screening. See [index matching](ARCHITECTURE.md#index-matching) for
+the matching sequence.
 
 From the repository root, run the offline backtest against a local restore:
 
@@ -487,7 +490,7 @@ see the posting's own company name and coverage lookups don't find it by employe
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
 `employer_names.employer_key`), openings signed under the old rule keep their old keys until
 they are signed again, so new openings miss them as duplicates. With the owner's
-approval, clear `signed_version` on the openings the change can affect, in ID
+approval, clear `signed_version_id` on the openings the change can affect, in ID
 ranges, outside crawl windows, and sign them right after with a one-off process
 running `index_dedup.sign_openings` (the worker alone signs about 1k a minute; until
 re-signed, a posting shows its own company and key). An opening whose key changes is
@@ -496,7 +499,7 @@ accent and `(K/M)` / `(m/v)` change (role keys with a non-ASCII letter or a lone
 or `v` word, which only an unstripped gender tag leaves):
 
 ```sql
-UPDATE rolewatch_index.openings SET signed_version=NULL
+UPDATE rolewatch_index.openings SET signed_version_id=NULL
 WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
   AND (role_key ~ '[^[:ascii:]]' OR role_key ~ '(^| )[kv]( |$)');
 -- run once per range, :start = 0, 50000, ... up to max(id)
@@ -505,16 +508,25 @@ WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
 ### Versioned index board facts
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
-and the raw fields each board-facts mapping in `boards/facts.py` declares. Board facts
-live in `version_board_facts`, one row per version, apart from the posting payloads. A
-version without a row has no saved facts: a trimmed one, or one saved by a release that
-wrote elsewhere, which its next sighting fills.
+and the raw fields each board-facts mapping in `boards/facts.py` declares. `posting_versions`
+holds one row per version. The index's own rows point at its number, `id`; jobs and
+screenings name its digest, `version`. Zero stands for a version that is gone.
+
+`posting_versions.posting` and `.facts` are JSON compressed with zstd and the dictionaries in
+`text_dictionaries`, so SQL cannot read inside them. Python does:
+
+```sh
+python -c "from rolewatch import index_text, store
+with store.db(control=True) as conn:
+    row = conn.execute('SELECT posting,facts FROM rolewatch_index.posting_versions WHERE id=%s', (1,)).fetchone()
+    print(*(index_text.unpack(conn, row[column]) for column in ('posting', 'facts')), sep='\n')"
+```
 
 The reader's revision, `index_version.BOARD_FACTS_REVISION`, comes from the code of
 `index_version.READER_FILES`, without comments, docstrings or layout, so an edit needs no
 bump. The API and worker activate it at startup. When it changed, the worker reads every
 version again from its saved payload, in a process of its own, and writes only the facts
-that differ. `board_facts_reader.read_through` holds the version the pass
+that differ. `board_facts_reader.read_through` holds the number of the version the pass
 reached, so a deploy resumes it, and turns null at the end. The pass reads about
 1,200 versions a second on one core, so allow about an hour for 3.2 million, and it uses
 no source requests or paid reads. A version whose facts changed can get a new location
@@ -522,19 +534,35 @@ read key, so a paid location read of it repeats when a screening next reaches it
 the pass reaches a version, matching and screening use its saved facts, so search keeps
 its speed and a reader fix applies within the pass. New postings get the running reader's
 facts at once. Saved facts must therefore still validate after a change to their shape.
-Follow the pass with `SELECT read_through FROM rolewatch_index.board_facts_reader`: the
-versions are digests, so one starting with `8` is half way. Find its result in the worker log under `index_board_facts_refreshed`.
+Follow the pass with `SELECT read_through FROM rolewatch_index.board_facts_reader`
+against the highest `id`. Find its result in the worker log under `index_board_facts_refreshed`.
 
 The location keys used for matching follow the eligibility rules, the reader and the
 description steps. When one of those changes, the hourly facts selection computes every
 open posting's keys again and writes only those that differ. The saved keys keep
 filtering until then, and ranked pages are always checked with the running rules, so for
-that time a search can only miss a posting the earlier rules left out. Each scan covers
-up to 50,000 queued openings, and every hourly reads selection publishes scans until the
-queue is empty before it starts the paid reads, which can run for an hour or fail. The
-scans and the location check run in a process of their own: inside the worker, one scan
-beside a crawl took about an hour, against two minutes alone. A catch-up that fails or
-does not finish records the urgent stop `index_location_keys_failed`.
+that time a search can miss a posting the earlier rules left out. Matching skips the
+key filter for an opening if its current version has no keys or if a newer saved read
+invalidated its keys. The hourly facts selection tries to catch up before paid
+reads, with up to 100 scans of up to 50,000 queued entries each. The scans and
+the location check run in a separate process. A failed or incomplete catch-up
+records the urgent stop `index_location_keys_failed`.
+
+For this stop, check the worker log for the failure reason and
+`location_keys_scan_discarded` events. Use [production read-only SQL](#production-read-only-sql)
+to check for pending work and compare the last completed catch-up horizon over time.
+
+```sql
+SELECT EXISTS (SELECT FROM rolewatch_index.opening_work WHERE job='location_keys') AS work_pending,
+       (SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan) AS completed_horizon;
+```
+
+The horizon is a transaction ID captured when catch-up queues work. It is
+published when a scheduled scan finishes a batch smaller than the scan limit.
+Full batches can publish keys before the horizon advances. New work can still
+be queued, so check `work_pending` separately. A horizon of `0` or `NULL`
+means no catch-up has completed yet.
+
 A match ranks for at most `MATCH_SECONDS` (300 s). Past that it screens the
 candidates it already found and records the stop `index_match_cut` for the
 workspace; repeated cuts usually mean the location keys are behind.
@@ -591,6 +619,10 @@ pg_restore --data-only --schema=rolewatch_index --table=embeddings --exit-on-err
     --dbname="$DATABASE_URL" daily-7.dump
 psql "$DATABASE_URL" -c "DELETE FROM rolewatch_index.opening_work_revisions WHERE job='embeddings'"
 ```
+
+A Sunday archive from before migration 96 holds the digests as text. In a database restored at 96 or later, convert
+them before the `DELETE` (in an older one, the migration does):
+`UPDATE rolewatch_index.embeddings SET text_digest=decode(convert_from(text_digest,'UTF8'),'hex') WHERE length(text_digest)=64`.
 
 The pass buys only the embeddings added since Sunday, under $4 for the busiest week of December 2026 after the
 first import. Without Sunday's archive it buys them all, about $20.
@@ -681,7 +713,9 @@ sources, such as Greenhouse's API, read eight requests at a time) and one shared
 lane for employers' own sites. A host that answers 429 or 503 backs off and halves its requests in flight until it
 recovers. Four writers save the reads as they finish, and a posting unchanged since its last read only refreshes its
 sighting. A detail board fetches details for new requisitions, and rereads a known posting's details once they are
-five days old (`posting_presence.detail_read_at`), however often its site is read. A detail page that fails, such as
+five days old (`posting_presence.detail_read_at`), however often its site is read. A complete read dates all of a source's
+postings at once (`sources.seen_through`), so take the later of that and `posting_presence.last_seen` as when a
+present posting was last seen, as `index_openings.LAST_SEEN` does. A detail page that fails, such as
 an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
 read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
 detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
@@ -712,18 +746,22 @@ slot comes it starts no new sites, reads in flight save what they fetched as par
 (`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. Sites never read in full
 have a lane of their own, so a batch of new sites holds up no known one.
 
-A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
-starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
-step, and the crawl stays running. The next worker takes the crawl over as soon as the old worker's session ends and reads those sites
-again, reusing the details they saved. Interrupted searches and assessments release their own claims when they stop,
-so the next worker can pick them up immediately. Within 90 seconds the worker logs `worker_drained` with outcome
-`saved`, `failed` or `timed_out`. A task killed before it can release its claim recovers after lease expiry. The worker service
-needs `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120`; without it the old container is
-killed at once and long site reads start over on every deploy.
+A deploy sends SIGTERM and gives the worker time to drain before SIGKILL. The worker starts no new work. Crawls save
+what their in-flight reads fetched without marking those source steps complete. The next worker rereads those sites
+and reuses the saved details. Interrupted searches and assessments release their claims during shutdown. The worker
+logs `worker_drained` with outcome `saved`, `failed` or `timed_out` when draining finishes or reaches its 90-second
+limit. Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=120` so the old worker has time to save that progress.
+
+After a crash, recovery starts once the old worker's PostgreSQL session ends. Check
+[`worker_recovered` in the logs](OBSERVABILITY.md) for requeued searches and assessments. The next crawl pass can
+reclaim an abandoned crawl. See [Recovery and isolation](ARCHITECTURE.md#recovery-and-isolation) for how ownership,
+late writes and exhausted attempts are handled.
+An interrupted [Workday detail request](#workday-daily-file) can be retried once its lease expires.
 
 A failure that ends the worker (`worker_pass_failed`) stops crawl and harvest reads before their next request too, but
-saves nothing from the reads in flight, so the process exits soon and the platform restarts it. A worker that waits
-over 5 seconds for a database connection doesn't end: it logs `worker_pass_retried` and tries again.
+saves nothing from the reads in flight, so the process exits soon and the platform restarts it. An interrupted harvest
+still marked running can be reclaimed on a later pass once its heartbeat is over an hour old. A worker that waits over
+5 seconds for a database connection logs `worker_pass_retried` and tries again.
 
 The Workday run reads only the sites the daily Workday file left out (see below), since our IPs get about 9,000
 requests a day through and reading every site would take over 100,000. It reads in one lane per egress proxy IP, one
@@ -805,15 +843,14 @@ would write about 9 GB to reclaim about 1 GB. A later table reload applies it.
 
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
-opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
-board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`): the
+opening loses the versions no source shows, the saved description reads no kept posting shares, and its description past
+the 2,000-character excerpt dedup compares (`trimmed='excerpt'`): the
 version then points at the excerpt, stored as a text of its own. At 30 days, the end of dedup's window, the excerpt
 goes and a small record without text stays (`'record'`). At 90 days the opening, the openings merged into it, and every
 row naming them are deleted. Each run then deletes the description texts no version, workspace job or saved assessment input names any more. Never trimmed: an opening a workspace job
 links to, with its merged openings, and the postings the location benchmark's labels
 name (the worker image carries the labels for this). A posting read again under the same version gets its full text
-back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
-the embedding pass builds; retention waits for it.
+back. Saved reads are kept while any kept posting shares their text.
 
 A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
@@ -954,13 +991,3 @@ activity.
 
 Autovacuum usually makes freed space reusable inside PostgreSQL. Filesystem
 usage can stay flat after rows are removed and vacuumed.
-
-## Workspaces
-
-To approve the first admin before anyone can reach the Admin page, point
-`DATABASE_URL` to the pilot database and run this command. Upgrade an
-existing pilot database before running it with a new release.
-
-```sh
-python -m rolewatch.pilot allow person@example.com
-```
