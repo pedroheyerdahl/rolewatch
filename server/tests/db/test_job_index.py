@@ -254,8 +254,8 @@ def test_retention_sizing_counts_pins_and_shared_descriptions(boards):
         conn.execute("UPDATE rolewatch_index.posting_versions SET read_digest=%s WHERE opening_id=%s",
                      (index_retention.bench_digests()[0], ids[9]))
         conn.execute("""
-            INSERT INTO rolewatch_index.openings(identity_keys,title,current_version,state,closed_at)
-            SELECT ARRAY['retention-fixture-' || n], 'Fixture', 'v1', 'closed', now() - interval '100 days'
+            INSERT INTO rolewatch_index.openings(identity_keys,title,current_version_id,state,closed_at)
+            SELECT ARRAY['retention-fixture-' || n], 'Fixture', 0, 'closed', now() - interval '100 days'
             FROM generate_series(1, 10001) AS n
         """)
 
