@@ -12,9 +12,12 @@ from rolewatch import index_crawl, source_http
 from rolewatch.collector import PartialBoardRead
 
 
+READ = datetime(2026, 12, 1, tzinfo=UTC)
+
+
 def tenants(count, kind="workday", platform=False):
     return [{"id": number, "kind": kind, "url": f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t/Careers/jobs",
-             "platform": platform} for number in range(count)]
+             "platform": platform, "last_complete_read": READ} for number in range(count)]
 
 
 @pytest.fixture
@@ -76,14 +79,17 @@ def test_partial_retry_saves_fetched_details_when_it_reuses_a_listing(monkeypatc
     assert set(record.call_args.kwargs["fetched"]) == {"existing"}
 
 
-def test_platform_hosts_and_workday_proxy_ips_read_in_lanes_of_their_own(proxies):
+def test_platform_hosts_workday_proxy_ips_and_first_reads_have_lanes_of_their_own(proxies):
     greenhouse = {"id": 1, "kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/a/jobs",
-                  "platform": True}
-    employer = {"id": 2, "kind": "teamtailor", "url": "https://acme.teamtailor.com/jobs", "platform": False}
+                  "platform": True, "last_complete_read": None}
+    employer = {"id": 2, "kind": "teamtailor", "url": "https://acme.teamtailor.com/jobs", "platform": False,
+                "last_complete_read": READ}
+    new = employer | {"id": 3, "last_complete_read": None}
     workday = tenants(4)
     by_ip = {ip: [source for source in workday if proxies(source) == ip] for ip in (0, 1)}
-    assert index_crawl.lanes([greenhouse, employer, *workday]) == {
+    assert index_crawl.lanes([greenhouse, new, employer, *workday]) == {
         ("host", "boards-api.greenhouse.io", index_crawl.PLATFORM_HOST_CONCURRENCY): [greenhouse],
+        ("first reads", None, index_crawl.FIRST_READ_CONCURRENCY): [new],
         ("shared", None, index_crawl.CRAWL_CONCURRENCY): [employer],
         **{("workday", ip, index_crawl.WORKDAY_LANE_CONCURRENCY): sources for ip, sources in by_ip.items() if sources},
     }

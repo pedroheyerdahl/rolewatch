@@ -706,7 +706,8 @@ To stop new deduplication merges, deploy a worker that skips
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends
-(`summary->'left_unread'` counts the sites it did not reach). The next run starts with those.
+(`summary->'left_unread'` counts the sites it did not reach). The next run starts with those. Sites never read in full
+have a lane of their own, so a batch of new sites holds up no known one.
 
 A deploy stops the worker with SIGTERM, then SIGKILL once the service's draining time passes. On SIGTERM the worker
 starts no new work, and every crawl stops its reads the same way: reads in flight save what they fetched, without a
