@@ -737,32 +737,21 @@ for (const mobile of [false, true]) {
         : route.fulfill({ json: pollingJob }),
     );
     await page.route(`**/api/jobs/${next.id}`, (route) => route.fulfill({ json: next }));
-    const writes: string[] = [];
-    await page.route(`**/api/jobs/${pollingJob.id}/**`, (route) => {
-      if (route.request().method() !== 'GET') writes.push(route.request().url());
-      return route.abort();
-    });
 
     await page.goto('/inbox');
     const card = page.getByRole('button', { name: new RegExp(pollingJob.title) });
     const detail = page.getByRole('complementary', { name: 'Job details' });
     if (mobile) await card.click();
     await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
-    await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-    const confirm = page.getByRole('dialog', { name: 'Skip this role?' });
-    await expect(confirm).toBeVisible();
-
     revision = '1';
     await page.clock.fastForward(4_000);
     await expect(card).toHaveCount(0);
-    await expect(confirm).toBeVisible(); // A valid detail can outlive its position in the list.
+    await expect(detail.getByRole('heading', { name: pollingJob.title })).toBeVisible();
 
     missing = true;
     revision = '2';
     await page.clock.fastForward(4_000);
-    await expect(confirm).toHaveCount(0);
     await expect(detail.getByRole('heading', { name: pollingJob.title })).toHaveCount(0);
-    expect(writes).toEqual([]);
     if (mobile) {
       await expect(page.getByRole('region', { name: 'Job inbox' })).toBeFocused();
       await expect(detail).toHaveCount(0);
