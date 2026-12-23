@@ -370,6 +370,16 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     (pay("Pay: USD 90,000 - 120,000 per year.", minimum="90,000", maximum="120,000", currency="USD",
          market=["anywhere"]),
      {"minimum": Decimal(90000), "maximum": Decimal(120000), "currency": "USD", "period": "annual", "market": None}),
+    # A verified worldwide scope must cover the full market phrase even when the copy is short or omitted.
+    *[(pay(quote, minimum="60,000", maximum="80,000", currency="USD", market=market),
+       {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": period, "market": None})
+      for quote, market, period in (
+          ("Base pay is USD 60,000 - 80,000 per year in every country we hire in.", ["every country we hire in"], "annual"),
+          ("Worldwide: USD 60,000 - 80,000 per year.", ["Worldwide"], "annual"),
+          ("USD 60,000 - 80,000 per year in every country in the European Union.", ["every country"], None),
+          ("USD 60,000 - 80,000 per year in every country except Brazil.", ["every country"], None),
+          ("USD 60,000 - 80,000 per year in every country except our offshore locations.", None, None),
+      )],
     # PayRange needs a currency, so a range whose currency the quote does not write is no claim.
     (pay("Pay: USD 90,000 - 120,000 per year.", minimum="90,000", maximum="120,000", currency="EUR"), None),
     # A bare dollar sign is not the one in "R$", and amounts out of order are no range.

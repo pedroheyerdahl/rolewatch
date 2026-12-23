@@ -505,6 +505,7 @@ def remote_option(quote, hiring_area):
 
 @pytest.mark.parametrize(("path", "steps", "outcome", "state"), [
     ("board_pay", ["description_location", "description_facts"], "excluded", "complete"),
+    ("description_pay", ["description_location", "description_facts"], "excluded", "complete"),
     # A location that excludes the opening ends the description stage before the detail read.
     ("board_location", ["description_location"], "excluded", "complete"),
     ("description_location", ["description_location"], "excluded", "complete"),
@@ -530,6 +531,9 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     if path == "board_location":
         raw["categories"] = {"location": "Singapore"}
     description = ROUTE_DUTY + ("\n" + REMOTE_US if path == "description_location" else "")
+    pay_quote = "Base pay is USD 60,000 - 80,000 per year in every country we hire in."
+    if path == "description_pay":
+        description += "\n" + pay_quote
     # A posting with no board or form reader, so research reads the employer's own site.
     posting = {"key": f"{'web' if path == 'research' else 'lever'}:fixture:route", "title": "AI Engineer",
                "company": "Fixture", "url": "https://fixture.com/jobs/route", "location": "Remote",
@@ -560,6 +564,9 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
             if path == "description_error" and seen.count(step) == 1:
                 raise OSError("Luna connection lost")
             parsed = EMPTY_READING
+            if path == "description_pay":
+                parsed = {**parsed, "pay": [{"minimum": "60,000", "maximum": "80,000", "currency": "USD",
+                                            "market": ["every country we hire in"], "quote": pay_quote}]}
         elif step == "eligibility_research":
             assert provider == "exa"
             parsed = {"results": [{"url": "https://fixture.com/careers", "text": "Headquartered in Brazil."}]}
@@ -620,6 +627,7 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
     assert result.get("screening_model") == (OPENAI_MODEL if finished_fit else None)
     expected = {
         "board_pay": ("salary_minimum", "board_facts"),
+        "description_pay": ("salary_minimum", "description_facts"),
         "board_location": ("residence", "board_facts"),
         "description_location": ("residence", "description_facts"),
     }.get(path)
@@ -627,6 +635,13 @@ def test_funnel_screening_route(workspace_database, monkeypatch, path, steps, ou
         assert (result["screening_criterion"], result["screening_stage"]) == expected
         # A pay exclusion ends `check` before the location rules run.
         assert result["location_scope"] == ("excluded" if expected[0] == "residence" else "unknown")
+    if path == "description_pay":
+        with TestClient(api.app) as client:
+            assert client.get("/api/jobs/browse?queue=review").raise_for_status().json()["jobs"] == []
+            job, = client.get("/api/jobs/browse?queue=screened_out").raise_for_status().json()["jobs"]
+            assert job["id"] == task["job_id"] and job["screening_criterion"] == "salary_minimum"
+            detail = client.get(f"/api/jobs/{job['id']}").raise_for_status().json()
+            assert detail["evidence"][0]["quote"] == pay_quote
     if path == "research":
         assert result["employer_hq_country"] == "BR"
         assert result["location_scope"] == "unknown"
