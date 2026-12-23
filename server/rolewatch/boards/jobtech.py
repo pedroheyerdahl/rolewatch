@@ -161,5 +161,5 @@ def description(raw):
 ADAPTER = Adapter(
     (("jobstream.api.jobtechdev.se",), re.compile(r"/v2/(stream)")),
     feed=(FEED, "Arbetsförmedlingen"), read_changes=read_changes, places=places, description=description,
-    salary=lambda raw: (plain(raw.get("salary_description")) or "Not disclosed", None),
+    pay_text=lambda raw: plain(raw.get("salary_description")),
 )

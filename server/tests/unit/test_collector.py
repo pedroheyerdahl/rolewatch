@@ -5,6 +5,7 @@ import pytest
 from rolewatch import boards, source_http
 from rolewatch.boards import posting_location, validate_source
 from rolewatch.collector import _normalize, collect
+from tests.saved_feeds import card
 
 
 @pytest.fixture
@@ -109,12 +110,12 @@ def test_html_is_visible_plain_text_and_duplicate_format_variants_are_removed():
     assert "Unique additional note" in lever
 
 
-def test_explicit_work_mode_and_alternate_locations_are_kept():
-    labels, workplace, evidence = posting_location("ashby", {
-        "location": "New York", "workplaceType": "Remote",
+def test_alternate_locations_are_kept():
+    labels, evidence = posting_location("ashby", {
+        "location": "New York",
         "screening_locations": ["Canada", "Brazil"],
     })
-    assert (labels, workplace, evidence) == (["New York"], "remote", "Canada | Brazil")
+    assert (labels, evidence) == (["New York"], "Canada | Brazil")
 
 
 def test_board_mix_does_not_determine_employer_origin(mock_fetch):
@@ -151,7 +152,7 @@ def test_workable_city_rows_preserve_all_locations_in_one_posting(mock_fetch):
         posting, = collect(source)
         assert posting["location"] == "Brazil | Chile"
         assert posting["location_evidence"] == "Brazil | Chile"
-        assert posting["workplace"] == "remote"
+        assert card(posting) == ("remote", None)
 
 
 def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_location():
@@ -170,27 +171,29 @@ def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_locatio
     assert posting["location_evidence"] == "Latin America - Remote"
 
 
-def test_structured_pay_retains_currency_and_annualizes_applicable_amounts():
-    ashby_salary = boards.ADAPTERS["ashby"].salary
-    part = lambda **fields: {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 150000, "maxValue": 190000, **fields}
-    ashby = lambda *tiers: {"compensation": {"compensationTierSummary": "$150K – $190K", "compensationTiers": list(tiers)}}
-    assert ashby_salary(ashby({"title": None, "components": [part()]})) == ("$150K – $190K", ("USD", 190000))
-    assert ashby_salary(ashby({"components": [part(currencyCode="EUR")]}))[1] == ("EUR", 190000)
-    assert ashby_salary(ashby({"components": [part(interval="1 HOUR")]}))[1] is None
-    assert ashby_salary(ashby({"components": [part(compensationType="Commission")]}))[1] is None
-    regional = [{"title": "US", "components": [part(maxValue=225000)]}, {"title": "LATAM", "components": [part(maxValue=146250)]}]
-    assert ashby_salary(ashby(*regional))[1] is None
-    assert ashby_salary(ashby(regional[0], {"title": "CAN", "components": [part()]}))[1] is None
-    assert ashby_salary(ashby({"title": "United States", "components": [part(maxValue=90000)]}))[1] is None
-    for title in ("LATAM excluding Brazil", "LATAM exceto Brasil"):
-        assert ashby_salary(ashby({"title": title, "components": [part()]}))[1] is None
-    lever_salary = boards.ADAPTERS["lever"].salary
-    lever = lambda **pay: {"salaryRange": pay, "salaryDescriptionPlain": "About us. " * 60}
-    assert lever_salary(lever(min=150000, max=190000, currency="USD", interval="per-year-salary")) == ("USD 150,000 – 190,000 per year", ("USD", 190000))
-    assert lever_salary(lever(min=3000, max=4000, currency="USD", interval="per-month-salary")) == ("USD 3,000 – 4,000 per month", ("USD", 48000))
-    # Placeholder ranges and company boilerplate in the pay field are not pay.
-    assert lever_salary(lever(min=1, max=1, currency="USD", interval="per-month-salary")) == ("Not disclosed", None)
-    assert boards.ADAPTERS["greenhouse"].salary({}) == ("Not disclosed", None)
+def test_a_card_shows_the_boards_own_pay_words_or_the_amounts_its_facts_state():
+    def ashby(summary, *parts):
+        tier = {"components": [{"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", **part} for part in parts]}
+        return "ashby", {"compensation": {"compensationTierSummary": summary, "compensationTiers": [tier]}}
+
+    def lever(words="", **pay):
+        return "lever", {"salaryRange": pay, "salaryDescriptionPlain": words}
+
+    for (kind, raw), pay in (
+        (ashby("$150K – $190K • Offers Equity", {"minValue": 150000, "maxValue": 190000}), "$150K – $190K • Offers Equity"),
+        (ashby(None, {"minValue": 150000}, {"maxValue": 19.5, "interval": "1 HOUR"}), "USD From 150,000 per year | USD Up to 19.5 per hour"),
+        (lever("Base pay varies.", min=3000, max=4000, currency="USD", interval="per-month-salary"), "USD 3,000 – 4,000 per month"),
+        (lever("$90k and equity"), "$90k and equity"),
+        (lever("Up to £45ph DOE", min=0, max=0, currency="GBP", interval="per-hour-wage"), "Up to £45ph DOE"),
+        (lever(min=1, max=1, currency="USD", interval="per-month-salary"), None),
+        # Some employers fill the pay field with company boilerplate.
+        (lever("About us. " * 60), None),
+        (("rippling", {"payRangeDetails": [{"rangeStart": 165000, "rangeEnd": 165000, "currency": "USD", "location": "Remote (United States)"}]}),
+         "USD 165,000 (US)"),
+        (("greenhouse", {}), None),
+    ):
+        posting = {"key": f"{kind}:acme:1", "salary": boards.ADAPTERS[kind].pay_text(raw), "raw": raw}
+        assert card(posting)[1] == pay
 
 
 def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market():
@@ -202,7 +205,7 @@ def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market
                {"title": "Brazil - Remote", "components": [{"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 130000, "maxValue": 160000}]},
            ]}}
     posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/test", "name": "Test"}, raw)
-    assert posting["salary_cap"] is None
+    assert card(posting)[1] is None
     assert "LATAM: USD 80000 - 95000 per year" in posting["description"]
     assert "Brazil - Remote: USD 130000 - 160000 per year" in posting["description"]
 
@@ -215,7 +218,7 @@ def test_lever_and_ashby_postings_keep_their_workplace_and_secondary_locations()
     lever = {"id": "1", "title": "Engineer", "hostedUrl": "https://jobs.lever.co/acme/1",
              "country": "AR", "categories": {"location": "Buenos Aires"}, "workplaceType": "hybrid"}
     normalized = _normalize({"kind": "lever", "url": "https://api.lever.co/v0/postings/acme", "name": "Acme"}, lever)
-    assert normalized["workplace"] == "hybrid"
+    assert card(normalized) == ("hybrid", None)
     ashby = {"id": "2", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/acme/2",
              "location": "Remote", "address": {"postalAddress": {"addressCountry": "US"}},
              "secondaryLocations": [{"location": "São Paulo", "address": {"addressCountry": "BR"}}]}

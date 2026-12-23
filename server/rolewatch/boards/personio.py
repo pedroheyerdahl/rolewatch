@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from .. import source_http
-from .common import Adapter, TENANT, format_description, range_pay
+from .common import Adapter, TENANT, format_description
 
 _HOST = re.compile(rf"({TENANT})\.jobs\.personio\.(?:de|com)")
 
@@ -48,15 +48,10 @@ def places(raw):
     return [raw.get("office"), *raw.get("additionalOffices", [])]
 
 
-def _salary(raw):
-    pay = raw.get("salaryInformation") or {}
-    return range_pay(pay.get("min"), pay.get("max"), pay.get("currencyCode"), pay.get("type"))
-
-
 ADAPTER = Adapter(
     (_HOST, re.compile(r"/(xml)/?")),
     opening=(r"/job/(?P<req>\d+)", "https://{host}/xml", None),
-    read_board=_read_board, places=places, salary=_salary,
+    read_board=_read_board, places=places,
     description=lambda raw: format_description([(name or "Details", value) for name, value in raw.get("descriptions", [])]),
     search_domains=("jobs.personio.de", "jobs.personio.com"),
 )

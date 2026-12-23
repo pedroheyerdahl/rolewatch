@@ -5,9 +5,8 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from .. import source_http
 from . import (bamboohr, breezy, career, codelitt, feeds, forem, icims, jobtech, jsonld, oracle, personio, pinpoint,
                recruitee, rippling, smartrecruiters, successfactors, taleo, workday)
-from .common import (SITE_SLUG, employment_terms, https_parts,
-                     match_opening, matches_host, opening_path, plain, url_parts)
-from .facts import MAPPINGS, _project, board_facts, fields
+from .common import (SITE_SLUG, https_parts, match_opening, matches_host, opening_path, plain, url_parts)
+from .facts import MAPPINGS, _project, fields
 
 ADAPTERS = {
     **feeds.ADAPTERS,
@@ -46,12 +45,11 @@ _JOBGETHER_REPOST_BOARDS = frozenset(
 )
 
 
-# Payload fields read after a posting is stored, beside its mapping's: employer names, publish dates, locations and
-# employment terms (boards.posting_location, boards.posting_employment), and the department and team that repost review
+# Payload fields read after a posting is stored, beside its mapping's: employer names, publish dates, locations
+# (boards.posting_location), and the department and team that repost review
 # compares. tests/unit/test_board_facts.py records every reader's lookups.
 STORED_FIELDS = fields("id company company_name publisher publishedAt first_published "
-                       "place_labels screening_locations workplaceType telecommuting employmentType timeType "
-                       "typeOfEmployment department team categories")
+                       "place_labels screening_locations department team categories")
 
 
 def _union(left, right):
@@ -194,42 +192,16 @@ def _board_index(url):
     raise ValueError("Use a supported company board or a job link from that board, such as Greenhouse, Lever, or Ashby.")
 
 
-def posting_employment(raw):
-    """Read employment types from structured board metadata."""
-    candidates = [raw.get(key) for key in ("employmentType", "typeOfEmployment", "timeType")]
-    if isinstance(categories := raw.get("categories"), dict):
-        candidates.append(categories.get("commitment"))
-    types, labels = set(), []
-    for value in candidates:
-        if isinstance(value, dict):
-            value = value.get("label") or value.get("id")
-        values = value if isinstance(value, list) else [value]
-        for label in values:
-            if not isinstance(label, str):
-                continue
-            if terms := employment_terms(label):
-                types.update(terms)
-                labels.append(label)
-    return {"types": sorted(types), "quote": ", ".join(dict.fromkeys(labels))} if types else None
-
-
 def _clean_places(places):
     return list(dict.fromkeys(plain(place) for place in places if isinstance(place, str) and plain(place)))
 
 
 def posting_location(kind, raw):
-    """Keep structured workplace and hiring areas separate from display locations."""
+    """The places a posting shows, and the hiring areas it states apart from them."""
     adapter = ADAPTERS.get(kind)
     labels = _clean_places(adapter.places(raw) if adapter else raw.get("place_labels", []))
-    stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
-    workplace = (stated if stated in ("onsite", "hybrid", "remote")
-                 else "remote" if raw.get("telecommuting") is True else None)
-    if kind in ("greenhouse", "rippling") and not workplace:
-        # Greenhouse states the mode in a custom metadata field, Rippling in its location labels.
-        workplace = next((claim.value.mode for claim in board_facts(kind, raw, {}).work_options.claims
-                          if claim.value.mode), None)
     screening = raw.get("screening_locations") or labels
     if adapter and adapter.screening:
         screening = adapter.screening(raw, screening)
     evidence = " | ".join(screening) or "Not disclosed"
-    return labels, workplace, evidence
+    return labels, evidence

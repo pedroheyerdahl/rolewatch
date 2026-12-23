@@ -306,16 +306,12 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = adapter.description(raw)
-    labels, workplace, evidence = posting_location(kind, raw)
-    salary, cap = adapter.salary(raw)
-    if cap and salary == "Not disclosed":
-        salary = f"{cap[0]} {cap[1]:,.2f}".removesuffix(".00") + " maximum per year"
+    labels, evidence = posting_location(kind, raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
     return {
         "key": posting_key(kind, source["url"], stable_id), "title": title, "company": source.get("company") or source["name"],
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
-        "salary": salary, "salary_cap": {"currency": cap[0], "annual_maximum": cap[1]} if cap else None,
-        "workplace": workplace, "raw": stored_inputs(kind, raw),
+        "salary": adapter.pay_text(raw) or "Not disclosed", "raw": stored_inputs(kind, raw),
     }

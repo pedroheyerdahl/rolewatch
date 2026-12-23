@@ -2,7 +2,7 @@
 import re
 
 from .. import source_http
-from .common import SITE_SLUG, Adapter, format_description, match_opening, opening_path, range_pay, url_parts
+from .common import SITE_SLUG, Adapter, format_description, match_opening, opening_path, url_parts
 
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _BOARD = re.compile(rf"/platform/api/ats/v1/board/({SITE_SLUG})/jobs/?")
@@ -31,27 +31,11 @@ def _detail(source, req):
             "employmentType": employment.get("label"), "first_published": job.get("createdOn")}
 
 
-def pay_ranges(raw):
-    return [item for item in raw.get("payRangeDetails") or [] if isinstance(item, dict)]
-
-
-def _salary(raw):
-    ranges = [(item.get("location"), range_pay(item.get("rangeStart"), item.get("rangeEnd"),
-                                                item.get("currency"), item.get("frequency")))
-              for item in pay_ranges(raw)]
-    ranges = [(place, pay) for place, pay in ranges if pay[0] != "Not disclosed"]
-    if not ranges:
-        return "Not disclosed", None
-    # Ranges for several markets need the assessment model to compare the applicable one.
-    text = " | ".join(f"{pay[0]} ({place})" if place else pay[0] for place, pay in ranges)
-    return text, ranges[0][1][1] if len(ranges) == 1 else None
-
-
 ADAPTER = Adapter(
     (("api.rippling.com",), _BOARD),
     opening=(rf"/(?:[a-z]{{2}}-[A-Z]{{2}}/)?(?P<company>{SITE_SLUG})/jobs/(?P<req>{_UUID})",
              "https://api.rippling.com/platform/api/ats/v1/board/{name}/jobs", None),
-    public_host=("ats.rippling.com",), detail_targets=_targets, fetch_detail=_detail, salary=_salary,
+    public_host=("ats.rippling.com",), detail_targets=_targets, fetch_detail=_detail,
     description=lambda raw: format_description([("Role", raw["description"].get("role")),
                                                 ("Company", raw["description"].get("company"))]),
     search_domains=("ats.rippling.com",),

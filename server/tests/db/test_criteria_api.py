@@ -339,7 +339,7 @@ def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, c
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
-               'salary_cap': None, 'raw': {'employmentType': 'PART_TIME'}}
+               'raw': {'employmentType': 'PART_TIME'}}
     run = enqueue_run(conn, 'search')
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run,))
     assert version_posting(conn, posting, profile, run)

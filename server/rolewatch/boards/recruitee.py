@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlsplit
 
 from .. import source_http
-from .common import Adapter, TENANT, format_description, range_pay
+from .common import Adapter, TENANT, format_description
 
 _HOST = re.compile(rf"({TENANT})\.recruitee\.com")
 _SLUG = r"[a-z0-9][a-z0-9-]{0,199}"
@@ -44,15 +44,10 @@ def pay(raw):
     return {key: salary[key] for key in ("min", "max", "period", "currency") if salary.get(key) not in (None, "", "0")}
 
 
-def _salary(raw):
-    terms = pay(raw)
-    return range_pay(terms.get("min"), terms.get("max"), terms.get("currency"), terms.get("period"))
-
-
 ADAPTER = Adapter(
     (_HOST, re.compile(r"/api/(offers)/?")),
     opening=(rf"/o/(?P<req>{_SLUG})", "https://{host}/api/offers", None),
-    read_board=_read_board, places=places, salary=_salary,
+    read_board=_read_board, places=places,
     description=lambda raw: format_description([("Role", raw.get("description")),
                                                 ("Requirements", raw.get("requirements"))]),
     search_domains=("recruitee.com",),

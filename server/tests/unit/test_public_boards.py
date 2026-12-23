@@ -19,13 +19,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rolewatch import collector, paid_usage, source_http, telemetry
-from rolewatch.boards import (ADAPTERS, application, ats_lead, board_name, jobtech, jsonld, posting_employment,
-                              posting_key,
-                              validate_source, watchable_board, workday)
-from rolewatch.boards.career import structured_salary
+from rolewatch.boards import (ADAPTERS, application, ats_lead, board_name, jobtech, jsonld, posting_key, validate_source, watchable_board, workday)
 from rolewatch.boards.common import MovingListing, pages, public_url
 from rolewatch.collector import DetailHistory
-from tests.saved_feeds import ATS_FEEDS, saved_feed
+from tests.saved_feeds import ATS_FEEDS, card, saved_feed
 
 
 def source(url):
@@ -323,7 +320,7 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key
     assert opening["description"] == "Requirements\nBuild production pipelines."
-    assert opening["location"] == "United States | Brazil" and opening["workplace"] == "remote"
+    assert opening["location"] == "United States | Brazil" and card(opening)[0] == "remote"
     assert opening["location_evidence"] == "Brazil"
 
 
@@ -359,7 +356,7 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
     openings = collector.collect(board)
     assert len(openings) == 2
     opening = next(row for row in openings if row["key"] == key)
-    assert opening["workplace"] == "hybrid"
+    assert card(opening)[0] == "hybrid"
     assert "Own data architecture." in opening["description"] and "Production data platforms." in opening["description"]
 
 
@@ -385,28 +382,23 @@ def test_ats_job_hosts_feed_the_harvest():
         assert watchable_board(job_url) == (case["kind"], case["board"])
 
 
-@pytest.mark.parametrize(("url", "location", "workplace", "salary", "annual_maximum", "employment"), [
+@pytest.mark.parametrize(("url", "location", "workplace", "salary"), [
     ("https://channable.recruitee.com/o/senior-engineering-manager-infra-platform-group", "Utrecht, Netherlands",
-     "hybrid", "EUR 100,000 – 120,000 per year", 120000, ["full-time"]),
+     "hybrid", "EUR 100,000 – 120,000 per year"),
     ("https://hostaway.recruitee.com/o/staff-product-manager-money-movement-100-remote-emea",
-     "Armenia | Austria | Belgium | Bosnia and Herzegovina", "remote", "Not disclosed", None, ["full-time"]),
-    ("https://1komma5grad.jobs.personio.de/job/2712319", "Münster", None, "EUR 36,000 – 50,000 per year", 50000,
-     ["full-time"]),
-    ("https://1komma5grad.jobs.personio.de/job/2901011", "Hamburg | Berlin", None, "Not disclosed", None, ["full-time"]),
+     "Armenia | Austria | Belgium | Bosnia and Herzegovina", "remote", None),
+    ("https://1komma5grad.jobs.personio.de/job/2712319", "Münster", None, "EUR 36,000 – 50,000 per year"),
+    ("https://1komma5grad.jobs.personio.de/job/2901011", "Hamburg | Berlin", None, None),
     ("https://lush.pinpointhq.com/en/postings/2a266a23-0863-447a-be64-41212d6dc7f8", "Villawood - Hybrid", "hybrid",
-     "AUD 90,000 – 110,000 per year", 110000, ["full-time", "temporary"]),
-    ("https://crcfo.bamboohr.com/careers/109", "Boston, Massachusetts, United States", "remote", "Not disclosed", None,
-     None),
+     "AUD 90,000 – 110,000 per year"),
+    ("https://crcfo.bamboohr.com/careers/109", "Boston, Massachusetts, United States", "remote", None),
     ("https://ats.rippling.com/dlb-associates/jobs/43287c91-dce8-43b8-a750-72bc622a9586", "Remote (United States)",
-     "remote", "USD 165,000 – 185,000 per year (Remote (United States))", 185000, ["full-time"]),
+     "remote", "USD 165,000 – 185,000 per year (US)"),
 ])
-def test_saved_ats_feed_maps_location_workplace_pay_and_employment(
-        monkeypatch, url, location, workplace, salary, annual_maximum, employment):
+def test_saved_ats_feed_maps_location_workplace_and_pay(monkeypatch, url, location, workplace, salary):
     case = next(case for case in ATS_FEEDS if case["board"] == ats_lead(url)[0]["url"])
     posting = next(posting for posting in saved_feed(monkeypatch, case) if posting["url"] == url)
-    assert (posting["location"], posting["workplace"], posting["salary"]) == (location, workplace, salary)
-    assert (posting["salary_cap"] or {}).get("annual_maximum") == annual_maximum
-    assert (posting_employment(posting["raw"]) or {}).get("types") == employment
+    assert (posting["location"], *card(posting)) == (location, workplace, salary)
 
 
 def test_personio_malformed_feed_is_a_board_read_failure(monkeypatch):
@@ -508,7 +500,7 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
     ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid", "Liverpool Office Hub, United Kingdom"),
     ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None, "Warsaw, Poland | Remote, Brazil"),
     ("São Paulo", "BR", [], "Hybrid Work", "hybrid", "São Paulo, Brazil"),
-    ("Remote", None, [], None, None, "Remote"),
+    ("Remote", None, [], None, "remote", "Remote"),
 ])
 def test_workday_country_and_remote_options_reach_screening(
     monkeypatch, place, country, extra, remote_type, workplace, display_location,
@@ -521,7 +513,7 @@ def test_workday_country_and_remote_options_reach_screening(
         "jobRequisitionLocation": {"country": {"alpha2Code": country}}, "remoteType": remote_type,
         "additionalLocations": extra, "timeType": "Full time"}})
     opening, = collector.collect(board, exact_urls=[url])
-    assert opening["workplace"] == workplace
+    assert card(opening)[0] == workplace
     assert opening["location"] == opening["location_evidence"] == display_location
     assert opening["raw"]["jobPostingInfo"]["jobRequisitionLocation"]["country"]["alpha2Code"] == country
 
@@ -557,8 +549,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch, board_host, public_h
     posting, other = collector.collect(board)
     assert calls == list(pages)
     assert other["url"] == public_url.replace("123", "124")
-    assert posting["salary_cap"] == {"currency": "USD", "annual_maximum": 60000} and "60,000" in posting["salary"]
-    assert posting["location_evidence"] == "United States" and posting["workplace"] == "remote"
+    assert posting["location_evidence"] == "United States" and card(posting) == ("remote", "USD 50,000 – 60,000 per year")
     assert posting["url"] == public_url
     assert collector.collect(board, exact_urls=[public_url]) == [posting]
     assert calls[-1] == public_url
@@ -634,17 +625,6 @@ def test_teamtailor_feed_rejects_invalid_or_repeated_pagination(monkeypatch, nex
     assert all(url.startswith(board["url"] + ".json") for url in calls)
 
 
-@pytest.mark.parametrize(("currency", "value", "expected"), [
-    ("USD", {"minValue": 60000, "unitText": "YEAR"}, None),
-    ("EUR", {"maxValue": 60000, "unitText": "YEAR"}, ("EUR", 60000)),
-    ("USD", {"value": "5000", "unitText": "MONTH"}, ("USD", 60000)),
-    ("USD", {"maxValue": 50, "unitText": "HOUR"}, None),
-])
-def test_structured_pay_keeps_published_terms(currency, value, expected):
-    text, top = structured_salary({"currency": currency, "value": value})
-    assert currency in text and top == expected
-
-
 def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_links(monkeypatch):
     url = "https://www.onstrider.com/jobs/ai-engineer-90e69ec9"
     board, req = ats_lead(url)
@@ -655,7 +635,7 @@ def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_link
     monkeypatch.setattr(source_http, "fetch", lambda target, accept: (listing if target == board["url"] else
                         f'<script type="application/ld+json">{detail}</script>').encode())
     job, = collector.collect(board)
-    assert job["raw"]["id"] == req and job["workplace"] == "remote"
+    assert job["raw"]["id"] == req and card(job)[0] == "remote"
     with pytest.raises(ValueError, match="identity"):
         collector.collect(board, exact_urls=[url.replace(req, "12345678")])
 
@@ -671,7 +651,7 @@ def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monke
     monkeypatch.setattr(source_http, "fetch", lambda *args:
                         f'<script type="application/ld+json">{json.dumps(detail)}</script>'.encode())
     job, = collector.collect(board, exact_urls=[url])
-    assert job["workplace"] == "remote"
+    assert card(job)[0] == "remote"
     assert "United States" in job["location_evidence"] and terms in job["description"]
 
 
@@ -706,7 +686,7 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     assert len(listings) == 1
     assert listings == collector.collect(board, exact_urls=[job_url])
     assert listings[0]["company"] == name
-    assert listings[0]["workplace"] == "remote"
+    assert card(listings[0])[0] == "remote"
 
 
 @pytest.mark.parametrize("kind", ["workday", "smartrecruiters"])
@@ -1366,7 +1346,7 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     chauffeur = postings[0]
     assert chauffeur["key"] == posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/chauffeur-ce/")
     assert chauffeur["company"] == "Van der Zee Logistiek"
-    assert chauffeur["salary_cap"] == {"currency": "EUR", "annual_maximum": 43200}
+    assert card(chauffeur)[1] == "EUR 3,000 – 3,600 per month"
     # The page missing datePosted and hiringOrganization, the expired page, and the filled page that now redirects
     # are not postings.
     assert {f"{CAREERS}/vacatures/{slug}/" for slug in ("magazijnmedewerker", "teamleider", "vervuld")} <= set(reads)

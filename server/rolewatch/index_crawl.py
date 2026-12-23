@@ -19,6 +19,7 @@ from .boards.facts import board_facts
 from .boards.common import opening_path, url_parts
 from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, normalize_board_rows
 from .config import model_configured
+from .index_text import MAX_DESCRIPTION_CHARS
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
@@ -328,7 +329,7 @@ def collect_workday_details(check_cancelled, stop_when):
             pages = context.run(collect, lead[0], exact_urls=[listing["url"]])
             if len(pages) != 1 or pages[0]["key"] != listing["key"]:
                 raise ValueError("Workday could not verify this requisition")
-            page = store.normalize_screening_posting(pages[0])
+            page = {**pages[0], "description": pages[0]["description"][:MAX_DESCRIPTION_CHARS]}
             detail = {**page, "board_facts": board_facts("workday", page["raw"], page).model_dump(mode="json")}
         except source_http.ReadStopped:
             return

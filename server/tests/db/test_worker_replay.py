@@ -1190,7 +1190,7 @@ def test_a_policy_change_rechecks_open_results_and_keeps_application_history(wor
         assert rechecked["version"] != old_version and rechecked["work_location"]["places"] == [legacy["location"]]
         tracked = detail(submitted_id)
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted["status_changed_at"])
-        # The source can return the same amount as a decimal, which is not a change.
+        # Screening reads no pay cap or pay label, so a posting read again without one needs no new check.
         with store.db() as conn:
-            decimal = {**legacy, "salary_cap": {"currency": "USD", "annual_maximum": 150000.0}}
-            assert not store.version_posting(conn, decimal, store.profile_data(conn), search_id)
+            reread = {**{key: value for key, value in legacy.items() if key != "salary_cap"}, "salary": "USD 150,000 per year"}
+            assert not version_posting(conn, reread, store.profile_data(conn), search_id)

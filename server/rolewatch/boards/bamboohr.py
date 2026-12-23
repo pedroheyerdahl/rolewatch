@@ -42,14 +42,9 @@ def _detail(source, target):
             "employmentType": job.get("employmentStatusLabel"), "first_published": job.get("datePosted")}
 
 
-def _salary(raw):
-    text = plain(raw.get("compensation")) if isinstance(raw.get("compensation"), str) else ""
-    return text or "Not disclosed", None
-
-
 ADAPTER = Adapter(
     (_HOST, re.compile(r"/careers/(list)/?")),
     opening=(r"/careers/(?P<req>\d+)(?:/detail)?", "https://{host}/careers/list", None),
-    detail_targets=_targets, fetch_detail=_detail, salary=_salary,
+    detail_targets=_targets, fetch_detail=_detail, pay_text=lambda raw: plain(text) if isinstance(text := raw.get("compensation"), str) else "",
     search_domains=("bamboohr.com",),
 )

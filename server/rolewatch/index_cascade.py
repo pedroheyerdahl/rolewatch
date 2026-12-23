@@ -18,7 +18,7 @@ class ProfileChanged(RuntimeError):
 
 
 def _assessment_version(posting, snapshot, conn):
-    material = store.screening_posting(store.normalize_screening_posting(posting), conn=conn)
+    material = store.screening_posting(posting, conn=conn)
     return store.assessment_version(material, snapshot, store.POLICY)
 
 

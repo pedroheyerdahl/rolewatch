@@ -97,11 +97,11 @@ workspace candidates beyond the ranked cutoff. Adding one queues matching.
 Removing it stops showing the undecided jobs only it kept. Applications and
 jobs also found by ranking continue to follow the shared opening.
 
-Adapters retain provider payloads and map advertised worksites, applicant
-locations, workplace mode, employment and pay into source fields. The assessment
-considers these fields alongside the posting description. Every source produces
-the same posting fields. Screening applies them without regard to the source. `board_facts` in `boards/facts.py` maps every adapter's saved payload to the
-posting facts record, and screening reads it first.
+Adapters retain provider payloads and map the title, places, description and any
+pay a board publishes as words into the same posting fields for every source.
+`board_facts` in `boards/facts.py` is the one reading of a payload's locations,
+work mode, employment and pay. Screening reads it first, alongside the
+description, and a job's card takes its work mode and pay from it.
 [Pipeline and boundaries](AI_WORKFLOWS.md#3-pipeline-and-boundaries)
 
 Postings from different sources can resolve to the same opening through the ATS

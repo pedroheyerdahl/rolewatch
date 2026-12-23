@@ -91,30 +91,6 @@ def _board_description(raw):
     return plain(raw.get("content") or raw.get("description"))
 
 
-def range_pay(low, high, currency, period):
-    """Format a structured pay range and its annual maximum when the period allows one."""
-    amounts = []
-    for value in (low, high):
-        try:
-            amounts.append(float(value) if value not in (None, "") else None)
-        except (TypeError, ValueError):
-            return "Not disclosed", None
-    low, high = amounts
-    if not low and not high:
-        return "Not disclosed", None
-    if not (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
-            and all(value is None or 0 <= value < 10**12 for value in (low, high)) and (not low or not high or low <= high)):
-        return "Not disclosed", None
-    period = re.sub(r"ly$", "", str(period or "").strip().casefold()).replace("dai", "day")
-    if low and high:
-        amount = f"{high:,.0f}" if low == high else f"{low:,.0f} – {high:,.0f}"
-    else:
-        amount = f"Up to {high:,.0f}" if high else f"From {low:,.0f}"
-    multiplier = {"year": 1, "annual": 1, "month": 12}.get(period)
-    return " ".join(filter(None, (currency, amount, f"per {period}" if period else None))), (
-        (currency, high * multiplier) if multiplier and high else None)
-
-
 _TYPES = {
     "fulltime": "full-time", "parttime": "part-time", "contract": "contract",
     "contractor": "contract", "independentcontractor": "contract", "freelance": "contract",
@@ -159,7 +135,8 @@ class Adapter:
     url_requisition: Callable | None = None
     places: Callable = lambda raw: raw.get("place_labels", [])
     description: Callable = _board_description
-    salary: Callable = lambda _raw: ("Not disclosed", None)
+    # Pay the board publishes only as its own words. Amounts it states in fields are read with its facts.
+    pay_text: Callable = lambda _raw: ""
     screening: Callable | None = None
     read_board: Callable | None = None
     detail_targets: Callable | None = None

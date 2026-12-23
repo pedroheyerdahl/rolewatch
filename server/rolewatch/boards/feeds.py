@@ -139,22 +139,9 @@ def ashby_exact(board, requisition):
     }
 
 
-def _ashby_salary(raw):
-    pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
-    tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
-    # Named markets need the assessment model to compare every applicable tier.
-    tiers = [tier for tier in tiers if not tier.get("title")] if len(tiers) == 1 else []
-    parts = [part for tier in tiers for part in tier.get("components") or []
-             if isinstance(part, dict) and part.get("compensationType") == "Salary"]
-    top = None
-    if len(parts) == 1:
-        part = parts[0]
-        currency, amount = part.get("currencyCode"), part.get("maxValue")
-        multiplier = {"1 YEAR": 1, "1 MONTH": 12}.get(part.get("interval"))
-        if (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
-                and type(amount) in (int, float) and 0 < amount < 10**12 and multiplier):
-            top = (currency, amount * multiplier)
-    return plain(pay.get("compensationTierSummary")) or "Not disclosed", top
+def _ashby_pay_text(raw):
+    pay = raw.get("compensation")
+    return plain(pay.get("compensationTierSummary")) if isinstance(pay, dict) else ""
 
 
 def _greenhouse_places(raw):
@@ -166,23 +153,13 @@ def _lever_places(raw):
     return categories.get("allLocations") or [categories.get("location")]
 
 
-def _lever_salary(raw):
-    top = None
-    pay = raw.get("salaryRange") if isinstance(raw.get("salaryRange"), dict) else {}
-    low, high = pay.get("min"), pay.get("max")
-    if type(low) in (int, float) and type(high) in (int, float) and 0 < low <= high < 10**12 and high > 1:
-        interval = str(pay.get("interval") or "").replace("-salary", "").replace("-", " ")
-        text = f"{pay.get('currency') or ''} {low:,.0f} – {high:,.0f} {interval}".strip()
-        currency = pay.get("currency")
-        multiplier = {"per-year-salary": 1, "per-month-salary": 12}.get(pay.get("interval"))
-        if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency) and multiplier:
-            top = (currency, high * multiplier)
-    else:
-        text = plain(raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))
-        # Some employers fill the pay field with company boilerplate.
-        if len(text) > 300:
-            text = ""
-    return text or "Not disclosed", top
+def _lever_pay_text(raw):
+    pay = raw.get("salaryRange")
+    # A range left at 0 or 1 is no pay, so the words count.
+    stated = isinstance(pay, dict) and pay.get("max") not in (None, 0, 1)
+    text = "" if stated else plain(raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))
+    # Some employers fill the pay field with company boilerplate.
+    return text if len(text) <= 300 else ""
 
 
 def _workable_places(raw):
@@ -225,7 +202,7 @@ def _feed_reader(query, *, rows=lambda payload: payload.get("jobs") if isinstanc
 ADAPTERS = {
     "ashby": Adapter(
         (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$")),
-        case_insensitive=True, read_board=_feed_reader("includeCompensation=true"), lead=_public_lead("ashby"), places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
+        case_insensitive=True, read_board=_feed_reader("includeCompensation=true"), lead=_public_lead("ashby"), places=_ashby_places, description=_ashby_description, pay_text=_ashby_pay_text,
     ),
     "greenhouse": Adapter(
         (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$")),
@@ -234,7 +211,7 @@ ADAPTERS = {
     "lever": Adapter(
         (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$")),
         read_board=_feed_reader("mode=json", rows=lambda payload: payload), lead=_public_lead("lever"), places=_lever_places,
-        description=extended_description, salary=_lever_salary,
+        description=extended_description, pay_text=_lever_pay_text,
     ),
     "workable": Adapter(
         (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$")),

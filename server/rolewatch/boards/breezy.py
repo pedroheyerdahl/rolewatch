@@ -24,11 +24,6 @@ def _breezy_screening(raw, screening):
     return list(dict.fromkeys([*screening, *filter(None, details)]))
 
 
-def _breezy_salary(raw):
-    text = plain(raw["salary"]) if isinstance(raw.get("salary"), str) else ""
-    return text or "Not disclosed", None
-
-
 def _breezy_detail(source, target):
     row = target.row
     slug = row.get("friendly_id")
@@ -51,7 +46,8 @@ def _breezy_detail(source, target):
 ADAPTER = Adapter(
     (_BREEZY_HOST, re.compile(r"/(json)/?")),
     opening=(_BREEZY_POSTING, "https://{host}/json", None),
-    detail_targets=_breezy_targets, fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
+    detail_targets=_breezy_targets, fetch_detail=_breezy_detail, pay_text=lambda raw: plain(text) if isinstance(text := raw.get("salary"), str) else "",
+    screening=_breezy_screening,
     stored_fields={"locations": {"remote_details": None}, "location": {"remote_details": None}},
     search_domains=(_BREEZY_DOMAIN,),
 )

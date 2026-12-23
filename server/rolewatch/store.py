@@ -20,15 +20,12 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (FEEDS, ats_lead, posting_employment, posting_location,
-                     url_identity_key, workday)
-from .boards.facts import board_facts
+from .boards import (FEEDS, ats_lead, url_identity_key, workday)
 from .boards.feeds import workable_shortlink_path
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, RESULT_SALT, open_signup_cap
 from .criteria import criteria_from, search_setup_error
 from . import content_hash, index_version
 from . import index_text
-from .index_text import MAX_DESCRIPTION_CHARS
 from .posting_facts import PostingFacts
 from .queues import PROFILE_DIGEST, SCREENING_INPUT, SCREENING_TEXT
 from .employer_names import employer_key
@@ -339,7 +336,7 @@ def _one_job_per_opening(conn, _version):
 
 def _output_versioned_facts(conn, _version):
     # A reader or rules change now rereads in the background and saves only what differs, so no row carries a revision.
-    # The two revision columns stay, unused, until the release before this one is gone.
+    # The two revision columns stay, unused, until the next migration.
     conn.execute("""ALTER TABLE rolewatch_index.board_facts_reader
                         ADD COLUMN read_through text DEFAULT '';
                     COMMENT ON COLUMN rolewatch_index.board_facts_reader.read_through IS
@@ -355,10 +352,15 @@ def _output_versioned_facts(conn, _version):
                         EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
 
 
+def _drop_revisions(conn, _version):
+    conn.execute("""ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN revision;
+                    ALTER TABLE rolewatch_index.location_key_lists DROP COLUMN revision""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
-              (90, _output_versioned_facts))
+              (90, _output_versioned_facts), (91, _drop_revisions))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCHEMA_POLL_SECONDS = 2
 FACT_READ_LOCK = 111931
@@ -811,7 +813,7 @@ def identity_keys(posting):
 
 
 
-def review_fingerprint(posting):
+def review_fingerprint(posting, facts, pay):
     """Find equivalent ads for review while retaining each requisition."""
     lead = ats_lead(posting.get("url"))
     if not lead:
@@ -827,12 +829,13 @@ def review_fingerprint(posting):
     if not company or not title:
         return None
     categories = raw["categories"] if isinstance(raw.get("categories"), dict) else {}
-    options = board_facts(board["kind"], raw, posting).work_options.claims
-    hiring_areas = sorted({content_hash.digest(claim.value.hiring_area) for claim in options if claim.value.hiring_area})
+    hiring_areas = sorted({content_hash.digest(claim.value.hiring_area) for claim in facts.work_options.claims
+                           if claim.value.hiring_area})
     terms_key = content_hash.digest([
         board["url"], company, title,
         raw.get("department") or categories.get("department"), raw.get("team") or categories.get("team"),
-        (posting_employment(raw) or {}).get("types"), posting.get("salary"), posting.get("salary_cap"),
+        # The empty slot held a pay cap. It keeps the fingerprints saved before it went.
+        sorted({claim.value for claim in facts.employment_types.claims}) or None, pay, None,
         hiring_areas,
     ])
     return f"{terms_key}:{body_key}"
@@ -1063,12 +1066,17 @@ def assessment_posting_metadata(posting):
     return set() if WORKDAY_PAGE in posting else ASSESSMENT_POSTING_METADATA
 
 
+# Fields saved with a posting that screening never reads, a pay cap among them in inputs saved before December 2026.
+# A change to one alone needs no new screening.
+CARD_ONLY = {"countries", "url", "application_url", "workplace", "salary", "salary_cap"}
+
+
 def screening_content(posting: dict, employer: str | None = None) -> dict:
     """The posting content a saved assessment answered. The employer counts by its registry key, which an assessment
     saves beside its input: the registry's better name for an employer, as `LinkedIn Job Wrapping` for
     `artefactlinkedin`, is no new content. Inputs saved before the key fall back to their company's key."""
     content = {key: value for key, value in posting.items()
-               if key not in assessment_posting_metadata(posting) | {"countries", "url", "application_url"}}
+               if key not in assessment_posting_metadata(posting) | CARD_ONLY}
     if "company" in content:
         content["company"] = employer or employer_key(content["company"])
     for key in ("location", "location_evidence"):
@@ -1191,15 +1199,6 @@ def with_board_facts(posting, *, conn=None):
     return {**posting, "board_facts": PostingFacts.model_validate(board).model_dump(mode="json")}
 
 
-def normalize_screening_posting(posting):
-    kind = board_kind(posting, ats_lead(posting.get("url", "")))
-    _, workplace, evidence = posting_location(kind, posting.get("raw") or {})
-    return {**posting, "workplace": workplace or posting.get("workplace"),
-            "description": (posting.get("description") or "")[:MAX_DESCRIPTION_CHARS],
-            "location_evidence": evidence if evidence != "Not disclosed" else
-            (posting.get("location_evidence") or posting.get("location") or evidence)}
-
-
 def screening_posting(posting, *, conn=None):
     # Raw ATS representations include display markup and volatile fetch metadata. The employer key only finds the job's
     # employer, which its company already names.
@@ -1234,9 +1233,36 @@ def screening_envelope(posting, profile, *, conn=None):
     return {"posting": screening_posting(posting, conn=conn), "profile": screening_profile(profile), "policy": POLICY}
 
 
-# What a job keeps of its posting beside its own columns: the fields its card shows. Its opening has the rest.
-JOB_POSTING_FIELDS = ("key", index_version.INDEX_BOARD_VERSION, "location", "location_evidence", "workplace", "salary",
-                      "application_url")
+# What a job keeps of its posting beside its own columns: what its card shows, with the work mode and pay
+# version_posting reads from the facts. Its opening has the rest.
+JOB_POSTING_FIELDS = ("key", index_version.INDEX_BOARD_VERSION, "location", "location_evidence", "application_url")
+PAY_PERIODS = {"annual": "year", "monthly": "month", "weekly": "week", "daily": "day", "hourly": "hour"}
+
+
+def _pay_label(pay):
+    low, high = (value and f"{value.normalize():,f}" for value in (pay.minimum, pay.maximum))
+    if low and high:
+        amount = low if low == high else f"{low} – {high}"
+    else:
+        amount = f"Up to {high}" if high else f"From {low}"
+    return (f"{pay.currency} {amount}" + (f" per {PAY_PERIODS[pay.period]}" if pay.period else "")
+            + (f" ({', '.join(pay.market)})" if pay.market else ""))
+
+
+def card_pay(posting, facts):
+    """The pay a posting's card shows: the board's own words, else the amounts its facts state."""
+    words = posting.get("salary")
+    if words and words != "Not disclosed":
+        return words
+    return " | ".join(dict.fromkeys(_pay_label(claim.value) for claim in facts.pay.claims)) or None
+
+
+def card_workplace(facts):
+    """The work mode the board states, when it offers only one."""
+    modes = {claim.value.mode for claim in facts.work_options.claims} - {None}
+    return modes.pop() if len(modes) == 1 else None
+
+
 JOB_TEXT = index_text.body_of("j.description_digest")
 # The publish date a board payload states, kept on the job row: an index posting's payload stays with its version.
 PUBLISHED_AT = "COALESCE(%(raw)s::jsonb->>'publishedAt', %(raw)s::jsonb->>'first_published')"
@@ -1247,18 +1273,19 @@ JOB_CHANGED = """(posting IS DISTINCT FROM %(posting)s OR description_digest IS 
 
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa: C901
     """Insert one assessment per material version and profile/policy context."""
-    posting = normalize_screening_posting(posting)
-    board = posting.pop("board_facts", None)
+    facts = PostingFacts.model_validate(posting["board_facts"])
+    pay = card_pay(posting, facts) or "Not disclosed"
     job_id = posting_id(posting)
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
                                      posting->>'index_board_version' AS index_board_version,
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
-    fingerprint = review_fingerprint(posting)
+    fingerprint = review_fingerprint(posting, facts, pay)
     employer = posting_employer_key(posting)
     if current and current["status"] != "Not applied yet":
         posting = posting | {"url": current["url"], "application_url": current["application_url"]}
-    stored = {key: posting[key] for key in JOB_POSTING_FIELDS if key in posting}
+    stored = ({key: posting[key] for key in JOB_POSTING_FIELDS if key in posting}
+              | {"workplace": card_workplace(facts), "salary": pay})
     description, = index_text.save(conn, [posting["description"]])
     job = {"id": job_id, "title": posting["title"], "company": posting["company"], "employer": employer,
            "url": posting["url"], "posting": Jsonb(stored), "description": description,
@@ -1269,7 +1296,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:  # noqa
                              review_fingerprint=%(fingerprint)s
                          WHERE id=%(id)s AND {JOB_CHANGED} AND NOT (posting @> '{{"tracker_import":true}}')""", job)
         return False
-    envelope = screening_envelope(posting if board is None else {**posting, "board_facts": board}, profile, conn=conn)
+    envelope = screening_envelope(posting, profile, conn=conn)
     material, profile = envelope["posting"], envelope["profile"]
     version = assessment_version(material, profile, POLICY)
     if fingerprint:
