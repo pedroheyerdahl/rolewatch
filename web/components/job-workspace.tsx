@@ -12,8 +12,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { apiQuery, jobMetadataQuery } from '../lib/api-client';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiQuery, invalidateJobLists, jobMetadataQuery, refreshQueries } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import { WorkspaceSelect } from './workspace-select';
@@ -135,6 +135,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const statusQuery = useContext(MatchingStatusContext);
   const matching = followsMatching ? statusQuery?.data : undefined;
   const inboxRevision = matching?.inbox_revision;
+  const queryClient = useQueryClient();
   const browseQueryKey = ['jobs', 'browse', jobsQuery, pageSize, String(page)];
   const browseQuery = useQuery(
     apiQuery<JobBrowse>(
@@ -180,7 +181,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     error,
     notice,
     pendingAction,
-    refreshJobs,
     review,
     undo,
   } = useJobActions({ queue, viewKey, browseQueryKey, activeSelection, setSelection });
@@ -192,9 +192,12 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     const advanced = lastRevision.current !== undefined && revision > lastRevision.current;
     // The first list and status can come from opposite sides of a worker commit.
     const staleListing = listingRevision !== undefined && BigInt(listingRevision) < revision;
-    if (advanced || staleListing) refreshJobs(['job']);
+    if (advanced || staleListing) {
+      void invalidateJobLists(queryClient);
+      void refreshQueries(queryClient, ['job']);
+    }
     lastRevision.current = revision;
-  }, [inboxRevision, listingRevision, refreshJobs]);
+  }, [inboxRevision, listingRevision, queryClient]);
 
   function selectJob(id: string | null, groupId?: string) {
     clearError();

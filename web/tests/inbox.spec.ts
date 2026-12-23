@@ -822,6 +822,54 @@ test('a missing alternate restores focus in the surviving job detail @mobile', a
   await expect(detail).toBeFocused();
 });
 
+test('sidebar totals settle after a burst of matching revisions', async ({ page }) => {
+  await page.clock.install();
+  let busy = true;
+  let revision = '0';
+  let queueRequests = 0;
+  const releaseCount = Promise.withResolvers<void>();
+  const sidebarInbox = page.getByRole('link', { name: /^Job inbox/ });
+  await mockMatching(page, () => matchingStatus(busy, revision));
+  await mockBrowse(
+    page,
+    () => (revision === '0' ? [] : [pollingJob]),
+    () => revision,
+  );
+  await mockMetadata(page, async (params) => {
+    if (params.get('scope') === 'filtered') return filteredMetadata();
+    if (++queueRequests === 2) {
+      await releaseCount.promise;
+      return queueMetadata();
+    }
+    return queueMetadata({ review: revision === '0' ? 0 : 1 });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
+  await page.goto('/inbox');
+  await expect(page.getByText('Checking new jobs', { exact: true })).toBeVisible();
+  await expect.poll(() => queueRequests).toBe(1);
+
+  for (const next of ['1', '2', '3']) {
+    revision = next;
+    const browse = page.waitForResponse('**/api/jobs/browse?*');
+    await page.clock.runFor(4000);
+    await browse;
+  }
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  expect(queueRequests).toBe(1);
+
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect.poll(() => queueRequests).toBe(2);
+    // Settlement keeps the same revision but must replace the in-flight count.
+    busy = false;
+    await page.clock.runFor(4000);
+    await expect(sidebarInbox).toHaveAccessibleName('Job inbox 1');
+    expect(queueRequests).toBe(3);
+  } finally {
+    releaseCount.resolve();
+  }
+});
+
 test('inbox pages load independently of counts and details during polling', async ({ page }) => {
   await page.clock.install();
   const cards = Promise.withResolvers<void>();
@@ -968,6 +1016,12 @@ test('Screened out receives new results during an active search', async ({ page 
     () => (screened ? '1' : '0'),
   );
 
+  await mockMetadata(page, (params) =>
+    params.get('scope') === 'queues'
+      ? queueMetadata({ screened_out: Number(screened) })
+      : filteredMetadata(Number(screened)),
+  );
+  const screenedOutLink = page.getByRole('link', { name: /^Screened out/ });
   await page.goto('/inbox');
   await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   watching = true;
@@ -978,6 +1032,10 @@ test('Screened out receives new results during an active search', async ({ page 
   screened = true;
   await page.clock.runFor(4000);
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  await expect(screenedOutLink).toHaveAccessibleName('Screened out');
+  await page.getByRole('link', { name: /^Applications/ }).click();
+  await expect(page).toHaveURL('/applications');
+  await expect(screenedOutLink).toHaveAccessibleName('Screened out 1');
 });
 
 test('focusing the inbox refreshes an application changed elsewhere', async ({ page }) => {

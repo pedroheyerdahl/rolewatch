@@ -321,7 +321,6 @@ export function useJobActions({
     error,
     notice,
     pendingAction,
-    refreshJobs,
     review,
     undo,
   };
