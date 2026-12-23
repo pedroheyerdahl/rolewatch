@@ -94,20 +94,21 @@ def _classify(questions: list[Question]) -> FormRequirements:
     return reply
 
 
-def _country(requirement):
-    """The one country the requirement applies to, or None when it names several or accepts places beyond them. Only
-    a question that names no country and accepts nothing beyond it takes the one country its visa types share."""
+def _countries(requirement):
+    """The countries the requirement applies to, or [None] when it names none or accepts places beyond them. The right
+    to work in any one of several named countries is enough, so each is its own requirement and `eligibility` takes
+    them as alternatives. Any other requirement of several countries narrows to none. Only a question that names no
+    country and accepts nothing beyond it takes the one country its visa types share."""
     codes = set()
     for name in requirement.countries:
         if not (code := country_code(name)):
             raise ValueError(f"Unknown country {name!r} in the application requirements reply")
         codes.add(code)
-    if requirement.elsewhere or len(codes) > 1:
-        return None
-    if codes:
-        return codes.pop()
-    countries = {VISA_COUNTRIES.get(visa) for visa in requirement.visas}
-    return countries.pop() if len(countries) == 1 else None
+    if not codes:
+        codes = {VISA_COUNTRIES.get(visa) for visa in requirement.visas}
+        return [None] if requirement.elsewhere or len(codes) != 1 else list(codes)
+    several = len(codes) > 1 and (requirement.kind != "work_authorization" or requirement.alternatives)
+    return [None] if requirement.elsewhere or several else sorted(codes)
 
 
 def _kept(requirement):
@@ -135,8 +136,8 @@ def requirements(questions: list[Question]) -> dict[str, list[ApplicationRequire
             if any(" ".join(option.split()) not in question.options for option in requirement.alternatives):
                 raise ValueError("The application requirements reply cites an option the question lacks")
             if _kept(requirement):
-                value = ApplicationRequirement(kind=requirement.kind, country=_country(requirement))
-                kept[(value.kind, value.country)] = value
+                for country in _countries(requirement):
+                    kept[(requirement.kind, country)] = ApplicationRequirement(kind=requirement.kind, country=country)
         found[item.id] = list(kept.values())
     return found
 
