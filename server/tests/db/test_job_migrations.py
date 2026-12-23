@@ -9,6 +9,31 @@ OLD = {"key": "lever:acme:1", "title": "Engineer", "company": "Acme", "url": "ht
        "location": "Remote", "raw": {"categories": {}, "publisher": {"homepage": "https://acme.example"}}}
 
 
+def test_the_upgrade_removes_retired_search_indexes(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(migrations, "MIGRATIONS", tuple(entry for entry in migrations.MIGRATIONS if entry[0] < 98))
+        migrations.migrate()
+    with store.db(control=True) as conn:
+        conn.execute("""
+            CREATE INDEX openings_role_places ON rolewatch_index.openings
+                (employer_key, role_key, city_keys, country_keys, id) WHERE state<>'merged';
+            CREATE INDEX embeddings_ann_2c3e65913803 ON rolewatch_index.embeddings
+                USING hnsw ((embedding::halfvec(512)) halfvec_cosine_ops) WHERE model='text-embedding-3-small:512:2000';
+            CREATE INDEX posting_versions_embedding_key ON rolewatch_index.posting_versions (embedding_key);
+            CREATE INDEX openings_role ON rolewatch_index.openings
+                (employer_key, role_key, id) WHERE state<>'merged'
+        """)
+
+    migrations.migrate()
+    with store.db(control=True) as conn:
+        indexes = conn.execute("""
+            SELECT indexname FROM pg_indexes WHERE schemaname='rolewatch_index'
+            AND indexname IN ('openings_role_places', 'embeddings_ann_2c3e65913803',
+                              'posting_versions_embedding_key', 'openings_role')
+        """).fetchall()
+        assert indexes == [{"indexname": "openings_role"}]
+
+
 def test_the_upgrade_keeps_decided_jobs_converts_listed_ones_and_deletes_the_rest(unmigrated_database, monkeypatch):
     done = [migration for _, migration in migrations.MIGRATIONS].index(migrations._retire_old_jobs)
     with monkeypatch.context() as before:

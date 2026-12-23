@@ -287,16 +287,13 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.openings SET state='open'")
     assert index_rows(uncoded) == [{"n": 0}]  # A posting shown again has its embedding already.
-    with store.db(control=True) as conn:
-        conn.execute("CREATE INDEX openings_role_places ON rolewatch_index.openings (city_keys)")
     assert sorted(ensure_search_indexes()) == sorted(index_match.search_indexes())
     assert ensure_search_indexes() == []
-    # The retired index is gone, and a posting naming hundreds of stores still fits the dedup indexes.
+    # A posting naming hundreds of stores still fits the current dedup indexes.
     with store.db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',role_key='advisor',
                         city_keys=ARRAY(SELECT 'store-town-number-' || n || '/fr/idf' FROM generate_series(1,400) n)
                         WHERE id=(SELECT min(id) FROM rolewatch_index.openings)""")
-        assert conn.execute("SELECT to_regclass('rolewatch_index.openings_role_places') AS old").fetchone()["old"] is None
     vectors = [[1, 0], [0, 1]]
     with store.db(control=True) as conn:
         exact = [(row["id"], row["score"]) for row in conn.execute("""
