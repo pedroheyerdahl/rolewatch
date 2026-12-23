@@ -538,7 +538,7 @@ def test_live_match_refreshes_a_registry_name_without_replacing_the_assessment(m
     monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_index.employers(key,name,quality) VALUES ('acme','Acme',1)")
-        conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',signed_version=current_version
+        conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',signed_version_id=current_version_id
                         WHERE title='Engineer 1'""")
     run()
     assert len(screen()) == 3
