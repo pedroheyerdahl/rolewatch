@@ -962,6 +962,9 @@ _CURRENCY_MARKERS = {
     "CAD": r"\bCA\$|\bCanadian dollars\b",
     "AUD": r"\bAU\$|\bAustralian dollars\b",
 }
+# The "$" that stands alone, not the one in "R$" or "US$". It may be another country's dollar or peso, all worth less
+# than the US dollar, so its amount read as USD is the most the range can pay.
+BARE_DOLLAR = r"(?<![A-Za-z$])\$"
 _CURRENCY_SUFFIX = re.compile(
     r"(?:[A-Z]{0,3}[$€£]|(?!(?:per|par)\b)[A-Z]{3}\b|" + "|".join(_CURRENCY_MARKERS.values()) + ")", re.I,
 )
@@ -987,11 +990,7 @@ def quoted_amount(text, quote):
 
 
 def currency_code(marker):
-    """The ISO code a written currency marker names. A bare dollar sign reads as USD.
-
-    A range written with a bare dollar sign still keeps no period, because `quoted_pay_terms` verifies only an
-    explicit marker, so it never decides a salary setting.
-    """
+    """The ISO code a written currency marker names. A bare dollar sign reads as USD."""
     marker = marker.strip()
     if re.fullmatch(r"[A-Z]{3}", marker):
         return marker
@@ -1000,10 +999,20 @@ def currency_code(marker):
     return next((code for code, pattern in _CURRENCY_MARKERS.items() if re.fullmatch(pattern, marker, re.I)), None)
 
 
-def _quoted_maximum(quote, currency):
+def _currency_marker(currency):
     marker = rf"\b{re.escape(currency)}\b"
-    if currency in _CURRENCY_MARKERS:
-        marker += "|" + _CURRENCY_MARKERS[currency]
+    return f"{marker}|{_CURRENCY_MARKERS[currency]}" if currency in _CURRENCY_MARKERS else marker
+
+
+def names_currency(quote, currency):
+    """Whether the quote names the currency itself, not only with a bare dollar sign."""
+    return re.search(_currency_marker(currency), quote, re.I) is not None
+
+
+def _quoted_maximum(quote, currency):
+    marker = _currency_marker(currency)
+    if currency == "USD":
+        marker += "|" + BARE_DOLLAR
     if not re.search(marker, quote, re.I):
         return None
     label, separator, value = quote.partition(":")
@@ -1032,6 +1041,19 @@ def _quoted_maximum(quote, currency):
     return amounts[-1][0], values[-1]
 
 
+# How a quote words a pay period, in the site's languages.
+PERIOD_WORDS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|por|al)\s+|/\s*)(?:{nouns})\b", re.I)
+                for period, adverbs, nouns in (
+                    ("annual", "annual(?:ly|i[sz]ed)?|yearly|anua(?:l|is|les)", "annum|year|yr|ano|año"),
+                    ("monthly", "monthly|mensa(?:l|is)|mensual(?:es)?", "month|mo|m[eê]s"),
+                    ("weekly", "weekly|semana(?:l|is|les)", "week|wk|semana"),
+                    ("daily", "daily|diári[ao]s?|diari[ao]s?", "day|d[ií]a"),
+                    ("hourly", "hourly", "hours?|hrs?|h|hora"))}
+# A smaller amount is no pay for the whole period: `$22.00 - $27.00 per year` is hourly, `$70-95 K / year` thousands,
+# and `$2,500 - $3,000 biweekly plus annual bonus` takes its year from the bonus.
+_LEAST_PAY = {"annual": 10000, "monthly": 100}
+
+
 def quoted_pay_terms(quote, currency):
     """Read the upper amount and unambiguous cadence from a complete posting line."""
     if not (maximum := _quoted_maximum(quote, currency)):
@@ -1039,9 +1061,10 @@ def quoted_pay_terms(quote, currency):
     periods = {"annual": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
                "monthly": r"\bmonth(?:ly)?\b|/\s*mo\b"}
     cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
-    if len(cadences) == 1:
+    # A year or month beside another rate, as in `$20-$22/hr plus annual bonus`, may not be the pay's.
+    if len(cadences) == 1 and not any(PERIOD_WORDS[rate].search(quote) for rate in ("weekly", "daily", "hourly")):
         period, cadence = cadences[0]
-        return maximum[0], period, cadence
+        return (maximum[0], period, cadence) if maximum[1] >= _LEAST_PAY[period] else None
     return None
 
 
