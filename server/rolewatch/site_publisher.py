@@ -1,8 +1,8 @@
 """Whether a JobPosting site publishes openings of its own or reposts other employers'.
 
-jsonld.aggregator settles, for free, a site whose sampled postings name many employers. A job board can also put one
-name, often its own, on every posting, which only the text gives away. The site_publisher step reads the same sample
-of each site that passes the free check, once, before the site is registered."""
+Code settles a site whose sampled postings name many employers. A job board can also put one name, often its own, on
+every posting, which only the text gives away, so the site_publisher step reads the same sample of the other sites."""
+from collections import Counter
 from typing import Literal
 
 from langchain_core.exceptions import ModelRefusalError
@@ -56,7 +56,8 @@ def read_publisher(host, jobs):
 
 def reposts(host, jobs):
     """Whether the site republishes other employers' jobs. A site the read cannot settle keeps its postings."""
-    if jsonld.aggregator(jobs):
+    names = Counter(jsonld.organization(job).casefold() for job in jobs)
+    if names.most_common(1)[0][1] * 2 < len(jobs):  # Most postings name another employer than the one named most.
         return True
     if not model_configured():
         return False

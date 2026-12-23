@@ -141,7 +141,7 @@ crawl ──► index (openings + facts) ──► match ──► funnel ──
 
 An ATS board is a first-party publisher, so a record on the employer's board is the opening. An aggregator republishes other employers' jobs, so its ad is never the opening. The index keeps an aggregator's ads as leads that point at the employer's own posting, and a requisition on an aggregator's own ATS board, such as Jobgether's Lever board, is rejected. A public employment service is the publisher only when no employer posting exists. Per-user search once queried Jobgether and Hacker News Jobs directly. In the 30 days before the cutover they added 7 and 44 verified openings out of more than 4,000, and every board they pointed to was already registered, so neither has its own reader.
 
-A site outside the ATS boards says who publishes its postings only through what it writes. Before the harvest registers one, it samples up to `jsonld.EMPLOYER_SAMPLE` postings. A site where no one employer has at least half of them is an aggregator, decided in code. A site that puts one name on its postings gets one model read (5.13), because a job board can put its own name on all of them. The verdict is stored once per site, in `sources.aggregator`, and a sitemap found later on a registered site keeps it.
+Before the harvest registers a site outside the ATS boards, it samples up to `jsonld.EMPLOYER_SAMPLE` postings. A site where no one employer has at least half of them is an aggregator, decided in code. Any other site gets one model read (5.13), because a job board can put its own name on all of them. The verdict is stored once per site, in `sources.aggregator`, and a sitemap found later on a registered site keeps it.
 
 ### 3.2 Posting facts
 

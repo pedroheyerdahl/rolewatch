@@ -168,8 +168,8 @@ def _validate(board):
         # A new sitemap of a registered site keeps the site's verdict.
         known = board.get("site_aggregator")
         sources = []
-        for source in jsonld.discover(board["name"], job_leads=board.get("job_leads", ()),
-                                      reposts=site_publisher.reposts if known is None else lambda _host, _jobs: known):
+        for source in jsonld.discover(board["name"], site_publisher.reposts if known is None else lambda *_: known,
+                                      job_leads=board.get("job_leads", ())):
             try:
                 sources.append({**source, "url": validate_source("jsonld", source["url"])})
             except ValueError:

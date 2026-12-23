@@ -213,12 +213,6 @@ def _listed_pages(source, _exact, *, exact_only):
     return [page for _, pages in sitemap_pages(source["url"], robots) for page in pages]
 
 
-def aggregator(jobs):
-    """Whether most postings name an employer other than the site's owner, the employer named most."""
-    names = Counter(organization(job).casefold() for job in jobs)
-    return bool(names) and names.most_common(1)[0][1] * 2 < len(jobs)
-
-
 def _registrable(url):
     parts = urlsplit(url)
     return not parts.query and _SITEMAP.fullmatch(parts.path)
@@ -275,10 +269,10 @@ def _discover_host(host, robots, reposts):
     return [{"kind": "jsonld", "url": url, "name": name, "aggregator": is_aggregator} for url in found]
 
 
-def discover(domain, *, job_leads=(), reposts=lambda _host, jobs: aggregator(jobs)):
+def discover(domain, reposts, *, job_leads=()):
     """Find a domain's job sitemaps by sampling the newest pages of each. Returns the sources to register.
 
-    `reposts` decides from a host and its sampled postings whether the site is an aggregator.
+    `reposts` says from a host and its sampled postings whether the site is an aggregator.
 
     A site may serve its sitemaps only on the www host, because the bare domain has nothing to read, does not
     resolve, or has no certificate. A network or server error on both hosts is transient, so the harvest tries again."""
